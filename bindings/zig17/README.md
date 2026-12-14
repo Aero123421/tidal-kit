@@ -298,6 +298,28 @@ pub fn main() !void {
 }
 ```
 
+## Export a frame as SVG
+
+Both `Canvas` and `TestScreen` write SVG into caller storage. Given a drawn
+`canvas` and a `std.mem.Allocator` named `allocator`, query the byte count
+and copy before changing the grid.
+
+```zig
+const options: t.SvgOptions = .{ .vector_dots = true };
+const n = try canvas.snapshotSvgSize(options);
+const buf = try allocator.alloc(u8, n);
+defer allocator.free(buf);
+const svg = try canvas.snapshotSvg(buf, options);
+try std.testing.expectEqual(n, svg.len);
+```
+
+The UTF-8 SVG uses the current color mode and 10 × 20 units per cell. The
+viewer supplies text fonts. Use `.{}` for Braille text or `.vector_dots = true`
+for charts drawn with circles. Plain and SVG snapshots preview image panes
+as cells and leave queued graphics and ANSI output pending. A short buffer
+stays untouched and returns `error.BufferTooSmall`. SVG output is limited
+to 64 MiB. Use matching SDK headers and libraries.
+
 ## Draw and handle events
 
 See [the counter](main.zig) for a complete model and [the adapter](tidal.zig)

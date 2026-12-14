@@ -161,6 +161,8 @@ def draw(ui):
         ui.text(0, 1, "X")
     if state == "snapshot":
         assert "▀▀" in ui.snapshot()
+        assert "#524742" in ui.snapshot_svg()  # b"RGB" rendered as a solid vector cell
+        assert ui.cell_at(0, 1) is None  # the image is still queued for presentation
 def event(e):
     global state
     if isinstance(e, KeyEvent):
@@ -315,14 +317,14 @@ class Sessions(TerminalTest):
     def test_forced_graphics_and_cell_fallback(self):
         self.start_python("-c", PANE_APP, "kitty", color=True)
         self.expect("m=0;UkdC")  # base64 of b"RGB"
-        for key, cells in ((b"o", "▀"), (b"s", "▀▀"), (b"h", "")):
-            os.write(self.master, key)
+        # Hide before taking snapshots so the next frame must send a new image.
+        for remove, restore in ((b"o", b"r"), (b"h", b"s"), (b"h", b"r")):
+            os.write(self.master, remove)
             self.expect("\033_Ga=d,d=I,i=")
-            if key == b"o":
+            if remove == b"o":
                 self.expect("X")
-            if cells:
-                self.expect(cells)
-            os.write(self.master, b"r")
+                self.expect("▀")
+            os.write(self.master, restore)
             self.expect("m=0;UkdC")
         self.finish()
         self.assertEqual(self.output.count(b"\033_Ga=T"), 4)

@@ -7,7 +7,7 @@ Draw a terminal grid, capture plain text for tests, or send ANSI updates through
 - **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
 - **Run and test** · [Show progress](#show-progress-on-stderr) · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
 - **Build a view** · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
-- **Draw** · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
+- **Draw** · [Export SVG](#export-a-frame-as-svg) · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
 
 ## Generate a local app
 
@@ -125,6 +125,25 @@ with Tidal(26, 2) as ui:
 `measure()` counts terminal columns. The label takes 11 columns. Coordinates start at zero. [Text width](../../docs/TEXT-WIDTH.md) describes combining marks, emoji and terminal differences.
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
+
+### Export a frame as SVG
+
+Use `snapshot_svg()` on a `Tidal` grid or `TestScreen` to save a standalone SVG without opening a terminal. It returns a Python string in the grid's current color mode. Save it as UTF-8.
+
+```python
+from pathlib import Path
+from tidal import Tidal
+
+with Tidal(24, 3) as ui:
+    ui.clear()
+    ui.text(1, 0, "Queue  ⣀⡤⠒⠉")
+    ui.progress(1, 1, 22, 0.75)
+    svg = ui.snapshot_svg(vector_dots=True)
+
+Path("queue.svg").write_text(svg, encoding="utf-8")
+```
+
+Each cell occupies 10 × 20 SVG units. The viewer supplies text fonts. Pass `vector_dots=True` to draw Braille charts with circles, or keep the default for Braille text. Both snapshots preview image panes as cells and leave graphics and ANSI output pending. SVG output is limited to 64 MiB. Older libraries without `tidal_snapshot_svg` raise `NotImplementedError` on this call.
 
 ## Show progress on stderr
 
@@ -545,7 +564,7 @@ python3 bindings/python/preview.py -i --images=cells
 - Redraw the full scene each frame. Tidal manages up to eight pixel panes. Extra images use cells.
 - Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. With Kitty Graphics, moving a menu alone can update placements without uploading cached RGB tiles again.
 - The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
-- Tidal captures the source during the draw call and manages cleanup. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits graphics commands. Leave presentation to `App` for live graphics.
+- Tidal captures the source during the draw call and manages cleanup. On the matching native library, `ui.snapshot()` and `ui.snapshot_svg()` read cell previews without consuming queued graphics. Calling `ui.render()` resolves pending panes to cells for that frame. Leave presentation to `App` for live graphics.
 
 ### Size a generated image
 

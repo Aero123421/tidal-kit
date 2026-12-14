@@ -186,6 +186,8 @@ def _load(path: Path) -> C.CDLL:
     bind("output", p, p)
     if hasattr(lib, "tidal_snapshot"):
         bind("snapshot", u, p, p, u)
+    if hasattr(lib, "tidal_snapshot_svg"):
+        bind("snapshot_svg", u, p, u, p, u)
     return lib
 
 
@@ -1246,14 +1248,28 @@ class Tidal(_Owned, _Controls):
         self._lib.tidal_invalidate(self._ctx)
 
     def snapshot(self) -> str:
-        """Plain LF-separated text. Resolve pending panes to cells without committing the ANSI diff."""
+        """Plain LF-separated text. Leave queued graphics and the ANSI diff pending."""
         if not hasattr(self._lib, "tidal_snapshot"):
             raise RuntimeError("snapshot requires a Tidal library >= 1.2.0")
-        n = self._lib.tidal_snapshot(self._ctx, None, 0)
-        if n == 0xFFFFFFFF:
+        return self._snapshot(self._lib.tidal_snapshot)
+
+    def snapshot_svg(self, *, vector_dots: bool = False) -> str:
+        """Standalone SVG of the current output-mode cells, including image previews.
+
+        The viewer supplies fonts. Set vector_dots=True for Braille dot geometry.
+        Output is limited to 64 MiB. Queued graphics and ANSI remain pending.
+        """
+        dots = _flag(vector_dots)
+        if not hasattr(self._lib, "tidal_snapshot_svg"):
+            raise NotImplementedError("Rebuild Tidal for SVG snapshots")
+        return self._snapshot(self._lib.tidal_snapshot_svg, dots, limit=64 * _MAX)
+
+    def _snapshot(self, snapshot: Callable[..., int], *args: int, limit: int = 0xFFFFFFFE) -> str:
+        n = snapshot(self._ctx, *args, None, 0)
+        if n > limit:
             raise RuntimeError("Tidal snapshot failed")
         out = C.create_string_buffer(n)
-        if self._lib.tidal_snapshot(self._ctx, out, n) != n:
+        if snapshot(self._ctx, *args, out, n) != n:
             raise RuntimeError("Tidal snapshot changed")
         return out.raw.decode("utf-8")
 
@@ -6237,6 +6253,10 @@ class TestScreen:
 
     def snapshot(self) -> str:
         return self._ui.snapshot()
+
+    def snapshot_svg(self, *, vector_dots: bool = False) -> str:
+        """Export the current test frame as SVG without committing output."""
+        return self._ui.snapshot_svg(vector_dots=vector_dots)
 
     def assert_snapshot(self, expected: str) -> None:
         """Compare every row including trailing spaces. Works under python -O."""

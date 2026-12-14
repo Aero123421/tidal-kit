@@ -5,6 +5,7 @@ const std = @import("std");
 pub const c = @import("c");
 
 pub const Mode = enum { auto, rgb, indexed, mono };
+pub const SvgOptions = struct { vector_dots: bool = false };
 pub const LiveAction = union(enum) { update, log: []const u8, finish, clear };
 pub const LiveOutput = enum { tty, plain };
 pub const LiveStream = enum { stdout, stderr };
@@ -71,13 +72,34 @@ pub const Canvas = struct {
     }
 
     /// Plain UTF-8 with spaces retained and LF between rows. A short
-    /// destination is left untouched. Does not commit the ANSI diff.
+    /// destination is left untouched. Leaves ANSI and image panes pending.
     pub fn snapshot(self: Canvas, buf: []u8) ![]const u8 {
         const cap: u32 = @intCast(@min(buf.len, std.math.maxInt(u32)));
         const n = c.tidal_snapshot(self.ctx, buf.ptr, cap);
         if (n == std.math.maxInt(u32)) return error.SnapshotFailed;
         if (n > cap) return error.BufferTooSmall;
         return buf[0..n];
+    }
+
+    /// Required UTF-8 bytes for the current grid, at most 64 MiB.
+    pub fn snapshotSvgSize(self: Canvas, options: SvgOptions) !usize {
+        return self.svg(null, options);
+    }
+
+    /// Write a standalone SVG in the active output mode. Image panes appear
+    /// as cells. Leave ANSI and graphics pending, and short buffers untouched.
+    pub fn snapshotSvg(self: Canvas, buf: []u8, options: SvgOptions) ![]const u8 {
+        const n = try self.svg(buf, options);
+        if (n > buf.len) return error.BufferTooSmall;
+        return buf[0..n];
+    }
+
+    fn svg(self: Canvas, buf: ?[]u8, options: SvgOptions) !usize {
+        if (!@hasDecl(c, "tidal_snapshot_svg")) return error.SvgUnavailable;
+        const cap: u32 = if (buf) |b| @intCast(@min(b.len, std.math.maxInt(u32))) else 0;
+        const n = c.tidal_snapshot_svg(self.ctx, @intFromBool(options.vector_dots), if (buf) |b| b.ptr else null, cap);
+        if (n > 64 * 1024 * 1024) return error.SnapshotFailed;
+        return n;
     }
 
     /// Commits an ANSI diff for a custom output stream. The slice is borrowed
@@ -400,6 +422,14 @@ pub fn TestScreen(comptime Model: type) type {
 
         pub fn snapshot(self: Self, buf: []u8) ![]const u8 {
             return self.canvas.snapshot(buf);
+        }
+
+        pub fn snapshotSvgSize(self: Self, options: SvgOptions) !usize {
+            return self.canvas.snapshotSvgSize(options);
+        }
+
+        pub fn snapshotSvg(self: Self, buf: []u8, options: SvgOptions) ![]const u8 {
+            return self.canvas.snapshotSvg(buf, options);
         }
     };
 }

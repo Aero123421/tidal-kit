@@ -80,6 +80,27 @@ test "counter canvas" {
     try std.testing.expect((try canvas.render()).len > 0);
 }
 
+test "SVG exports preserve pending output and leave short buffers untouched" {
+    const canvas = try t.Canvas.init(6, 1);
+    defer canvas.deinit();
+    _ = try canvas.text(0, 0, "<海⠿", .{});
+    const options: t.SvgOptions = .{ .vector_dots = true };
+    const n = try canvas.snapshotSvgSize(options);
+    const buf = try std.testing.allocator.alloc(u8, n);
+    defer std.testing.allocator.free(buf);
+    @memset(buf, 0xaa);
+    try std.testing.expectError(error.BufferTooSmall, canvas.snapshotSvg(buf[0 .. n - 1], options));
+    for (buf) |byte| try std.testing.expectEqual(0xaa, byte);
+    const svg = try canvas.snapshotSvg(buf, options);
+    try std.testing.expectEqual(n, svg.len);
+    try std.testing.expect(std.mem.find(u8, svg, "&lt;") != null);
+    try std.testing.expect(std.mem.find(u8, svg, "海") != null);
+    try std.testing.expect(std.mem.find(u8, svg, "<circle") != null);
+    try std.testing.expect((try canvas.render()).len > 0);
+    _ = try canvas.snapshotSvg(buf, options);
+    try std.testing.expectEqual(0, (try canvas.render()).len);
+}
+
 test "a usable output stream has space for at least one cell" {
     for ([_]t.LiveStream{ .stdout, .stderr }) |stream| {
         if (t.liveSize(stream)) |size| {
@@ -161,6 +182,9 @@ test "headless shortcuts, focused redraw and Ctrl+C" {
     var screen = try t.TestScreen(Counter).init(&model, 13, 2);
     defer screen.deinit();
     try std.testing.expect(try screen.step());
+    const svg = try std.testing.allocator.alloc(u8, try screen.snapshotSvgSize(.{}));
+    defer std.testing.allocator.free(svg);
+    try std.testing.expect(std.mem.find(u8, try screen.snapshotSvg(svg, .{}), "Count") != null);
     try screen.dispatch(.tick);
     try std.testing.expect(!try screen.step());
     try screen.feed("\x1b[200~+q\x1b[201~+");

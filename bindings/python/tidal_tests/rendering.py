@@ -16,6 +16,49 @@ from tidal import (
 
 
 class TestTidal(unittest.TestCase):
+    def test_snapshot_svg_preserves_text_mode_and_pending_frame(self):
+        from xml.etree import ElementTree
+
+        with Tidal(7, 1) as ui:
+            ui.text(0, 0, "<海&⠿", fg=0x123456)
+            glyphs = ui.snapshot_svg()
+            parsed = ElementTree.fromstring(glyphs)
+            self.assertEqual(parsed.tag, "{http://www.w3.org/2000/svg}svg")
+            self.assertEqual(parsed.get("viewBox"), "0 0 70 20")
+            self.assertIn("<海&⠿", "".join(parsed.itertext()).replace("\n", ""))
+            self.assertIn("#123456", glyphs)
+            dots = ElementTree.fromstring(ui.snapshot_svg(vector_dots=True))
+            self.assertEqual(len(dots.findall(".//{*}circle")), 6)
+            self.assertNotIn("⠿", "".join(dots.itertext()))
+            self.assertIn("海".encode(), ui.render())
+            self.assertEqual(ui.snapshot_svg(), glyphs)
+            self.assertEqual(ui.render(), b"")
+            ui.set_mode("mono")
+            self.assertNotIn("#123456", ui.snapshot_svg())
+            with self.assertRaises(TypeError):
+                ui.snapshot_svg(vector_dots=1)
+        with self.assertRaises(RuntimeError):
+            ui.snapshot_svg()
+
+    def test_screen_svg_and_native_failure(self):
+        def draw(ui):
+            ui.clear()
+            ui.text(0, 0, "⠁")
+
+        with TestScreen(2, 1, draw, lambda event: None) as screen:
+            self.assertIn("⠁", screen.snapshot_svg())
+            self.assertIn("<circle", screen.snapshot_svg(vector_dots=True))
+            self.assertTrue(screen.render())
+
+        with Tidal(1, 1) as ui, patch.object(ui._lib, "tidal_snapshot_svg") as snapshot:
+            for size in (0xFFFFFFFF, (64 << 20) + 1):
+                snapshot.return_value = size
+                with self.assertRaisesRegex(RuntimeError, "snapshot failed"):
+                    ui.snapshot_svg()
+            snapshot.side_effect = (10, 11)
+            with self.assertRaisesRegex(RuntimeError, "snapshot changed"):
+                ui.snapshot_svg()
+
     def test_fitted_width_and_styled_labels(self):
         with Tidal(8, 3) as ui:
             self.assertEqual(ui.fitted_width("A海", 2), 1)
