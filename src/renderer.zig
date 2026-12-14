@@ -34,6 +34,7 @@ pub const Renderer = struct {
     pub fn resize(r: *Renderer, w: usize, h: usize) !void {
         if (w == r.grid.w and h == r.grid.h) return;
         var next = try init(r.grid.allocator, w, h);
+        next.grid.resize_epoch = r.grid.resize_epoch +% 1;
         next.mode = r.mode;
         next.live_active = r.live_active;
         r.deinit();

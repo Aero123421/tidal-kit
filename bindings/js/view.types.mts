@@ -79,3 +79,41 @@ if (panes.fits) ui.region(panes.rects[1]).clear();
 ui.arrange({ width: 30, height: 4 }, "rows", 1, tracks);
 // @ts-expect-error The axis must specify columns or rows.
 ui.arrange(ui.region(), "vertical", 1, tracks);
+
+import type { HintBarLayout, HintBarOptions, HintItem, HintPlacement, Style } from "tidal-kit";
+const shortcuts: readonly HintItem[] = [{ key: "↑↓", label: "Move" }, { key: "Q" }];
+const footer = ui.region({ y: 1 });
+const bar: HintBarOptions = {
+  primary: 0, trailing: 1, align: "center", reserve: [11] as const,
+  theme: footer.themePreset("harbor"), variant: "floating", disabled: new Set([1]), wrap: true,
+};
+const planned: HintBarLayout = footer.measureHintBar(40, 3, shortcuts, bar);
+const slot: HintPlacement = ui.hintBar(shortcuts, { ...bar, hovered: planned.hit(2, 1), width: 40 }).slots[0];
+const cap: Required<Style> = footer.designStyle("keycap", { theme: bar.theme, disabled: slot.disabled });
+footer.hintBar(shortcuts, { key: cap, surface: { bg: planned.background } });
+// @ts-expect-error A one-shot iterator loses disabled state on redraw.
+footer.hintBar(shortcuts, { disabled: [0].values() });
+// @ts-expect-error Design states are booleans.
+ui.designStyle("text", { focused: 0 });
+// @ts-expect-error Bar states use original item indices.
+footer.hintBar(shortcuts, { selected: true });
+// @ts-expect-error Reserved widths use an array of cell counts.
+footer.hintBar(shortcuts, { reserve: 11 });
+// @ts-expect-error Unknown variant.
+ui.measureHintBar(10, 1, shortcuts, { variant: "popup" });
+
+import type { PixelHintBarLayout, PixelHintBarOptions, PixelSurface } from "tidal-kit/pixels";
+declare const surface: PixelSurface;
+const pixelOptions: PixelHintBarOptions = { ...bar, x: 5, width: 400, cellWidth: 10, cellHeight: 24 };
+const drawn: PixelHintBarLayout | null = surface.hintBar(shortcuts, pixelOptions);
+if (drawn) {
+  const box = drawn.rect(drawn.cells.slots[0].cap);
+  const index: number | null = drawn.hit(box.x, box.y);
+}
+// @ts-expect-error A pixel bar may require a cell fallback.
+surface.hintBar(shortcuts).cells;
+
+const presented: HintBarLayout = surface.presentHintBar(footer, shortcuts, { ...bar, y: 1 });
+surface.presentHintBar(ui, shortcuts, { pressed: presented.hit(0, 0) });
+// @ts-expect-error Live bars get their pixel metrics from the terminal.
+surface.presentHintBar(ui, shortcuts, { cellWidth: 10 });

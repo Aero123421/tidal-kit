@@ -1,8 +1,10 @@
 // Optional Tidal Pixels ABI. The ordinary text renderer never imports this file.
 import { Tidal, Region } from "./index.js";
+import { hintBarBridge, prepareHintBar, packHintBar, readHintBar, readRect } from "./abi.js";
 
 // Only the core method may borrow a private Wasm view, never a custom host.
 const drawRGB = Tidal.prototype.drawRGB;
+const presentBar = Tidal[hintBarBridge];
 const regionRGB = Region.prototype.drawRGB;
 const token = Symbol("PixelSurface");
 const encoder = new TextEncoder();
@@ -354,6 +356,46 @@ function pixelSamples(values) {
   return samples;
 }
 
+function sameRect(a, b) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function sameBar(a, b) {
+  return a.variant === b.variant && a.shown === b.shown && a.gap === b.gap && a.padding === b.padding &&
+    a.background === b.background && sameRect(a.frame, b.frame) && a.slots.every((s, i) => {
+      const t = b.slots[i];
+      return s.compact === t.compact && s.disabled === t.disabled && sameRect(s.bounds, t.bounds) &&
+        sameRect(s.cap, t.cap) && sameRect(s.key, t.key) && sameRect(s.label, t.label) && sameRect(s.separator, t.separator);
+    });
+}
+
+class PixelAllocationError extends Error {}
+
+class PixelHintBarLayout {
+  constructor(cells, area, clip, cellWidth, cellHeight) {
+    this.cells = cells;
+    this.area = area;
+    this.clip = clip;
+    this.cellWidth = cellWidth;
+    this.cellHeight = cellHeight;
+  }
+  rect({ x, y, width, height }) {
+    const w = Math.floor(this.area.width / this.cellWidth), h = Math.floor(this.area.height / this.cellHeight);
+    integer(x, "column", 0, w);
+    integer(y, "row", 0, h);
+    integer(width, "columns", 0, w - x);
+    integer(height, "rows", 0, h - y);
+    return { x: this.area.x + x * this.cellWidth, y: this.area.y + y * this.cellHeight,
+      width: width * this.cellWidth, height: height * this.cellHeight };
+  }
+  hit(x, y) {
+    const { area, clip } = this;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < clip.x || y < clip.y ||
+        x >= clip.x + clip.width || y >= clip.y + clip.height) return null;
+    return this.cells.hit(Math.floor((x - area.x) / this.cellWidth), Math.floor((y - area.y) / this.cellHeight));
+  }
+}
+
 export class PixelSurface {
   #api;
   #ptr;
@@ -439,13 +481,14 @@ export class PixelSurface {
     this.#api = undefined;
     this.#image = undefined;
   }
-  resize(width, height) {
+  resize(width, height) { this.#resize(width, height); }
+  #resize(width, height) {
     this.#open();
     this.#outsideClip();
     dimensions(width, height);
     if (width === this.#width && height === this.#height) return;
     if (!this.#api.tidal_pixels_resize(this.#ptr, width, height))
-      throw new Error("Could not resize pixel surface");
+      throw new PixelAllocationError("Could not resize pixel surface");
     this.#width = width;
     this.#height = height;
     this.#image = undefined;
@@ -628,8 +671,54 @@ export class PixelSurface {
   #input(n) {
     this.#open();
     const ptr = this.#api.tidal_pixels_input(this.#ptr, n) >>> 0;
-    if (!ptr) throw new Error("Could not allocate pixel input buffer");
+    if (!ptr) throw new PixelAllocationError("Could not allocate pixel input buffer");
     return new Uint8Array(this.#api.memory.buffer, ptr, n);
+  }
+  get supportsHintBar() { return typeof this.#api?.tidal_pixels_hint_bar === "function"; }
+  hintBar(items, options = {}) {
+    const bar = prepareHintBar(items, options);
+    const { x = 0, y = 0, width, height, cellWidth = 10, cellHeight = 24 } = options;
+    this.#open();
+    if (!this.#api.tidal_pixels_hint_bar) throw new Error("hintBar requires a matching pixel.wasm");
+    integer(cellWidth, "cellWidth", 1, 8192);
+    integer(cellHeight, "cellHeight", 1, 8192);
+    integer(x, "x", 0, 8192);
+    integer(y, "y", 0, 8192);
+    const area = { x, y,
+      width: integer(width === undefined ? Math.max(0, this.width - x) : width, "width", 0, 8192 - x),
+      height: integer(height === undefined ? Math.max(0, this.height - y) : height, "height", 0, 8192 - y) };
+    return this.#hintBar(area, bar, cellWidth, cellHeight);
+  }
+  presentHintBar(ui, items, options = {}) {
+    const bar = prepareHintBar(items, options);
+    const { x, y, width, height } = options;
+    this.#open();
+    const paint = this.#depth || !this.#api.tidal_pixels_hint_bar ? null : (w, h, cw, ch, layout) => {
+      if (w > 8192 || h > 8192 || w * h > maxPixels) return null;
+      // Only the optional high-resolution pass can fail softly. Cell validation
+      // and closed targets still report errors before any pixel work starts.
+      try {
+        this.#resize(w, h);
+        const area = { x: 0, y: 0, width: w, height: h };
+        const layer = this.#hintBar(area, bar, cw, ch);
+        if (layer && sameRect(layer.clip, area) && sameBar(layout, layer.cells)) return this.#view();
+      } catch (error) {
+        if (!(error instanceof PixelAllocationError)) throw error;
+      }
+      return null;
+    };
+    return presentBar(ui, bar, { x, y, width, height }, paint);
+  }
+  #hintBar(area, bar, cellWidth, cellHeight) {
+    // The staging buffer can be byte-aligned. Reserve the clip alongside all
+    // shared bar records so a second input request cannot invalidate them.
+    const clip = Math.ceil(this.#input(3 + 16 + bar.bytes).byteOffset / 4) * 4;
+    const rect = clip + 16, api = this.#api;
+    const args = packHintBar(api.memory, rect, area, bar);
+    const shown = api.tidal_pixels_hint_bar(this.#ptr, rect, cellWidth, cellHeight, ...args, clip) >>> 0;
+    if (shown === 0xfffffffe) return null; // TIDAL_PIXELS_USE_CELLS
+    const cells = readHintBar(api.memory, rect, bar, shown);
+    return new PixelHintBarLayout(cells, area, readRect(new DataView(api.memory.buffer, clip, 16)), cellWidth, cellHeight);
   }
   #atlas(bytes) {
     this.#open();

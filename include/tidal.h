@@ -237,6 +237,22 @@ uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
 
 typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+
+/* Optional high-resolution paint over a readable cell fallback. Draw the
+ * text first. Ask for an integer number of pixels per cell on the clipped
+ * area. Returns 1 and writes the suggested pixel dimensions, or 0 (out
+ * unchanged) for an empty, cell-only, monochrome or over-budget area. */
+typedef struct tidal_overlay_metrics { uint32_t width, height, cell_w, cell_h; } tidal_overlay_metrics;
+uint32_t tidal_overlay_size(tidal_ctx *ctx, const tidal_rect *area, tidal_overlay_metrics *out);
+/* Queue RGB24 instead of the cells at presentation time only if the whole
+ * area remains unchanged. Overlap, later edits and allocation failure keep
+ * the original text. Snapshots retain real characters. Use the dimensions
+ * from tidal_overlay_size for the same area and len = 3 * width * height.
+ * The input is copied during the call. Returns 1 if queued, 0 otherwise.
+ * Neither result changes the cell contents during drawing. */
+uint32_t tidal_overlay_rgb(tidal_ctx *ctx, const tidal_rect *area, const uint8_t *data,
+                           uint32_t len, uint32_t width, uint32_t height, uint32_t background);
+
 /* Local coordinates in, absolute clipped rectangle out. Keep these bounds
  * for both drawing and focus. Empty views are valid. Saturate before adding
  * the parent offset, including for windows too small to fit their padding. */
@@ -541,6 +557,29 @@ uint32_t tidal_theme_from_colors(uint32_t bg, uint32_t fg, uint32_t accent,
                                  uint32_t high_contrast, tidal_theme *out);
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 
+/* Optional ABI 1 design helpers. Presets return ordinary editable themes.
+ * Combine state bits freely. Disabled wins, then pressed, then focused.
+ * Styles are complete values, including terminal attributes for mono.
+ * A NULL theme selects the default. Returns 1 on success, 0 on invalid
+ * arguments with the output untouched. */
+typedef struct tidal_style { uint32_t fg, bg, attrs; } tidal_style;
+enum tidal_preset {
+    TIDAL_PRESET_DEFAULT, TIDAL_PRESET_DUSK, TIDAL_PRESET_HIGH_CONTRAST_DARK,
+    TIDAL_PRESET_HIGH_CONTRAST_LIGHT, TIDAL_PRESET_PAPER, TIDAL_PRESET_HARBOR
+};
+enum tidal_role {
+    TIDAL_ROLE_TEXT, TIDAL_ROLE_MUTED, TIDAL_ROLE_ACCENT, TIDAL_ROLE_BORDER,
+    TIDAL_ROLE_SURFACE, TIDAL_ROLE_CONTROL, TIDAL_ROLE_KEYCAP,
+    TIDAL_ROLE_SELECTION, TIDAL_ROLE_PROGRESS
+};
+enum tidal_state {
+    TIDAL_STATE_HOVERED = 1, TIDAL_STATE_SELECTED = 2, TIDAL_STATE_FOCUSED = 4,
+    TIDAL_STATE_PRESSED = 8, TIDAL_STATE_DISABLED = 16
+};
+uint32_t tidal_theme_preset(uint32_t preset, tidal_theme *out);
+uint32_t tidal_design_style(const tidal_theme *theme, uint32_t role, uint32_t state,
+                            tidal_style *out);
+
 /* One row of atomic shortcut hints. Strings are borrowed UTF-8 with byte
  * lengths. A NULL compact pointer requires the full label. Pass "" with
  * zero length to allow the key alone. Higher priorities (0..255) fit first.
@@ -568,6 +607,66 @@ typedef struct tidal_hint_span { uint32_t x, width, compact; } tidal_hint_span;
  * Returns visible count, or UINT32_MAX without changes on invalid input. */
 uint32_t tidal_hints(tidal_ctx *ctx, const tidal_rect *area, const tidal_hint *items,
                      uint32_t count, const tidal_hint_style *style, tidal_hint_span *out);
+
+/* A responsive shortcut bar. Zero-initialize options, then set just the
+ * fields you need. NULL options and theme use defaults. Wrap (0 or 1)
+ * uses available rows. A floating frame needs 3 rows, a toolbar needs 2.
+ * Without room they fall back to keycaps. See out->variant for the result.
+ * A gap of 0 requests 2 cells. Padding applies to each side of the item.
+ * Keycaps also pad the key before a label. Encode as cells + 1
+ * (0 for automatic). Both shrink to fit. A NULL separator
+ * selects the variant default. An empty string explicitly suppresses it.
+ * Only styles selected by overrides are read. Index fields use index + 1
+ * or 0 for none. disabled_lo bit 0 is item 0, disabled_hi bit 0 is item 32.
+ * primary accents a key and label without selecting it. Explicit key
+ * and label colors keep their ink and gain bold weight. trailing starts
+ * a right-aligned group and keeps earlier items left-aligned, overriding
+ * alignment. Both use index + 1. State never changes geometry.
+ * reserve holds preferred content widths before padding for up to count
+ * items in input order (0..8192 cells, omitted or zero for natural width).
+ * Spare space after a short caption is inert. If the widths do not fit
+ * together with the chosen labels, all items use their natural widths. */
+enum tidal_hint_variant {
+    TIDAL_HINT_MINIMAL, TIDAL_HINT_KEYCAPS, TIDAL_HINT_SEGMENTED,
+    TIDAL_HINT_FLOATING, TIDAL_HINT_TOOLBAR
+};
+enum tidal_hint_override {
+    TIDAL_HINT_KEY = 1, TIDAL_HINT_LABEL = 2, TIDAL_HINT_SURFACE = 4, TIDAL_HINT_DIVIDER = 8
+};
+typedef struct tidal_hint_bar_options {
+    uint32_t variant, alignment, gap, padding, wrap;
+    uint32_t hovered, selected, focused, pressed, disabled_lo, disabled_hi;
+    uint32_t overrides;
+    tidal_style key, label, surface, divider;
+    uint32_t primary, trailing;
+    const char *separator;
+    uint32_t separator_len;
+    const uint32_t *reserve;
+    uint32_t reserve_len;
+} tidal_hint_bar_options;
+typedef struct tidal_hint_placement {
+    tidal_rect bounds, cap, key, label, separator;
+    uint32_t compact, disabled;
+} tidal_hint_placement;
+typedef struct tidal_hint_bar_layout {
+    tidal_rect frame;
+    uint32_t variant, gap, padding;
+    uint32_t background; /* Resolved 0xRRGGBB underlay for tidal_overlay_rgb. */
+} tidal_hint_bar_layout;
+/* Measure with NULL ctx (width and height <= 8192) or paint in the clipped
+ * area. Clears the entire width of the first frame.h rows only. All output
+ * rectangles are LOCAL to area. frame includes the floating border. slots
+ * receives count placements in input order. bounds is the hit area unless
+ * disabled. Hidden entries have zero bounds. cap includes key padding,
+ * key and label hold just the text, separator precedes this item. Either
+ * output may be NULL. Up to 64 items and 1 MiB total UTF-8 including the
+ * separator. Gap and decoded padding <= 8192. Inputs and outputs must be
+ * disjoint. No allocation. Returns the visible count, or UINT32_MAX
+ * without writing on invalid input. */
+uint32_t tidal_hint_bar(tidal_ctx *ctx, const tidal_rect *area, const tidal_hint *items,
+                        uint32_t count, const tidal_hint_bar_options *options,
+                        const tidal_theme *theme, tidal_hint_placement *slots,
+                        tidal_hint_bar_layout *out);
 
 /* Label, status and one line of supporting text around a single-row control.
  * Measure with ctx=NULL and set area->w and area->h to the available cells

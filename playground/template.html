@@ -26,13 +26,13 @@ canvas{width:100%;display:block}
 .stats{justify-content:flex-start;gap:20px;font:12px var(--code);border-top:1px solid var(--line);padding:14px 18px;color:var(--muted);flex-wrap:wrap}
 #status{margin-left:auto;letter-spacing:.08em}
 b,output{font-weight:500;color:var(--accent)}
-aside{padding:22px;display:flex;flex-direction:column;justify-content:space-between;gap:20px}
+aside{padding:20px;display:flex;flex-direction:column;justify-content:space-between;gap:14px}
 label,legend{display:block;font-size:13px;font-weight:500}
 fieldset{border:0;padding:0;margin:0;min-width:0}legend{padding:0}
 .palettes,.transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px}
-input,button{font:inherit;color:inherit;border:1px solid #333c4c;border-radius:8px;background:#10141b}
+input,button,select{font:inherit;color:inherit;border:1px solid #333c4c;border-radius:8px;background:#10141b}
 button{cursor:pointer;font-size:12px;padding:7px 12px}button:hover{border-color:var(--accent)}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .modes{display:flex;align-self:stretch;gap:18px}
 .modes button{padding:0 3px;background:none;border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:13px}
 .modes button[aria-pressed=true],.modes button:hover{border-color:var(--accent);color:var(--accent)}
@@ -40,9 +40,10 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .palettes button{padding:10px 0 7px;font:12px var(--code)}
 .palettes button:before{content:"";display:block;background:var(--swatch);margin:0 auto 8px;width:75%;height:12px;border-radius:3px}
 [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
-input{margin-top:8px;display:block;width:100%}input[type=text]{padding:10px 12px;font:14px var(--code)}
+select{padding:8px 10px;font-size:14px;cursor:pointer}canvas:focus-visible{outline-offset:-2px}
+input,select{margin-top:8px;display:block;width:100%}input[type=text]{padding:10px 12px;font:14px var(--code)}
 input[type=range]{margin:11px 0 0;accent-color:var(--accent);cursor:pointer}
-.transport{margin:0}#pause{grid-column:span 2;background:var(--accent);color:#08121c;border:0;font-weight:600;font-size:14px;height:42px}
+.transport{margin:0}#pause{background:var(--accent);color:#08121c;border:0;font-weight:600;font-size:14px;height:42px}
 section{background:#10151c}pre{margin:0;font:13px/1.7 var(--code);padding:18px 22px;overflow:auto;tab-size:2}
 #code{max-height:340px;color:#dce5f4;scrollbar-color:#394353 transparent}
 #code .kw{color:#c0a6ff}#code .str{color:var(--accent)}#code .num{color:#fdc891}#code .comment{color:var(--muted)}
@@ -70,7 +71,7 @@ footer pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0}
 </div>
 <small id="res"></small>
 </div>
-<div class="display"><canvas role="img" aria-label="点字で描画した波形"></canvas></div>
+<div class="display"><canvas tabindex="0" role="group" aria-keyshortcuts="Space ArrowRight 0" aria-label="点字で描画した波形"></canvas></div>
 <div class="stats"><span><span data-en="Diff">差分</span> <b id="bytes"></b></span><span><span data-en="Render">描画</span> <b id="timing"></b></span><b id="status" role="status"></b></div>
 </article>
 <aside>
@@ -82,12 +83,20 @@ footer pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0}
 </div></fieldset>
 <div><div class="spread"><label for="speed" data-en="Speed">再生速度</label><output id="rate" for="speed"></output></div><input id="speed" type="range" min="0.25" max="3" step="0.25" value="1"></div>
 <div><div class="spread"><label id="amount" for="height">振幅</label><output id="percent" for="height"></output></div><input id="height" type="range" min="5" max="100" value="85"></div>
-<div class="transport"><button id="pause">一時停止</button><button id="step" title="一時停止して 1 コマ進める" data-en-title="Pause and advance one frame" data-en="Step">1 コマ</button></div>
+<div><label for="variant" data-en="Shortcut bar">キーガイド</label>
+<select id="variant">
+<option value="minimal" data-en="Minimal">シンプル</option>
+<option value="keycaps" data-en="Keycaps">キーキャップ</option>
+<option value="segmented" data-en="Segmented">区切り</option>
+<option value="floating" data-en="Floating">フローティング</option>
+<option value="toolbar" data-en="Toolbar">ツールバー</option>
+</select></div>
+<div class="transport"><button id="pause">一時停止</button><button id="step" title="一時停止して 1 コマ進める" data-en-title="Pause and advance one frame" data-en="Step">1 コマ</button><button id="reset" data-en="Reset">リセット</button></div>
 </aside>
 </div>
 <section><div class="bar"><span>Node.js 20+ &nbsp; / &nbsp; main.mjs</span><small class="help">tidal-kit</small><button id="copy" data-en="Copy">コピー</button></div>
 <pre id="code" tabindex="0" aria-label="現在のシーンのコード" data-en-aria-label="Code for the current scene"></pre>
-<p class="run"><span data-en="Save as main.mjs in a project with tidal-kit installed. Run">tidal-kit を導入済みのプロジェクトに main.mjs として保存し、端末で</span> <code>node main.mjs</code> <span data-en="in your terminal. Press Ctrl+C to quit.">を実行します。Ctrl+C で終了します。</span></p>
+<p class="run"><span data-en="Save as main.mjs in a project with tidal-kit installed. Run">tidal-kit を導入済みのプロジェクトに main.mjs として保存し、端末で</span> <code>node main.mjs</code> <span data-en="in your terminal. Use Space to play or pause, → to step and 0 to reset. Press Esc or Q to quit.">を実行します。Space で再生・一時停止、→ で 1 コマ進み、0 でリセット、Esc または Q で終了します。</span></p>
 </section>
 <footer><span data-en="Render time includes building one frame in JavaScript and Wasm and drawing its changes to Canvas. Bars uses simulated data.">描画時間は JavaScript と Wasm で画面を作り、差分を Canvas に描くまでの時間です。Bars の数値はシミュレーションです。</span>
 <details><summary data-en="Licenses and credits · MIT / NOTICE">ライセンスと帰属表示 &nbsp; / &nbsp; MIT・NOTICE</summary><pre id="license">KIT_LICENSE</pre><pre id="notice">KIT_NOTICE</pre></details>

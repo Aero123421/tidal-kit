@@ -16,7 +16,7 @@ def render(app):
     code = "\n".join((here / name).read_text(encoding="utf-8") for name in ("language.js", f"{app}.js"))
     version = json.loads((root / "bindings/js/package.json").read_bytes())["version"]
     notice = "\n\n".join((root / path).read_text(encoding="utf-8") for path in
-                         ("LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt"))
+                         ("LICENSE", "NOTICE"))
     data = (root / f"zig-out/lib/{app}.wasm").read_bytes()
     if not data.startswith(b"\0asm") or code.count("WASM_BYTES") != 1 or "</script" in code.lower():
         raise ValueError(f"Invalid {app} input")

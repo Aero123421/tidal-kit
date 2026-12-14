@@ -737,6 +737,54 @@ Omit `compact` to require the full label. Set it to `""` to allow a bare key. Se
 
 `ui.measureHints(width, items, options)` returns the same layout without drawing. Check `layout.shown`, `layout.width` and `layout.spans` (zero width means hidden). For a pointer on the footer row, use `layout.hit(event.x - footer.x)` to get the original index or `null`. The app handles keys and clicks. Pass the index as `pressed` for emphasis. Cancel a pending click if its target moves or changes.
 
+### Wrap shortcuts across rows
+
+Use the same items with `ui.hintBar` or a region. `minimal`, `keycaps`, `segmented`, `floating` and `toolbar` share the same hit testing. A floating frame needs three rows and a toolbar needs two. With fewer rows, both use keycaps.
+
+```js
+const pane = ui.region({ y: Math.max(0, ui.height - 4) });
+const theme = ui.themePreset("harbor");
+const options = { theme, variant: "floating", wrap: true, primary: 1, trailing: 2 };
+const plan = pane.measureHintBar(pane.width, pane.height, items, options);
+const barLayout = pane.hintBar(items, options);
+```
+
+`plan.variant` reports the actual variant. Only the first `plan.frame.height` rows are replaced. `barLayout.slots` contains local rectangles in input order. Use `barLayout.hit(event.x - pane.x, event.y - pane.y)` for a zero-based index or `null` on gaps, borders and disabled items. Pass an index as `hovered`, `selected`, `focused` or `pressed` without moving targets.
+
+Here `primary: 1` accents the second key and label without selecting them. `trailing: 2` puts the third item and any later items on the right and keeps earlier items on the left. For a single centered group, omit `trailing` and use `align: "center"`. The layout reports the resolved `background` color.
+
+When the first shortcut switches between `Space Play` and `Space Pause`, use `reserve: [11]` to keep the next shortcut still. Supply up to one content width per input item in cells (0–8192), before padding. Zero and omitted entries use natural widths. Spare cells after a shorter item ignore clicks. If space runs short, the bar drops all reservations together to fit more shortcuts and captions.
+
+`padding` adds cells on both sides of the item. Keycaps also pad the key before its label. Set `padding: 0` to remove it or `separator: ""` to suppress dividers. The separator counts toward the 1 MiB limit. Override `key`, `label`, `surface` or `divider` with a style. For custom drawing, `ui.designStyle("keycap", { theme, focused: true })` returns a complete style. Use `ui.supportsHintBar` and `ui.supportsDesign` with older Wasm builds.
+
+Use an array or `Set` for `disabled` so that measurement and each draw see the same indices.
+
+For a live terminal, enable images with `runApp({ images: "auto", draw })`. Create a dedicated `PixelSurface` once and reuse it each frame. `presentHintBar` paints the cells first and requests a high-resolution overlay when supported. It returns the same cell layout for hit testing. The overlay may resize and overwrite the surface. Headless output, unsupported text and drawing inside a pixel clip all keep the readable cells.
+
+```js
+import { PixelSurface } from "tidal-kit/pixels";
+
+const layer = await PixelSurface.create(1, 1);
+function drawFooter(pane) {
+  return layer.presentHintBar(pane, items, options);
+}
+```
+
+Call `layer.destroy()` when the app exits.
+
+For a `PixelSurface` sized to the same grid, try the pixel bar before drawing a cell fallback.
+
+```js
+const cellWidth = 10, cellHeight = 24;
+const pixels = surface.supportsHintBar
+  ? surface.hintBar(items, { ...options, cellWidth, cellHeight,
+      width: pane.width * cellWidth, height: pane.height * cellHeight })
+  : null;
+if (pixels === null) pane.hintBar(items, options);
+```
+
+Missing glyphs or type too small to draw return `null` without changing the surface. A successful result with `pixels.cells.shown === 0` means nothing fit. Pixel bounds use absolute coordinates. `pixels.rect(pixels.cells.frame)` converts local cell geometry to pixels, and `pixels.hit(x, y)` checks the clip in effect when the bar was drawn.
+
 ### Display an ANSI log line
 
 `ui.ansiLine` accepts a string or UTF-8 `Uint8Array` up to 1 MiB. It stops at the first LF and returns the number of cells painted. `ansiWidth` measures the full line. Both expand tabs at multiples of `tabStop` (default 4, range 0–255, zero means one).
@@ -1288,7 +1336,7 @@ The SVG limit is 64 MiB of UTF-8. The method throws if the file would be larger 
 For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
+index.js abi.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
 If your bundler supports asset URLs via `?url` (for example Vite), you can supply the packaged Wasm explicitly. Omit the pixel imports and last line for a cell-only app.

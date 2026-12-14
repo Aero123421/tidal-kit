@@ -6,13 +6,36 @@ const WrappedText = @import("widgets.zig").WrappedText;
 const max_axis = @import("core.zig").Grid.max_axis;
 const draw = @import("abi_draw.zig");
 const ffi = @import("ffi.zig");
+const design = @import("design.zig");
 const failed = std.math.maxInt(u32);
 
 export fn tidal_theme_from_colors(bg: u32, fg: u32, accent: u32, high: u32, out: ?*draw.Theme) u32 {
     const dest = out orelse return 0;
     if (high > 1) return 0;
     const t = @import("widgets.zig").Theme.fromColors(bg, fg, accent, if (high == 1) .high else .standard) catch return 0;
-    inline for (std.meta.fields(draw.Theme)) |field| @field(dest, field.name) = @field(t, field.name);
+    dest.* = draw.fromTheme(t);
+    return 1;
+}
+
+export fn tidal_theme_preset(preset: u32, out: ?*draw.Theme) u32 {
+    const dest = out orelse return 0;
+    const p = std.meta.intToEnum(design.Preset, preset) catch return 0;
+    dest.* = draw.fromTheme(design.preset(p));
+    return 1;
+}
+
+export fn tidal_design_style(raw: ?*const draw.Theme, role: u32, state: u32, out: ?*draw.Style) u32 {
+    const dest = out orelse return 0;
+    const theme = draw.checkedTheme(raw) orelse return 0;
+    const r = std.meta.intToEnum(design.Role, role) catch return 0;
+    if (state > 31) return 0;
+    dest.* = draw.Style.from(design.style(theme, r, .{
+        .hovered = state & 1 != 0,
+        .selected = state & 2 != 0,
+        .focused = state & 4 != 0,
+        .pressed = state & 8 != 0,
+        .disabled = state & 16 != 0,
+    }));
     return 1;
 }
 
@@ -111,4 +134,30 @@ test "bad scale dimensions leave output untouched and wrap limits precede scanni
     try t.expectEqual(failed, tidal_wrapped_height(null, 1, 1, 1, 1));
     try t.expectEqual(failed, tidal_wrapped_height("a", 1, 1, 1, 2));
     try t.expectEqual(failed, tidal_wrapped_height("a", 1, 8193, 1, 0));
+}
+
+test "bar design ABI maps presets and state bits and rejects bad inputs atomically" {
+    const t = std.testing;
+    var theme: draw.Theme = undefined;
+    for (std.enums.values(design.Preset), 0..) |preset, i| {
+        try t.expectEqual(1, tidal_theme_preset(@intCast(i), &theme));
+        try t.expectEqual(draw.fromTheme(design.preset(preset)), theme);
+    }
+    const saved = theme;
+    try t.expectEqual(0, tidal_theme_preset(6, &theme));
+    try t.expectEqual(saved, theme);
+    try t.expectEqual(0, tidal_theme_preset(0, null));
+
+    var out: draw.Style = undefined;
+    for ([_]design.State{ .{}, .{ .hovered = true }, .{ .selected = true }, .{ .focused = true }, .{ .pressed = true }, .{ .disabled = true } }, [_]u32{ 0, 1, 2, 4, 8, 16 }) |state, bits| {
+        try t.expectEqual(1, tidal_design_style(&theme, 6, bits, &out));
+        try t.expectEqual(draw.Style.from(design.style(draw.theme(&theme), .keycap, state)), out);
+    }
+    const before = out;
+    try t.expectEqual(0, tidal_design_style(null, 0, 0, null));
+    try t.expectEqual(0, tidal_design_style(null, 9, 0, &out));
+    try t.expectEqual(0, tidal_design_style(null, 0, 32, &out));
+    theme.accent = 1 << 24;
+    try t.expectEqual(0, tidal_design_style(&theme, 6, 0, &out));
+    try t.expectEqual(before, out);
 }

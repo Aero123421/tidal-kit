@@ -80,7 +80,7 @@ React, Solid and the package tests need their npm dependencies. Set `npm_config_
 
 ## Rehearse a release
 
-These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for all four targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive.
+These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for all four targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive. Add `--output-dir zig-out/packages` to try a change while keeping the copy in `dist/zig` intact.
 
 ```sh
 sh tools/build_dist.sh

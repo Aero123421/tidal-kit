@@ -14,7 +14,9 @@ def build(output, version):
         raise ValueError("Unexpected Zig package version")
     names = {"build.zig", "build.zig.zon", "LICENSE", "NOTICE", "tools/new.zig",
              "starter/README.md", "skills/tidal-kit/SKILL.md", "examples/session.ms"}
-    for pattern in ("src/**/*.zig", "src/fonts/*.bin", "src/fonts/*.txt",
+    names.update("src/fonts/" + font for font in (
+        "ui-400.bin", "ui-600.bin", "mono-400.bin", "mono-700.bin", "LICENSE-Inter.txt"))
+    for pattern in ("src/**/*.zig",
                     "examples/*.zig", "examples/review/*.zig", "bench/*.zig",
                     "include/*.h", "starter/*.zig",
                     "starter/build.zig.zon"):
@@ -44,7 +46,12 @@ def write_archive(artifact, base, files, *, executables=()):
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "dist/zig",
+                        help="directory for the source archive (default: dist/zig)")
+    args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "tools"))
     from versions import sdk_version
-    print(build(ROOT / "dist/zig", sdk_version()))
+    print(build(args.output_dir, sdk_version()))

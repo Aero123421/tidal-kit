@@ -1,4 +1,4 @@
-import type { RGBPlacement, Tidal, TraceExtent } from "./index.js";
+import type { Bounds, HintBarLayout, HintBarOptions, HintItem, Region, RGBPlacement, Tidal, TraceExtent } from "./index.js";
 
 /** Colors are 0xRRGGBB, opacity is a fraction from 0 to 1. */
 export interface Paint { color?: number; opacity?: number }
@@ -187,6 +187,26 @@ export declare class ImageViewport {
   pixelAt(x: number, y: number): ImagePoint | null;
 }
 
+/** Absolute pixel bounds, defaulting to the remaining surface at (x, y).
+ * The right and bottom endpoints must not exceed 8192. */
+export interface PixelHintBarOptions extends HintBarOptions, Bounds {
+  /** Pixels per column, 1..8192. Default 10. */
+  cellWidth?: number;
+  /** Pixels per row, 1..8192. Default 24. */
+  cellHeight?: number;
+}
+export interface PixelHintBarLayout {
+  readonly cells: HintBarLayout;
+  readonly area: Required<Bounds>;
+  readonly clip: Required<Bounds>;
+  readonly cellWidth: number;
+  readonly cellHeight: number;
+  /** Convert local cell bounds to absolute pixel bounds before clipping. */
+  rect(bounds: Required<Bounds>): Required<Bounds>;
+  /** Original item index at an absolute pixel, respecting the active clip and disabled items. */
+  hit(x: number, y: number): number | null;
+}
+
 export declare class PixelSurface {
   private constructor();
   /** Uses the optional pixel.wasm next to this module. Dimensions in pixels. */
@@ -197,6 +217,14 @@ export declare class PixelSurface {
   /** Clears to black if dimensions change. An unsuccessful resize leaves the old surface intact. */
   resize(width: number, height: number): void;
   destroy(): void;
+  readonly supportsHintBar: boolean;
+  /** Returns null without painting if glyphs are missing or too small.
+   * Fall back to ui.hintBar with the same number of columns and rows. */
+  hintBar(items: readonly HintItem[], options?: PixelHintBarOptions): PixelHintBarLayout | null;
+  /** Paint real cells and optionally overlay them on a graphics-capable terminal.
+   * Bounds and returned geometry use cells. Use a dedicated surface, as the
+   * optional overlay can resize and overwrite it. */
+  presentHintBar(ui: Tidal | Region, items: readonly HintItem[], options?: HintBarOptions & Bounds): HintBarLayout;
   clear(color?: number): this;
   pixel(x: number, y: number, color: number, opacity?: number): this;
   /** Read one absolute 0xRRGGBB pixel. Throws RangeError outside the image. */

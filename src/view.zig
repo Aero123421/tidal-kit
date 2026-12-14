@@ -2,6 +2,8 @@
 //! and input metadata. State lives on the model passed to draw and handle.
 const std = @import("std");
 const core = @import("core.zig");
+const hints = @import("hints.zig");
+const PreparedBar = @import("hint_controller.zig").Prepared;
 const widgets = @import("widgets.zig");
 const unicode = @import("unicode.zig");
 const scene = @import("scene.zig");
@@ -114,6 +116,7 @@ pub fn UI(comptime Id: type) type {
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
+        window_focused: bool = true,
         sliding: ?Id = null,
         dialog_frame: ?core.Rect = null,
         dismiss_outside: bool = false,
@@ -170,6 +173,27 @@ pub fn UI(comptime Id: type) type {
             }
         };
 
+        pub const HintAction = hints.Action(Id);
+
+        const HintBar = struct {
+            options: *const hints.BarOptions,
+            actions: []const HintAction,
+
+            // Keep item and placement buffers out of recursive sizing and walk.
+            noinline fn frame(spec: HintBar, c: Canvas) DrawError!core.Rect {
+                return (try spec.prepare(c, spec.options.palette(), false)).layout.frame;
+            }
+
+            fn prepare(spec: HintBar, c: Canvas, theme: Theme, inactive: bool) DrawError!PreparedBar {
+                var options = spec.options.*;
+                if (options.theme == null) options.theme = theme;
+                return PreparedBar.init(c.w, c.h, spec.actions, options, inactive) catch |err| switch (err) {
+                    error.TooManyHints => error.TooManyChildren,
+                    else => error.InvalidControl,
+                };
+            }
+        };
+
         pub const Node = struct {
             content: union(enum) {
                 group: struct { axis: layout.Axis, options: Box, children: []const Node, title: ?Text = null },
@@ -181,6 +205,7 @@ pub fn UI(comptime Id: type) type {
                 progress: f32,
                 sparkline: []const f32,
                 spacer,
+                hint_bar: HintBar,
                 button: Text,
                 checkbox: Text,
                 field: Text,
@@ -360,6 +385,10 @@ pub fn UI(comptime Id: type) type {
                     const x = node.pad_x *| 2;
                     const y = node.pad_y *| 2;
                     switch (node.content) {
+                        .hint_bar => |spec| {
+                            const frame = try spec.frame(parent.view(parent.bounds().inset(node.pad_x, node.pad_y)));
+                            return .{ .fixed = if (axis == .vertical) y +| frame.h else x +| frame.w };
+                        },
                         .label, .button, .checkbox => |label| {
                             if (axis == .vertical) return .{ .fixed = y +| 1 };
                             const extra: usize = switch (node.content) {
@@ -383,7 +412,7 @@ pub fn UI(comptime Id: type) type {
                     }
                 }
                 if (axis == .vertical) switch (node.content) {
-                    .form_row => return .{ .fixed = try sizing.height(node, parent) },
+                    .form_row, .hint_bar => return .{ .fixed = try sizing.height(node, parent) },
                     .label, .button, .checkbox, .field, .progress, .sparkline, .tabs => return .{ .fixed = 1 },
                     else => {},
                 };
@@ -404,6 +433,8 @@ pub fn UI(comptime Id: type) type {
                 const y = node.pad_y *| 2;
                 if (node.content == .form_row)
                     return y +| node.content.form_row.row.height(c.w -| node.pad_x *| 2);
+                if (node.content == .hint_bar)
+                    return y +| (try node.content.hint_bar.frame(c.view(c.bounds().inset(node.pad_x, node.pad_y)))).h;
                 if (node.content == .paragraph)
                     return y +| widgets.paragraphHeight(node.content.paragraph, c.w -| node.pad_x *| 2, c.h -| y);
                 if (!node.intrinsic or (node.content != .group and node.content != .flow)) return y +| 1;
@@ -598,6 +629,12 @@ pub fn UI(comptime Id: type) type {
         pub fn spacer() Node {
             return .{ .content = .spacer };
         }
+        /// Borrow options and actions for one draw. Each ID registers a
+        /// pointer-only release target. Key captions never bind shortcuts.
+        pub fn hintBar(options: *const hints.BarOptions, actions: []const HintAction) Node {
+            return .{ .content = .{ .hint_bar = .{ .options = options, .actions = actions } } };
+        }
+
         pub fn button(id: Id, label: Text) Node {
             return .{ .id = id, .content = .{ .button = label } };
         }
@@ -919,6 +956,10 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
+            if (node.content == .hint_bar) {
+                if (node.id != null or node.key != null) return error.InvalidControl;
+                return self.walkHints(pass, c, node.content.hint_bar, t, inactive);
+            }
             if (node.content == .form_row) {
                 const entry = node.content.form_row;
                 const parts = if (pass.painting) entry.row.draw(c, t) else entry.row.layout(c.w, c.h);
@@ -1011,6 +1052,28 @@ pub fn UI(comptime Id: type) type {
             };
         }
 
+        noinline fn walkHints(self: *Self, pass: *Pass, c: Canvas, spec: HintBar, theme: Theme, inactive: bool) DrawError!void {
+            var plan = try spec.prepare(c, theme, inactive);
+            if (pass.painting) {
+                if (self.pressed()) |held| {
+                    for (spec.actions, 0..) |action, i| {
+                        if (action.id == held) plan.options.pressed = i;
+                    }
+                }
+                return plan.paint(c);
+            }
+            // Register hidden IDs too, for duplicate detection.
+            for (spec.actions, plan.layout.placements(), 0..) |action, *slot, i| {
+                const id = action.id orelse continue;
+                try self.addControl(pass, Index.indexOf(id), c.view(slot.bounds), .{
+                    .kind = .button,
+                    .slot = pass.slot,
+                    .release = true,
+                    .label_hash = plan.captionHash(i),
+                }, slot.disabled, true);
+            }
+        }
+
         fn register(self: *Self, model: anytype, pass: *Pass, node: *const Node, c: Canvas, inactive: bool) DrawError!void {
             const kind: Kind = switch (node.content) {
                 .button => .button,
@@ -1092,10 +1155,14 @@ pub fn UI(comptime Id: type) type {
             if (node.key) |key| for (self.regions[0..pass.s.len]) |r| {
                 if (r.scope == pass.scope and self.controls[@intCast(r.id)].shortcut == key) return error.DuplicateShortcut;
             };
+            try self.addControl(pass, index, c, control, inactive, node.pointer_only);
+        }
+
+        fn addControl(self: *Self, pass: *Pass, index: usize, c: Canvas, control: Control, inactive: bool, pointer_only: bool) DrawError!void {
             pass.s.register(index, c, .{
                 .disabled = inactive,
                 .scope = pass.scope,
-                .focusable = !node.pointer_only,
+                .focusable = !pointer_only,
                 .spatial = !pass.slot.offscreen and control.caption_visible,
                 .pointer = !pass.slot.offscreen,
                 .capture = control.release or control.kind == .custom or control.kind == .text_area,
@@ -1126,7 +1193,7 @@ pub fn UI(comptime Id: type) type {
                 .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
             };
             switch (node.content) {
-                .group, .scroll_column, .flow, .form_row => unreachable,
+                .group, .scroll_column, .flow, .form_row, .hint_bar => unreachable,
                 .spacer => {},
                 .label => |label| widgets.label(c, label, node.alignment, style),
                 .paragraph => |label| _ = widgets.paragraph(c, label, style),
@@ -1265,6 +1332,7 @@ pub fn UI(comptime Id: type) type {
         /// Dispatch against the last successful draw. Unowned keys return
         /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
+            if (ev == .focus) self.window_focused = ev.focus;
             const interrupted = self.reconcileSlider(model, switch (ev) {
                 .key => |k| k.code == .tab or k.mods.alt,
                 .mouse => |m| (m.kind == .press and m.button == .left) or (m.kind == .move and m.button == .none),
@@ -1353,7 +1421,9 @@ pub fn UI(comptime Id: type) type {
             const route = if (result.routed) |msg| msg.current else null;
             const release = if (route) |id| self.controls[@intCast(id)].release else false;
             if (release or self.press.hold != null) {
-                self.press.update(&s, ev, if (release) route else null);
+                // A host may still forward mouse reports while another
+                // window owns the keyboard. Do not start a new hold then.
+                self.press.update(&s, ev, if (release and self.window_focused) route else null);
                 if (self.press.pressed() != held) result.action = .redraw;
                 if (release and ev == .mouse and self.press.hold == null and s.captured_id == route) s.release();
             }
@@ -2653,6 +2723,8 @@ test "a released pointer cannot confirm a different control, label, frame or ges
             else => unreachable,
         }
         try t.expect(v.pressed() == null);
+        // Regaining window focus must not revive the interrupted hold.
+        if (i == 1) _ = v.handle(&m, .{ .focus = true });
         v.draw(&m, c, node);
         var move = up;
         move.mouse.kind = .move;
@@ -3129,6 +3201,20 @@ test "split VT reports track typed targets independently from repaint and resize
     wire.painted(&tty, &grid);
     try t.expect(tty.read("M\x1b[<0;1;1m") == null);
     try t.expect(tty.read("\x1b[<0;1;1M").? == .mouse);
+
+    var bar = hints.Controller(TestId){};
+    var actions = [_]TestUI.HintAction{.{ .id = .save, .key = "s" }};
+    _ = try bar.draw(grid.canvas(), &actions, .{});
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("\x1b[<0;1;1") == null);
+    _ = try bar.draw(grid.canvas(), &actions, .{ .hovered = 0 });
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("M").? == .mouse);
+    try t.expect(tty.read("\x1b[<0;1;1") == null);
+    actions[0].id = .done;
+    _ = try bar.draw(grid.canvas(), &actions, .{});
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("M\x1b[<0;1;1m") == null);
 }
 
 test "bounded row suspends a collapsed action, respects origins and stacks by height" {
@@ -3192,4 +3278,108 @@ test "bounded columns fit to admitted minima and validate even when stacked" {
     try t.expect(ui.bounds(.save) == null);
     const invalid = V.column(.{ .tracks = &.{.{ .min = 6, .max = 5 }} }, &.{V.button(.save, "Save")});
     try t.expectError(error.InvalidControl, ui.tryDraw(&m, c, invalid, null));
+}
+
+test "hint bar inherits theme and confirms only pointer releases without stealing text focus" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 40, 5);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var bytes: [40]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    const bar = V.hintBar(&.{ .variant = .keycaps }, &.{
+        .{ .id = .save, .key = "s", .label = "Save" },
+        .{ .key = "↑↓", .label = "Move" },
+        .{ .id = .done, .key = "D", .disabled = true },
+    });
+    const root = V.column(.{}, &.{ V.field(.query, "Search"), bar, V.button(.cancel, "Cancel") }).themed(Theme.dusk);
+    try v.tryDraw(&m, c, root, null);
+    try expect(v.focused() == .query and !v.focus(.save));
+    try expect(c.get(1, 1).style.fg == Theme.dusk.accent);
+    try expect(v.bounds(.done) == null);
+    const save = v.bounds(.save).?;
+    for (0..c.w) |x| try expect(v.hit(x, 1) == if (x < save.w) TestId.save else null);
+    try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 's' } }).changed == .query);
+    const press = mouseEvent(save.x, save.y, .left);
+    var release = mouseEvent(save.x + save.w - 1, save.y, .left);
+    release.mouse.kind = .release;
+    _ = v.handle(&m, .{ .focus = false });
+    try expect(v.handle(&m, press).activated == null and v.pressed() == null);
+    try expect(v.captured() == null and v.handle(&m, release).activated == null);
+    _ = v.handle(&m, press);
+    _ = v.handle(&m, .{ .focus = true });
+    try expect(v.handle(&m, release).activated == null);
+    try expect(v.handle(&m, press).activated == null and v.pressed() == .save);
+    try v.tryDraw(&m, c, root, null);
+    const attrs = c.get(1, 1).style.attrs;
+    try expect(attrs.reverse and attrs.underline);
+    try expect(v.handle(&m, release).activated == .save and v.focused() == .query);
+    _ = v.handle(&m, press);
+    _ = v.handle(&m, keyEvent(.tab));
+    try expect(v.focused() == .cancel and v.handle(&m, release).activated == null);
+}
+
+test "hint bar fits width, wraps at actual track width and hides low priorities" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 32, 8);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = struct {}{};
+    var v = V{};
+    const actions = &[_]V.HintAction{
+        .{ .id = .menu, .key = "m", .label = "Menu" },
+        .{ .id = .save, .key = "s", .label = "Save", .priority = 1 },
+    };
+    const bar = V.hintBar(&.{ .variant = .toolbar, .wrap = true }, actions);
+    const below = V.button(.done, "Done");
+    try v.tryDraw(&m, c, V.row(.{}, &.{ bar.fit(), below }), null);
+    // Two four-column captions, each with a one-column inset on both
+    // sides, plus the two-column gap.
+    try expect(v.bounds(.done).?.x == 14);
+    const narrow = c.view(.{ .x = 1, .y = 1, .w = 6, .h = 6 });
+    try v.tryDraw(&m, narrow, V.column(.{}, &.{ bar, below }), null);
+    try expect(v.bounds(.done).?.y == 5 and v.hit(2, 4) == .save and v.hit(2, 2) == .menu);
+    try v.tryDraw(&m, narrow, V.hintBar(&.{}, actions), null);
+    try expect(v.bounds(.menu) == null and v.hit(1, 1) == .save);
+    try std.testing.expectError(error.DuplicateId, v.tryDraw(&m, narrow, V.column(.{}, &.{
+        V.hintBar(&.{}, actions), V.button(.menu, "Other"),
+    }), null));
+    try expect(v.bounds(.save) == null);
+}
+
+test "held hint actions cancel on command changes, disabled ancestors and modal transitions" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 8);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = struct {}{};
+    var v = V{};
+    const bar = V.hintBar(&.{}, &.{.{ .id = .save, .key = "s", .label = "Save" }});
+    const press = mouseEvent(0, 0, .left);
+    var release = press;
+    release.mouse.kind = .release;
+    for ([_]V.Node{
+        V.hintBar(&.{}, &.{.{ .id = .save, .key = "s", .label = "Send" }}),
+        V.hintBar(&.{ .disabled = 1 }, &.{.{ .id = .save, .key = "s", .label = "Save" }}),
+        V.column(.{}, &.{bar}).disabled(true),
+        V.spacer(),
+    }) |replacement| {
+        try v.tryDraw(&m, c, bar, null);
+        _ = v.handle(&m, press);
+        try expect(v.pressed() == .save);
+        try v.tryDraw(&m, c, replacement, null);
+        try expect(v.pressed() == null and v.handle(&m, release).activated == null);
+    }
+    try v.tryDraw(&m, c, bar, null);
+    _ = v.handle(&m, press);
+    try v.tryDraw(&m, c, bar, .{ .body = V.hintBar(&.{}, &.{.{ .id = .cancel, .key = "Cancel" }}) });
+    try expect(v.bounds(.save) == null and v.bounds(.cancel) != null);
+    try expect(v.handle(&m, release).activated == null);
+    try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.hintBar(&.{ .focused = 0 }, &.{}), null));
+    const many = [_]V.HintAction{.{ .key = "x" }} ** (hints.max_items + 1);
+    try std.testing.expectError(error.TooManyChildren, v.tryDraw(&m, c, V.hintBar(&.{}, &many), null));
 }

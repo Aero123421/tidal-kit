@@ -19,6 +19,7 @@ import sys
 import termios
 import time
 import unittest
+import zlib
 
 if not __debug__:
     raise RuntimeError("pane tests require Python assertions")
@@ -283,7 +284,7 @@ def worker(path, case):
     os.write(1, DONE)
 
 
-def decode(wire, clips=None):
+def decode(wire, clips=None, *, compression=False):
     """Return uploads and retirements. Optionally record replacement placements."""
     sent, removed = {}, []
     active = None
@@ -322,12 +323,16 @@ def decode(wire, clips=None):
             assert ident and ident not in sent and (clips is None or ident not in clips)
             placement = (int(col) - 1, int(row) - 1, int(fields["c"]), int(fields["r"]))
             pixels = int(fields["s"]), int(fields["v"])
+            compressed = fields.get("o") == "z"
+            assert not compressed or compression
             active = bytearray()
         else:
             assert set(fields) == {"q", "m"} and not (row or col)
         assert active is not None and 0 < len(data) <= 4096
         active.extend(base64.b64decode(data, validate=True))
         if fields["m"] == "0":
+            if compressed:
+                active = zlib.decompress(active)
             assert len(active) == pixels[0] * pixels[1] * 3
             sent[ident] = (*placement, *pixels, bytes(active))
             active = None

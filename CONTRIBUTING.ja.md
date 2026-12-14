@@ -83,7 +83,7 @@ python3 tools/package.py --out release
 python3 -I tests/native_library.py --archives release -v
 ```
 
-Linux x86-64 で 4 環境のアプリと共有・静的ライブラリ、Wasm と HTML を作成します。`tools/package.py` は wheel、npm、Zig ソース、AI 向けスキルを同梱し、ZIP の隣に Rust と Go 向けの単体アーカイブを各 4 本作成します。Zig のテンプレートやビルドスクリプトだけを直したときは `python3 tools/zig_package.py` で小さいソースアーカイブを再生成できます。
+Linux x86-64 で 4 環境のアプリと共有・静的ライブラリ、Wasm と HTML を作成します。`tools/package.py` は wheel、npm、Zig ソース、AI 向けスキルを同梱し、ZIP の隣に Rust と Go 向けの単体アーカイブを各 4 本作成します。Zig のテンプレートやビルドスクリプトだけを直したときは `python3 tools/zig_package.py` で小さいソースアーカイブを再生成できます。`dist/zig` の配布用ファイルを残して試すには `--output-dir zig-out/packages` を付けてください。
 
 ZIP の展開先でホストと端末の試験を再実行します。`mktemp` が返した新しいディレクトリを使います。
 

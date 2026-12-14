@@ -14,7 +14,7 @@ const Hold = struct {
     // A pointer-only shortcut can be held while typing focus stays in
     // the editor, or when its scope has no keyboard controls at all.
     owner: ?Id,
-    clip: Rect,
+    area: Area,
     start: Point,
     pointer: Point,
     inside: bool,
@@ -30,11 +30,13 @@ pub fn pressed(self: *const Press) ?Id {
     return if (h.inside) h.id else null;
 }
 
-fn clip(s: *const scene.Scene, id: Id) ?Rect {
+const Area = struct { clip: Rect, resize_epoch: u32 };
+
+fn currentArea(s: *const scene.Scene, id: Id) ?Area {
     for (s.regions[0..s.len]) |r| {
         if (r.id == id and r.scope == s.activeScope() and !r.hidden and
             !r.disabled and r.pointer and r.capture and
-            r.focusable == (s.focused_id == id)) return r.clip;
+            r.focusable == (s.focused_id == id)) return .{ .clip = r.clip, .resize_epoch = r.resize_epoch };
     }
     return null;
 }
@@ -44,9 +46,9 @@ fn clip(s: *const scene.Scene, id: Id) ?Rect {
 pub fn sync(self: *Press, s: *const scene.Scene) void {
     self.confirmed = null;
     const h = if (self.hold) |*h| h else return;
-    const area = clip(s, h.id);
+    const area = currentArea(s, h.id);
     if (s.captured_id != h.id or s.focused_id != h.owner or area == null or
-        !std.meta.eql(area.?, h.clip) or s.hit(h.start.x, h.start.y) != h.id)
+        !std.meta.eql(area.?, h.area) or s.hit(h.start.x, h.start.y) != h.id)
     {
         self.hold = null;
         return;
@@ -78,7 +80,7 @@ pub fn update(self: *Press, s: *const scene.Scene, ev: input.Event, target: ?Id)
                 self.hold = .{
                     .id = id,
                     .owner = s.focused_id,
-                    .clip = clip(s, id) orelse return,
+                    .area = currentArea(s, id) orelse return,
                     .start = pt,
                     .pointer = pt,
                     .inside = true,
@@ -211,4 +213,25 @@ test "press activation requires capture for pointer only, keyboard requires an u
             try t.expect(f.p.confirmed == null);
         }
     }
+}
+
+test "a successful resize invalidates a hold even if the same button is repainted at the same location" {
+    const t = std.testing;
+    var renderer = try @import("renderer.zig").Renderer.init(t.allocator, 20, 3);
+    defer renderer.deinit();
+    var fixture = Fixture{};
+    fixture.init();
+    const rect = Rect{ .w = 6, .h = 1 };
+    try fixture.frame(renderer.canvas().view(rect), null, true);
+    fixture.mouse(.press, .left, 1);
+    try renderer.resize(20, 3);
+    try t.expectError(error.InvalidSize, renderer.resize(0, 3));
+    try fixture.frame(renderer.canvas().view(rect), null, true);
+    try t.expectEqual(0, fixture.p.pressed().?);
+    try renderer.resize(10, 2);
+    try renderer.resize(20, 3);
+    try fixture.frame(renderer.canvas().view(rect), null, true);
+    try t.expectEqual(null, fixture.p.pressed());
+    fixture.mouse(.release, .left, 1);
+    try t.expectEqual(null, fixture.p.confirmed);
 }

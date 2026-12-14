@@ -42,7 +42,7 @@ def check():
         ("CHANGELOG.md", r'^## (\d+\.\d+\.\d+)\b'),
     ):
         expect(name, read_version(name, pattern))
-    for binding in ("rust", "go", "zig17"):
+    for binding in ("rust", "go", "zig17", "js"):
         for name in ("LICENSE", "NOTICE"):
             file = ROOT / "bindings" / binding / name
             if file.read_bytes() != (ROOT / name).read_bytes():

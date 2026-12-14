@@ -2,6 +2,7 @@
 //! All storage belongs to the caller. Frame and animation timing stay external.
 const std = @import("std");
 const core = @import("core.zig");
+const design = @import("design.zig");
 const motion = @import("edit_motion.zig");
 const palette = @import("palette.zig");
 const uni = @import("unicode.zig");
@@ -48,11 +49,11 @@ pub const Theme = struct {
     };
 
     pub fn normal(self: Theme) Style {
-        return .{ .fg = self.fg, .bg = self.bg };
+        return design.style(self, .text, .{});
     }
 
     fn bright(self: Theme) Style {
-        return .{ .fg = self.accent, .bg = self.bg, .attrs = .{ .bold = true } };
+        return design.style(self, .accent, .{});
     }
 
     /// Reverse remains visible when the renderer omits both colors.
@@ -183,7 +184,7 @@ pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
     c.clear(theme.normal());
     const inside = c.view(c.bounds().inset(1, 1));
     if (c.w < 2 or c.h < 2) return inside;
-    const border = Style{ .fg = theme.edge, .bg = theme.bg };
+    const border = design.style(theme, .border, .{});
     for ([_]usize{ 0, c.h - 1 }) |y| c.fill(.{ .x = 1, .y = y, .w = c.w - 2, .h = 1 }, '─', border);
     for ([_]usize{ 0, c.w - 1 }) |x| c.fill(.{ .x = x, .y = 1, .w = 1, .h = c.h - 2 }, '│', border);
     c.put(0, 0, '╭', border);
@@ -257,7 +258,21 @@ pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
     buttonState(c, str, if (focused) .focused else .normal, theme);
 }
 
-pub const ButtonState = enum { normal, focused, pressed, disabled };
+pub const ButtonState = enum {
+    normal,
+    focused,
+    pressed,
+    disabled,
+
+    fn interaction(self: ButtonState) design.State {
+        return switch (self) {
+            .normal => .{},
+            .focused => .{ .focused = true },
+            .pressed => .{ .pressed = true },
+            .disabled => .{ .disabled = true },
+        };
+    }
+};
 
 /// An action needs identifiable text. Blank braille, Hangul fillers and
 /// the replacement glyph for isolated marks or formatting cannot supply it.
@@ -298,12 +313,7 @@ test "an action needs more than leading spaces at every display width" {
 /// exactly the same area and label position while the button is held.
 pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
-    var style = switch (state) {
-        .focused, .pressed => theme.focusStyle(),
-        .normal => Style{ .fg = theme.fg, .bg = theme.selected },
-        .disabled => Style{ .fg = theme.muted, .bg = theme.selected, .attrs = theme.disabledAttrs() },
-    };
-    if (state == .pressed) style.attrs.underline = true;
+    const style = design.style(theme, .control, state.interaction());
     c.clear(style);
     label(row(c, (c.h - 1) / 2, 0, c.w), actionCaption(str, c.w) orelse str, .center, style);
 }
@@ -318,12 +328,7 @@ pub fn checkboxLabelStart(str: Text, width: usize) usize {
 pub fn checkbox(c: Canvas, str: Text, checked: bool, state: ButtonState, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
     const line = row(c, 0, 0, c.w);
-    var mark = switch (state) {
-        .focused, .pressed => theme.focusStyle(),
-        .normal => theme.normal(),
-        .disabled => Style{ .fg = theme.muted, .bg = theme.bg, .attrs = theme.disabledAttrs() },
-    };
-    mark.attrs.underline = state == .pressed;
+    const mark = design.style(theme, .text, state.interaction());
     line.clear(mark);
     const start = checkboxLabelStart(str, line.w);
     if (start == 2) {
@@ -359,7 +364,7 @@ pub fn tabs(c: Canvas, names: []const Text, active: usize, theme: Theme) void {
         const area = row(c, 0, x, w);
         if (i == current) {
             button(area, name, true, theme);
-        } else label(area, name, .center, .{ .fg = theme.muted, .bg = theme.bg });
+        } else label(area, name, .center, design.style(theme, .muted, .{}));
         x +|= w +| 1;
     }
 }
@@ -374,7 +379,7 @@ pub fn progress(c: Canvas, value: f32, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
     const n: usize = @intFromFloat(@round(unit(value) * @as(f32, @floatFromInt(c.w)) * 8));
     const filled = @min(n / 8, c.w);
-    const style = Style{ .fg = theme.accent, .bg = theme.edge };
+    const style = design.style(theme, .progress, .{});
     c.fill(.{ .w = filled, .h = 1 }, '█', style);
     c.fill(.{ .x = filled, .w = c.w - filled, .h = 1 }, ' ', style);
     if (filled < c.w and n % 8 != 0) c.put(filled, 0, @intCast(0x2590 - n % 8), style);
@@ -460,7 +465,7 @@ pub const Scrollbar = struct {
 pub fn scrollbar(c: Canvas, total: usize, first: usize, theme: Theme) void {
     if (c.w == 0) return;
     const bar = Scrollbar.init(total, c.h, first) orelse return;
-    c.fill(.{ .x = c.w - 1, .w = 1, .h = c.h }, '│', .{ .fg = theme.edge, .bg = theme.bg });
+    c.fill(.{ .x = c.w - 1, .w = 1, .h = c.h }, '│', design.style(theme, .border, .{}));
     c.fill(.{ .x = c.w - 1, .y = bar.top, .w = 1, .h = bar.thumb }, '┃', .{ .fg = theme.accent, .bg = theme.bg });
 }
 

@@ -1,6 +1,7 @@
 """Smoke-test TidalKit.html without a server, network access or package install."""
 from os import environ
 from pathlib import Path
+from subprocess import run
 
 from wasm_check import check_unavailable
 from playwright.sync_api import expect, sync_playwright
@@ -39,6 +40,71 @@ def open_page(browser, errors, motion, locale):
     return page
 
 
+def check_sample(code):
+    # Use the untouched default scene before any title input. Substitute only
+    # the terminal host so the actual copied callbacks run on a headless grid.
+    source = code.replace("await runApp(", "await checkSample(")
+    run(["node", "--input-type=module"], cwd=root / "bindings/js", check=True, encoding="utf-8",
+        input='import { checkSample } from "../../playground/sample_check.mjs";\n' + source)
+
+
+def check_shortcuts(page, ja):
+    canvas = page.locator("canvas")
+    style = page.get_by_label("キーガイド" if ja else "Shortcut bar", exact=True)
+    assert style.input_value() == "minimal"
+    expect(page.locator("#res")).to_have_text("42 × 18")
+    canvas.scroll_into_view_if_needed()
+    for variant in ("toolbar", "floating", "segmented", "keycaps", "minimal"):
+        style.select_option(variant)
+        code = page.text_content("#code")
+        assert f'variant: "{variant}"' in code and "ui.hintBar(" in code
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if not ja:
+            check_sample(code)
+        # The right edge of Reset is one cell inside the floating border.
+        box = canvas.bounding_box()
+        row = 16 if variant == "floating" else 17
+        page.mouse.click(box["x"] + box["width"] * 37 / 42, box["y"] + box["height"] * (row + .5) / 18)
+        expect(canvas).to_be_focused()
+        initial = fingerprint(page)
+        canvas.press("ArrowRight")
+        assert fingerprint(page) != initial
+        canvas.press("0")
+        assert fingerprint(page) == initial
+
+    def point(col, row):
+        return box["x"] + box["width"] * (col + .5) / 42, box["y"] + box["height"] * (row + .5) / 18
+
+    step = point(15, 17)
+    page.mouse.move(*step)
+    page.mouse.down()
+    page.mouse.move(*point(15, 14))
+    page.mouse.move(*step)
+    page.mouse.up()
+    assert fingerprint(page) == initial
+    page.mouse.down()
+    page.locator("#label").focus()
+    page.mouse.up()
+    assert fingerprint(page) == initial
+    # Cancel even when a resize leaves the underlying 42-column grid intact.
+    page.mouse.down()
+    page.evaluate("window.dispatchEvent(new Event('resize'))")
+    page.mouse.up()
+    assert fingerprint(page) == initial
+    page.mouse.click(*step)
+    assert fingerprint(page) != initial
+    page.mouse.click(*point(36, 17))
+    assert fingerprint(page) == initial
+    page.mouse.click(*point(3, 17))
+    expect(page.locator("#status")).to_have_text("LIVE")
+    canvas.press("Space")
+    expect(page.locator("#status")).to_have_text("PAUSED")
+    canvas.press("Tab")
+    expect(page.locator("#label")).to_be_focused()
+    page.keyboard.press("Space")
+    assert page.inner_text("#status") == "PAUSED"
+
+
 def check(browser, locale):
     ja = locale == "ja-JP"
     errors = []
@@ -61,8 +127,10 @@ def check(browser, locale):
             assert button.get_attribute("aria-pressed") == "true"
             assert page.inner_text("#amount") == label
             sample = page.text_content("#code")
+            if not ja and width == 1300:
+                check_sample(sample)
             assert api in sample and "await runApp(" in sample
-            assert "requestFrame(30)" in sample and "reducedMotion" in sample
+            assert "fps: 30" in sample and "reducedMotion" in sample and "onEvent(" in sample
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             before = fingerprint(page)
             images.add(before)
@@ -71,6 +139,8 @@ def check(browser, locale):
             assert fingerprint(page) != before
             assert not errors, errors
         assert len(images) == len(modes)
+
+    check_shortcuts(page, ja)
 
     # User text stays in a quoted string and never becomes markup.
     title = '大阪 <script> "🌊" \u202e'
@@ -136,7 +206,7 @@ def check(browser, locale):
     assert previous != fingerprint(page)
     page.close()
     assert not errors, errors
-    print("Offline playground OK · 3 scenes · 5 widths · motion, controls, copy and attribution")
+    print("Offline playground OK · 3 scenes · 5 widths · shortcuts, motion, controls, copy and attribution")
 
 
 if __name__ == "__main__":

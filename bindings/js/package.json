@@ -58,6 +58,7 @@
   "types": "./index.d.ts",
   "files": [
     "index.js",
+    "abi.js",
     "browser-input.js",
     "browser-input.d.ts",
     "canvas.js",

@@ -24,6 +24,7 @@ pub const Renderer = renderer.Renderer;
 pub const LiveAction = renderer.LiveAction;
 pub const LiveOutput = renderer.LiveOutput;
 pub const widgets = @import("widgets.zig");
+pub const design = @import("design.zig");
 pub const hints = @import("hints.zig");
 pub const form = @import("form.zig");
 pub const graphics = @import("graphics.zig");
@@ -37,6 +38,7 @@ test {
     _ = renderer;
     _ = @import("live_test.zig");
     _ = widgets;
+    _ = design;
     _ = hints;
     _ = form;
     _ = graphics;
@@ -95,6 +97,7 @@ pub const typeface = @import("typeface.zig");
 pub const presenter = @import("presenter.zig");
 pub const panes = @import("panes.zig");
 pub const hybrid = @import("hybrid.zig");
+pub const hint_pixels = @import("hint_pixels.zig");
 test {
     _ = raster;
     _ = Gradient;
@@ -103,6 +106,7 @@ test {
     _ = presenter;
     _ = panes;
     _ = hybrid;
+    _ = hint_pixels;
     _ = @import("pixel_ffi.zig");
 }
 pub const controls = @import("controls.zig");

@@ -410,6 +410,30 @@ test "SIXEL repaints retired and covered panes but skips label changes" {
     }
 }
 
+test "changing the overlay matte preserves cached SIXEL pixels" {
+    var r = try render.Renderer.init(t.allocator, 4, 2);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var output: Output = .{};
+    defer output.close(std.io.null_writer) catch unreachable;
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    const pane = r.canvas().view(.{ .w = 4, .h = 1 });
+    const im = try image.Image.init(24, 12, &([_]u8{123} ** (24 * 12 * 3)));
+    for ([_]u32{ 0, 0xffffff }) |bg| {
+        wire.clearRetainingCapacity();
+        q.begin(&r.grid, extent(&r, .{ .w = 6, .h = 12 }));
+        q.exact = true;
+        _ = pane.text(0, 0, "SAVE", .{});
+        try t.expect(q.overCells(pane, im, bg));
+        _ = try output.present(&r, &q, wire.writer());
+        if (bg == 0) {
+            try t.expectEqual(1, std.mem.count(u8, wire.items, "\x1bP"));
+        } else try t.expectEqual(0, wire.items.len);
+    }
+}
+
 test "a truncated SIXEL packet closes before a full retry" {
     var r = try render.Renderer.init(t.allocator, 8, 4);
     defer r.deinit();

@@ -42,6 +42,8 @@ const Entry = struct {
     // Kept per slot so a later image allocation cannot move an earlier RGB view.
     storage: std.ArrayListUnmanaged(u8) = .empty,
     preview: std.ArrayListUnmanaged(Glyph) = .empty,
+    // Non-empty only for an upgrade of already painted cells.
+    saved: std.ArrayListUnmanaged(core.Cell) = .empty,
 };
 
 pub const Queue = struct {
@@ -66,6 +68,7 @@ pub const Queue = struct {
         for (q.entries[0..q.initialized]) |*e| {
             e.storage.deinit(q.allocator);
             e.preview.deinit(q.allocator);
+            e.saved.deinit(q.allocator);
         }
         q.* = undefined;
     }
@@ -85,7 +88,11 @@ pub const Queue = struct {
     }
 
     fn eligible(q: *const Queue, c: core.Canvas) bool {
-        if (!q.active or q.grid_id != @intFromPtr(c.grid) or q.used >= capacity) return false;
+        return q.used < capacity and q.canPresent(c);
+    }
+
+    fn canPresent(q: *const Queue, c: core.Canvas) bool {
+        if (!q.active or q.grid_id != @intFromPtr(c.grid)) return false;
         if (!q.exact) return true;
         if (!q.measured or q.screen.w % c.grid.w != 0 or q.screen.h % c.grid.h != 0) return false;
         const cw = q.screen.w / c.grid.w;
@@ -103,16 +110,60 @@ pub const Queue = struct {
         im.drawTo(c, options);
     }
 
-    fn stage(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) bool {
-        const native = q.pixels(c.grid, c.w, c.h);
-        const size = if (q.exact) native else transferSize(native, im, options.fit);
+    fn nextEntry(q: *Queue) *Entry {
         const e = &q.entries[q.used];
         if (q.used == q.initialized) {
             e.storage = .empty;
             e.preview = .empty;
+            e.saved = .empty;
             e.scaled = null;
             q.initialized += 1;
         }
+        return e;
+    }
+
+    /// Offer an optional RGB replacement for a complete region of text.
+    /// Draw the readable cells first. Even on success they remain in the
+    /// grid until presentation, so a later overlay cancels the whole upgrade.
+    /// Both inputs are copied. False leaves the grid and queue order intact.
+    pub fn overCells(q: *Queue, c: core.Canvas, im: image.Image, background: core.Color) bool {
+        if (c.w == 0 or c.h == 0 or c.ox +| c.w > c.grid.w or c.oy +| c.h > c.grid.h or
+            !q.eligible(c) or c.w * c.h > max_preview) return false;
+        if (im.w == 0 or im.h == 0 or im.w > max_axis or im.h > max_axis or im.w * im.h > max_pixels or
+            im.bytes.len != im.w * im.h * 3 or im.w % c.w != 0 or im.h % c.h != 0) return false;
+        const size = Size{ .w = im.w, .h = im.h };
+        if (q.exact and !std.meta.eql(q.pixels(c.grid, c.w, c.h), size)) return false;
+        const area = core.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
+        for (q.entries[0..q.used]) |*prior| {
+            if (prior.saved.items.len != 0 and overlaps(area, prior.area)) return false;
+        }
+        for (0..c.h) |y| {
+            const cells = row(c, y);
+            if (cells[0].cp == 0 or cells[c.w - 1].tail.wide) return false;
+            for (cells) |cell| if (cell.style.attrs._pad != 0) return false;
+        }
+
+        const e = q.nextEntry();
+        // Keep the previous scale cache valid until both allocations succeed.
+        e.saved.ensureTotalCapacityPrecise(q.allocator, c.w * c.h) catch return false;
+        e.storage.ensureTotalCapacityPrecise(q.allocator, im.bytes.len) catch return false;
+        e.scaled = null;
+        e.saved.items.len = c.w * c.h;
+        for (0..c.h) |y| @memcpy(e.saved.items[y * c.w ..][0..c.w], row(c, y));
+        e.storage.items.len = im.bytes.len;
+        @memcpy(e.storage.items, im.bytes);
+        e.size = size;
+        e.area = area;
+        e.options = .{ .background = background & 0xffffff };
+        e.done = false;
+        q.used += 1;
+        return true;
+    }
+
+    fn stage(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) bool {
+        const native = q.pixels(c.grid, c.w, c.h);
+        const size = if (q.exact) native else transferSize(native, im, options.fit);
+        const e = q.nextEntry();
         const length = size.w * size.h * 3;
         e.storage.ensureTotalCapacityPrecise(q.allocator, length) catch return false;
         e.storage.items.len = length;
@@ -144,6 +195,7 @@ pub const Queue = struct {
                 e.scaled = key;
             }
         }
+        e.saved.clearRetainingCapacity();
         e.size = size;
         e.area = .{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
         // This internal tag never reaches the renderer. Include a slot id so
@@ -184,6 +236,30 @@ pub const Queue = struct {
         // grid that no longer contains the complete destination.
         if (c.w != e.area.w or c.h != e.area.h) return null;
         const im = image.Image{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items };
+        if (e.saved.items.len != 0) {
+            if (!allow_pixels or !q.canPresent(c)) return null;
+            if (q.exact and !std.meta.eql(q.pixels(grid, c.w, c.h), e.size)) return null;
+            // A caret can arrive after staging without changing a cell.
+            // Do not release its input anchor by clearing the underlay.
+            if (grid.text_cursor) |pos| {
+                if (grid.editor_cursor_width != 0 and overlaps(e.area, .{
+                    .x = pos.x,
+                    .y = pos.y,
+                    .w = grid.editor_cursor_width,
+                    .h = 1,
+                })) return null;
+            }
+            // A later pane may already have consumed its markers, leaving
+            // blank cells indistinguishable from the original background.
+            for (q.entries[index + 1 .. q.used]) |*later| if (overlaps(e.area, later.area)) return null;
+            for (0..c.h) |y| {
+                for (row(c, y), e.saved.items[y * c.w ..][0..c.w]) |cell, before|
+                    if (!cell.eql(before)) return null;
+            }
+            // Changing the matte would erase cached SIXEL pixels with spaces.
+            c.fill(c.bounds(), ' ', .{ .bg = if (q.exact) 0 else e.options.background });
+            return .{ .area = e.area, .source = im };
+        }
         if (allow_pixels) {
             // The exact transport writes every pixel itself. Keep the cell
             // underlay stable across changes of the host's matte color.
@@ -222,7 +298,7 @@ pub const Queue = struct {
         var copy = try core.Grid.init(q.allocator, grid.w, grid.h);
         @memcpy(copy.cells, grid.cells);
         for (q.entries[0..q.used]) |*e| {
-            if (e.done) continue;
+            if (e.done or e.saved.items.len != 0) continue;
             const c = copy.canvas().view(e.area);
             if (c.w != e.area.w or c.h != e.area.h) continue;
             fallback(c, e, .{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items });
@@ -237,6 +313,16 @@ pub const Queue = struct {
     }
 };
 
+fn overlaps(a: core.Rect, b: core.Rect) bool {
+    const common = a.intersect(b);
+    return common.w != 0 and common.h != 0;
+}
+
+fn row(c: core.Canvas, y: usize) []const core.Cell {
+    const start = (c.oy + y) * c.grid.w + c.ox;
+    return c.grid.cells[start..][0..c.w];
+}
+
 fn tryPreview(e: *Entry, a: std.mem.Allocator, c: core.Canvas, im: image.Image, options: image.Options) !void {
     const len = c.w * c.h;
     try e.preview.ensureTotalCapacityPrecise(a, len);
@@ -250,8 +336,7 @@ fn tryPreview(e: *Entry, a: std.mem.Allocator, c: core.Canvas, im: image.Image, 
 
 fn uncovered(c: core.Canvas, marker: core.Cell) bool {
     for (0..c.h) |y| {
-        const start = (c.oy + y) * c.grid.w + c.ox;
-        for (c.grid.cells[start..][0..c.w]) |cell| if (!cell.eql(marker)) return false;
+        for (row(c, y)) |cell| if (!cell.eql(marker)) return false;
     }
     return true;
 }
@@ -562,4 +647,170 @@ test "exact panes require measured cells, one spare band and a full-size transfe
     try t.expect(!q.exact);
     q.draw(g.canvas(), im, .{ .fit = .stretch });
     try t.expectEqualSlices(u8, &red_blue, q.take(&g, 0, true).?.source.bytes);
+}
+
+test "overCells snapshots exact text and rejects partial glyphs and later edits" {
+    var g = try core.Grid.init(t.allocator, 8, 4);
+    defer g.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const area = core.Rect{ .x = 1, .y = 1, .w = 4, .h = 2 };
+    const c = g.canvas().view(area);
+    var bytes = [_]u8{0x13} ** (4 * 2 * 3);
+    const im = try image.Image.init(4, 2, &bytes);
+    const style = core.Style{ .fg = 0x123456, .attrs = .{ .bold = true } };
+    _ = c.text(0, 0, "青e\u{301}A", style);
+    _ = c.text(0, 1, "B 地", style);
+    const before = g.cells[0..32].*;
+    try t.expect(!q.overCells(c, im, 0));
+    q.begin(&g, null);
+    try t.expect(!q.overCells(c.view(.{ .x = 1, .w = 2, .h = 1 }), im, 0));
+    try t.expect(!q.overCells(c.view(.{ .y = 1, .x = 1, .w = 2, .h = 1 }), im, 0));
+    try t.expect(q.overCells(c, im, 0xabcdef));
+    try t.expect(!q.overCells(c, im, 0));
+    try t.expectEqual(1, q.used);
+    var snapshot = (try q.preview(&g)).?;
+    defer snapshot.deinit();
+    try t.expectEqualSlices(core.Cell, &before, snapshot.cells);
+    try t.expect(q.takeVisible(&g, 0, false) == null);
+    try t.expectEqualSlices(core.Cell, &before, g.cells);
+
+    for (0..3) |edit| {
+        q.begin(&g, null);
+        try t.expect(q.overCells(c, im, 0));
+        switch (edit) {
+            0 => c.put(0, 1, 'B', .{ .fg = style.fg }),
+            1 => _ = c.text(2, 0, "e\u{300}", style),
+            else => c.put(3, 1, 'X', style),
+        }
+        const after = g.cells[0..32].*;
+        try t.expect(q.takeVisible(&g, 0, true) == null);
+        try t.expectEqualSlices(core.Cell, &after, g.cells);
+        @memcpy(g.cells, &before);
+    }
+    q.begin(&g, null);
+    try t.expect(q.overCells(c, im, 0xabcdef));
+    @memset(&bytes, 0);
+    const placement = q.takeVisible(&g, 0, true).?;
+    try t.expectEqual(area, placement.area);
+    try t.expectEqual(0, placement.visible.len);
+    try t.expectEqual(0x131313, placement.source.pixel(0, 0));
+    for (0..c.h) |y| for (row(c, y)) |cell| try t.expect(cell.eql(.{ .style = .{ .bg = 0xabcdef } }));
+    try t.expect(q.take(&g, 0, true) == null);
+}
+
+test "overCells permits only complete cell ratios, respects SIXEL and keeps panes distinct" {
+    var g = try core.Grid.init(t.allocator, 4, 3);
+    defer g.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const c = g.canvas().view(.{ .w = 2, .h = 1 });
+    const small = try image.Image.init(2, 1, &red_blue);
+    const native = try image.Image.init(4, 6, &([_]u8{5} ** 72));
+    q.begin(&g, .{ .w = 8, .h = 18 });
+    q.exact = true;
+    try t.expect(!q.overCells(c, small, 0));
+    try t.expect(!q.overCells(g.canvas().view(.{ .y = 2, .w = 2, .h = 1 }), native, 0));
+    try t.expect(q.overCells(c, native, 1));
+    try t.expect(q.take(&g, 0, true) != null);
+    q.begin(&g, null);
+    try t.expect(!q.overCells(c, .{ .w = 1, .h = 2, .bytes = &red_blue }, 0));
+    try t.expect(!q.overCells(c, .{ .w = 2, .h = 2, .bytes = &red_blue }, 0));
+    try t.expect(!q.overCells(c, .{ .w = std.math.maxInt(usize), .h = 2, .bytes = &red_blue }, 0));
+    try t.expect(!q.overCells(c.view(.{}), small, 0));
+    q.draw(c, small, .{ .fit = .stretch });
+    try t.expect(!q.overCells(c, small, 0)); // marker
+    const next = g.canvas().view(.{ .x = 2, .w = 2, .h = 1 });
+    try t.expect(q.overCells(next, small, 0));
+    q.draw(next, small, .{ .fit = .stretch });
+    try t.expect(q.take(&g, 2, true) != null);
+    try t.expect(q.take(&g, 1, true) == null); // later pane consumed first
+    try t.expect(q.take(&g, 0, true) != null);
+}
+
+test "overCells reuses the same slot for scaled, animated and ordinary frames" {
+    var g = try core.Grid.init(t.allocator, 2, 1);
+    defer g.deinit();
+    var fail = t.FailingAllocator.init(t.allocator, .{});
+    var q = Queue{ .allocator = fail.allocator() };
+    defer q.deinit();
+    const c = g.canvas();
+    const im = try image.Image.init(2, 1, &red_blue);
+    const screen = Size{ .w = 4, .h = 6 };
+    for (0..2) |_| {
+        q.begin(&g, screen);
+        q.draw(c, im, .{});
+        try t.expect(q.entries[0].scaled != null);
+        const scaled = q.take(&g, 0, true).?.source;
+        try t.expectEqual(0xff0000, scaled.pixel(0, 2));
+        var bytes = red_blue;
+        for ([_]u8{ 33, 33, 99 }) |value| {
+            bytes[0] = value;
+            q.begin(&g, screen);
+            _ = c.text(0, 0, "AB", .{});
+            try t.expect(q.overCells(c, try image.Image.init(2, 1, &bytes), 0));
+            try t.expect(q.entries[0].scaled == null);
+            try t.expectEqual(value, q.take(&g, 0, true).?.source.bytes[0]);
+            fail.fail_index = fail.alloc_index;
+        }
+        q.begin(&g, screen);
+        q.draw(c, im, .{ .fit = .stretch, .mode = .half });
+        try t.expect(q.take(&g, 0, false) == null);
+        try t.expectEqual('▀', c.get(0, 0).cp);
+    }
+}
+
+test "overCells allocation failures preserve prior slots, fallback text and scale cache" {
+    var g = try core.Grid.init(t.allocator, 4, 1);
+    defer g.deinit();
+    const first = g.canvas().view(.{ .w = 2, .h = 1 });
+    const second = g.canvas().view(.{ .x = 2, .w = 2, .h = 1 });
+    const small = try image.Image.init(2, 1, &red_blue);
+    const large = try image.Image.init(8, 8, &([_]u8{77} ** 192));
+    for (0..2) |allocation| {
+        var fail = t.FailingAllocator.init(t.allocator, .{});
+        var q = Queue{ .allocator = fail.allocator() };
+        defer q.deinit();
+        const screen = Size{ .w = 8, .h = 6 };
+        q.begin(&g, screen);
+        try t.expect(q.overCells(first, small, 0));
+        q.draw(second, small, .{});
+        q.begin(&g, screen);
+        try t.expect(q.overCells(first, small, 0));
+        _ = second.text(0, 0, "AB", .{});
+        const before = g.cells[0..4].*;
+        fail.fail_index = fail.alloc_index + allocation;
+        fail.resize_fail_index = fail.resize_index;
+        try t.expect(!q.overCells(second, large, 0));
+        try t.expectEqualSlices(core.Cell, &before, g.cells);
+        try t.expectEqual(1, q.used);
+        try t.expect(q.entries[1].scaled != null);
+        q.draw(second, small, .{});
+        try t.expectEqual(0xff0000, q.take(&g, 1, true).?.source.pixel(0, 2));
+        try t.expectEqualSlices(u8, &red_blue, q.take(&g, 0, true).?.source.bytes);
+    }
+}
+
+test "overCells preserves an inset editor caret and presents adjacent slots at capacity" {
+    var g = try core.Grid.init(t.allocator, 2 * (capacity + 1), 2);
+    defer g.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const im = try image.Image.init(2, 1, &red_blue);
+    const line = g.canvas().view(.{ .y = 1, .w = g.w, .h = 1 });
+    q.begin(&g, null);
+    for (0..capacity + 1) |i| {
+        const c = line.view(.{ .x = i * 2, .w = 2, .h = 1 });
+        c.put(0, 0, '青', .{});
+        try t.expectEqual(i < capacity, q.overCells(c, im, @intCast(i)));
+    }
+    line.setEditorCursor(2, 0);
+    for (0..capacity) |i| {
+        const placement = q.take(&g, i, true);
+        try t.expectEqual(i != 1, placement != null);
+    }
+    try t.expectEqual(2, g.editor_cursor_width);
+    try t.expectEqual(core.Grid.TextCursor{ .x = 2, .y = 1 }, g.text_cursor.?);
+    try t.expectEqual('青', line.get(2, 0).cp);
+    try t.expectEqual('青', line.get(capacity * 2, 0).cp);
 }

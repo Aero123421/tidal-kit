@@ -27,6 +27,8 @@ const required_files = sdk_files ++ [_][]const u8{
     "src/root.zig",
     "src/fonts/ui-400.bin",
     "src/fonts/ui-600.bin",
+    "src/fonts/mono-400.bin",
+    "src/fonts/mono-700.bin",
     "include/tidal.h",
     "include/tidal_app.h",
     "include/tidal_pixels.h",
@@ -46,6 +48,8 @@ const gitignore =
     \\!/vendor/tidal/examples/session.ms
     \\!/vendor/tidal/src/fonts/ui-400.bin
     \\!/vendor/tidal/src/fonts/ui-600.bin
+    \\!/vendor/tidal/src/fonts/mono-400.bin
+    \\!/vendor/tidal/src/fonts/mono-700.bin
     \\!/vendor/tidal/src/fonts/LICENSE-Inter.txt
     \\!/vendor/tidal/LICENSE
     \\!/vendor/tidal/NOTICE

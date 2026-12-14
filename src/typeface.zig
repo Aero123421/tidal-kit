@@ -1,5 +1,5 @@
-//! Proportional single-line text for RGB surfaces. The embedded shapes are
-//! derived from Inter, licensed under OFL 1.1 (see fonts/LICENSE-Inter.txt).
+//! Single-line text for RGB surfaces. Inter and the optional fixed-pitch
+//! Noto Sans Mono outlines are licensed under OFL 1.1 (see NOTICE).
 //! No font parsing, heap allocations, mutable global state or file I/O.
 const std = @import("std");
 const raster = @import("raster.zig");
@@ -45,13 +45,41 @@ pub const Fallback = struct {
 /// Top of the em line box, not the baseline. Returns the logical advance in pixels.
 pub fn text(c: Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
     if (!std.math.isFinite(x) or !std.math.isFinite(y)) return 0;
-    return layout(c, x, y, str, s, null);
+    return layout(c, x, y, str, s, null, proportional(s), null);
 }
 
 /// The same kerning, tracking and fallback decisions as text().
 pub fn width(str: []const u8, s: Style) f32 {
-    return layout(null, 0, 0, str, s, null);
+    return layout(null, 0, 0, str, s, null, proportional(s), null);
 }
+
+fn proportional(s: Style) Face {
+    return if (s.bold) semibold else regular;
+}
+
+/// Fixed-pitch outlines for drawing on a terminal grid. Each built-in
+/// character advances one column. Coverage masks keep their native size
+/// and are centered within the scalar's columns. As with proportional
+/// text, check metrics for missing glyphs before committing a frame.
+pub const Mono = struct {
+    /// Pixels per column (1..256). Set Style.size to the desired em height.
+    pitch: f32,
+    /// Slant the built-in outlines. External masks are supplied as-is.
+    oblique: bool = false,
+
+    fn face(s: Style) Face {
+        return if (s.bold) Face.init(@embedFile("fonts/mono-700.bin")) else Face.init(@embedFile("fonts/mono-400.bin"));
+    }
+
+    pub fn text(mono: Mono, c: Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
+        if (!std.math.isFinite(x) or !std.math.isFinite(y)) return 0;
+        return layout(c, x, y, str, s, null, face(s), mono);
+    }
+
+    pub fn metrics(mono: Mono, str: []const u8, s: Style) Metrics {
+        return measure(str, s, face(s), mono);
+    }
+};
 
 /// Single-line geometry at (0,0), independent of opacity and clipping.
 /// Bounds enclose outline control points and the rectangles of raster masks.
@@ -79,8 +107,12 @@ pub const Metrics = extern struct {
 /// Use width for just the advance. This also visits the glyph outlines.
 /// Mask positions round to full pixels. Leave a pixel of padding when positioning.
 pub fn metrics(str: []const u8, s: Style) Metrics {
+    return measure(str, s, proportional(s), null);
+}
+
+fn measure(str: []const u8, s: Style, face: Face, grid: ?Mono) Metrics {
     var m = Metrics{ .left = std.math.inf(f32), .top = std.math.inf(f32), .right = -std.math.inf(f32), .bottom = -std.math.inf(f32) };
-    m.advance = layout(null, 0, 0, str, s, &m);
+    m.advance = layout(null, 0, 0, str, s, &m, face, grid);
     if (m.left > m.right) {
         m.left = 0;
         m.right = 0;
@@ -112,10 +144,11 @@ fn visible(c: Canvas, x: f32, y: f32, margin: f32) bool {
         x - margin <= asFloat(c.bounds.x1) and y - margin <= asFloat(c.bounds.y1);
 }
 
-fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style, bounds: ?*Metrics) f32 {
+fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style, bounds: ?*Metrics, f: Face, grid: ?Mono) f32 {
     if (!(s.size >= 1 and s.size <= 256 and s.tracking >= -64 and s.tracking <= 64)) return 0;
+    if (grid) |m| if (!(m.pitch >= 1 and m.pitch <= 256)) return 0;
     if (bounds) |b| b.baseline = s.size * 0.864;
-    const f = if (s.bold) semibold else regular;
+    const shape = Shape.init(s.size, grid);
     var remaining = str;
     var pen: f32 = 0;
     var prev: ?usize = null;
@@ -127,17 +160,19 @@ fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style, bounds: ?*
             if (s.fallback) |fallback| {
                 if (fallback.lookup(fallback.context, cp, s.size, s.bold)) |m| {
                     if (m.valid()) {
-                        if (target) |c| mask(c, x + pen, y, m, s.color, s.alpha);
+                        const advance = if (grid) |mo| mo.pitch * asFloat(@import("unicode.zig").cellWidth(cp)) else m.advance;
+                        const origin = pen + (advance - m.advance) * 0.5;
+                        if (target) |c| mask(c, x + origin, y, m, s.color, s.alpha);
                         if (bounds) |b| {
                             b.fallback +|= 1;
                             if (m.w != 0 and m.h != 0) {
-                                const left = @round(pen) + asFloat(m.left);
+                                const left = @round(origin) + asFloat(m.left);
                                 const top = asFloat(m.top);
                                 b.include(left, top);
                                 b.include(left + asFloat(m.w), top + asFloat(m.h));
                             }
                         }
-                        pen += m.advance;
+                        pen += advance;
                         prev = null;
                         continue;
                     }
@@ -154,15 +189,16 @@ fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style, bounds: ?*
             if (id == f.count - 1) b.missing +|= 1;
             const outline = f.ink[read16(entry, 4)..];
             for (0..entry[6]) |i| {
-                const p = pointAt(outline, i, pen, b.baseline, s.size / 1024);
+                const p = shape.pointAt(outline, i, pen, b.baseline);
                 b.include(p.x, p.y);
             }
         }
         if (target) |c| {
-            if (entry[6] > 0 and s.alpha > 0 and visible(c, x + pen, y, s.size * 2 + 2))
-                paint(c, x + pen, y, f.ink[read16(entry, 4)..], entry[6], s);
+            const margin = if (grid) |m| @max(m.pitch, s.size * 2 + 2) else s.size * 2 + 2;
+            if (entry[6] > 0 and s.alpha > 0 and visible(c, x + pen, y, margin))
+                paint(c, x + pen, y, f.ink[read16(entry, 4)..], entry[6], s, shape);
         }
-        pen += asFloat(read16(entry, 2)) * s.size / 2048;
+        pen += if (grid) |m| m.pitch else asFloat(read16(entry, 2)) * s.size / 2048;
     }
     return pen;
 }
@@ -334,27 +370,50 @@ const Strip = struct {
     }
 };
 
-fn pointAt(bytes: []const u8, i: usize, x: f32, baseline: f32, scale: f32) Point {
-    const bits = std.mem.readInt(u24, bytes[i * 3 ..][0..3], .little);
-    return .{
-        .x = x + (asFloat(bits & 2047) - 256) * scale,
-        .y = baseline - (asFloat((bits >> 11) & 2047) - 384) * scale,
-        .control = bits & 0x400000 != 0,
-        .last = bits & 0x800000 != 0,
-    };
-}
+/// The same transform bounds and rasterizes an outline. The Noto subset
+/// occupies 600 units per 1000 em. Center it in wide columns and reserve
+/// the side bearings for the slant in oblique runs.
+const Shape = struct {
+    sx: f32,
+    sy: f32,
+    offset: f32 = 0,
+    shear: f32 = 0,
 
-fn paint(c: Canvas, x: f32, y: f32, bytes: []const u8, count: usize, s: Style) void {
+    fn init(size: f32, grid: ?Mono) Shape {
+        const scale = size / 1024;
+        const mono = grid orelse return .{ .sx = scale, .sy = scale };
+        const w = @min(size * 0.6, mono.pitch);
+        const shear: f32 = if (mono.oblique) 0.18 * w else 0;
+        return .{
+            .sx = (w - 1.26 * shear) / (1024 * 0.6),
+            .sy = scale,
+            .offset = (mono.pitch - w) / 2 + 0.25 * shear,
+            .shear = shear / 1024,
+        };
+    }
+
+    fn pointAt(self: Shape, bytes: []const u8, i: usize, x: f32, baseline: f32) Point {
+        const bits = std.mem.readInt(u24, bytes[i * 3 ..][0..3], .little);
+        const up = asFloat((bits >> 11) & 2047) - 384;
+        return .{
+            .x = x + (asFloat(bits & 2047) - 256) * self.sx + self.offset + up * self.shear,
+            .y = baseline - up * self.sy,
+            .control = bits & 0x400000 != 0,
+            .last = bits & 0x800000 != 0,
+        };
+    }
+};
+
+fn paint(c: Canvas, x: f32, y: f32, bytes: []const u8, count: usize, s: Style, shape: Shape) void {
     var storage: [96]Point = undefined;
     const points = storage[0..count];
     const baseline = y + s.size * 0.864;
-    const scale = s.size / 1024;
     var left = x;
     var right = x;
     var top = baseline;
     var bottom = baseline;
     for (points, 0..) |*pt, i| {
-        pt.* = pointAt(bytes, i, x, baseline, scale);
+        pt.* = shape.pointAt(bytes, i, x, baseline);
         left = @min(left, pt.x);
         right = @max(right, pt.x);
         top = @min(top, pt.y);
@@ -556,4 +615,57 @@ test "visible pixels of every built-in shape stay inside its outline bounds" {
 
 test {
     _ = PackedAtlas;
+}
+
+test "mono outlines preserve the terminal pitch, baseline and cell edges at either weight" {
+    const t = std.testing;
+    var dst: [64 * 48 * 3]u8 = @splat(0);
+    const c = (try raster.Surface.init(64, 48, &dst)).canvas();
+    for ([_]bool{ false, true }) |bold| {
+        const style = Style{ .size = 18, .bold = bold };
+        const face = Mono.face(style);
+        try t.expectEqual(regular.count, face.count);
+        for ([_]bool{ false, true }) |oblique| {
+            const face_grid = Mono{ .pitch = 10, .oblique = oblique };
+            for (0..face.count) |i| {
+                const data = face.entry(i);
+                const cp: u21 = @intCast(read16(data, 0));
+                try t.expectEqual(i, face.lookup(cp));
+                try t.expectEqual(i, regular.lookup(cp));
+                try t.expect(data[6] <= 96);
+                try t.expect(read16(data, 4) + @as(usize, data[6]) * 3 <= face.ink.len);
+                var buf: [4]u8 = undefined;
+                const count = try std.unicode.utf8Encode(cp, &buf);
+                const msg = buf[0..count];
+                const m = face_grid.metrics(msg, style);
+                try t.expect(m.left >= 0 and m.right <= 10);
+                try t.expectEqual(10, m.advance);
+                try t.expectEqual(m.advance, face_grid.text(c, 10, 4, msg, style));
+            }
+            try t.expectEqual(60, face_grid.metrics("iiiiWW", style).advance);
+            try t.expectEqual(60, face_grid.text(c, 0, 0, "←→AB↗↘", style));
+        }
+    }
+    for ([_]f32{ 0, -1, 257, std.math.inf(f32), std.math.nan(f32) }) |pitch| {
+        const bad = Mono{ .pitch = pitch };
+        try t.expectEqual(0, bad.text(c, 0, 0, "Q", .{}));
+        try t.expectEqual(Metrics{}, bad.metrics("Q", .{}));
+    }
+}
+
+test "mono centers a CJK coverage mask inside two columns and advances by cell width" {
+    const t = std.testing;
+    var bytes: [40 * 21 * 3]u8 = @splat(0);
+    const surface = try raster.Surface.init(40, 21, &bytes);
+    const grid = Mono{ .pitch = 10 };
+    const atlas = Atlas{ .size = 18, .glyphs = &.{
+        .{ .scalar = '字', .mask = .{ .bytes = &.{255}, .w = 1, .h = 1, .advance = 2, .top = 8 } },
+    } };
+    const style = Style{ .size = 18, .fallback = atlas.fallback(), .color = 0xabcdef };
+    const result = grid.metrics(" 字 ", style);
+    try t.expectEqual(1, result.fallback);
+    try t.expectEqual(19, result.left);
+    try t.expectEqual(40, result.advance);
+    try t.expectEqual(result.advance, grid.text(surface.canvas(), 0, 0, " 字 ", style));
+    try t.expectEqual(0xabcdef, surface.image().pixel(19, 8));
 }

@@ -384,6 +384,32 @@ export fn tidal_measure_image(handle: ?*Context, x: u32, y: u32, w: u32, h: u32,
     return 1;
 }
 
+const OverlayMetrics = extern struct { width: u32, height: u32, cell_w: u32, cell_h: u32 };
+
+fn overlaySize(ctx: *Context, c: core.Canvas) ?image.OverlaySize {
+    const metrics = images.measure(ctx.currentPictures(), c, ctx.renderer.mode == .mono) orelse return null;
+    return metrics.overlaySize(c.w, c.h);
+}
+
+export fn tidal_overlay_size(handle: ?*Context, area: ?*const draw_abi.Rect, out: ?*OverlayMetrics) u32 {
+    const ctx = handle orelse return 0;
+    const c = draw_abi.canvas(ctx, area) orelse return 0;
+    const dest = out orelse return 0;
+    const m = overlaySize(ctx, c) orelse return 0;
+    dest.* = .{ .width = @intCast(m.w), .height = @intCast(m.h), .cell_w = @intCast(m.cell_w), .cell_h = @intCast(m.cell_h) };
+    return 1;
+}
+
+export fn tidal_overlay_rgb(handle: ?*Context, area: ?*const draw_abi.Rect, ptr: ?[*]const u8, len: u32, src_w: u32, src_h: u32, background: u32) u32 {
+    const ctx = handle orelse return 0;
+    const q = ctx.currentPictures() orelse return 0;
+    const c = draw_abi.canvas(ctx, area) orelse return 0;
+    const size = overlaySize(ctx, c) orelse return 0;
+    if (src_w != size.w or src_h != size.h or background > 0xffffff) return 0;
+    const im = image.Image.init(src_w, src_h, (ptr orelse return 0)[0..len]) catch return 0;
+    return @intFromBool(q.overCells(c, im, background));
+}
+
 export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr: ?[*]const u8, len: u32, src_w: u32, src_h: u32, fit: u32, mode: u32, background: u32) u32 {
     const ctx = handle orelse return 0;
     const bytes = ptr orelse return 0;
@@ -797,6 +823,38 @@ test "SVG copies are atomic and preserve ANSI and the active color mode" {
     try t.expect(std.mem.indexOf(u8, buf[0..m], "#123456") == null);
     try t.expect(std.mem.indexOf(u8, buf[0..m], "⠁") != null);
     try t.expect(tidal_render(ctx) > 0);
+}
+
+test "overlay ABI preserves text when pixels are unavailable, invalid or obscured" {
+    const t = std.testing;
+    const ctx = tidal_create(4, 1).?;
+    defer tidal_destroy(ctx);
+    const area = draw_abi.Rect{ .x = 1, .y = 0, .w = 4, .h = 1 };
+    _ = tidal_text(ctx, 1, 0, 3, "Esc", 3, 0xffffff, 0, 0);
+    const grid = &ctx.renderer.grid;
+    const before = grid.cells[0..4].*;
+    var metrics: OverlayMetrics = undefined;
+    @memset(std.mem.asBytes(&metrics), 0xaa);
+    try t.expectEqual(0, tidal_overlay_size(ctx, &area, &metrics));
+    try t.expect(std.mem.allEqual(u8, std.mem.asBytes(&metrics), 0xaa));
+
+    const q = ctx.prepare(.{ .w = 40, .h = 20 }).?;
+    q.ticket = draw_ticket.load(.monotonic);
+    try t.expectEqual(1, tidal_overlay_size(ctx, &area, &metrics));
+    try t.expectEqual(OverlayMetrics{ .width = 30, .height = 20, .cell_w = 10, .cell_h = 20 }, metrics);
+    const data = [_]u8{77} ** (30 * 20 * 3);
+    try t.expectEqual(0, tidal_overlay_rgb(ctx, &area, null, data.len, 30, 20, 0));
+    try t.expectEqual(0, tidal_overlay_rgb(ctx, &area, &data, data.len - 1, 30, 20, 0));
+    try t.expectEqual(0, tidal_overlay_rgb(ctx, &area, &data, data.len, 20, 30, 0));
+    try t.expectEqual(0, tidal_overlay_rgb(ctx, &area, &data, data.len, 30, 20, 0x1000000));
+    try t.expectEqual(0, q.used);
+    try t.expectEqual(1, tidal_overlay_rgb(ctx, &area, &data, data.len, 30, 20, 0));
+    try t.expectEqualSlices(core.Cell, &before, grid.cells);
+    _ = tidal_text(ctx, 3, 0, 1, "!", 1, 0xffffff, 0, 0);
+    try t.expect(q.takeVisible(grid, 0, true) == null);
+    var text: [4]u8 = undefined;
+    try t.expectEqual(4, tidal_snapshot(ctx, &text, text.len));
+    try t.expectEqualStrings(" Es!", &text);
 }
 
 test "text and SVG previews keep overlays intact and queued graphics available to the presenter" {

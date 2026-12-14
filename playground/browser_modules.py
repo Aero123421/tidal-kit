@@ -17,11 +17,14 @@ def inline_module(name, export):
 
 
 def screen_modules():
-    core, count = re.subn(r'^import .*(?:batch|input|data-grid|text-area|picker)\.js.*$', '',
-                          source("index"), flags=re.M)
-    if count != 5:
-        raise ValueError("Expected the five screen dependencies in index.js")
+    dependencies = ("batch", "input", "abi", "data-grid", "text-area", "picker")
+    # The private ABI helpers have a multiline list of named imports.
+    imports = re.compile(r'^import\s+\{[^}]*\}\s+from "\./([\w-]+)\.js";$', re.M)
+    core = source("index")
+    if sorted(imports.findall(core)) != sorted(dependencies):
+        raise ValueError("Unexpected screen dependencies in index.js")
+    core = imports.sub("", core)
     modules = [source("batch"), source("input")]
-    for name in ("data-grid", "text-area", "picker"):
+    for name in dependencies[2:]:
         modules.append(re.sub(r'^export ', '', source(name), flags=re.M))
     return [*modules, core, inline_module("canvas", "CanvasRenderer")]

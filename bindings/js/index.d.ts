@@ -96,6 +96,71 @@ export interface HintLayout {
   /** Original index at a local column, or null for gaps and padding. */
   hit(column: number): number | null;
 }
+export type ThemePreset = "default" | "dusk" | "highContrastDark" | "highContrastLight" | "paper" | "harbor";
+export type DesignRole = "text" | "muted" | "accent" | "border" | "surface" | "control" | "keycap" | "selection" | "progress";
+export interface DesignOptions {
+  theme?: Theme;
+  hovered?: boolean;
+  selected?: boolean;
+  focused?: boolean;
+  pressed?: boolean;
+  disabled?: boolean;
+}
+export type HintVariant = "minimal" | "keycaps" | "segmented" | "floating" | "toolbar";
+export interface HintBarOptions extends HintStyle {
+  /** Defaults to minimal. Floating needs three rows, toolbar two. */
+  variant?: HintVariant;
+  theme?: Theme;
+  /** Cells per side of the item (0..8192). Keycaps also pad the key
+   * before its label. Omit for automatic. */
+  padding?: number;
+  /** Preferred content widths before padding, in cells (0..8192) by input index.
+   * Zero or omitted entries use natural widths. Extra space is inert.
+   * All reservations yield together when space is tight. */
+  reserve?: readonly number[];
+  /** Use additional rows if available. Defaults to false. */
+  wrap?: boolean;
+  /** Omit for the variant default. An empty string suppresses separators. */
+  separator?: string;
+  /** Accent this item's key and label without selecting it. Zero-based. */
+  primary?: number | null;
+  /** First right-aligned item (zero-based). Earlier items align left. Overrides align. */
+  trailing?: number | null;
+  /** Interaction states use original zero-based indices. */
+  hovered?: number | null;
+  selected?: number | null;
+  focused?: number | null;
+  /** Reusable across measurement and successive draws. */
+  disabled?: readonly number[] | ReadonlySet<number>;
+  surface?: Style;
+  divider?: Style;
+}
+export interface HintPlacement {
+  readonly bounds: Required<Bounds>;
+  /** Includes key padding. */
+  readonly cap: Required<Bounds>;
+  readonly key: Required<Bounds>;
+  readonly label: Required<Bounds>;
+  /** Separator preceding this item. */
+  readonly separator: Required<Bounds>;
+  readonly compact: boolean;
+  readonly disabled: boolean;
+}
+export interface HintBarLayout {
+  readonly shown: number;
+  /** All rectangles are local to the bar. The frame includes any border. */
+  readonly frame: Required<Bounds>;
+  /** Actual variant after fallback to fit available rows. */
+  readonly variant: HintVariant;
+  readonly gap: number;
+  readonly padding: number;
+  /** Resolved background color under the bar. */
+  readonly background: Color;
+  /** One slot per input item. Hidden items have zero-width bounds. */
+  readonly slots: readonly HintPlacement[];
+  /** Original index at a local cell, or null for disabled items, gaps and borders. */
+  hit(x: number, y: number): number | null;
+}
 export interface LayerOptions extends Bounds {
   /** Crop origin in the saved layer, in cells. Defaults to (0, 0). */
   sourceX?: number;
@@ -453,6 +518,11 @@ export declare class Tidal {
   hints(items: readonly HintItem[], options?: HintOptions): HintLayout;
   /** Plan the row at a given width (0..8192) without touching the screen. */
   measureHints(width: number, items: readonly HintItem[], options?: HintStyle): HintLayout;
+  readonly supportsHintBar: boolean;
+  /** Paint the frame rows in clipped local bounds. At most 64 hints and 1 MiB of UTF-8 including the separator. */
+  hintBar(items: readonly HintItem[], options?: HintBarOptions & Bounds): HintBarLayout;
+  /** Plan without drawing. Width and height are in 0..8192. */
+  measureHintBar(width: number, height: number, items: readonly HintItem[], options?: HintBarOptions): HintBarLayout;
   /** False on older Wasm builds without layer support. */
   readonly supportsLayers: boolean;
   /** Copy a clipped local rectangle. Pending high-resolution images cannot be captured. */
@@ -483,6 +553,10 @@ export declare class Tidal {
   /** Keep the background and adjust inks for RGB and xterm indexed color.
    * Throws RangeError if the requested contrast cannot be met. */
   themeFromColors(colors: ThemeColors): Readonly<Required<Theme>>;
+  /** Both themePreset and designStyle are available. */
+  readonly supportsDesign: boolean;
+  themePreset(name: ThemePreset): Readonly<Required<Theme>>;
+  designStyle(role: DesignRole, options?: DesignOptions): Required<Style>;
   /** Convert sRGB to OKLCH. Grays have zero chroma and hue. */
   oklchFromRGB(rgb: Color): Oklch;
   /** Map to sRGB by reducing chroma. Nonfinite components become zero,
@@ -610,6 +684,7 @@ export declare class Region {
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
+  "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |

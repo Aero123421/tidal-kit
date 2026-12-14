@@ -8,6 +8,10 @@ const Signal = @import("trace.zig").Raster;
 const Image = @import("image.zig").Image;
 const ImageView = @import("viewport_ffi.zig").View;
 const font = @import("typeface.zig");
+const abi = @import("abi_draw.zig");
+const bar_abi = @import("abi_hints.zig");
+const hints = @import("hints.zig");
+const hint_pixels = @import("hint_pixels.zig");
 const alloc = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_pixels = 8 * 1024 * 1024;
 const max_string = 4096;
@@ -140,6 +144,27 @@ export fn tidal_pixels_color_at(handle: ?*const Context, x: u32, y: u32) u32 {
     if (x >= ctx.surface.w or y >= ctx.surface.h) return invalid;
     return ctx.surface.image().pixel(x, y);
 }
+export fn tidal_pixels_hint_bar(handle: ?*Context, area: ?*const abi.Rect, cell_w: u32, cell_h: u32, raw: ?[*]const bar_abi.Hint, count: u32, style: ?*const bar_abi.BarOptions, theme: ?*const abi.Theme, slots: ?[*]bar_abi.Placement, out: ?*bar_abi.BarLayout, clip: ?*abi.Rect) u32 {
+    const invalid = std.math.maxInt(u32);
+    const ctx = handle orelse return invalid;
+    const rect = area orelse return invalid;
+    if (count > hints.max_items) return invalid;
+    var scratch: [hints.max_items]hints.Item = undefined;
+    const items = scratch[0..count];
+    const options = bar_abi.decode(items, raw, style, theme) orelse return invalid;
+    const result = hint_pixels.bar(ctx.view, rect.area(), items, options, .{
+        .cell_w = cell_w,
+        .cell_h = cell_h,
+        .fallback = ctx.fallback(),
+    }) catch |err| return switch (err) {
+        error.MissingGlyph, error.TextTooLarge => invalid - 1,
+        else => invalid,
+    };
+    const b = result.clip;
+    if (clip) |dest| dest.* = abi.Rect.fromRect(.{ .x = b.x0, .y = b.y0, .w = b.x1 - b.x0, .h = b.y1 - b.y0 });
+    return bar_abi.write(&result.cells, slots, out);
+}
+
 export fn tidal_pixels_input(handle: ?*Context, n: u32) ?[*]u8 {
     const ctx = handle orelse return null;
     if (n == 0 or n > 3 * max_pixels) return null;
@@ -424,6 +449,50 @@ test "pixel ABI nested clipping and invalid drawing inputs" {
         try expect(ctx.surface.image().pixel(x, y) == expected);
     };
 }
+test "pixel ABI hint bar rejects bad input and requests cell fallback atomically" {
+    const ctx = tidal_pixels_create(120, 24) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(ctx);
+    try expect(tidal_pixels_clear(ctx, 0x555555) == 1);
+    try expect(tidal_pixels_push_clip(ctx, 3, 1, 100, 20) == 1);
+    const area = abi.Rect{ .x = 0, .y = 0, .w = 120, .h = 24 };
+    const invalid = std.math.maxInt(u32);
+    const Case = struct {
+        x: u32 = 0,
+        cw: u32 = 10,
+        ch: u32 = 24,
+        label: []const u8 = "Save",
+        status: u32 = invalid,
+    };
+    var item = std.mem.zeroes(bar_abi.Hint);
+    item.key = "S";
+    item.key_len = 1;
+    var slots: [1]bar_abi.Placement = undefined;
+    var layout: bar_abi.BarLayout = undefined;
+    var clip: abi.Rect = undefined;
+    inline for (.{ &slots, &layout, &clip }) |dest| @memset(std.mem.asBytes(dest), 0xaa);
+    for ([_]Case{
+        .{ .x = invalid },
+        .{ .cw = 0 },
+        .{ .ch = 8193 },
+        .{ .label = "\xff" },
+        .{ .label = "保存", .status = invalid - 1 },
+    }) |case| {
+        var rect = area;
+        rect.x = case.x;
+        item.label = case.label.ptr;
+        item.label_len = @intCast(case.label.len);
+        try std.testing.expectEqual(case.status, tidal_pixels_hint_bar(ctx, &rect, case.cw, case.ch, &.{item}, 1, null, null, &slots, &layout, &clip));
+        inline for (.{ &slots, &layout, &clip }) |dest| try expect(std.mem.allEqual(u8, std.mem.asBytes(dest), 0xaa));
+        try expect(std.mem.allEqual(u8, ctx.surface.bytes, 0x55));
+    }
+    item.label = "Save";
+    item.label_len = 4;
+    try expect(tidal_pixels_hint_bar(ctx, &area, 10, 24, &.{item}, 1, null, null, &slots, &layout, &clip) == 1);
+    try std.testing.expectEqual(abi.Rect{ .x = 3, .y = 1, .w = 100, .h = 20 }, clip);
+    try expect(slots[0].key.w == 1 and layout.frame.h == 1);
+    try expect(tidal_pixels_pop_clip(ctx) == 1);
+}
+
 test "pixel ABI font text, compositing, scratch lifetime and Kitty output" {
     const ctx = tidal_pixels_create(80, 32) orelse return error.OutOfMemory;
     defer tidal_pixels_destroy(ctx);

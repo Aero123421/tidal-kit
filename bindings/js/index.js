@@ -1,3 +1,5 @@
+import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect, defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge, prepareHintBar, packHintBar, readHintBar } from "./abi.js";
+export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
@@ -5,11 +7,6 @@ import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
 import { Picker, createPicker } from "./picker.js";
 export { DataGrid, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
-const MAX = 1 << 20;
-const FG = 0xf2f1fc;
-const BG = 0x0b0e18;
-const ACCENT = 0x69e1e5;
-const encoder = new TextEncoder();
 const snapshotDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const key = Symbol("Tidal");
 const liveActions = ["update", "log", "finish", "clear"];
@@ -19,22 +16,7 @@ export const Attr = Object.freeze({
   bold: 1, dim: 2, italic: 4, underline: 8, reverse: 16, strike: 32,
 });
 
-function uint(n, name, max = 0x7fffffff) {
-  if (!Number.isInteger(n) || n < 0 || n > max)
-    throw new RangeError(`${name} must be an integer in 0..${max}`);
-  return n;
-}
-
-const rgb = n => uint(n, "color", 0xffffff);
-const flags = n => uint(n, "attrs", 63);
-
 const popupSides = ["below", "above", "right", "left"];
-function popupEnum(value, choices) {
-  const i = choices.indexOf(value);
-  if (i < 0) throw new RangeError("Expected " + choices.join(", "));
-  return i;
-}
-
 // OKLCH's conversion and gamut helpers define nonfinite behavior in Zig.
 // Reject JS coercion but preserve all numeric inputs for the shared core.
 function oklchNumber(value) {
@@ -81,11 +63,12 @@ async function instantiateCore(wasm) {
   return exports;
 }
 
-let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints, regionForm;
+let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints, regionHintBar, regionForm;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
     regionForm = (ui, area, label, options) => ui.#formRow(area, label, options);
+    regionHintBar = (ui, area, items, options = {}) => ui.#hintBar(area, prepareHintBar(items, options), options);
     regionHints = (ui, area, items, options) => ui.#hints(area, items, options);
     screenMode = ui => ui.#mode;
     inputContext = ui => ui.#ptr;
@@ -128,6 +111,10 @@ export class Tidal {
   get supportsSnapshotSvg() { return typeof this.#wasm?.tidal_snapshot_svg === "function"; }
   get supportsLive() { return typeof this.#wasm?.tidal_render_live === "function"; }
   get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
+  get supportsHintBar() { return typeof this.#wasm?.tidal_hint_bar === "function"; }
+  get supportsDesign() {
+    return typeof this.#wasm?.tidal_theme_preset === "function" && typeof this.#wasm?.tidal_design_style === "function";
+  }
   get supportsLayers() {
     const w = this.#wasm;
     return !!(w?.tidal_layer_capture && w.tidal_layer_draw && w.tidal_layer_destroy);
@@ -573,6 +560,63 @@ export class Tidal {
       messageClipped: !!result.getUint32(76, true) };
   }
 
+  hintBar(items, options) { return regionHintBar(this, this, items, options); }
+  measureHintBar(width, height, items, options = {}) {
+    return this.#hintBar(null, prepareHintBar(items, options), {
+      x: 0, y: 0, width: uint(width, "width", 8192), height: uint(height, "height", 8192),
+    });
+  }
+
+  static [hintBarBridge](area, bar, bounds, paint) {
+    const ui = area instanceof Region ? regionScreen(area) : area;
+    if (!(ui instanceof Tidal)) throw new TypeError("Expected a Tidal screen or Region");
+    return ui.#hintBar(area, bar, bounds, paint);
+  }
+
+  #hintBar(area, bar, bounds, paint) {
+    const r = area ? cellRect(area, bounds) : bounds;
+    this.#open();
+    const wasm = this.#wasm;
+    if (!wasm.tidal_hint_bar) throw new Error("hintBar requires a matching tidal.wasm");
+
+    const rect = this.#words(Math.ceil(bar.bytes / 4));
+    const args = packHintBar(wasm.memory, rect, r, bar);
+    const shown = wasm.tidal_hint_bar(area ? this.#ptr : 0, rect, ...args) >>> 0;
+    const result = readHintBar(wasm.memory, rect, bar, shown);
+    if (area) this.#coverEditor(r.x, r.y, r.width, result.frame.height);
+    if (paint && result.shown && wasm.tidal_overlay_size && wasm.tidal_overlay_rgb) {
+      // The painter clears full rows, including space outside the aligned frame.
+      this.#overlayBar({ ...r, height: result.frame.height }, result, paint);
+    }
+    return result;
+  }
+
+  #overlayBar(r, layout, paint) {
+    const wasm = this.#wasm;
+    const rect = this.#words(8); // Already reserved by the cell pass.
+    writeWords(new DataView(wasm.memory.buffer), rect, [r.x, r.y, r.width, r.height]);
+    if (wasm.tidal_overlay_size(this.#ptr, rect, rect + 16) !== 1) return;
+    const data = new DataView(wasm.memory.buffer, rect + 16, 16);
+    const width = data.getUint32(0, true), height = data.getUint32(4, true);
+    const cw = data.getUint32(8, true), ch = data.getUint32(12, true);
+    if (!cw || !ch || width !== r.width * cw || height !== r.height * ch) return;
+    const bytes = paint(width, height, cw, ch, layout);
+    if (!bytes || bytes.length !== width * height * 3) return;
+    // Reuse scratch for small bars. A larger reservation may move the rect.
+    const n = bytes.length;
+    const keep = n + 19 <= MAX && this.#reserve(n + 19);
+    const area = keep ? this.#words(4) : rect;
+    const ptr = keep ? area + 16 : wasm.tidal_alloc(n) >>> 0;
+    if (!ptr) return;
+    try {
+      if (area !== rect) writeWords(new DataView(wasm.memory.buffer), area, [r.x, r.y, r.width, r.height]);
+      new Uint8Array(wasm.memory.buffer, ptr, n).set(bytes);
+      wasm.tidal_overlay_rgb(this.#ptr, area, ptr, n, width, height, layout.background);
+    } finally {
+      if (!keep) wasm.tidal_free(ptr, n);
+    }
+  }
+
   hints(items, options) { return this.#hints(this, items, options); }
   measureHints(width, items, options) { return this.#hints(uint(width, "width", 8192), items, options); }
 
@@ -584,16 +628,7 @@ export class Tidal {
     const style = [uint(gap, "gap", 0xffffffff), popupEnum(align, ["left", "center", "right"]),
       pressed == null ? 0 : uint(pressed, "pressed", count - 1) + 1,
       ...hintStyle(key, FG, Attr.bold), ...hintStyle(label, 0x959fbc, 0)];
-    let units = 0;
-    const rows = Array.from({ length: count }, (_, i) => {
-      const { key, label = "", compact, priority = 0 } = items[i];
-      if (typeof key !== "string" || typeof label !== "string" ||
-          (compact !== undefined && typeof compact !== "string"))
-        throw new TypeError("Expected hint text");
-      units += key.length + label.length + (compact?.length ?? 0);
-      if (units > MAX) throw new RangeError("Hint text exceeds 1 MiB");
-      return { key, label, compact, priority: uint(priority, "priority", 255) };
-    });
+    const { rows, capacity } = hintRows(items, count);
     const measure = typeof area === "number";
     const r = measure ? { x: 0, y: 0, width: area, height: 1 } : cellRect(area, { x, y, width, height });
     this.#open();
@@ -601,29 +636,13 @@ export class Tidal {
     if (!wasm.tidal_hints) throw new Error("hints requires a matching tidal.wasm");
 
     // One rect, style, 7-word item records, 3-word spans and UTF-8 pool.
-    const capacity = Math.min(MAX, units * 3);
     const rect = this.#words(4 + 9 + count * 10 + Math.ceil(capacity / 4));
     const styles = rect + 16, table = styles + 36, out = table + 28 * count;
     const pool = new Uint8Array(wasm.memory.buffer, out + 12 * count, capacity);
     const data = new DataView(wasm.memory.buffer);
     writeWords(data, rect, [r.x, r.y, r.width, r.height]);
     writeWords(data, styles, style);
-    let used = 0;
-    function pack(offset, value) {
-      const { read, written } = encoder.encodeInto(value ?? "", pool.subarray(used));
-      if (read !== (value?.length ?? 0)) throw new RangeError("UTF-8 hint text exceeds 1 MiB");
-      // A missing compact label forbids shortening. Empty allows a bare key.
-      data.setUint32(offset, value === undefined ? 0 : pool.byteOffset + used, true);
-      data.setUint32(offset + 4, written, true);
-      used += written;
-    }
-    rows.forEach(({ key, label, compact, priority }, i) => {
-      const offset = table + i * 28;
-      pack(offset, key);
-      pack(offset + 8, label);
-      pack(offset + 16, compact);
-      data.setUint32(offset + 24, priority, true);
-    });
+    packHints(data, pool, table, rows);
     const shown = wasm.tidal_hints(measure ? 0 : this.#ptr, rect, table, count, styles, out) >>> 0;
     if (shown > count) throw new Error("Tidal hint layout failed");
     if (!measure && r.height) this.#coverEditor(r.x, r.y, r.width, 1);
@@ -857,12 +876,38 @@ export class Tidal {
     const ptr = this.#words(6);
     if (!w.tidal_theme_from_colors(rgb(bg), rgb(fg), rgb(accent), Number(highContrast), ptr))
       throw new RangeError("Cannot meet the requested contrast with this background in RGB and indexed color");
-    const out = new DataView(w.memory.buffer, ptr, 24);
-    return Object.freeze({
-      bg: out.getUint32(0, true), fg: out.getUint32(4, true), muted: out.getUint32(8, true),
-      edge: out.getUint32(12, true), accent: out.getUint32(16, true), surface: out.getUint32(20, true),
-      attrs: 0,
-    });
+    return readTheme(w, ptr);
+  }
+
+  themePreset(name) {
+    const preset = popupEnum(name, themePresets);
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_theme_preset) throw new Error("themePreset requires a matching tidal.wasm");
+    const ptr = this.#words(6);
+    if (!w.tidal_theme_preset(preset, ptr)) throw new Error("Tidal theme preset failed");
+    return readTheme(w, ptr);
+  }
+
+  designStyle(role, options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("Expected design options");
+    const id = popupEnum(role, designRoles);
+    const colors = designTheme(options.theme);
+    let state = 0;
+    for (const [i, name] of designStates.entries()) {
+      const value = options[name];
+      if (value === undefined) continue;
+      if (typeof value !== "boolean") throw new TypeError("Expected boolean " + name);
+      if (value) state |= 1 << i;
+    }
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_design_style) throw new Error("designStyle requires a matching tidal.wasm");
+    const ptr = this.#words(9);
+    if (colors) writeWords(new DataView(w.memory.buffer), ptr, colors);
+    if (!w.tidal_design_style(colors ? ptr : 0, id, state, ptr + 24)) throw new Error("Tidal design style failed");
+    const data = new DataView(w.memory.buffer, ptr + 24, 12);
+    return { fg: data.getUint32(0, true), bg: data.getUint32(4, true), attrs: data.getUint32(8, true) };
   }
 
   oklchFromRGB(color) {
@@ -1038,10 +1083,17 @@ export class Tidal {
   }
 }
 
-function hintStyle(style = {}, fg, attrs) {
-  if (!style || typeof style !== "object" || Array.isArray(style)) throw new TypeError("Expected a hint style");
-  const { fg: ink = fg, bg = BG, attrs: mask = attrs } = style;
-  return [rgb(ink), rgb(bg), flags(mask)];
+const themePresets = ["default", "dusk", "highContrastDark", "highContrastLight", "paper", "harbor"];
+const designRoles = ["text", "muted", "accent", "border", "surface", "control", "keycap", "selection", "progress"];
+const designStates = ["hovered", "selected", "focused", "pressed", "disabled"];
+
+function readTheme(w, ptr) {
+  const out = new DataView(w.memory.buffer, ptr, 24);
+  return Object.freeze({
+    bg: out.getUint32(0, true), fg: out.getUint32(4, true), muted: out.getUint32(8, true),
+    edge: out.getUint32(12, true), accent: out.getUint32(16, true), surface: out.getUint32(20, true),
+    attrs: 0,
+  });
 }
 
 class HintLayout {
@@ -1112,11 +1164,17 @@ export class Region {
   get height() { return Math.max(0, Math.min(this.#box.height, this.#ui.height - this.y)); }
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   get supportsRestyle() { return this.#ui.supportsRestyle; }
+  get supportsHintBar() { return this.#ui.supportsHintBar; }
+  get supportsDesign() { return this.#ui.supportsDesign; }
   get supportsLayers() { return this.#ui.supportsLayers; }
   captureLayer(bounds) { return this.#ui.captureLayer(cellRect(this, bounds)); }
   drawLayer(layer, options) { paintLayer(layer, this, options); }
   formRow(label, options) { return regionForm(this.#ui, this, label, options); }
   measureFormRow(width, height, label, options) { return this.#ui.measureFormRow(width, height, label, options); }
+  hintBar(items, options) { return regionHintBar(this.#ui, this, items, options); }
+  measureHintBar(width, height, items, options) { return this.#ui.measureHintBar(width, height, items, options); }
+  themePreset(name) { return this.#ui.themePreset(name); }
+  designStyle(role, options) { return this.#ui.designStyle(role, options); }
   hints(items, options) { return regionHints(this.#ui, this, items, options); }
   measureHints(width, items, options) { return this.#ui.measureHints(width, items, options); }
   restyle(options) { restyleCells(this.#ui, this, options); }
@@ -1259,10 +1317,6 @@ const docOps = ["create", "destroy", "data", "rows", "reflow", "row", "locate", 
 function docSpan(span, size, foreground = FG, background = BG) {
   const { start, end, fg = foreground, bg = background, attrs = 0, tag = 0 } = span;
   return [uint(start, "start", size), uint(end, "end", size), rgb(fg), rgb(bg), flags(attrs), uint(tag, "tag", 0xffffffff)];
-}
-
-function writeWords(data, offset, words) {
-  for (let i = 0; i < words.length; i++) data.setUint32(offset + i * 4, words[i], true);
 }
 
 // Layer handles never cross Wasm instances or escape through public fields.
@@ -2092,11 +2146,6 @@ function drawTrace(ui, area, values, { x, y, width, height, extent = null, style
   return new TracePlot(key, ui, ptr + 124);
 }
 
-function readRect(data, offset = 0) {
-  return { x: data.getUint32(offset, true), y: data.getUint32(offset + 4, true),
-    width: data.getUint32(offset + 8, true), height: data.getUint32(offset + 12, true) };
-}
-
 /** Absolute geometry of one page. Retain no view into shared Wasm scratch. */
 export class Tiles {
   #screen;
@@ -2393,11 +2442,6 @@ export function view(painter, options = {}) {
 }
 export const virtualList = (options, item) => ({ kind: "virtual", options, item });
 
-export const defaultTheme = Object.freeze({
-  fg: FG, bg: BG, accent: ACCENT, muted: 0x929fb9, surface: 0x1a2339,
-  edge: 0x37415a, attrs: 0,
-});
-
 // Keep the existing JS default. The other palettes mirror widgets.Theme,
 // where the background for controls is called "selected".
 export const themes = Object.freeze({
@@ -2415,17 +2459,6 @@ export const themes = Object.freeze({
     surface: 0xe5f0ff, edge: 0x72798a, attrs: 0,
   }),
 });
-
-function palette(parent, overrides) {
-  if (!overrides) return parent;
-  if (overrides === defaultTheme) return defaultTheme;
-  const result = { ...parent };
-  for (const name of ["fg", "bg", "accent", "muted", "surface", "edge"]) {
-    if (overrides[name] !== undefined) result[name] = rgb(overrides[name]);
-  }
-  if (overrides.attrs !== undefined) result.attrs = flags(overrides.attrs);
-  return result;
-}
 
 // Measure once for painting, popup anchoring and input. Alignment uses
 // the full string even when the last glyph cannot fit in the remaining cell.

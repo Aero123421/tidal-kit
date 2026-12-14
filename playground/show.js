@@ -113,7 +113,7 @@ function bars(ui, w, h, time, amount, [light, mid, dark]) {
   ui.draw(column({ bg, gap: 1 }, ...rows), { x: 2, y: 3, width: w - 4, height: h - 7 });
 }
 
-function paintScene(ui, settings, time, paused) {
+function paintScene(ui, settings, time, paused, pressed = null) {
   const { title, sketch, colors, amount, meter } = settings;
   const w = Math.min(ui.width, 180), h = Math.min(ui.height, 56);
   const fg = colors[0], bg = 0x0b101a, muted = 0x9ba8c3;
@@ -124,10 +124,22 @@ function paintScene(ui, settings, time, paused) {
   }
   ui.text(2, 1, title, { fg, bg, maxWidth: w - 15 });
   ui.text(w - 8, 1, paused ? "PAUSED" : "ONLINE", { fg: muted, bg });
-  sketch(ui, w, h, time, amount, colors);
-  ui.text(2, h - 3, meter, { fg: muted, bg });
-  ui.progress(14, h - 3, w - 23, amount, { fg, bg: 0x222c41 });
-  ui.text(w - 6, h - 3, Math.round(amount * 100) + "%", { fg, bg });
+  const rows = settings.variant === "floating" ? 3 : settings.variant === "toolbar" ? 2 : 1;
+  const y = h - rows;
+  sketch(ui, w, y + 1, time, amount, colors);
+  ui.text(2, y - 2, meter, { fg: muted, bg });
+  ui.progress(14, y - 2, w - 23, amount, { fg, bg: 0x222c41 });
+  ui.text(w - 6, y - 2, Math.round(amount * 100) + "%", { fg, bg });
+  const layout = ui.hintBar([
+    { key: "Space", label: paused ? "Play" : "Pause" },
+    { key: "→", label: "Step" },
+    { key: "0", label: "Reset" },
+  ], {
+    x: 2, y, width: w - 4, height: rows, variant: settings.variant,
+    reserve: [settings.variant === "toolbar" ? 5 : 11],
+    theme: { bg, muted, accent: fg }, primary: 0, trailing: 2, pressed,
+  });
+  return { x: 2, y, layout };
 }
 
 const scenes = [
@@ -138,11 +150,57 @@ const scenes = [
 let mode = 0, palette = 0, time = 0, prev = 0, stats = 0, animation = 0;
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 let customTitle = false, paused = motion.matches;
-let settings;
+let settings, bar, hold;
+
+// Included verbatim in the terminal sample. Use the last painted layout for input.
+function terminal(settings) {
+  let time = 0, paused, bar, revision, pressed = null, focused = true;
+
+  function activate(index) {
+    if (index === 0) paused = !paused;
+    else {
+      paused = true;
+      time = index === 1 ? time + settings.speed / 30 : 0;
+    }
+  }
+
+  return {
+    mouse: true, focus: true, fps: 30, animating: () => !paused,
+    draw(ui, { delta, reducedMotion }) {
+      paused ??= reducedMotion;
+      if (!paused) time += delta * settings.speed;
+      if (revision !== ui.sizeRevision) pressed = null;
+      revision = ui.sizeRevision;
+      bar = paintScene(ui, settings, time, paused, pressed);
+    },
+    onEvent(event, { stop }) {
+      if (event.type === "focus") focused = event.focused;
+      // Some terminals do not name the button on release.
+      const release = event.kind === "release" && event.button === "none";
+      if (event.type === "mouse" && focused && !event.cancelled && bar && (event.button === "left" || release)) {
+        const hit = bar.layout.hit(event.x - bar.x, event.y - bar.y);
+        if (event.kind === "press") pressed = hit;
+        else if (hit !== pressed) pressed = null;
+        else if (event.kind === "release" && pressed !== null) {
+          pressed = null;
+          activate(hit);
+        }
+        return;
+      }
+      // Focus changes, paste, cancelled drags and keys all end a hold.
+      pressed = null;
+      if (event.type !== "key" || event.alt || event.ctrl) return;
+      if (event.code === "escape" || event.text === "q" || event.text === "Q") stop();
+      else if (event.text === " ") activate(0);
+      else if (event.code === "right") activate(1);
+      else if (event.text === "0") activate(2);
+    },
+  };
+}
 
 // Stringify the title as data, including directional controls that could
 // otherwise make copied source misleading. Never execute preview text.
-function sample({ title, sketch, colors, speed, amount, meter }) {
+function sample({ title, sketch, colors, speed, amount, meter, variant }) {
   const quote = JSON.stringify(title).replace(/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
     ch => "\\u" + ch.codePointAt(0).toString(16).padStart(4, "0"));
   const imports = sketch === bars ? "runApp, column, row, text, progress" : "runApp";
@@ -152,6 +210,7 @@ function sample({ title, sketch, colors, speed, amount, meter }) {
     'const settings = {',
     '  title: ' + quote + ',',
     '  sketch: ' + sketch.name + ',',
+    '  variant: ' + JSON.stringify(variant) + ',',
     '  colors: [' + colors.map(c => "0x" + hex(c)).join(", ") + '],',
     '  speed: ' + speed + ', amount: ' + amount + ', meter: "' + meter + '",',
     '};',
@@ -160,13 +219,9 @@ function sample({ title, sketch, colors, speed, amount, meter }) {
     '',
     paintScene.toString(),
     '',
-    'await runApp({',
-    '  draw(ui, { time, reducedMotion, requestFrame }) {',
-    '    const t = reducedMotion ? 0 : time * settings.speed;',
-    '    paintScene(ui, settings, t, reducedMotion);',
-    '    requestFrame(30);',
-    '  },',
-    '});',
+    terminal.toString(),
+    '',
+    'await runApp(terminal(settings));',
   ].join("\n");
 }
 
@@ -188,7 +243,7 @@ function preview(source) {
 
 function draw() {
   const start = performance.now();
-  paintScene(ui, settings, time, paused);
+  bar = paintScene(ui, settings, time, paused, hold?.index);
   const bytes = screenView.present(ui), ms = performance.now() - start;
   if (paused || performance.now() - stats > 200 || !stats) {
     stats = performance.now();
@@ -207,6 +262,7 @@ function tick(now) {
 }
 
 function playback() {
+  hold = null;
   if (animation) cancelAnimationFrame(animation);
   animation = 0;
   updateLabels();
@@ -222,7 +278,9 @@ function playback() {
 function updateLabels() {
   const scene = scenes[mode];
   $("#pause").textContent = paused ? language("再生", "Play") : language("一時停止", "Pause");
-  canvas.setAttribute("aria-label", language(...scene.desc));
+  canvas.setAttribute("aria-label", language(...scene.desc) + language(
+    "。Space で再生・一時停止、右矢印で 1 コマ進み、0 でリセット。",
+    ". Space plays or pauses, right arrow steps, 0 resets."));
   $("#amount").textContent = language(...scene.label);
 }
 document.addEventListener("languagechange", updateLabels);
@@ -231,7 +289,7 @@ function sync() {
   const first = !settings, scene = scenes[mode];
   if (!customTitle) $("#label").value = "TIDAL  /  " + scene.title;
   settings = {
-    title: $("#label").value, colors: colors[palette], sketch: scene.sketch,
+    title: $("#label").value, variant: $("#variant").value, colors: colors[palette], sketch: scene.sketch,
     speed: +$("#speed").value, amount: +$("#height").value / 100, meter: scene.meter,
   };
   document.documentElement.style.setProperty("--accent", "#" + hex(settings.colors[0]));
@@ -259,12 +317,63 @@ group(".modes button", i => {
 group(".palettes button", i => { palette = i; });
 $("#label").oninput = () => { customTitle = true; sync(); };
 $("#height").oninput = $("#speed").oninput = sync;
-$("#pause").onclick = () => { paused = !paused; playback(); };
-$("#step").onclick = () => {
-  paused = true;
-  time += settings.speed / 30;
+$("#variant").onchange = sync;
+
+function activate(index) {
+  if (index === 0) paused = !paused;
+  else {
+    paused = true;
+    time = index === 1 ? time + settings.speed / 30 : 0;
+  }
   playback();
+}
+const keys = [" ", "ArrowRight", "0"];
+document.querySelectorAll(".transport button").forEach((button, i) => {
+  button.onclick = () => activate(i);
+});
+canvas.onkeydown = event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  const index = keys.indexOf(event.key);
+  if (index < 0) return;
+  event.preventDefault();
+  cancelHold();
+  if (!event.repeat || index === 1) activate(index);
 };
+
+function hit(event) {
+  const box = canvas.getBoundingClientRect();
+  const point = screenView.point((event.clientX - box.left) * canvas.width / box.width,
+                                 (event.clientY - box.top) * canvas.height / box.height);
+  return point && bar ? bar.layout.hit(point.x - bar.x, point.y - bar.y) : null;
+}
+function cancelHold() {
+  if (!hold) return;
+  hold = null;
+  draw();
+}
+canvas.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  canvas.focus({ preventScroll: true });
+  const index = hit(event);
+  if (index === null) return;
+  canvas.setPointerCapture(event.pointerId);
+  hold = { index, id: event.pointerId };
+  draw();
+};
+canvas.onpointermove = event => {
+  const index = hit(event);
+  canvas.style.cursor = index === null ? "" : "pointer";
+  if (hold?.id === event.pointerId && hold.index !== index) cancelHold();
+};
+canvas.onpointerup = event => {
+  if (hold?.id !== event.pointerId) return;
+  if (hit(event) !== hold.index) return cancelHold();
+  const { index } = hold;
+  hold = null;
+  activate(index);
+};
+canvas.onpointercancel = canvas.onlostpointercapture = canvas.onblur = cancelHold;
+window.addEventListener("blur", cancelHold);
 $("#copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("#code").textContent);
@@ -281,6 +390,7 @@ $("#copy").onclick = async () => {
 };
 
 function size() {
+  cancelHold();
   const width = canvas.clientWidth < 490 ? 42 : canvas.clientWidth < 710 ? 66 : 86;
   const height = width === 42 ? 18 : 22;
   if (ui.width === width && ui.height === height) return;

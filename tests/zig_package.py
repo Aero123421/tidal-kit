@@ -1,6 +1,7 @@
 """Verify the vendored source package and an independent Zig 0.14.1 consumer."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import gzip
 import os
 import re
 import shutil
@@ -59,6 +60,16 @@ def check_distribution(work, app):
 
 with TemporaryDirectory(prefix="tidal downstream ") as temp:
     work = Path(temp)
+    # A developer can check the package without replacing a release archive.
+    staging = work / "local build"
+    package = [sys.executable, "-I", root / "tools/zig_package.py", "--output-dir", staging]
+    help_text = subprocess.check_output([*package, "--help"], cwd=work, timeout=10)
+    if b"--output-dir" not in help_text or staging.exists():
+        raise RuntimeError("Package help must not write an archive")
+    staged = Path(subprocess.check_output(package, cwd=work, timeout=30, text=True).strip())
+    # Compare the tar streams across Python versions and compression levels.
+    if staged != staging / source.name or gzip.decompress(staged.read_bytes()) != gzip.decompress(source.read_bytes()):
+        raise RuntimeError("The staged Zig package differs from the distribution")
     subprocess.run([*zig, "fetch", source], cwd=work, check=True, timeout=60)
     with tarfile.open(source, mode="r:gz") as archive:
         archive.extractall(work, filter="data")
@@ -98,7 +109,8 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         raise RuntimeError("Generator modified an existing empty directory")
     incomplete = work / "Incomplete"
     for path in ("starter/README.md", "starter/build.zig.zon", "examples/projects.zig",
-                 "src/fonts/ui-400.bin", "src/fonts/LICENSE-Inter.txt", "examples/session.ms"):
+                 "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
+                 "src/fonts/mono-400.bin", "src/fonts/mono-700.bin", "src/fonts/LICENSE-Inter.txt", "examples/session.ms"):
         (dep / path).rename(work / "held")
         try:
             message = generate(incomplete, "--template", "projects", success=False)
@@ -174,8 +186,10 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         app.rename(work / binary)
 
     check_distribution(work, work / "projects")
+    # A fresh extraction compiles both suites. Zig can schedule the library
+    # tests after the last application, so allow one build budget per suite.
     subprocess.run([*zig, "build", "-Doptimize=ReleaseSafe", "test", "test-apps", "--summary", "all"],
-                   cwd=dep, timeout=420, check=True)
+                   cwd=dep, timeout=2 * 420, check=True)
     prefix = work / "review only"
     subprocess.run([*zig, "build", "install-review", "-Doptimize=ReleaseSafe", "--prefix", prefix],
                    cwd=dep, timeout=420, check=True)

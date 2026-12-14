@@ -76,6 +76,8 @@ def compare_build(root, checksums, report=None):
 
 def required_files():
     return {*native_outputs(), *WEB_OUTPUTS, "LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt",
+            "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
+            "src/fonts/mono-400.bin", "src/fonts/mono-700.bin",
             "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
             "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
             "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "tools/zig_command.py",

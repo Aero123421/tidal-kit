@@ -4,6 +4,8 @@
 
 `ui.typeface` は `ui.raster.Canvas` に、アンチエイリアスをかけたプロポーショナル文字を描きます。内蔵する Inter のアウトラインは2ウェイト合計で 54,592 B です。描画時はスタック上の小さな帯に輪郭の面積を積算します。ヒープ確保、OS のフォント探索、外部ライブラリへの依存はありません。
 
+端末の列に揃える場合は `const mono = ui.typeface.Mono{ .pitch = 10, .oblique = true };` のように 1 列のピクセル幅と傾きを指定します。`mono.metrics` で測り、`mono.text` で描きます。[キーガイド](HINT_BARS.ja.md)の画像表示もこの等幅フォントを使います。組み込みの字形には Noto Sans Mono の通常と太字を使い、外部マスクには傾きを付けません。
+
 ## 中央に見出しを置く
 
 ```zig
@@ -55,6 +57,8 @@ _ = ui.typeface.text(canvas, 12, 18, "Tidal Kit   /   月明かり、海辺の�
 独自のフォントエンジンを使う場合は `Fallback.lookup` から 1 画素 1 バイトの `Mask` を返すか、整形済みのグリフを `typeface.mask` で順に描きます。マスクは最大 512 × 512 画素で、行間に詰め物はありません。`left` と `top` はペン位置と em ボックス上端からのピクセル単位の整数オフセットです。参照元を計測・描画中に破棄しないでください。コールバックは計測時にも呼ばれます。
 
 ## 内蔵フォントの再生成
+
+等幅フォントは Debian の fonts-noto-mono 20201225-2 に含まれる Noto Sans Mono と fontTools 4.61.1 を使い、`python3 src/fonts/generate_mono.py /usr/share/fonts/truetype/noto` で再生成します。スクリプトは通常と太字の SHA-256 を確認します。配布時は両書体の著作権表示とライセンスを含む [NOTICE](../NOTICE) を同梱してください。
 
 通常のビルドでは再生成不要です。データは [SIL Open Font License 1.1](../src/fonts/LICENSE-Inter.txt) に従います。配布用のバイナリにはこの著作権表示とライセンスを同梱してください。生成に使用したのは @fontsource-variable/inter 5.3.1 の Latin 用ファイル、fontTools 4.61.1、Brotli 1.2.1 です。生成スクリプトは元ファイルの SHA-256 を照合し、光学サイズ 16、ウェイト 400 と 600 の輪郭とカーニングを出力します。矢印と代替記号はスクリプトで作成しています。
 

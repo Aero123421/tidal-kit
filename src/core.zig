@@ -119,6 +119,9 @@ pub const Grid = struct {
     editor_cursor_width: u2 = 0,
     // Frame-local routing identity, independent of cell content and style.
     input_targets: @import("input_boundary.zig").Targets = .{},
+    /// Advanced by Renderer on each successful size change, including a
+    /// shrink and restore between two paints of the same control.
+    resize_epoch: u32 = 0,
 
     pub const TextCursor = struct { x: u16, y: u16 };
 

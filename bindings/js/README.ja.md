@@ -775,6 +775,54 @@ const layout = footer.hints(items, { align: "center", key: { fg: 0x69e1e5 } });
 
 `ui.measureHints(width, items, options)` で描画せずに同じ配置を取得できます。`layout.shown` は表示数、`layout.width` は使用幅です。`layout.spans` で幅 0 の項目は非表示です。フッター行では `layout.hit(event.x - footer.x)` が元の添字または `null` を返します。キーとクリックの処理はアプリ側で行います。`pressed` に添字を渡すと強調できます。押している間に対象が移動・変更されたらクリックを取り消してください。
 
+### ショートカットを複数行に折り返す
+
+同じ項目を `ui.hintBar` や領域の `hintBar` に渡せます。`minimal`、`keycaps`、`segmented`、`floating`、`toolbar` は同じ方法でクリック位置を判定します。`floating` は 3 行、`toolbar` は 2 行必要で、足りない場合は `keycaps` に切り替わります。
+
+```js
+const pane = ui.region({ y: Math.max(0, ui.height - 4) });
+const theme = ui.themePreset("harbor");
+const options = { theme, variant: "floating", wrap: true, primary: 1, trailing: 2 };
+const plan = pane.measureHintBar(pane.width, pane.height, items, options);
+const barLayout = pane.hintBar(items, options);
+```
+
+実際に選ばれた形式は `plan.variant` で確認できます。描画で置き換わるのは先頭から `plan.frame.height` 行だけです。`barLayout.slots` は入力順のローカル座標を保持します。`barLayout.hit(event.x - pane.x, event.y - pane.y)` は 0 始まりの添字を返し、隙間、枠、無効な項目では `null` を返します。`hovered`、`selected`、`focused`、`pressed` に添字を指定しても配置は変わりません。
+
+`primary: 1` は 2 番目のキーとラベルを選択状態にせず強調します。`trailing: 2` は 3 番目以降の項目を右寄せにし、それより前の項目を左寄せにします。全体を中央寄せにするには `trailing` を省き、`align: "center"` を指定してください。実際の背景色は `barLayout.background` で確認できます。
+
+先頭の項目が `Space Play` と `Space Pause` に切り替わるときは、`reserve: [11]` で次の項目の位置を保てます。入力順に、各項目の余白を除いた幅をセル数（0〜8192）で指定します。0 または省略した項目は内容に合わせます。短い項目の後に残る空きはクリックに反応しません。幅が足りない場合は指定をまとめて解除し、項目と説明の表示を優先します。
+
+`padding` は項目の左右に余白を設けます。`keycaps` ではキーと説明の間にも同じ余白を加えます。`padding: 0` で余白を、`separator: ""` で区切り文字をなくせます。区切り文字も 1 MiB の上限に含まれます。`key`、`label`、`surface`、`divider` で書式を上書きできます。独自に描画するときは `ui.designStyle("keycap", { theme, focused: true })` で前景色、背景色、文字属性を取得できます。古い Wasm では `ui.supportsHintBar` と `ui.supportsDesign` で対応状況を確認してください。
+
+計測と再描画で同じ項目を無効にするため、`disabled` には配列または `Set` を渡してください。
+
+端末で使う場合は `runApp({ images: "auto", draw })` で画像を有効にします。専用の `PixelSurface` を一度だけ作り、フレームごとに再利用します。`presentHintBar` はまずセルに描画し、対応する端末では高解像度の画像を重ねます。戻り値はクリック判定に使えるセル単位の配置です。画像を重ねる際にサーフェスのサイズと内容が変わることがあります。ヘッドレス環境、未対応の文字、ピクセルのクリップ内での描画ではセル表示が残ります。
+
+```js
+import { PixelSurface } from "tidal-kit/pixels";
+
+const layer = await PixelSurface.create(1, 1);
+function drawFooter(pane) {
+  return layer.presentHintBar(pane, items, options);
+}
+```
+
+アプリ終了時に `layer.destroy()` を呼び出します。
+
+同じ行数と列数に合わせた `PixelSurface` では、まずピクセル描画を試し、必要に応じてセル描画に切り替えます。
+
+```js
+const cellWidth = 10, cellHeight = 24;
+const pixels = surface.supportsHintBar
+  ? surface.hintBar(items, { ...options, cellWidth, cellHeight,
+      width: pane.width * cellWidth, height: pane.height * cellHeight })
+  : null;
+if (pixels === null) pane.hintBar(items, options);
+```
+
+字形が見つからない場合や文字が小さすぎる場合は、画像を変更せずに `null` を返します。`pixels.cells.shown === 0` は処理が成功しても表示できる項目がなかったことを示します。`pixels.rect(pixels.cells.frame)` はローカルのセル座標をピクセル単位の絶対座標に変換します。`pixels.hit(x, y)` は描画時のクリップ範囲内で判定します。
+
 ### ANSI 付きログを 1 行表示する
 
 `ui.ansiLine` は 1 MiB までの文字列または UTF-8 の `Uint8Array` を受け取り、最初の LF まで描いて、描画したセル数を返します。`ansiWidth` は表示範囲で切る前の行幅を測ります。どちらも `tabStop` の倍数の位置までタブを展開します。既定値は 4、範囲は 0～255 で、0 は 1 として扱います。
@@ -1119,7 +1167,7 @@ ui.batch([
 ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
+index.js abi.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
 Vite など `?url` でアセットの URL を取得できるバンドラーでは、同梱の Wasm を明示的に渡せます。セルだけを描く場合はピクセル用の import と最後の行を省けます。

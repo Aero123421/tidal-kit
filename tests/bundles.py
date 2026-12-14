@@ -62,14 +62,16 @@ def bundles(version):
     zig = f"tidal-{version}"
     sources(DIST / "zig" / f"{zig}.tar.gz", zig, ROOT,
             ["build.zig", "build.zig.zon", "src/root.zig", "tools/new.zig", "skills/tidal-kit/SKILL.md",
-             "LICENSE", "NOTICE"],
+             "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
+             "src/fonts/mono-400.bin", "src/fonts/mono-700.bin",
+             "src/fonts/LICENSE-Inter.txt", "LICENSE", "NOTICE"],
             {Path("README.md"): ROOT / "starter/README.md"})
     for binding in ("js", "react", "solid"):
         base = ROOT / "bindings" / binding
         package = json.loads((base / "package.json").read_bytes())["name"]
         required = ["package.json", "LICENSE", "index.js", "index.d.ts"]
         if binding == "js":
-            required += ["NOTICE", "cli.js", "tidal.wasm", "pixel.wasm", "canvas.js", "canvas.d.ts"]
+            required += ["NOTICE", "LICENSE-Inter.txt", "cli.js", "tidal.wasm", "pixel.wasm", "canvas.js", "canvas.d.ts"]
         sources(DIST / "npm" / f"{package}-{version}.tgz", "package", base, required,
                 executables=("cli.js",) if binding == "js" else ())
 

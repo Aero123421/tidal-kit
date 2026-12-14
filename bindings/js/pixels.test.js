@@ -976,3 +976,195 @@ test("trace staging aligns the largest input and point queries reacquire memory 
   assert.throws(() => old.trace([1], { extent }), /matching pixel.wasm/);
   assert.equal(old.colorAt(0, 0), 0);
 });
+
+test("pixel hint bars share the cell layout and hit only visible absolute pixels", async t => {
+  const pixels = await surface(t, 320, 100);
+  const ui = await Tidal.create(30, 4);
+  t.after(() => ui.destroy());
+  assert.equal(pixels.supportsHintBar, true);
+  const items = [{ key: "A", label: "Open" }, { key: "Q", label: "Quit" }];
+  const theme = ui.themePreset("harbor");
+  for (const variant of ["minimal", "keycaps", "segmented", "floating", "toolbar"]) {
+    const options = { variant, disabled: [1], selected: 0, separator: "|", theme, align: "center" };
+    const plan = pixels.hintBar(items, { x: 5, y: 4, width: 305, ...options });
+    assert.deepEqual(plan.cells, ui.measureHintBar(30, 4, items, options));
+    assert.deepEqual(plan.area, { x: 5, y: 4, width: 305, height: 96 });
+    const key = plan.rect(plan.cells.slots[0].key);
+    assert.equal(key.width, 10);
+    assert.equal(key.height, 24);
+    assert.equal(plan.hit(key.x + 9, key.y + 23), 0);
+    const disabled = plan.rect(plan.cells.slots[1].bounds);
+    assert.equal(plan.hit(disabled.x, disabled.y), null);
+    assert.equal(plan.hit(309, 4), null);
+  }
+  const reserved = pixels.hintBar([{ key: "A" }, { key: "B" }], { reserve: [4], width: 120, padding: 0 });
+  assert.equal(reserved.cells.slots[1].key.x, 6);
+  assert.equal(reserved.hit(30, 0), null);
+  assert.equal(reserved.hit(60, 0), 1);
+  pixels.clear(0x030405);
+  let clipped;
+  pixels.clip(15, 8, 105, 17, s => {
+    clipped = s.hintBar(items, { x: 10, y: 2, cellWidth: 12, cellHeight: 26 });
+  });
+  assert.deepEqual(clipped.clip, { x: 15, y: 8, width: 105, height: 17 });
+  assert.deepEqual(clipped.rect(clipped.cells.slots[0].key), { x: 10, y: 2, width: 12, height: 26 });
+  assert.equal(clipped.hit(14, 8), null);
+  assert.equal(clipped.hit(15, 8), 0);
+  assert.equal(clipped.hit(15.5, 8), null);
+  assert.equal(clipped.hit(15, 25), null);
+  assert.equal(clipped.hit(90, 8), null);
+  assert.equal(clipped.hit(119, 24), 1);
+  assert.equal(clipped.hit(120, 24), null);
+  assert.equal(pixels.colorAt(14, 8), 0x030405);
+  assert.notEqual(pixels.colorAt(15, 8), 0x030405);
+  assert.equal(pixels.colorAt(15, 25), 0x030405);
+});
+
+test("pixel hint bars distinguish fallback from empty success and invalid input without painting", async t => {
+  const pixels = await surface(t, 200, 48);
+  const items = [{ key: "Q", label: "Quit" }];
+  const before = pixels.clear(0x112233).rgb();
+  assert.equal(pixels.hintBar([...items, { key: "S", label: "保存" }]), null);
+  assert.equal(pixels.hintBar(items, { cellWidth: 1, cellHeight: 1 }), null);
+  assert.equal(pixels.hintBar(items, { width: 5 }).cells.shown, 0);
+  assert.equal(pixels.hintBar([]).cells.shown, 0);
+  for (const options of [{ x: 8192, width: 10 }, { y: -1 }, { height: 8193 }, { cellWidth: 0 },
+    { cellHeight: 8193 }, { cellHeight: 2.5 }, { width: null }, { pressed: 1 }, { gap: 9000 },
+    { reserve: [1, 2] }, { disabled: [1] }, { theme: { edge: -1 } }, { divider: { attrs: 64 } }, { separator: "海".repeat(349525) }])
+    assert.throws(() => pixels.hintBar(items, options), RangeError);
+  assert.deepEqual(pixels.rgb(), before);
+  assert.throws(() => pixels.hintBar(items, { get width() { pixels.destroy(); return 200; } }), /closed/);
+});
+
+test("pixel bar stages large text at an unaligned address and survives memory growth", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api,
+      tidal_pixels_input(ctx, n) { return api.tidal_pixels_input(ctx, n + 1) + 1; },
+      tidal_pixels_hint_bar(...params) {
+        const result = api.tidal_pixels_hint_bar(...params);
+        api.memory.grow(1);
+        return result;
+      },
+    } };
+  });
+  const pixels = await surface(t, 200, 48);
+  const plan = pixels.hintBar([{ key: "K", label: "x".repeat((1 << 20) - 1), compact: "" }]);
+  assert.equal(plan.cells.slots[0].compact, true);
+  pixels.hintBar([]);
+  assert.equal(plan.hit(0, 0), 0);
+});
+
+test("older pixel modules can still draw without hint bars", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_pixels_hint_bar: undefined } };
+  });
+  const pixels = await surface(t);
+  assert.equal(pixels.supportsHintBar, false);
+  assert.throws(() => pixels.hintBar([]), /matching pixel.wasm/);
+  assert.equal(pixels.clear(0x112233).colorAt(0, 0), 0x112233);
+});
+
+test("presentHintBar paints clipped headless cells without touching the reusable surface", async t => {
+  const pixels = await surface(t, 4, 2);
+  const before = pixels.clear(0x102030).rgb();
+  const ui = await Tidal.create(40, 8);
+  t.after(() => ui.destroy());
+  const pane = ui.region({ x: 2, y: 1, width: 32, height: 5 });
+  const items = [{ key: "S", label: "保存" }, { key: "Q", label: "Quit" }];
+  const opts = { variant: "floating", x: 2, y: 2, width: 99, height: 99 };
+  const layout = pixels.presentHintBar(pane, items, opts);
+  assert.deepEqual(layout, ui.measureHintBar(30, 3, items, opts));
+  assert.match(ui.snapshot(), /保存/);
+  assert.deepEqual(pixels.rgb(), before);
+  const cells = ui.snapshot();
+  assert.throws(() => pixels.presentHintBar(ui, items, { selected: 2 }), RangeError);
+  assert.throws(() => pixels.presentHintBar({ hintBar() { assert.fail(); } }, items), TypeError);
+  assert.throws(() => pixels.presentHintBar(ui, items, { get x() { pixels.destroy(); return 0; } }), /closed/);
+  assert.equal(ui.snapshot(), cells);
+});
+
+test("presentHintBar uses full clipped rows, snapshots getters once, and retains cell text", async t => {
+  const instantiate = WebAssembly.instantiate;
+  const sizes = [], painted = [];
+  let failResize = false, mismatch = false;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    if (api.tidal_pixels_version) return { exports: { ...api,
+      tidal_pixels_resize(...args) { return failResize ? 0 : api.tidal_pixels_resize(...args); },
+      tidal_pixels_hint_bar(...args) {
+        const result = api.tidal_pixels_hint_bar(...args);
+        if (mismatch) new DataView(api.memory.buffer).setUint32(args[8], 1, true);
+        return result;
+      },
+    } };
+    return { exports: { ...api,
+      tidal_overlay_size(ctx, rect, out) {
+        const cells = Array.from(new Uint32Array(api.memory.buffer, rect, 4));
+        sizes.push(cells);
+        api.memory.grow(1);
+        new Uint32Array(api.memory.buffer, out, 4).set([cells[2] * 10, cells[3] * 24, 10, 24]);
+        return 1;
+      },
+      tidal_overlay_rgb(ctx, rect, ptr, len, width, height, bg) {
+        const area = Array.from(new Uint32Array(api.memory.buffer, rect, 4));
+        painted.push({ area, width, height, bg, bytes: new Uint8Array(api.memory.buffer, ptr, len).slice() });
+        return 1;
+      },
+    } };
+  });
+  const pixels = await surface(t, 1, 1);
+  const ui = await Tidal.create(40, 8);
+  t.after(() => ui.destroy());
+  const area = ui.region({ x: 3, y: 2, width: 32 }).region({ x: 1 });
+  let keys = 0, backgrounds = 0, origins = 0, iterations = 0;
+  const items = [{ get key() { keys++; return "S"; }, label: "Save" }, { key: "Q", label: "Quit" }];
+  const plan = pixels.presentHintBar(area, items, {
+    get x() { origins++; return 1; }, y: 1, width: 100, height: 5,
+    theme: { get bg() { backgrounds++; return 0x010203; } }, surface: { bg: 0x101112 },
+    get disabled() { iterations++; return [1]; },
+  });
+  assert.deepEqual([keys, backgrounds, origins, iterations], [1, 1, 1, 1]);
+  assert.deepEqual(sizes, [[5, 3, 30, 1]]);
+  assert.deepEqual(painted, [{ area: sizes[0], width: 300, height: 24, bg: 0x101112, bytes: pixels.rgb() }]);
+  assert.equal(plan.hit(plan.slots[1].key.x, 0), null);
+  assert.match(ui.snapshot(), /Save/);
+
+  pixels.clip(0, 0, 20, 10, p => p.presentHintBar(ui, items));
+  assert.equal(pixels.presentHintBar(ui, []).shown, 0);
+  assert.equal(sizes.length, 1);
+  failResize = true;
+  assert.equal(pixels.presentHintBar(ui, items).shown, 2);
+  failResize = false;
+  mismatch = true;
+  assert.equal(pixels.presentHintBar(ui, items).shown, 2);
+  mismatch = false;
+  assert.equal(pixels.presentHintBar(ui, [{ key: "S", label: "保存" }]).shown, 1);
+  assert.equal(painted.length, 1);
+  assert.match(ui.snapshot(), /保存/);
+  pixels.presentHintBar(ui, items, { theme: { bg: 0x010203 } });
+  assert.equal(painted[1].bg, 0x010203);
+  const theme = ui.themePreset("harbor");
+  const split = pixels.presentHintBar(ui, items, { theme, variant: "segmented", separator: "", primary: 0, trailing: 1 });
+  assert.equal(split.background, theme.surface);
+  assert.equal(split.hit(ui.width - 1, 0), 1);
+  assert.equal(painted[2].bg, theme.surface);
+});
+
+test("missing optional terminal or pixel symbols keep the cell path", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_overlay_size: undefined, tidal_overlay_rgb: undefined,
+      tidal_pixels_hint_bar: undefined } };
+  });
+  const ui = await Tidal.create(20, 2), pixels = await surface(t);
+  t.after(() => ui.destroy());
+  assert.equal(pixels.presentHintBar(ui, [{ key: "Q", label: "Quit" }]).shown, 1);
+  assert.match(ui.snapshot(), /Quit/);
+  ui.destroy();
+  assert.throws(() => pixels.presentHintBar(ui, []), /closed/);
+});

@@ -42,7 +42,7 @@ ui.destroy();
 JS
 # Load just the documented static browser files, without process or network access.
 mkdir browser
-files='index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm'
+files='index.js abi.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm'
 for guide in README.md README.ja.md; do
   grep -Fxq "$files" "node_modules/tidal-kit/$guide"
 done

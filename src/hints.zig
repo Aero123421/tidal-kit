@@ -1,10 +1,28 @@
-//! Single-row keyboard hints. Choose by priority, draw in declaration
-//! order and return the exact cell ranges for hover or pointer handling.
+//! Priority-ordered keyboard hints. Use draw for a single row or bar for
+//! styled, wrapping shortcuts with two-dimensional hit testing.
 const std = @import("std");
 const core = @import("core.zig");
 const uni = @import("unicode.zig");
 const widgets = @import("widgets.zig");
+const metrics = @import("hint_metrics.zig");
+const responsive = @import("hint_bar.zig");
 const Text = []const u8;
+
+pub const Variant = responsive.Variant;
+pub const BarOptions = responsive.BarOptions;
+pub const BarLayout = responsive.BarLayout;
+pub const BarError = responsive.BarError;
+pub const BarStyles = responsive.BarStyles;
+pub const Placement = responsive.Placement;
+pub const measureBar = responsive.measureBar;
+pub const bar = responsive.bar;
+pub const Controller = @import("hint_controller.zig").Controller;
+
+test {
+    _ = responsive;
+    _ = @import("hint_bar_test.zig");
+    _ = @import("hint_controller.zig");
+}
 
 pub const max_items = 64;
 pub const Error = error{ TooManyHints, InvalidWidth };
@@ -17,6 +35,24 @@ pub const Item = struct {
     /// Larger values win. Earlier items win ties.
     priority: u8 = 0,
 };
+
+/// A visible shortcut can represent a button or be purely informational.
+/// Omit id for groups like "↑↓ move". Key labels are never parsed as
+/// bindings. The host retains control of shortcuts and text input.
+pub fn Action(comptime Id: type) type {
+    return struct {
+        id: ?Id = null,
+        key: Text,
+        label: Text = "",
+        compact: ?Text = null,
+        priority: u8 = 0,
+        disabled: bool = false,
+
+        pub fn item(self: @This()) Item {
+            return .{ .key = self.key, .label = self.label, .compact = self.compact, .priority = self.priority };
+        }
+    };
+}
 
 pub const Options = struct {
     /// Preferred gap between items. Shrinks to one cell before dropping a label.
@@ -66,16 +102,9 @@ pub const Layout = struct {
     }
 };
 
-// One beyond the available width is a sufficient sentinel. A clipped
-// cluster or a megabyte-long label never requires scanning the hidden tail.
-fn measure(text: Text, limit: usize) usize {
-    const prefix = uni.fitPrefix(text, limit, false);
-    return if (prefix.bytes == text.len) prefix.cells else limit + 1;
-}
-
 fn itemWidth(key: usize, label: Text, width: usize) usize {
     if (label.len == 0) return key;
-    return key + 1 + measure(label, width -| key -| 1);
+    return key + 1 + metrics.measure(label, width -| key -| 1);
 }
 
 /// Reserve the shortest permitted forms by priority, then expand them in
@@ -87,22 +116,16 @@ pub fn layout(width: usize, items: []const Item, options: Options) Error!Layout 
     var result = Layout{ .count = items.len };
     if (items.len == 0 or width == 0) return result;
 
-    // Stable sort only the small index array. Keep borrowed strings in place.
-    var order: [max_items]u8 = undefined;
-    for (items, 0..) |item, i| {
-        var p = i;
-        while (p != 0 and items[order[p - 1]].priority < item.priority) : (p -= 1)
-            order[p] = order[p - 1];
-        order[p] = @intCast(i);
-    }
+    var indices: [max_items]u8 = undefined;
+    const order = metrics.rank(items, &indices);
     var full: [max_items]u16 = undefined;
     var left = width;
-    for (order[0..items.len]) |i| {
+    for (order) |i| {
         const item = items[i];
         const space = @as(usize, @intFromBool(result.shown > 0));
         if (left <= space) break;
         const room = left - space;
-        const key = measure(item.key, room);
+        const key = metrics.measure(item.key, room);
         if (key > room or widgets.actionCaption(item.key, key) == null) continue;
         const long = itemWidth(key, item.label, room);
         const short = if (item.compact) |label| itemWidth(key, label, room) else long;
@@ -114,7 +137,7 @@ pub fn layout(width: usize, items: []const Item, options: Options) Error!Layout 
         left -= space + needed;
     }
 
-    for (order[0..items.len]) |i| {
+    for (order) |i| {
         const slot = &result.slots[i];
         if (!slot.compact or full[i] - slot.w > left) continue;
         left -= full[i] - slot.w;
@@ -170,13 +193,13 @@ test "prioritize without reordering, shorten whole labels and never split a chor
     try t.expect(small.slots[1].compact and small.slots[1].w == 2);
     const chord = try layout(4, items[0..1], .{});
     try t.expectEqual(0, chord.shown);
-    const bar = try layout(16, &items, .{ .alignment = .right, .gap = 3 });
-    try t.expectEqual(3, bar.shown);
-    try t.expectEqual(16, bar.width);
-    try t.expect(!bar.slots[1].compact and bar.slots[1].x == 0 and bar.slots[1].w == 7);
-    try t.expect(bar.slots[2].compact and bar.slots[2].x == 8);
-    try t.expect(bar.slots[3].x == 10 and bar.slots[3].w == 6);
-    try t.expect(bar.hit(7) == null and bar.hit(9) == null);
+    const strip = try layout(16, &items, .{ .alignment = .right, .gap = 3 });
+    try t.expectEqual(3, strip.shown);
+    try t.expectEqual(16, strip.width);
+    try t.expect(!strip.slots[1].compact and strip.slots[1].x == 0 and strip.slots[1].w == 7);
+    try t.expect(strip.slots[2].compact and strip.slots[2].x == 8);
+    try t.expect(strip.slots[3].x == 10 and strip.slots[3].w == 6);
+    try t.expect(strip.hit(7) == null and strip.hit(9) == null);
 }
 
 test "a compact action row clips to one nested row and a held key never moves the caption" {

@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 sdk = Path(__file__).resolve().parent.parent / "bindings/js"
 origin = "https://tidal.invalid/"
-modules = {"index.js", "input.js", "batch.js", "data-grid.js", "text-area.js",
+modules = {"index.js", "input.js", "batch.js", "abi.js", "data-grid.js", "text-area.js",
            "picker.js", "canvas.js", "browser-input.js", "tidal.wasm"}
 
 

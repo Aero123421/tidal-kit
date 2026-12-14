@@ -58,6 +58,33 @@ uint8_t *tidal_pixels_data(tidal_pixels_ctx *ctx);
  * Returns 0xRRGGBB or UINT32_MAX for bad coordinates or a null handle. */
 uint32_t tidal_pixels_color_at(const tidal_pixels_ctx *ctx, uint32_t x, uint32_t y);
 
+/* Optional shortcut bars. Include tidal.h for the shared record definitions.
+ * These forward declarations keep the pixels header usable on its own. */
+struct tidal_rect;
+struct tidal_hint;
+struct tidal_hint_bar_options;
+struct tidal_theme;
+struct tidal_hint_placement;
+struct tidal_hint_bar_layout;
+/* Paint the same layout as tidal_hint_bar at area->w / cell_w columns
+ * and area->h / cell_h rows. area is an absolute pixel rectangle with
+ * endpoints <= 8192. Both cell dimensions must be 1..8192. Start with
+ * 10 by 24. Uses the current clip and optional glyph atlas. slots and
+ * out are in LOCAL CELLS. clip is in absolute PIXELS. For a hit inside
+ * clip, subtract the area origin and divide by the cell dimensions.
+ * Any output can be NULL. Returns visible count, TIDAL_PIXELS_USE_CELLS
+ * for missing glyphs or type too small to render, or UINT32_MAX for
+ * invalid input. Both exceptional results leave pixels and outputs intact.
+ * All pointer and text limits from tidal_hint_bar apply. */
+#define TIDAL_PIXELS_USE_CELLS (UINT32_MAX - 1u)
+uint32_t tidal_pixels_hint_bar(tidal_pixels_ctx *ctx, const struct tidal_rect *area,
+                               uint32_t cell_w, uint32_t cell_h,
+                               const struct tidal_hint *items, uint32_t count,
+                               const struct tidal_hint_bar_options *options,
+                               const struct tidal_theme *theme,
+                               struct tidal_hint_placement *slots,
+                               struct tidal_hint_bar_layout *out, struct tidal_rect *clip);
+
 /* Optional input staging area, mainly for Wasm. Max 25,165,824 bytes.
  * The next input request, resize or destroy can invalidate the pointer. */
 uint8_t *tidal_pixels_input(tidal_pixels_ctx *ctx, uint32_t n);

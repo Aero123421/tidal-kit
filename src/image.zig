@@ -20,6 +20,15 @@ pub const Options = struct {
     monochrome: bool = false,
 };
 
+/// Resolution for an optional image over existing terminal text. Both
+/// dimensions are integral multiples of the corresponding cell count.
+pub const OverlaySize = struct {
+    w: usize,
+    h: usize,
+    cell_w: usize,
+    cell_h: usize,
+};
+
 /// A target for the next image, before any later overlays or fallback.
 /// The display extent can be large. Allocate only the bounded raster and
 /// use stretch when rendering procedural graphics to this exact aspect.
@@ -33,6 +42,20 @@ pub const Metrics = struct {
     /// Use the final clipped rectangle and allocate the bounded raster.
     pub fn paneMap(self: Metrics, area: core.Rect) !PaneMap {
         return PaneMap.init(area, .{ .w = self.raster_w, .h = self.raster_h });
+    }
+
+    /// Preserve the same layout across text and graphics. Rounding the
+    /// cell size handles windows with a few extra pixels at their edges.
+    pub fn overlaySize(self: Metrics, columns: usize, rows: usize) ?OverlaySize {
+        if (self.kind == .cells or columns == 0 or rows == 0 or columns > 65536 / rows) return null;
+        if (self.w != self.raster_w or self.h != self.raster_h or self.w > 4096 or self.h > 4096) return null;
+        const cw = (self.w + columns / 2) / columns;
+        const ch = (self.h + rows / 2) / rows;
+        if (cw == 0 or ch == 0) return null;
+        const w = cw * columns;
+        const h = ch * rows;
+        if (w > 4096 or h > 4096 or w * h > 1024 * 1024) return null;
+        return .{ .w = w, .h = h, .cell_w = cw, .cell_h = ch };
     }
 };
 

@@ -56,6 +56,24 @@ pub const Frame = struct {
         return if (m.kind == .cells) null else .{ .w = m.w, .h = m.h };
     }
 
+    /// Get an integer pixel size per terminal cell, or null when the text
+    /// will be used as-is. Measure the same view you pass to overlay().
+    pub fn overlaySize(frame: Frame, c: @import("core.zig").Canvas) ?pictures_api.OverlaySize {
+        const metrics = frame.measureImage(c) orelse return null;
+        return metrics.overlaySize(c.w, c.h);
+    }
+
+    /// Paint text first. This optional RGB image replaces it only when
+    /// the cells remain unchanged through presentation. Snapshots, mono
+    /// output and overlapping dialogs keep the original readable cells.
+    /// A true result means queued. The source can be reused immediately.
+    pub fn overlay(frame: Frame, c: @import("core.zig").Canvas, im: pictures_api.Image, background: u32) bool {
+        const q = frame.pictures orelse return false;
+        const target = frame.overlaySize(c) orelse return false;
+        if (target.w != im.w or target.h != im.h or background > 0xffffff) return false;
+        return q.overCells(c, im, background);
+    }
+
     /// Draw an RGB image into a view, respecting the current color mode.
     /// panes.run may upgrade the picture while keeping adjacent text native.
     /// The source may be reused immediately after this call.

@@ -53,6 +53,7 @@ pub const Region = struct {
     // distinct from deliberately hiding it or painting an overlay.
     clipped: bool = false,
     exposed: bool = false, // Scratch for overlap classification only.
+    resize_epoch: u32 = 0,
 };
 
 /// One entry per open modal. The root does not take a slot.
@@ -194,6 +195,7 @@ pub const Scene = struct {
         }
         s.regions[s.len] = .{
             .id = id,
+            .resize_epoch = c.grid.resize_epoch,
             .bounds = bounds,
             .clip = clip,
             .parent = parent,
