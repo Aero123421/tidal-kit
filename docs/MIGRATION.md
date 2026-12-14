@@ -24,7 +24,7 @@ Node では、表示領域がなくなっても、ツリーに残っているモ
 
 - [文字幅と編集単位](TEXT-WIDTH.md) が変わる場合があります。例えば分解形の `한` は 1.2.0 の 4 列から 2 列になり、元の UTF-8 は 9 バイトのままです。行の折り返し、カーソル位置、削除範囲を再確認してください。
 - `Glyph.extra` を自分で復号するときは、`ui.unicode.unpack(token)` を `ui.unicode.expand(token)` に変更します。最大 3 個のスカラー値を順に読み、末尾の 0 を除きます。従来の `unpack` は 3 個の値を含むトークンに対して U+FFFD を返します。`ui.unicode.max_glyph_bytes` は 28 から 40 に増えました。
-- 新しい [Picker](TEXT-SEARCH.md) は Unicode 15.0 の単純ケースフォールディングで連続する部分文字列を探します。`afé` は `CAFÉ` に一致します。正規化や複数文字への展開は行わず、`STRASSE` は `Straße` に一致しません。確定時の番号は絞り込み前の配列に対応します。
+- 新しい [Picker](TEXT-SEARCH.md) は Unicode 17.0.0 の単純ケースフォールディングで連続する部分文字列を探します。`afé` は `CAFÉ` に一致します。正規化や複数文字への展開は行わず、`STRASSE` は `Straße` に一致しません。確定時の番号は絞り込み前の配列に対応します。
 - 独自の入力欄ではフォーカス中の描画時に `canvas.setTextCursor(x, y)` で [IME の表示位置](IME.md) を指定できます。カーソルだけの移動でも ANSI 出力が生じます。[TextArea](TEXTAREA.md) には貼り付けの開始から終了までを同じ入力欄に渡してください。
 - [Jobs](../examples/jobs.zig) は `--tsv` で見出しなしの ID・名前・状態を標準入力から受け取ります。Node の `tidal session` では `--preview-max 640x480` のように画像プレビューの上限を指定できます。
 

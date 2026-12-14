@@ -1,12 +1,14 @@
 # Multilingual search and filtering
 
-Zig `ui.Picker`, the native picker bindings and the portable search functions find **contiguous substrings** using Unicode 15.0 default simple case folding. Type `проект` to find `Проекты`. Matching keeps the label, query, duplicate rows and original list order intact. An empty query shows every row.
+Zig `ui.Picker`, the native picker bindings and the portable search functions find **contiguous substrings** using Unicode 17.0.0 default simple case folding. Type `проект` to find `Проекты`. Matching keeps the label, query, duplicate rows and original list order intact. An empty query shows every row.
 
 | Label | Query | Match | Why |
 | --- | --- | --- | --- |
 | `CAFÉ` | `afé` | Yes | Accented letters have case pairs. |
 | `ΟΔΟΣ` | `οδος` | Yes | Sigma Σ, σ and final ς fold together. |
 | `Проекты` | `РОЕ` | Yes | Case can differ inside a word. |
+| `𖺠` | `𖺻` | Yes | Unicode 17 pairs Beria Erfe capital and small Arkab (U+16EA0 and U+16EBB). |
+| `ﬅ` | `ﬆ` | Yes | U+FB05 folds to U+FB06. Neither ligature matches the two letters `st`. |
 | `Straße` | `STRAẞE` | Yes | Capital ẞ folds to ß. |
 | `Straße` | `STRASSE` | No | Simple folding keeps each code point separate. |
 | `İzmir` | `izmir` | No | Locale-specific Turkish mappings are outside the default rules. |
@@ -103,12 +105,12 @@ Zig accepts borrowed label bytes. Malformed bytes interrupt a match. A valid sub
 
 ## Verify or regenerate the data
 
-Run `zig test src/picker.zig` to exercise filtering, selection and all 1,454 simple case mappings in both directions. Normal builds and tests require no downloads.
+Run `zig test src/picker.zig` to exercise filtering, selection and all 1,512 simple case mappings in both directions. Normal builds and tests require no downloads.
 
-The table in [casefold.zig](../src/casefold.zig) uses the common and simple entries (statuses C and S) of [Unicode CaseFolding.txt 15.0.0](https://www.unicode.org/Public/15.0.0/ucd/CaseFolding.txt), covered by the [Unicode license](../NOTICE). To verify it, save that file unchanged and run the following from the repository root.
+The table in [casefold.zig](../src/casefold.zig) uses the common and simple entries (statuses C and S) of [Unicode CaseFolding.txt 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt), covered by the [Unicode license](../NOTICE). To verify it, save that file unchanged and run the following from the repository root.
 
 ```sh
 python3 tools/generate_casefold.py /path/to/CaseFolding.txt --check
 ```
 
-Omit `--check` to regenerate the table in place. The generator verifies the source SHA-256 and checks that expanding the compressed ranges reproduces the source mappings exactly.
+Omit `--check` to regenerate the table in place. The generator verifies the source SHA-256 and checks that expanding the compressed ranges reproduces all 1,481 common and 31 simple mappings exactly. It also verifies the ASCII shortcut, including the two non-ASCII characters that fold into ASCII.

@@ -30,7 +30,7 @@ const (
 )
 
 // Find returns the half-open byte range of the first match in label.
-// Matching uses simple Unicode 15 case folding without normalization or
+// Matching uses simple Unicode 17.0.0 case folding without normalization or
 // expansion. Matched bytes can differ in length from query. A label may
 // contain arbitrary bytes, but invalid bytes never match. An empty query
 // matches [0, 0). The query must be valid UTF-8 of at most MaxQueryBytes.

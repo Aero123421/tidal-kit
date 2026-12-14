@@ -69,7 +69,7 @@ test "a joined emoji occupies one editing step" {
 
 [Text width](TEXT-WIDTH.md) describes the bounded glyph model. For custom focused text inputs, call `canvas.setTextCursor(x, y)` in cell coordinates when drawing the caret. Built-in fields and editors already request the [IME position](IME.md). Moving only the text cursor can produce ANSI output even when the visible characters stay the same. Keep `ui.widgets.Editor` for single-line editing. The new [TextArea](TEXTAREA.md) accepts a byte limit of 1 to 1,048,576. Route a complete bracketed paste to one owner and check for rejection before submitting.
 
-If replacing a custom filter with [Picker](TEXT-SEARCH.md), test your expected matches. The default uses contiguous substrings and Unicode 15.0 simple case folding. `afé` matches `CAFÉ`. `STRASSE` misses `Straße`, and precomposed `é` differs from `e` plus U+0301. Duplicate labels retain their original order. Use the original item index for actions.
+If replacing a custom filter with [Picker](TEXT-SEARCH.md), test your expected matches. The default uses contiguous substrings and Unicode 17.0.0 simple case folding. `afé` matches `CAFÉ`. `STRASSE` misses `Straße`, and precomposed `é` differs from `e` plus U+0301. Duplicate labels retain their original order. Use the original item index for actions.
 
 ## Check focus when controls overlap
 

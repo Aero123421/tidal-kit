@@ -1,11 +1,11 @@
-"""Rebuild the table in src/casefold.zig from a local Unicode 15.0.0 CaseFolding.txt."""
+"""Rebuild the table in src/casefold.zig from a local Unicode 17.0.0 CaseFolding.txt."""
 
 import argparse
 import hashlib
 from pathlib import Path
 
-SOURCE = "https://www.unicode.org/Public/15.0.0/ucd/CaseFolding.txt"
-SHA256 = "cdd49e55eae3bbf1f0a3f6580c974a0263cb86a6a08daa10fbf705b4808a56f7"
+SOURCE = "https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt"
+SHA256 = "ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183"
 OUTPUT = Path(__file__).resolve().parents[1] / "src" / "casefold.zig"
 
 
@@ -31,9 +31,14 @@ def generate(data):
 
     expanded = {cp: cp + delta for start, end, stride, delta in ranges
                 for cp in range(start, end + 1, stride)}
-    if expanded != mappings or len(mappings) != 1454:
+    if expanded != mappings or len(mappings) != 1512:
         raise SystemExit("Case folding range verification failed")
-    if {b for a, b in mappings.items() if a > 127 and b < 128} != {ord("k"), ord("s")}:
+    # foldScalar lowercases ASCII directly. Query.init only switches to
+    # mixed mode for K/S, so also check every fold crossing that boundary.
+    ascii_pairs = {a: b for a, b in mappings.items() if a < 128 or b < 128}
+    expected = {cp: cp + 32 for cp in range(ord("A"), ord("Z") + 1)}
+    expected.update({0x017F: ord("s"), 0x212A: ord("k")})
+    if ascii_pairs != expected:
         raise SystemExit("Review the ASCII shortcut in Query.init")
     entries = [".{0x%04x,0x%04x,%d,%d}," % r for r in ranges]
     return "".join("    " + " ".join(entries[i:i+4]) + "\n" for i in range(0, len(entries), 4))

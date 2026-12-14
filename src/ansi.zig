@@ -76,7 +76,7 @@ const Search = struct {
     }
 };
 
-/// Find the first visible occurrence under Unicode 15 simple case folding.
+/// Find the first visible occurrence under Unicode 17.0.0 simple case folding.
 /// A match includes every cell of each touched glyph. Tabs are searchable
 /// as spaces. An empty query matches every line at [0, 0).
 pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {

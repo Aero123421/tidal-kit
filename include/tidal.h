@@ -66,7 +66,7 @@ uint32_t tidal_ansi_line(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_ce
                          uint32_t attrs, uint32_t scroll, uint32_t tab_stop, uint32_t colors);
 uint32_t tidal_ansi_width(const char *bytes, uint32_t len, uint32_t tab_stop);
 /* Literal search in host-owned bytes. The query must be valid UTF-8 and at
- * most 512 bytes. Unicode 15 simple folding, no normalization or expansion.
+ * most 512 bytes. Unicode 17.0.0 simple folding, no normalization or expansion.
  * Malformed label bytes interrupt a match. Empty query matches every label.
  * Both functions borrow all inputs for this call only. Use separate output
  * storage. NULL for bytes or indices requires zero length or capacity.

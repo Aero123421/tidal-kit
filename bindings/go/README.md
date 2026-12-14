@@ -833,7 +833,7 @@ the index. Keep the index in place after its first use. It needs no `Close`.
 
 For highlighting, `start, end, ok, err := tidal.Find(label, query)` returns
 the first match as a byte range **in the label**. For example, searching
-`"海Kſ"` for `"ks"` yields `label[3:8]`. Simple Unicode 15 case folding
+`"海Kſ"` for `"ks"` yields `label[3:8]`. Simple Unicode 17.0.0 case folding
 keeps `ß` distinct from `ss` and does no normalization. Empty queries match
 every row. Queries accept up to 512 valid UTF-8 bytes. The index holds
 up to 1,048,576 labels and 64 MiB of data including embedded NULs and

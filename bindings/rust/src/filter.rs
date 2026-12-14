@@ -6,7 +6,7 @@ use std::ops::Range;
 /// label. The range can differ in length from the query. An empty query
 /// matches `0..0`. Invalid UTF-8 bytes in a label interrupt a match.
 ///
-/// Uses Unicode 15.0 simple case folding without normalization or expansion.
+/// Uses Unicode 17.0.0 simple case folding without normalization or expansion.
 /// The label can be up to 64 MiB, the query up to 512 UTF-8 bytes.
 ///
 /// ```

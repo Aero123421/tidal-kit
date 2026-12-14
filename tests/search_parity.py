@@ -25,6 +25,8 @@ LABELS = [
     b"", "海Kſ KS".encode(), b"k", b"s", b"\xffKS", b"k\xffs", b"KS\0A\nB",
     "Σςσ".encode(), "Straße".encode(), "CAFÉ".encode(), "Cafe\u0301".encode(),
     b"KS\0A\nB", b"." * 150 + "KſZ!".encode(), "É".encode() * 256,
+    # Beria Erfe Arkab (Unicode 17) and the length-changing ram's horn fold.
+    "海\U00016ea0\ua7cb".encode(), "!\U00016ebb\u0264".encode(),
 ]
 KS = "1:3:8 4:1:3 6:0:2 11:0:2 12:150:155"
 CASES = [
@@ -32,6 +34,7 @@ CASES = [
     ("ss", ""), ("ß", "8:4:6"), ("é", "9:3:5 13:0:2"),
     ("E\u0301", "10:3:6"), ("\ufffd", ""), ("ksz!", "12:150:157"),
     ("é" * 256, "13:0:512"), ("é" * 256 + "x", "limit"),
+    ("\U00016ebb\u0264", "14:3:10 15:1:7"), ("\U00016ea0\ua7cb", "14:3:10 15:1:7"),
     ("", " ".join(f"{i}:0:0" for i in range(len(LABELS)))),
 ]
 
