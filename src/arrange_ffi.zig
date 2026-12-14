@@ -38,3 +38,39 @@ export fn tidal_arrange(
     };
     return 1;
 }
+
+test "arrange validates the entire array before writing either output" {
+    const testing = std.testing;
+    const blank: Rect = .{ .x = 8, .y = 4, .w = 100, .h = 2 };
+    var box = blank;
+    const valid: Track = .{ .min_cells = 0, .max_cells = 0, .weight = 0, .priority = 0 };
+    var specs = [_]Track{valid} ** 64;
+    const sentinel = Result{ .fits = 9, .shown = 99, .gap = 999, .spare = 9999 };
+    var info = sentinel;
+    const empty = [_]Rect{blank} ** 65;
+    var spans = empty;
+    try testing.expectEqual(0, tidal_arrange(null, 0, 1, &specs, 2, &spans, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 1, null, 2, &spans, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 1, &specs, 2, null, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 1, &specs, 2, &spans, null));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 1, &specs, 65, &spans, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 1, &specs, 0, &spans, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 2, 1, &specs, 2, &spans, &info));
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 8193, &specs, 2, &spans, &info));
+    box.w = 8185;
+    try testing.expectEqual(0, tidal_arrange(&box, 0, 0, &specs, 2, &spans, &info));
+    box = blank;
+    inline for (.{ "min_cells", "max_cells", "weight", "priority" }, .{ 8193, 8193, 65536, 256 }) |field, n| {
+        @field(specs[63], field) = n;
+        try testing.expectEqual(0, tidal_arrange(&box, 0, 1, &specs, 64, &spans, &info));
+        specs[63] = valid;
+    }
+    try testing.expectEqualDeep(empty, spans);
+    try testing.expectEqualDeep(sentinel, info);
+    try testing.expectEqual(1, tidal_arrange(&box, 0, 1, &specs, 64, &spans, &info));
+    try testing.expectEqualDeep(Result{ .fits = 1, .shown = 64, .gap = 0, .spare = 0 }, info);
+    try testing.expectEqualDeep(blank, spans[64]);
+    try testing.expectEqual(2, spans[35].w);
+    try testing.expectEqual(1, spans[36].w);
+    try testing.expectEqual(107, spans[63].x);
+}

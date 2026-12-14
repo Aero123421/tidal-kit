@@ -4,6 +4,11 @@ const core = @import("core.zig");
 const Axis = @import("layout.zig").Axis;
 const Rect = core.Rect;
 const limit = core.Grid.max_axis;
+
+test {
+    _ = @import("arrange_test.zig");
+}
+
 pub const capacity = 64;
 pub const Error = error{ InvalidBounds, InvalidGap, InvalidTrack, InvalidCount };
 
