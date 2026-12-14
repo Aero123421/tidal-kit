@@ -1,4 +1,4 @@
-# Tidal Kit for Zig
+# Tidal Kit for Zig 0.14.1
 
 Use Zig 0.14.1. Run these commands from the SDK root in a checkout or an extracted Zig source archive. No external dependencies or network access are required.
 

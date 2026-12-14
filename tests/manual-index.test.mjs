@@ -115,3 +115,21 @@ test("the real manual exposes starter guides and cross-language API examples", (
   }
   assert.equal(resolve(entries[0], "../README.md")?.file, "README.md");
 });
+
+test("Zig searches start with the source SDK unless the adapter is requested", () => {
+  const { search } = loadManual();
+  for (const query of ["zig", "zig projects", "zig 0.14.1"]) {
+    const first = search(query)[0];
+    assert.equal(first.file, "starter/README.md", query);
+    assert.match(first.text, /zig build new -- my-app --template projects/);
+  }
+  for (const query of ["zig counter", "0.14.1 Zig counter"])
+    assert.match(search(query)[0].text, /zig build new -- my-counter/, query);
+  for (const query of ["zig17", "zig 0.17.1"]) {
+    assert.equal(search(query)[0].file, "bindings/zig17/README.md", query);
+    assert.match(search(query + " counter")[0].text, /cd bindings\/zig17\nzig build test/, query);
+  }
+  assert.ok(!search("zig17").some(entry => entry.file === "starter/README.md"));
+  assert.equal(search("zig ja")[0].file, "docs/ZIG.md");
+  assert.equal(search("zig scatter")[0].file, "docs/SCALES.md");
+});

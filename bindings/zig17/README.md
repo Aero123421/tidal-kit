@@ -12,7 +12,7 @@ widgets and templates, still uses Zig 0.14.1. Run the commands below
 from this binding or your own app directory. The root build targets the
 source framework.
 
-## Run the example
+## Run the counter example
 
 Run these commands from the extracted release with Zig 0.17.1 on PATH.
 

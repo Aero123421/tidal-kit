@@ -84,7 +84,7 @@ function sections(file, source) {
 const hosts = new Map();
 for (const names of [
   ["js", "ts", "javascript", "typescript", "js/ts", "node", "node.js", "nodejs", "jsx", "tsx", "mjs", "mts"],
-  ["python", "py", "python3"], ["go", "golang"], ["rust", "rs"], ["zig", "zig17"],
+  ["python", "py", "python3"], ["go", "golang"], ["rust", "rs"], ["zig"], ["zig17"],
   ["c", "c11"], ["react"], ["solid"],
 ]) for (const name of names) hosts.set(name, names[0]);
 
@@ -110,10 +110,16 @@ function wordOffset(text, term) {
   return -1;
 }
 
-function score(row, term) {
+function score(row, term, terms) {
   if (term === "ja" || term === "en") return row.entry.lang === term ? 1 : 0;
   const host = hosts.get(term);
   if (host) {
+    // Zig's source SDK and the native adapter both have "Zig" in their
+    // titles. Keep the adapter searchable but prefer source examples by default.
+    if (host === "zig") {
+      if (row.file === "starter/readme.md") return 225 + (row.intro ? 4 : 0);
+      if (row.guides.has("zig17") && !terms.some(t => /^0\.\d/.test(t) && row.book.includes(t))) return 18;
+    }
     if (row.guides.has(host)) return 210 + (row.intro ? 4 : 0);
     if (row.titles.has(host)) return 105;
     if (row.languages.has(host)) return 18;
@@ -166,7 +172,7 @@ export function indexManual(files) {
     outer: for (const row of rows) {
       let total = row.entry.lang === lang ? 1 : 0;
       for (const term of terms) {
-        const points = score(row, term);
+        const points = score(row, term, terms);
         if (!points) continue outer;
         total += points;
       }
