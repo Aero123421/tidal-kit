@@ -2,41 +2,37 @@
 
 ## 2.0.0 (unreleased)
 
-### Build a terminal app
+The 2.0 candidate includes a Zig framework, native and WebAssembly libraries, and [starters](docs/STARTERS.md) for Zig, Rust, Go, C, Python, JavaScript and TypeScript. See [platform validation](docs/VALIDATION.md) before deploying. Linux x86-64 is the primary runtime target.
 
-- Explore a wave, a rotating trefoil and an editable Unicode cell map with [the terminal demo](docs/GRAPHICS.md#horizon). Export any scene to SVG. The [Projects starter](docs/STARTERS.md) now includes weekly activity and queue progress.
-- Open a [Git file map](docs/GIT-REVIEW.md) with `zig build review -- --base HEAD~1 --map`. Zoom from a group to a file, then click a hunk or a source line. The sidebar illustration tracks review progress.
-- Use [diverging bar charts](docs/CHARTS.md) and [Dusk diff views](docs/DIFF.md#make-changes-stand-out) with inline edits, syntax colors and mouse selection in Zig, C, Rust and Go. ABI 1 adds five native functions. Existing themes keep their defaults.
-- Indexed color now uses the xterm grayscale ramp as well as the color cube. Check a palette with `ui.testing.contrastRatio`. SVG draws block elements with exact geometry.
-- Review tracked changes, staged files or a branch with [`tidal-review`](docs/GIT-REVIEW.md). Search paths and patches, mark files as viewed and export a screen for a code review. Install just the executable with `zig build install-review`.
-- [Find a source line](docs/DIFF.md#jump-to-a-row-or-search-source-text) and restore either side of a split replacement from Zig, C, Rust and Go. Matching uses Unicode simple case folding.
-- Generate an offline Zig 0.14.1 app with `zig build new -- my-app`. Add `--template projects` for a searchable review queue, `--template compose` for a multiline draft or `--template jobs` for a virtual list. Each [starter](docs/STARTERS.md) includes a local SDK and tests.
-- Use `python3 tools/new.py rust my-app` or `python3 tools/new.py go my-app` for the same four templates with a local static SDK, headless tests and the implementation skill.
-- Combine typed [form controls](docs/COMPONENTS.md), responsive layouts, keyboard shortcuts, mouse capture, dialogs and light or dark high-contrast themes. Export plain grids or static SVG previews without opening a terminal.
-- Embed a searchable `Picker` or a multiline [TextArea](docs/TEXTAREA.md) in Zig, Rust and Go. Test input, paste, resize and the passage of time on a manual clock. Keep CLI output separate from the interactive screen with [controlling-terminal and inline modes](docs/TERMINAL.md).
-- Filter [commands](docs/COMMANDS.md) by title or alias, review [split patches](docs/DIFF.md) with automatic narrow-screen fallback and [pick from 100,000 jobs](docs/JOBS.md) in Zig, Rust or Go. The Jobs example can return IDs from a tab-separated stream. It identifies the row and field of malformed input without printing the supplied values.
-- Deliver [worker notifications](docs/WORKERS.md) while unfocused without a polling timer, including Go context cancellation. Reproduce worker signals, raw input and inline geometry on [test screens](docs/TEST-SCREEN.md).
-- Browse [tables, trees and bounded logs](docs/DATA.md), [inspect unified patches](docs/DIFF.md) and [consume streams](docs/STREAMING.md) with cancellation and backpressure. Data ticks pause on blur, skip missed intervals and keep working with reduced motion.
-- Standalone pickers accept a full 4,096-byte clipboard line. Rejected edits display a warning and block accidental confirmation. Log search reveals matches beyond the right edge, and arrow keys pan through long lines.
-- Search with Unicode simple case folding. Keep decomposed Hangul and longer joined emoji together in the grid and editor within the [documented limits](docs/TEXT-WIDTH.md).
-- Align the terminal cursor with focused text inputs so [Japanese IME composition](docs/IME.md) follows the caret. Preserve non-ASCII results after restoring a Windows console code page.
-- Keep full-screen Kitty images seamless when the terminal enlarges a limited-resolution raster. At native resolution the hybrid backend still transmits only changed tiles.
-- Adjust the Session CLI redraw ceiling independently of preview dimensions with `--max-fps N`. The default remains 30. Faster redraws can [reduce input delay](docs/SESSION-PERFORMANCE.md) on a local terminal.
-- Keep individual history entries for [repeated screenshots](docs/SESSION-PERFORMANCE.md#repeated-screenshots). Supplying `imageSHA256` lets the worker verify the input and reuse a matching thumbnail from another capture.
+### Upgrade from 1.x
 
-### Integrate and upgrade
+- Use [Zig 0.14.1](docs/EMBED.md) for the source framework. A [separate Zig 0.17.1 adapter](bindings/zig17/README.md) uses a smaller API with native archives. Review the optional callbacks and event handling in the [migration guide](docs/PORTING.md).
+- The Go module path ends in `/bindings/go/v2`. Rust and Go support shared and static linking. Keep native libraries, headers and bindings together when upgrading.
+- The C interface retains ABI 1. The [signature checks](tests/compat.c) cover 298 native exports across the core and pixel libraries. Of these, 215 are available in WebAssembly. Check for required functions when loading an older ABI 1 library.
+- React and Solid require `tidal-kit@^2.0.0`. Browser applications can use the [Canvas renderer](bindings/js/README.md) and the bundled Wasm files. Standalone terminal sessions use Node.js 20+.
+- Removed the standalone Monitor and Momus demos and their dedicated fixtures. The metrics and text APIs remain available.
 
-- [Rust and Go](docs/INSTALL-NATIVE.md) gain the native application loop, layout and widgets, a test screen and optional static linking on the three supported POSIX targets. The Go module path now ends in `/bindings/go/v2`.
-- Check local prerequisites with `python3 tools/doctor.py`, create standalone Rust or Go path dependencies with `tools/new.py --library`, or use the [Zig 0.17.1 adapter](bindings/zig17/README.md) with a matching static SDK. Generated Rust and Go dependencies select their static libraries automatically. The adapter includes a picker, a multiline editor, a virtual list and a test screen.
-- The native interface adds 55 functions for a total of 106 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
-- Removed the standalone Monitor and Momus demos and dedicated fixtures. Reusable metrics and text APIs remain available.
+### Build a command or an interactive app
+
+- Keep records on stdin and stdout while a [picker](docs/CHOOSE.md) uses the controlling terminal. Select across searches, handle NUL-delimited filenames and return original indices. Show [live progress](docs/LIVE.md) on stderr without reading keys.
+- Compose [typed forms](docs/COMPONENTS.md), [responsive tracks](docs/ARRANGE.md), [split panes](docs/SPLIT.md), [dialogs](docs/POPOVERS.md) and [clickable key hints](docs/HINTS.md). Route focus by stable IDs, support [directional navigation](docs/NAVIGATION.md) and distinguish a click from a drag with [gestures](docs/GESTURES.md).
+- Edit drafts with [TextArea](docs/TEXTAREA.md). Preserve source bytes through soft wrapping. Search, undo and track the revision saved by a worker. Reject a truncated paste as one operation. A resize retires stale pointer presses and a paste that loses its tracked destination.
+- Use Unicode 17 grapheme boundaries and simple case folding within the [documented limits](docs/TEXT-WIDTH.md). Align [IME composition](docs/IME.md) with the caret and check [contrast and keyboard focus](docs/ACCESSIBILITY.md) in RGB, indexed and monochrome modes.
+- Display [virtual lists](docs/JOBS.md), [selectable grids](docs/DATA-GRID.md), [long documents](docs/DOCUMENT.md), [logs](docs/LOGS.md) and [read-only patch views](docs/DIFF.md). Wake a waiting UI with [worker notifications](docs/WORKERS.md) and bound [streams](docs/STREAMING.md) during bursts.
+- Run native callbacks in [C](docs/C.md), [Rust](docs/RUST-COMPONENTS.md), [Go](docs/GO-COMPONENTS.md) or [Python](bindings/python/README.md). Python includes typed wheels and an asyncio bridge. JavaScript and TypeScript share the [Node and browser package](bindings/js/README.md).
+
+### Combine cells and pixels
+
+- Draw [image panes](docs/PANES.md) next to editable text. Support Kitty graphics, [opt-in SIXEL](docs/SIXEL-PANES.md) and a cell preview. Map input through the fitted image. Reuse [cell layers](docs/LAYERS.md) behind controls.
+- Fill and hit-test [vector paths](docs/VECTOR.md), paint [gradients and arcs](docs/PAINTS.md), measure [font masks](docs/LABELS.md) and export RGB surfaces as PNG. Use [scales](docs/SCALES.md) for irregular observations and [traces](docs/TRACE.md) for sampled data.
+- Try [an image comparison](docs/INSPECT.md), [a selection of CSV rows](docs/PLOT.md), [a daylight spreadsheet](docs/SHEET.md), [a gallery of PNGs](docs/TILES.md), [a theme editor](docs/PALETTE.md), [a Bézier editor](docs/MOTION.md) or [a daily time picker](docs/QUIET-HOURS.md). The [terminal capture guide](docs/TERMINAL-CAPTURES.md) lists the steps behind each screenshot.
+- Open the [Git file map](docs/GIT-REVIEW.md) and navigate to a hunk. In a [session transcript](docs/AGENT-UI.md), keep separate entries for repeated screenshots, reuse a thumbnail by verified digest and limit the redraw rate with `--max-fps`.
 
 ### Verify and distribute
 
-- Open [TidalDemo.html](TidalDemo.html) from disk to try the same Zig scenes and export the current frame as SVG. Resize the grid down to 36 × 12 cells or insert text in Type with a mobile keyboard.
-- The [offline browser demos](playground/README.md) switch between English and Japanese. The Node session viewer can cap [image preview size](docs/SESSION-PERFORMANCE.md) on slow connections.
-- Added an English [implementation skill](docs/AI.md), runnable guides, relocated SDK checks, cross-language PTY tests, static and shared consumer checks and [reproducible measurements](docs/COMPARISON.md).
-- The local release process builds an unsigned SDK ZIP with checksums, a Zig source archive, an installable skill, npm tarballs and Python wheels. It also builds [standalone Rust and Go packages](docs/INSTALL-NATIVE.md#choose-a-package) for each static target. Publication is separate.
+- Generate a testable project and [check its prerequisites](docs/DOCTOR.md). Use [screen tests](docs/TEST-SCREEN.md) to replay events, inspect individual cells and detect unexpected redraws. [Cross-language checks](tests/cross_language.py) exercise shared and static builds.
+- Search the [offline manual](docs/MANUAL.md) in English or Japanese. Open the [browser demos](playground/README.md) locally or try [Horizon, Orbit and Type](docs/GRAPHICS.md#horizon). The SDK also includes an [implementation skill](docs/AI.md) with runnable Zig tests.
+- The [local packaging process](CONTRIBUTING.md#rehearse-a-release) produces an unsigned SDK ZIP, checksums, a Zig source archive, a skill archive, npm tarballs, Python wheels and [standalone Rust and Go dependencies](docs/INSTALL-NATIVE.md#choose-a-package) for all four targets.
 
 ## 1.2.0
 

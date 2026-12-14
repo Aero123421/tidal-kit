@@ -10,11 +10,11 @@ This guide compares 1.2.0 with the local 2.0.0 candidate. If you started on 1.0 
 - **Rust** needs Rust 1.74+ with Cargo and a native linker. **Go** needs Go 1.20+, cgo and a C compiler. The [static dependency generator](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) needs Python 3.9+. The full SDK includes native archives. From a checkout, build one with `zig build native-static -Doptimize=ReleaseSafe`.
 - **Node.js** requires 20+. Update the core and any [React](../bindings/react/README.md) or [Solid](../bindings/solid/README.md) adapters together from `dist/npm` in the full ZIP. The adapters' core requirement moves from `^1.2.0` to `^2.0.0`. React stays at `~19.2.0` and Solid at `~1.9.0`. [Python](../bindings/python/README.md) wheels require Python 3.9+.
 
-Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews. Static Rust and Go archives cover Linux x86-64, Linux arm64 and macOS arm64. Windows Rust uses MSVC and the shared library. Go supports Linux and macOS.
+Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews. The [native SDK](INSTALL-NATIVE.md#platform-coverage) includes shared and static libraries for all four targets. Windows uses the [Rust MSVC toolchain](../bindings/rust/README.md#windows-x64-preview) or [Go with cgo](../bindings/go/README.md#windows-x64-preview).
 
 ## Update native dependencies
 
-Both the grid and pixel interfaces retain **ABI 1**. The [compatibility baseline](../tests/compat.c) covers 51 functions shared with Wasm and 50 additions for native clients. Existing drawing signatures remain available. ABI 1 alone does not guarantee that a library exports the new functions. Replace the headers, runtime and bindings together. The new Rust and Go prompts use `tidal_pick_ex`. This and other native calls such as `tidal_app_open_ex`, `tidal_textarea_create`, `tidal_app_next_with_waker`, `tidal_palette_create` and `tidal_diff_create` are outside the Wasm interface. See the [ABI checks](COMPATIBILITY.md).
+Both the grid and pixel interfaces retain **ABI 1**. Existing drawing signatures remain available. An older library may lack a function that a new binding needs. Replace the headers, runtime and bindings together. In the [compatibility baseline](../tests/compat.c), `API` marks functions shared with Wasm, including `tidal_textarea_create`. `NATIVE_API` marks native functions such as `tidal_pick_ex`, `tidal_app_open_ex` and `tidal_app_next_with_waker`. `INLINE_API` checks helpers compiled into the client. See the [ABI checks](COMPATIBILITY.md).
 
 **Go** changed its module path. Replace `tidal.local/kit` in every import, `require` and `replace`. With a full SDK at `../tidal-kit`, add these entries to `go.mod`.
 
