@@ -352,7 +352,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: python -m pip install --only-binary=:all: ziglang==0.14.1
+      - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
       - name: Check the same ZIP on every target
         shell: bash
         run: |
