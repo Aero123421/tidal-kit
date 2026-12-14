@@ -13,12 +13,13 @@ The [runner](../tests/arm64.py) ran all 24 ReleaseSafe binaries from `dist/linux
 | `tidal-review` | Eleven cases used temporary repositories with the host's Git executable. They included staged and unstaged changes, unusual paths, binary files, the file map and interactive navigation. The test verified that leaving the review preserved the index and working files. |
 | `projects` | Text and SVG exports passed at thirteen sizes from 1×1 through 120×36. The default SVG matched [projects.svg](projects.svg) byte for byte. The 60×17 snapshot matched [the published frame](COMPONENTS.md) after trimming trailing spaces. Invalid arguments failed without writing to stdout. |
 | `compose` | A 60 × 12 UTF-8 draft showed the expected two lines, Japanese text and submit hint without any terminal escapes. |
-| `jobs`, `commands`, `worker` | The virtual queue, command dashboard and initial file hash prompt produced their expected snapshots. Jobs accepted a UTF-8 row and reported the bad ID on line 2 without opening the terminal. |
+| `jobs`, `worker` | The virtual queue and initial file hash prompt produced their expected snapshots. Jobs accepted a UTF-8 row and reported the bad ID on line 2 without opening the terminal. |
 | `changes` | Piped input and the sample produced the expected counts with `--once`. Empty input returned zero counts. Malformed and oversized inputs failed. |
 | `logs` | `--once` reported the warning, first error and missing file without echoing log text. |
 | `stream` | `--once` reported three lines, one error, one clipped line and one repaired line for mixed CRLF, long and invalid UTF-8 input. |
 | `choose` | Typing `京` and Enter on the controlling terminal selected `東京` from piped input. stdout preserved both surrounding spaces and the newline. The process restored the terminal settings. |
-| `studio`, `inspect`, `contact-sheet` | Checked a 400 × 280 RGB frame, compared a PNG with itself and rendered two thumbnails with labels. |
+| `studio`, `inspect`, `contact-sheet` | Checked a 400 × 280 RGB frame. Ten [Inspect cases](../tests/inspect_cli.py) covered maps, PNG differences, navigation and exit during a stalled transfer. Twelve [contact sheet cases](../tests/contact_sheet.py) covered rapid marking, narrow pages and paths through a pipe. |
+| `commands` | Three [PTY tests](../tests/commands.py) handled command aliases, disabled actions, paste, resizing and contrast settings on a monochrome screen. |
 | `sheet`, `plot`, `timings` | Verified the selected CSV record after sorting, a logarithmic chart with a missing sample and the summary of a selected time range. |
 | `palette`, `easing`, `meter`, `scroll-form` | Exported a high-contrast theme and a CSS timing curve, copied arbitrary bytes while reporting progress separately, and tested settings, cancellation and saving. |
 

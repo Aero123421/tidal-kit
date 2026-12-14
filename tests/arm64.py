@@ -24,8 +24,8 @@ TESTS = ROOT / "tests"
 
 def packaged_tests(runner, work, apps):
     # Reuse the native suites, which accept a single executable path.
-    def launcher(name):
-        path = work / name
+    def launcher(name, directory=work):
+        path = directory / name
         command = shlex.join(map(str, [*runner, apps / name]))
         path.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
         path.chmod(0o700)
@@ -90,6 +90,16 @@ def packaged_tests(runner, work, apps):
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Emulated)
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         raise SystemExit(1)
+    # Exercise the interactive programs too. Snapshots alone miss input
+    # bursts, asynchronous thumbnail loads and mode changes after a resize.
+    prefix = work / "interactive"
+    (prefix / "bin").mkdir(parents=True)
+    for test, program in (("contact_sheet", "contact-sheet"), ("inspect_cli", "inspect"),
+                          ("commands", "commands")):
+        binary = launcher(program, prefix / "bin")
+        args = [binary] if test == "commands" else ["--prefix", prefix]
+        subprocess.run([sys.executable, "-I", TESTS / f"{test}.py", *args, "-v"],
+                       cwd=work, check=True, timeout=180)
     if shutil.which("git"):
         subprocess.run([sys.executable, "-I", TESTS / "git_review.py", launcher("tidal-review")],
                        cwd=work, check=True, timeout=180)
