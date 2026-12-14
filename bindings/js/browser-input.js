@@ -210,7 +210,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
   if (typeof hover !== "boolean") throw new TypeError("Expected boolean hover");
   const frame = () => renderer[pointerFrame](canvas, focus);
   frame(); // Check the renderer's target even when attaching before the first paint.
-  let held;
+  let held, pressing = false;
 
   function release() {
     const { id } = held;
@@ -221,7 +221,8 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     if (!held) return;
     const { owner } = held;
     release();
-    if (owner === focus[pointerOwner] && focus.cancelPointer() && paint && frame()) redraw();
+    if (owner === focus[pointerOwner] && focus.cancelPointer() && paint &&
+        attached.get(canvas) === handlers && frame()) redraw();
   }
   function route(e, kind, button) {
     const token = frame();
@@ -248,12 +249,18 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
       return;
     }
     if (kind === "release") release();
-    const handled = focus.dispatch({ type: "mouse", kind, button, ...point,
-      ctrl: !!(e.ctrlKey || e.metaKey), alt: !!e.altKey, shift: !!e.shiftKey });
-    if (!handled || attached.get(canvas) !== handlers) return;
+    const press = kind === "press" && button === "left";
+    if (press) pressing = true;
+    try {
+      if (!focus.dispatch({ type: "mouse", kind, button, ...point,
+        ctrl: !!(e.ctrlKey || e.metaKey), alt: !!e.altKey, shift: !!e.shiftKey })) return;
+    } finally {
+      if (press) pressing = false;
+    }
     e.preventDefault();
     e.stopPropagation();
-    if (kind === "press" && button === "left" && focus[pointerOwner]) {
+    if (attached.get(canvas) !== handlers) return;
+    if (press && focus[pointerOwner]) {
       const id = e.pointerId;
       held = { id, owner: focus[pointerOwner], token, width: box.width, height: box.height };
       try {
@@ -271,7 +278,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
   const blur = () => cancel();
   const handlers = {
     pointerdown(e) {
-      if (!e.isPrimary || e.button !== 0) return;
+      if (pressing || !e.isPrimary || e.button !== 0) return;
       // A fresh press can follow a release lost while the host was hidden.
       if (held?.id === e.pointerId) cancel();
       if (!held && attached.get(canvas) === handlers) route(e, "press", "left");
@@ -306,6 +313,9 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     attached.delete(canvas);
     host.removeEventListener("blur", blur);
     for (const [type, handle] of Object.entries(handlers)) canvas.removeEventListener(type, handle);
-    cancel(false);
+    // A press handler can unmount after Focus takes capture but before
+    // setPointerCapture. Cancel while the control is still available.
+    if (pressing) focus.cancelPointer();
+    else cancel(false);
   };
 }

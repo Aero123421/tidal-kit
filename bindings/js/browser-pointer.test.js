@@ -180,3 +180,18 @@ test("a canvas selection supersedes IME composition before the next keyboard edi
   entry.dispatchEvent(Object.assign(new Event("keydown"), { key: "Delete" }));
   assert.equal(note.value, "   ");
 });
+
+test("a press handler can detach its own binding before DOM capture starts", async t => {
+  const { canvas, focus, paint, detach } = await setup(t);
+  let cancelled = 0;
+  paint(view(() => {}, {
+    id: "closing", capturePointer: true, focusable: true,
+    onEvent() { detach(); return true; },
+    onPointerCancel() { cancelled++; },
+  }));
+  canvas.emit("pointerdown");
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(canvas.held, undefined);
+  assert.equal(cancelled, 1);
+  assert.equal(canvas.emit("pointerup"), false);
+});
