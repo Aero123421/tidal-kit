@@ -742,8 +742,167 @@ def stderr_picker():
     print("PASS stderr chooser, redirected data, keyboard, resize, Kitty, signals and cleanup")
 
 
+def job_control():
+    assert os.getsid(0) == os.getpid() and not os.isatty(0)
+    # Only the isolated supervisor gets a controlling tty. Its group stands
+    # in for a shell which can foreground or background an individual job.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    shell = os.getpgrp()
+    script = r"""
+        import assert from "node:assert/strict";
+        import { runApp } from "./bindings/js/index.js";
+        const which = process.argv[1], controller = new AbortController();
+        const out = which === "stdio" ? process.stderr : process.stdout;
+        const existing = () => assert.fail("host signal handler ran");
+        if (which === "owned") process.on("SIGTSTP", existing);
+        const before = process.listeners("SIGTSTP");
+        let keys = "", capture = "OFF", redraw;
+        const ping = () => {
+          if (which === "abort") controller.abort();
+          else redraw();
+          out.write("alive\n");
+        };
+        process.on("SIGUSR2", ping);
+        try {
+          await runApp({
+            jobControl: true, terminal: which === "stdio" ? "stdio" : "stderr",
+            signal: controller.signal, mouse: true, focus: true,
+            draw(ui, frame) {
+              redraw = frame.redraw;
+              ui.clear();
+              ui.text(0, 0, 'Header ' + ui.width + ' ' + capture + ' ' + keys);
+            },
+            onEvent(e, {stop}) {
+              if (e.cancelled) { assert.equal(capture, "held"); capture = "released"; }
+              else if (e.kind === "press") capture = "held";
+              else if (e.type === "key" && e.text === "q") stop();
+              else if (e.type === "key" && e.text === "z" && e.ctrl) keys += "Z";
+              else assert.fail("replayed " + JSON.stringify(e));
+            }
+          });
+        } catch (e) {
+          if (!["owned","background","detached"].includes(which)) throw e;
+          assert.match(e.message, /jobControl/);
+          out.write("rejected\n");
+        }
+        assert.deepEqual(process.listeners("SIGTSTP"), before);
+        assert.equal(process.stdin.isRaw, false);
+        process.off("SIGUSR2", ping);
+        out.write("done\n");
+    """
+
+    def read(fd, marker):
+        data = bytearray()
+        end = time.monotonic() + 5
+        while marker not in data:
+            assert select.select([fd], [], [], max(0, end - time.monotonic()))[0], (case, marker, data[-100:])
+            part = os.read(fd, 65536)
+            assert part, (case, "EOF", data[-100:])
+            data.extend(part)
+        return data
+
+    def launch():
+        if case == "detached":
+            os.setsid()
+        else:
+            os.setpgrp()
+            if case != "background":
+                os.tcsetpgrp(0, os.getpgrp())
+            if case == "stderr":  # CLI pipeline with stdin reopened as </dev/tty.
+                fd = os.open("/dev/tty", os.O_RDONLY)
+                os.dup2(fd, 0)
+                os.close(fd)
+        signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+    def stopped():
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            pid, status = os.waitpid(proc.pid, os.WUNTRACED | os.WNOHANG)
+            if pid:
+                if not os.WIFSTOPPED(status):
+                    proc.returncode = os.waitstatus_to_exitcode(status)
+                    raise AssertionError((case, status, report.read()))
+                assert os.WSTOPSIG(status) == signal.SIGSTOP
+                return
+            time.sleep(.01)
+        raise TimeoutError(case)
+
+    try:
+        for case in ("owned", "detached", "background", "stdio", "stderr", "term", "fg-term", "abort"):
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 12, 54, 0, 0))
+            attrs = termios.tcgetattr(slave)
+            flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+            streams = (slave, subprocess.PIPE) if case == "stdio" else (subprocess.PIPE, slave)
+            proc = subprocess.Popen(["node", "--input-type=module", "-e", script, case], cwd=ROOT,
+                                    stdin=slave, stdout=streams[0], stderr=streams[1], preexec_fn=launch)
+            report = proc.stdout or proc.stderr
+            try:
+                expected = b"done\n"
+                if case in ("owned", "background", "detached"):
+                    expected = b"rejected\n" + expected
+                else:
+                    read(master, b"Header 54 OFF")
+                    os.write(master, b"\x1a\x1b[<0;4;1M\x1b[200~partial")
+                    read(master, b"held Z")
+                    proc.send_signal(signal.SIGTSTP)
+                    stopped()
+                    os.tcsetpgrp(slave, shell)
+                    assert termios.tcgetattr(slave) == attrs
+                    assert fcntl.fcntl(slave, fcntl.F_GETFL) == flags
+                    cleanup = read(master, b"\x1b[?1049l")
+                    assert b"\x1b[?25h" in cleanup and b"\x1b[?1002l" in cleanup
+                    if case != "stdio":
+                        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 64, 0, 0))
+                    if case == "fg-term":
+                        os.tcsetpgrp(slave, proc.pid)
+                    if case.endswith("term"):
+                        proc.send_signal(signal.SIGTERM)
+                    proc.send_signal(signal.SIGCONT)
+                    if not case.endswith("term"):
+                        proc.send_signal(signal.SIGUSR2)
+                        read(report.fileno(), b"alive\n")
+                    if case in ("stdio", "stderr"):
+                        assert not select.select([master], [], [], .22)[0]
+                        assert termios.tcgetattr(slave) == attrs
+                        # No stale line from the shell, orphan release or
+                        # pre-suspend paste may reach the resumed callbacks.
+                        os.write(master, b"x\r")
+                        read(master, b"x\r\n")
+                        os.tcsetpgrp(slave, proc.pid)
+                        proc.send_signal(signal.SIGCONT)
+                        frame = read(master, b"Header 54 released Z" if case == "stdio" else b"Header 64 released Z")
+                        assert b"\x1b[?1049h" in frame and b"\x1b[?1002h" in frame
+                        assert not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON)
+                        os.write(master, b"\x1b[<0;4;1mq")
+                        read(master, b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0, (case, report.read())
+                assert report.read() == expected, case
+                assert not select.select([master], [], [], 0)[0], case
+                assert termios.tcgetattr(slave) == attrs
+                assert fcntl.fcntl(slave, fcntl.F_GETFL) == flags
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                report.close()
+                os.tcsetpgrp(slave, shell)
+    finally:
+        os.close(slave)
+        os.close(master)
+    print("PASS Linux Node foreground ownership, suspension, background cancellation, resume and cleanup")
+
+
 if __name__ == "__main__":
     if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
+        if sys.argv[1:] == ["--job-control"]:
+            job_control()
+            sys.exit(0)
+        subprocess.run([sys.executable, "-I", __file__, "--job-control"], start_new_session=True,
+                       stdin=subprocess.DEVNULL, timeout=60, check=True)
         for kind in ("stalled", "signal", "stderr", "paste", "resize"):
             probe(kind)
         input_after_slow_draw()

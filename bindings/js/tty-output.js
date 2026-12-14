@@ -1,8 +1,79 @@
 // Node's stream may block the event loop in write(2) before returning a
 // backpressure flag. On Linux reopen the exact tty from procfs. A separate
 // open file description keeps the parent's descriptor flags unchanged.
-import { constants as C, fstatSync, closeSync, openSync, writeSync } from "node:fs";
+import { constants as C, fstatSync, closeSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
 import { setImmediate as yieldToInput, setTimeout as sleep } from "node:timers/promises";
+import { ReadStream } from "node:tty";
+import { isMainThread } from "node:worker_threads";
+
+// Node has no tcgetpgrp. Linux reports the controlling tty and its current
+// foreground group in the same /proc record as our process group.
+export function jobTerminal(host, stdout) {
+  const { stdin } = host;
+  if (host !== process || host.platform !== "linux" || !isMainThread ||
+      stdin.fd !== 0 || !stdin.isTTY || !stdout.isTTY || typeof stdout._refreshSize !== "function" ||
+      stdin.isRaw || stdin.readableFlowing || stdin.readableLength ||
+      stdin.listenerCount("data") || stdin.listenerCount("readable") ||
+      host.listenerCount("SIGTSTP") || host.listenerCount("SIGCONT"))
+    throw new Error("jobControl requires exclusive Linux terminal and job signal ownership");
+
+  function foreground() {
+    const stat = readFileSync("/proc/self/stat", "utf8");
+    // comm can contain spaces, newlines and even closing parentheses.
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const device = BigInt.asUintN(32, BigInt(fields[4]));
+    for (const fd of [stdin.fd, stdout.fd]) {
+      const s = fstatSync(fd, { bigint: true });
+      // 5:0 is /dev/tty, an alias for this process's controlling terminal.
+      if (!device || !s.isCharacterDevice() || (s.rdev !== device && s.rdev !== 0x500n))
+        throw new Error("jobControl requires both streams on the controlling terminal");
+    }
+    return Number(fields[2]) > 0 && fields[2] === fields[5];
+  }
+  if (!foreground()) throw new Error("jobControl requires a foreground process group");
+
+  // libuv may try another terminal reset at process exit, even after
+  // setRawMode(false). Closing a private stream after restoration prevents
+  // that background tcsetattr (SIGTTOU) without ever closing the host's fd.
+  const openInput = () => openSync("/proc/self/fd/0", C.O_RDONLY | C.O_NONBLOCK | C.O_NOCTTY);
+  function stream() {
+    const fd = openInput();
+    try {
+      if (fd < 3) throw new Error("jobControl requires open standard descriptors");
+      return new ReadStream(fd);
+    } catch (error) { closeSync(fd); throw error; }
+  }
+
+  async function suspend(stopped) {
+    if (!foreground() || host.listenerCount("SIGTSTP") !== 1 || host.listenerCount("SIGCONT"))
+      throw new Error("Lost Linux job control ownership");
+    // Only stop this process. A shell can resume it with bg before fg.
+    // Let pending shutdown signals run before touching any terminal modes.
+    process.kill(process.pid, "SIGSTOP");
+    await yieldToInput();
+    await yieldToInput();
+    while (!stopped() && !foreground()) await sleep(100);
+    // getWindowSize() reads cached columns/rows. Linux sent SIGWINCH to
+    // the shell, so use Node's resize hook without signalling other listeners.
+    if (!stopped()) stdout._refreshSize();
+  }
+
+  function discardInput() {
+    // Only after the shell gave us the terminal back. Never set O_NONBLOCK
+    // on the file description we share with the parent.
+    const fd = openInput();
+    try {
+      const bytes = Buffer.allocUnsafe(4096);
+      for (let i = 0; i < 16; i++) {
+        if (!readSync(fd, bytes)) return;
+      }
+      throw new Error("Terminal input did not settle on resume");
+    } catch (error) {
+      if (error.code !== "EAGAIN" && error.code !== "EWOULDBLOCK") throw error;
+    } finally { closeSync(fd); }
+  }
+  return { stream, suspend, discardInput, foreground };
+}
 
 export function ttyOutput(host, policy, stdout) {
   const source = stdout.fd;

@@ -1,5 +1,5 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
-import { ttyOutput } from "./tty-output.js";
+import { jobTerminal, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, pasteStarts } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
@@ -132,12 +132,13 @@ function modes(motion, focus, on, inlineRows) {
 export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0, reducedMotion,
-  signal, interruptPaste = false, terminalOutput = "auto",
+  signal, interruptPaste = false, terminalOutput = "auto", jobControl = false,
   images = "cells", measureCells = false, mousePixels = "off", inlineRows = 0,
 }, host, ctx, stdout = host.stdout) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
+  if (typeof jobControl !== "boolean") throw new TypeError("jobControl");
   if (signal?.aborted) return;
   const maxRows = rowLimit(inlineRows, { mouse, hover, mousePixels, overlay, images });
   if (inlineRows) {
@@ -162,7 +163,8 @@ export async function runSession(ui, wasm, {
     throw new TypeError("Expected an animating() function");
   if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
     throw new TypeError("Expected an overlay with present and close");
-  const { stdin, env = {} } = host;
+  const { env = {} } = host;
+  let stdin = host.stdin;
   if (reducedMotion === undefined) {
     const enabled = /^(1|true|on|yes)$/i;
     reducedMotion = enabled.test(env.TIDAL_REDUCED_MOTION) || enabled.test(env.REDUCE_MOTION);
@@ -173,6 +175,9 @@ export async function runSession(ui, wasm, {
     : env.WT_SESSION || /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
   if (!["auto", "cells", "kitty"].includes(images)) throw new RangeError("Unknown images protocol");
+  if (jobControl && (terminalOutput !== "auto" || inlineRows || overlay ||
+      images !== "cells" || mousePixels !== "off" || measureCells))
+    throw new Error("jobControl requires full-screen cells without overlays, probes or wrapped output");
   if (images === "kitty" && overlay) throw new Error("Kitty images require exclusive overlay ownership");
   const color = mode ?? autoColor;
   ui.setMode(color);
@@ -196,6 +201,7 @@ export async function runSession(ui, wasm, {
   const wasRaw = stdin.rawMode ?? !!stdin.isRaw;
   const wasFlowing = stdin.readableFlowing === true;
   let timer, idle, next, done = false, entered = false, resolve, reject;
+  let suspended = false, transition;
   const finish = new Promise((ok, fail) => { resolve = ok; reject = fail; });
   const running = () => !done;
   const stop = () => { done = true; resolve(); };
@@ -227,7 +233,7 @@ export async function runSession(ui, wasm, {
   let pending = false, closeError, gate, earliest = 0, probeTimer, pollDue = false, paintedCell;
   const redraw = () => { pending = true; schedule(); };
   function schedule() {
-    if (done || (!pending && !pollDue)) return;
+    if (done || suspended || (!pending && !pollDue)) return;
     if (next || gate || drawing || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
     const delay = pollDue ? 0 : earliest - performance.now();
     if (delay > 0) gate = setTimeout(reopen, Math.ceil(delay));
@@ -271,7 +277,7 @@ export async function runSession(ui, wasm, {
     redraw();
   }
   function resize() {
-    if (done) return;
+    if (done || suspended) return;
     if (probe !== undefined) {
       clearTimeout(probeTimer);
       try { parser.resize(stdout.columns, stdout.rows); } catch (err) { return fail(err); }
@@ -334,7 +340,7 @@ export async function runSession(ui, wasm, {
     redraw();
   }
   function publish(revision) {
-    if (done || revision !== layout) return;
+    if (done || suspended || revision !== layout) return;
     if (wrongSize()) return resize();
     if (!reads[0]?.offset) stalePress = false;
     if (painted === layout) return;
@@ -407,7 +413,7 @@ export async function runSession(ui, wasm, {
       }
       publish(revision);
       if (overlay && !done) await overlay.present(write);
-      if ((fps || requested) && !done) {
+      if ((fps || requested) && !done && !suspended) {
         const periodic = fps && focused && (!animating || syncResult(animating(), "animating"));
         const rate = focused ? Math.max(requested, periodic ? fps : 0) : 0;
         if (!rate) restartClock = true;
@@ -422,7 +428,7 @@ export async function runSession(ui, wasm, {
     }
   }
 
-  const parser = decoder(wasm, event => {
+  const createParser = () => decoder(wasm, event => {
     if (done) return;
     if (event.type === "focus") {
       focused = event.focused;
@@ -434,6 +440,7 @@ export async function runSession(ui, wasm, {
     }
     deliver(event);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
+  let parser = createParser();
 
   // Keep a single ordered path for typeahead and live input. As in the
   // native loop, start charging callback time with the first delivery.
@@ -442,7 +449,7 @@ export async function runSession(ui, wasm, {
   let count, deadline, spent, continuation, pumping = false, paused = false;
   const exhausted = () => done || spent;
   function expireInput(loneEscape = false) {
-    if (done) return;
+    if (done || suspended) return;
     // During replay a UTF-8 or CSI continuation may still be in stdin.
     // Only a lone Escape is a complete key at its original deadline.
     if (paused && !loneEscape) { pollOnResume = true; return; }
@@ -455,7 +462,7 @@ export async function runSession(ui, wasm, {
     if (!done) expiry = setImmediate(expireInput);
   }
   function input(chunk) {
-    if (done) return;
+    if (done || suspended) return;
     clearTimeout(idle);
     clearImmediate(expiry);
     pollOnResume = false;
@@ -463,7 +470,7 @@ export async function runSession(ui, wasm, {
     pump();
   }
   function pump() {
-    if (done || pumping || continuation) return;
+    if (done || suspended || pumping || continuation) return;
     pumping = true;
     count = 0;
     spent = false;
@@ -516,20 +523,89 @@ export async function runSession(ui, wasm, {
     finally { pumping = false; }
   }
 
+  const setup = modes(motion, focus, true, inlineRows);
+  const reset = () => (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false, inlineRows);
+  let job;
+  function enterInput() {
+    if (job) stdin = job.stream();
+    stdin.on("error", fail).on("end", stop).on("close", stop);
+    stdin.setRawMode(true);
+  }
+  function detachInput() {
+    stdin.off("data", input).off("end", stop).off("close", stop);
+  }
+  function closeInput() {
+    stdin.off("error", fail);
+    if (job && stdin !== host.stdin) stdin.destroy();
+  }
+  function clearWork() {
+    clearTimeout(timer);
+    clearTimeout(idle);
+    clearImmediate(expiry);
+    clearImmediate(continuation);
+    clearTimeout(probeTimer);
+    clearImmediate(next);
+    clearTimeout(gate);
+    next = continuation = gate = undefined;
+  }
+  function suspend() {
+    if (done || suspended) return;
+    suspended = true;
+    transition = switchJob().catch(fail);
+  }
+  async function switchJob() {
+    clearWork();
+    stdin.pause();
+    cancelHold();
+    // No queued keys, stale release or split sequence crosses a shell turn.
+    reads.length = queued.length = pasteUnits = 0;
+    expired = pollOnResume = paused = stalePress = false;
+    discardDrag = "cancelled";
+    layout++;
+    if (drawing) await drawing;
+    if (done) return;
+    if (!job.foreground()) throw new Error("Lost foreground before terminal suspend");
+    stdin.setRawMode(false);
+    if (done) return;
+    entered = false;
+    detachInput();
+    closeInput();
+    await output.write(reset(), true);
+    if (done) return;
+    await job.suspend(() => done);
+    if (done) return;
+    const old = parser;
+    parser = createParser();
+    old.destroy();
+    enterInput();
+    if (done) return;
+    entered = true;
+    job.discardInput();
+    await output.write(setup);
+    if (done) return;
+    focused = restartClock = true;
+    earliest = 0;
+    suspended = false;
+    invalidate();
+    stdin.on("data", input);
+    stdin.resume();
+  }
+
   try {
+    if (jobControl) job = jobTerminal(host, stdout);
     if (probe !== undefined) parser.resize(stdout.columns, stdout.rows);
     // Node skips WriteStream's resize event if a shrink and restore finish
     // in one turn. Repaint lost cells and refresh any font measurements.
     host.on("SIGWINCH", resize);
     output = ttyOutput(host, terminalOutput, stdout);
+    if (job && !output) throw new Error("jobControl requires managed Linux terminal output");
+    if (job) host.on("SIGTSTP", suspend);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
     stdout.on("error", fail).on("close", stop).on("resize", resize).on("drain", drain);
-    stdin.on("error", fail).on("end", stop).on("close", stop);
-    stdin.setRawMode(true);
+    enterInput();
     if (done) return await finish; // setRawMode may emit an error synchronously.
     entered = true;
-    const setup = modes(motion, focus, true, inlineRows);
     if (output) {
       drawing = output.write(setup);
       drawing.then(() => { drawing = undefined; redraw(); }, fail);
@@ -543,13 +619,8 @@ export async function runSession(ui, wasm, {
     done = true;
     signal?.removeEventListener("abort",stop);
     output?.finish();
-    clearTimeout(timer);
-    clearTimeout(idle);
-    clearImmediate(expiry);
-    clearImmediate(continuation);
-    clearTimeout(probeTimer);
-    clearImmediate(next);
-    clearTimeout(gate);
+    clearWork();
+    if (transition) await transition;
     // Finish a write already in flight before deleting images. A stopped
     // reader must not leave the input side in raw mode indefinitely.
     if (drawing) {
@@ -581,20 +652,19 @@ export async function runSession(ui, wasm, {
     host.off("SIGINT", stop).off("SIGTERM", stop).off("SIGHUP", stop);
     host.off("SIGWINCH", resize);
     stdout.off("close", stop).off("resize", resize).off("drain", drain);
-    stdin.off("data", input).off("end", stop).off("close", stop);
+    detachInput();
     try {
       parser.destroy();
-      if (entered) {
+      if (entered && (!job || job.foreground())) {
         if (!wasFlowing) stdin.pause();
         else if (paused) stdin.resume();
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            const reset = (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false, inlineRows);
-            if (!output) stdout.write(reset);
+            if (!output) stdout.write(reset());
             else {
               // A stalled receiver may have only part of an image sequence.
-              try { await output.write((interrupted ? "\x18\x1b\\" : "")+reset,true); }
+              try { await output.write((interrupted ? "\x18\x1b\\" : "")+reset(),true); }
               catch (error) {
                 if (error.code !== "TIDAL_DRAIN_TIMEOUT" && !interrupted) throw error;
               }
@@ -603,7 +673,8 @@ export async function runSession(ui, wasm, {
         }
       }
     } finally {
-      stdin.off("error", fail);
+      if (job) host.off("SIGTSTP", suspend);
+      closeInput();
       stdout.off("error", fail);
       panes?.abandon();
       output?.close();

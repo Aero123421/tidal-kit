@@ -203,6 +203,24 @@ test("the session resolves color hints with the same precedence as native applic
   }
 });
 
+test("job control is opt-in and rejects unsupported hosts and output modes before entry", async t => {
+  const host = terminal(), ui = await screen(t), wasm = await core();
+  host.on("SIGTSTP", assert.fail).on("SIGCONT", assert.fail);
+  for (const options of [{ jobControl: 1 }, {}, { terminalOutput: "stream" }, { inlineRows: 2 },
+    { overlay: { present: assert.fail, close: assert.fail } }, { measureCells: true }, { images: "auto" }]) {
+    await assert.rejects(runSession(ui, wasm, { draw: assert.fail, jobControl: true, ...options }, host), /jobControl/);
+  }
+  assert.equal(host.stdin.isRaw, undefined);
+  assert.deepEqual(host.stdout.output, []);
+  const session = runSession(ui, wasm, { draw() {} }, host);
+  assert.deepEqual(host.listeners("SIGTSTP"), [assert.fail]);
+  assert.deepEqual(host.listeners("SIGCONT"), [assert.fail]);
+  host.emit("SIGTERM");
+  await session;
+  assert.deepEqual(host.listeners("SIGTSTP"), [assert.fail]);
+  assert.deepEqual(host.listeners("SIGCONT"), [assert.fail]);
+});
+
 test("event-driven session coalesces redraws, respects backpressure and restores modes", async t => {
   const host = terminal();
   const { stdin, stdout } = host;

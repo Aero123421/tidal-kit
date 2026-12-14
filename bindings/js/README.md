@@ -276,6 +276,16 @@ Keep logs off the selected terminal while drawing and keep stderr separate from 
 
 On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal. Use `terminalOutput: "stream"` for wrapped streams. Normal Node stream writes can block on some platforms.
 
+Node gives timers, redraws and shutdown requests a turn after about 8 ms of input callbacks or 1,024 events, including typeahead held during resize. A callback and the decoder's recovery for one byte finish together. Move expensive computation to a worker thread if a single synchronous callback takes too long.
+
+### Suspend a standalone Linux CLI
+
+Pass `jobControl: true` to `runApp` only in a foreground, full-screen command that owns its terminal. The default leaves job control to the host. An external `SIGTSTP` cancels a delivered left drag, restores the screen and keyboard, then stops just this process. Ctrl+Z remains an application key. Use the shell's `fg` to return. A background `SIGCONT` leaves the UI paused and checks foreground ownership every 100 ms. Timers in your own code can still run. `SIGTERM`, `AbortSignal` and a saved `stop()` can end the resumed process in the background. While the OS has the process stopped, callbacks must wait for continuation.
+
+On return, Tidal discards pending input, including incomplete pastes and keys typed before re-entry, then repaints the current model. Wait for the screen before typing. The first resumed frame has zero `delta`. Keep application state outside `draw`. A blocked write or callback can delay suspension. A direct `SIGSTOP` or forced termination gives the application no chance to restore the terminal. Use `SIGTSTP` for cooperative suspension.
+
+This option requires the Linux main thread, readable `/proc/self/stat`, reopenable `/proc/self/fd`, Node's TTY resize hook and ordinary cooked stdin on the same controlling terminal as stdout or the selected stderr. Leave `terminalOutput`, `inlineRows`, `images`, `measureCells` and `mousePixels` at their defaults. Do not wrap the streams, share input with readline, install job signal listeners, change process groups yourself or use overlays. Unsupported configurations reject before raw mode. The option never changes the foreground group.
+
 ### Search changing lists
 
 `FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches in `onEdit`, so a burst of typing followed by Enter uses the latest query. Click a row to select it without leaving the filter. Enter needs room for at least one result below the query. A click on old rows blocks Enter until the next draw. If your virtual rows contain buttons, call `focus.invalidate()` when replacing the data so the old callbacks cannot run before repaint.

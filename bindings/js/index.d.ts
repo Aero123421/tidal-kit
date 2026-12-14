@@ -1054,7 +1054,7 @@ export interface AppOptions {
    * "kitty" requires a matching Wasm build and exclusive overlay ownership. */
   images?: "cells" | "auto" | "kitty";
   overlay?: Overlay;
-  /** Coalesce redraws. At a stable size, input stays immediate. Default 0 (uncapped). */
+  /** Coalesce redraws independently of input batches. Default 0 (uncapped). */
   maxRedrawFps?: number;
   /** Synchronous. runApp owns render(), resize() and destroy(). */
   draw(ui: Tidal, frame: Frame): void;
@@ -1083,6 +1083,10 @@ export interface AppOptions {
   inlineRows?: number;
   /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped terminal stream. */
   terminalOutput?: "auto" | "stream";
+  /** Standalone Linux foreground CLI only. Restore before an external SIGTSTP
+   * and repaint after foreground resume. Requires exclusive direct terminal
+   * ownership and full-screen cells without probes or overlays. Default false. */
+  jobControl?: boolean;
   /** Skip periodic animation frames while this returns false. */
   animating?(): boolean;
   /** Request mouse buttons, wheel and drags. */
