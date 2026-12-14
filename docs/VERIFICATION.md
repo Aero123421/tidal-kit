@@ -21,7 +21,7 @@
 | [Git レビュー](GIT-REVIEW.md) | [一時リポジトリを使った 11 件](../tests/git_review.py)で初回コミット前、ステージ前後、ブランチ間、バイナリ、特殊なパスを検査。擬似端末で操作とリサイズを行い、終了後にインデックスと作業ファイルが変わっていないことを確認。幅 1〜160 列の[描画テスト](../examples/review/model.zig)、幅 1〜161 列と[5 万ファイルの地図](../examples/review/map.zig)も検査 |
 | C と Wasm | [ABI 1](../tests/compat.c) のネイティブ 299 関数、インライン 12 関数、Wasm 216 関数の型を検査。4 環境に[共有リンク](../reports/c-client-links-2.0.0.json)と[静的リンク](../tests/static_clients.py)。[ANSI 183 フレーム](../tests/parity.py)が一致 |
 | 言語間の一致 | [17 分野を 2 回ずつ検証](../tests/cross_language.py)。Zig・C・C++・Rust・Go・Python・JS・コンパイル後の TypeScript を対象に、対応する言語間で編集、座標、操作結果、SVG・PNG 出力などを照合 |
-| プレビュー | [Linux arm64](ARM64.md) は QEMU で Zig コア 844 件と配布アプリ全 24 本、C・Go・Rust、Python 3.13.5 の wheel 290 件を確認。[Windows x64](WINDOWS-QA.md) は Wine 10 で専用コンソール、C クライアント 25 本、各リンク方式で Rust 258 件、Go 282 件、仮想環境の Python で 282 件を確認。macOS 13 以降の arm64 版は C・Rust のリンクと Go のアーカイブ作成まで。Go の最終リンクには Apple SDK が必要 |
+| プレビュー | [Linux arm64](ARM64.md) は QEMU で Zig コア 844 件と配布アプリ全 24 本、C・Go・Rust、Python 3.13.5 の wheel 290 件を確認。[Windows x64](WINDOWS-QA.md) は Wine 10 で専用コンソール、C クライアント 25 本、各リンク方式で Rust 258 件、Go 279 件（Compose 内のサブテスト 3 件を含めて数えると 282 件）、仮想環境の Python で 282 件を確認。macOS 13 以降の arm64 版は C・Rust のリンクと Go のアーカイブ作成まで。Go の最終リンクには Apple SDK が必要 |
 | Node.js 20.20.2・22.24.0・24.22.3 | 各版でリポジトリ直下 39 件、コア 552 件、React 37 件、Solid 31 件。アーカイブの導入と TypeScript のコンパイルを確認。別途[画像付きセッションでの入力](SESSION-PERFORMANCE.md)を 3 設定で計 864 回測定 |
 | Python | 3.12.14 の [wheel](../tests/compat_wheel.py) で 290 件に合格。別途アプリ 34 件、部品 13 件、CLI 13 件、型検査。3.9 と 3.15 でも導入とひな形を確認 |
 | ブラウザ | オフライン HTML 4 本を Chromium で日英・幅 270〜1,440 px の範囲で検査。タッチ、IME、キーボードによる画像移動、動きの軽減、画像出力を確認。[4 枚の SVG](../tests/demo_web.mjs) は端末版とバイト単位で一致。`file://` に制限があるためファイルの内容をメモリ上で読み込み |
