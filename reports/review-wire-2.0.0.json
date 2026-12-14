@@ -1,0 +1,49 @@
+{
+  "environment": {
+    "node": "v24.22.3",
+    "platform": "linux",
+    "arch": "x64",
+    "zlib": "1.3.2.1-motley-285e94b"
+  },
+  "idleMs": 300,
+  "textColor": "rgb",
+  "imageFormat": "RGB24",
+  "current": {
+    "version": "2.0.0",
+    "samples": [
+      {
+        "cols": 120,
+        "rows": 33,
+        "firstBytes": 309595,
+        "tiles": 36,
+        "compressedTiles": 36,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 76,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 140,
+        "rows": 36,
+        "firstBytes": 302813,
+        "tiles": 32,
+        "compressedTiles": 32,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 76,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 190,
+        "rows": 38,
+        "firstBytes": 444890,
+        "tiles": 55,
+        "compressedTiles": 55,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 76,
+        "textRedrawUploads": 0
+      }
+    ]
+  }
+}

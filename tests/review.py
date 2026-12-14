@@ -26,7 +26,7 @@ def tile_ids(frame, *, delete=False):
     return set(ids)
 
 
-def exercise(mode, path):
+def exercise(mode, path, *, mono=False):
     log = path / "session.jsonl"
     log.write_bytes(b"")
     image = path / "tiny.png"
@@ -36,6 +36,8 @@ def exercise(mode, path):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 33, 120, 0, 0))
     env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
     env.pop("NO_COLOR", None)
+    if mono:
+        env["NO_COLOR"] = "1"
     proc = subprocess.Popen(
         ["node", "bindings/js/cli.js", "review", mode, "--events", log, "bench/signal.png", image],
         cwd=ROOT, env=env, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
@@ -59,9 +61,9 @@ def exercise(mode, path):
             stream.write(json.dumps(event, ensure_ascii=False).encode() + b"\n")
 
     try:
-        kitty = mode == "--kitty"
+        kitty = mode == "--kitty" and not mono
         first = capture(END if kitty else b"800")
-        assert (b"Kitty graphics" if kitty else b"Cell preview") in first
+        assert (b"Kitty graphics" if kitty else b"Mono preview" if mono else b"Cell preview") in first
         assert b"Image 1" not in first and b"Image 2" not in first
         if kitty:
             single = tile_ids(first)
@@ -117,7 +119,7 @@ def exercise(mode, path):
             assert tile_ids(tail, delete=True) == visible
         assert proc.wait(timeout=4) == 0
         assert termios.tcgetattr(slave) == before
-        print("PASS review", mode, "stream, image switching, pin, zoom and cleanup")
+        print("PASS review", mode, "mono" if mono else "color", "stream, image switching, pin, zoom and cleanup")
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -134,3 +136,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         for flag in ("--kitty", "--cells"):
             exercise(flag, Path(name))
+        exercise("--kitty", Path(name), mono=True)

@@ -49,6 +49,8 @@ export async function start(argv = process.argv.slice(2)) {
     console.log("Created offline PNG comparison. Open the .html file in a browser.");
     return;
   }
+  // Match runApp's monochrome fallback before building the pane captions.
+  if (mode === "kitty" && (process.env.NO_COLOR || /^dumb$/i.test(process.env.TERM ?? ""))) mode = "mono";
   const deck = await ImageDeck.create({ ...cell, allowTall: true, mode: snapshot ? "cells" : mode, maxBytes: 16 * 1024 * 1024,
     maxWidth: paths.length <= 4 ? 1280 : 800, maxHeight: paths.length <= 4 ? 960 : 540, background: 0xf9f8f3 });
   const names = paths.length ? paths.map(path => basename(path).slice(0, 128)) : ["Sample sheet"];

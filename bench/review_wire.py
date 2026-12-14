@@ -42,30 +42,46 @@ def capture(fd, proc, marker, count=1):
     raise TimeoutError(f"Review failed to settle after {len(data)} bytes")
 
 
-def measure(root, cols, rows):
+def measure(root, cols, rows, legacy):
     command = ["node", "bindings/js/cli.js", "review", "--kitty", "--compare", *PNGS]
-    # Pin the labels to mono as in the original measurement. --kitty still
-    # transmits RGB24 for both images, independent of text color support.
-    env = dict(os.environ, TERM="xterm-kitty", NO_COLOR="1")
-    for key in ("COLUMNS", "LINES", "COLORTERM", "FORCE_COLOR"):
+    # Mono deliberately renders cell previews, even for a Kitty deck.
+    env = dict(os.environ, TERM="xterm-kitty", COLORTERM="truecolor")
+    for key in ("COLUMNS", "LINES", "NO_COLOR", "FORCE_COLOR"):
         env.pop(key, None)
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         with subprocess.Popen(command, cwd=root, stdin=slave, stdout=slave, env=env) as proc:
             try:
-                # Review ends each pane with a synchronized-update terminator.
-                desktop, mobile, idle = capture(master, proc, SYNC_END, 2).split(SYNC_END, 2)
-                tiles = compressed = 0
-                for pane, path in zip((desktop, mobile), PNGS):
-                    with path.open("rb") as png:
-                        width, height = struct.unpack(">II", png.read(24)[16:24])
-                    headers = list(UPLOAD.finditer(pane))
-                    area = sum(int(m[1]) * int(m[2]) for m in headers)
-                    if area != width * height or pane.count(b"m=0;") != len(headers):
-                        raise RuntimeError(f"Incomplete Kitty upload for {path.name}")
-                    tiles += len(headers)
-                    compressed += sum(b",o=z," in m[0] for m in headers)
+                # 1.x sends source-sized panels independently. 2.x composites
+                # both into a single update at the PTY's default 8x16 cell size.
+                count = 2 if legacy else 1
+                data = capture(master, proc, SYNC_END, count)
+                *frames, idle = data.split(SYNC_END, count)
+                first = SYNC_END.join(frames) + SYNC_END
+                headers = list(UPLOAD.finditer(first))
+                tiles = len(headers)
+                compressed = sum(b",o=z," in m[0] for m in headers)
+                if first.count(b"m=0;") != tiles or first.count(b"\x1b_Ga=T") != tiles:
+                    raise RuntimeError("Incomplete RGB24 upload")
+                if legacy:
+                    for pane, path in zip(frames, PNGS):
+                        with path.open("rb") as png:
+                            width, height = struct.unpack(">II", png.read(24)[16:24])
+                        if sum(int(w) * int(h) for w, h in UPLOAD.findall(pane)) != width * height:
+                            raise RuntimeError(f"Incomplete Kitty upload for {path.name}")
+                else:
+                    # Each presenter reserves a separate block of 256 tile IDs.
+                    areas = {}
+                    for header in headers:
+                        tile = int(re.search(rb",i=(\d+),", header[0])[1])
+                        if tile in areas:
+                            raise RuntimeError("Repeated image tile")
+                        areas[tile] = int(header[1]) * int(header[2])
+                    sidebar = min(38, cols // 3) if cols >= 128 else 0
+                    cells = (cols - sidebar - 4) * (rows - 9)
+                    if len({tile // 256 for tile in areas}) != 2 or sum(areas.values()) != cells * 8 * 16:
+                        raise RuntimeError("Expected two full-resolution preview panes")
 
                 # Trigger a real text redraw while both image placements stay fixed.
                 os.write(master, b"f")
@@ -77,7 +93,7 @@ def measure(root, cols, rows):
                     raise RuntimeError(f"Review exited with status {proc.returncode}")
                 return {
                     "cols": cols, "rows": rows,
-                    "firstBytes": len(desktop) + len(mobile) + 2 * len(SYNC_END),
+                    "firstBytes": len(first),
                     "tiles": tiles, "compressedTiles": compressed,
                     "idleBytes": len(idle), "idleUploads": idle.count(b"\x1b_Ga=T"),
                     "textRedrawBytes": len(redraw), "textRedrawUploads": redraw.count(b"\x1b_Ga=T"),
@@ -92,7 +108,7 @@ def measure(root, cols, rows):
 
 def run(root):
     version = json.loads((root / "bindings/js/package.json").read_text(encoding="utf-8"))["version"]
-    return {"version": version, "samples": [measure(root, *size) for size in SIZES]}
+    return {"version": version, "samples": [measure(root, *size, version.startswith("1.")) for size in SIZES]}
 
 
 def main():
@@ -104,7 +120,7 @@ def main():
         "arch:process.arch,zlib:process.versions.zlib})"
     ])
     report = {"environment": json.loads(environment), "idleMs": IDLE_MS,
-              "textColor": "mono", "imageFormat": "RGB24", "current": run(ROOT)}
+              "textColor": "rgb", "imageFormat": "RGB24", "current": run(ROOT)}
     if args.baseline is not None:
         report["baseline"] = run(args.baseline.resolve())
     print(json.dumps(report, indent=2))
