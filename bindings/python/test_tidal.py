@@ -1876,7 +1876,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
-                            "tidal_restyle",
+                            "tidal_restyle", "tidal_theme_from_colors",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
@@ -1890,6 +1890,9 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal.C.CDLL", Legacy))
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            with self.assertRaisesRegex(NotImplementedError, "Theme.from_colors"):
+                Theme.from_colors(0, 0xffffff, 0xffff00)
+            self.assertEqual(contrast_ratio(0, 0xffffff), 21)
             with Focus() as focus, Tidal(8, 1) as ui:
                 ui.button(0, 0, 8, 1, "old", focused=True)
                 self.assertEqual(ui.snapshot(), "  old   ")
@@ -3068,6 +3071,34 @@ assert seen == [(PasteEvent(b"old"), None, True), (PasteEvent(b"new"), 2, False)
 
 
 class TestTheme(unittest.TestCase):
+    def test_from_colors_checks_both_palettes(self):
+        for bg, high in ((0x151924, False), (0x808080, False), (0, True), (0xFFFFFF, True)):
+            with self.subTest(bg=bg, high=high):
+                theme = Theme.from_colors(bg, bg, bg, high_contrast=high)
+                self.assertEqual(theme.bg, bg)
+                for mode in (Mode.RGB, Mode.INDEXED):
+                    for paper in (theme.bg, theme.selected):
+                        for color in (theme.fg, theme.muted, theme.accent):
+                            self.assertGreaterEqual(contrast_ratio(color, paper, mode), 7 if high else 4.5)
+                    self.assertGreaterEqual(contrast_ratio(theme.edge, theme.accent, mode), 3)
+                    if high:
+                        self.assertGreaterEqual(contrast_ratio(theme.edge, bg, mode), 3)
+                with Tidal(8, 1) as ui:
+                    ui.button(0, 0, 8, 1, "Run", focused=True, theme=theme)
+                    cell = ui.cell_at(2, 0)
+                    self.assertEqual((cell.fg, cell.bg), (theme.accent, bg))
+
+    def test_from_colors_invalid_or_unachievable(self):
+        with self.assertRaisesRegex(ValueError, "contrast"):
+            Theme.from_colors(0x808080, 0xffffff, 0, high_contrast=True)
+        for colors in ((-1, 1, 2), (0, 1 << 24, 2), (1, 2, -1)):
+            with self.assertRaises(ValueError):
+                Theme.from_colors(*colors)
+        with self.assertRaises(TypeError):
+            Theme.from_colors(True, 1, 2)
+        with self.assertRaises(TypeError):
+            Theme.from_colors(0, 1, 2, high_contrast=1)
+
     def test_presets_preserve_default_and_positional_fields(self):
         self.assertEqual(Theme(), Theme(0x0B0E18, 0xF2F1FC, 0x959FBC, 0x303A55, 0x69E1E5, 0x24223D))
         self.assertEqual(astuple(Theme.DUSK),
@@ -3261,6 +3292,23 @@ class TestSearch(unittest.TestCase):
 
 
 class TestField(unittest.TestCase):
+    def test_persian_non_joiner_round_trip(self):
+        word = "می\u200cخواهم"
+        for packet in (word.encode(), b"\x1b[200~" + word.encode() + b"\x1b[201~"):
+            with Field() as field, TextArea() as draft, Tidal(8, 1) as ui:
+                for event in Decoder().iter_feed(packet):
+                    self.assertEqual(field.handle(event), FieldResult.EDITED)
+                    self.assertEqual(draft.handle(event), Edit.EDITED)
+                self.assertEqual(field.submission(), word)
+                self.assertEqual(draft.text, word)
+                self.assertEqual(ui.measure(word), 7)
+                field.draw(ui)
+                self.assertEqual(ui.cell_at(1, 0).text, "ی\u200c")
+                self.assertEqual(ui.snapshot(), word + " ")
+                for widget in (field, draft):
+                    widget.select_bytes(len("می".encode()), len("می\u200c".encode()))
+                    self.assertEqual(widget.selected_text, "ی\u200c")
+
     def test_submission_per_key_and_atomic_paste(self):
         with Field("abc", max_bytes=4) as field:
             packet = "海a".encode()

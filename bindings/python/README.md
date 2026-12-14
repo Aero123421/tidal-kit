@@ -594,6 +594,10 @@ with Tidal(20, 4, mode="indexed") as ui, Picker(["Build", "Test"]) as jobs:
 
 The picker underlines its selection while the button has keyboard focus. In mono, underline and reverse video still distinguish selection from focus. `snapshot()` contains only text. Use `render()` to inspect the styled output. Presets are immutable. To customize one, use `dataclasses.replace(Theme.DUSK, accent=0xFFDB91)`.
 
+For a custom palette, build `theme = Theme.from_colors(0x151924, 0xF8FAFF, 0x6688BB)` once before drawing. Tidal keeps your background, adjusts the foreground and accent as needed, and derives the other colors. It checks RGB and standard xterm indexed colors. Foreground, accent and muted text reach at least 4.5:1 against both the background and selection. The accent reaches 3:1 against the track edge.
+
+Add `high_contrast=True` for 7:1 text and 3:1 between edge and background. If the background cannot meet the targets, the call raises `ValueError`. Try a lighter or darker background, or choose a high-contrast preset.
+
 ### Draw a form
 
 ```python

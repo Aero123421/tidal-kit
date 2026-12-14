@@ -398,6 +398,8 @@ def _style_api(lib):
         bind("color_scale", u, p, u, p, u)
         bind("contrast_ratio", C.c_double, u, u, u)
         bind("color_ink", u, u, u, u, u)
+        if hasattr(lib, "tidal_theme_from_colors"):
+            bind("theme_from_colors", u, u, u, u, u, p)
         bind("wrapped_height", u, b, u, u, u, u)
         bind("wrapped_text", u, p, p, b, u, u, u, u, u, u)
     except AttributeError as err:
@@ -2586,6 +2588,23 @@ class Theme:
     DUSK: ClassVar["Theme"]
     HIGH_CONTRAST_DARK: ClassVar["Theme"]
     HIGH_CONTRAST_LIGHT: ClassVar["Theme"]
+
+    @classmethod
+    def from_colors(cls, bg: int, fg: int, accent: int, *, high_contrast: bool = False,
+                    library: _Library = None) -> "Theme":
+        """Keep bg and adapt the palette for RGB and indexed terminals.
+
+        Target 4.5:1 text contrast, or 7:1 with high_contrast. Raise ValueError
+        if the fixed background cannot support the requested contrast.
+        """
+        colors = _rgb(bg), _rgb(fg), _rgb(accent), _flag(high_contrast)
+        api = _style_api(_library(library))
+        if not hasattr(api, "tidal_theme_from_colors"):
+            raise NotImplementedError("Rebuild Tidal for Theme.from_colors")
+        out = (C.c_uint32 * 6)()
+        if not api.tidal_theme_from_colors(*colors, out):
+            raise ValueError("Cannot meet the requested contrast with this background")
+        return cls(*out)
 
 
 Theme.DUSK = Theme(bg=0x101321, fg=0xE5E8F4, muted=0x9DA8CA,
