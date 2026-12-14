@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -16,13 +17,53 @@ version = sdk_version()
 name = "tidal-" + version
 source = root / ("dist/zig/" + name + ".tar.gz")
 zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+
+
+def file_set(base):
+    return {p.relative_to(base) for p in base.rglob("*") if p.is_file()}
+
+
+def check_distribution(work, app):
+    """Use a clean Git export in the subsequent builds and test Zig's .paths filter."""
+    files = file_set(app)
+    if shutil.which("git"):
+        repo = work / "parent"
+        repo.mkdir()
+        original = repo / app.name
+        app.rename(original)
+        (repo / ".gitignore").write_text("vendor/\n**/vendor/**\n*.bin\n*.h\nbench/\nexamples/\n", encoding="ascii")
+        (original / "vendor/tidal/src/fonts/private.bin").write_bytes(b"ignored")
+        cache = original / "vendor/tidal/.zig-cache"
+        cache.mkdir()
+        (cache / "temporary.zig").write_bytes(b"ignored")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        checkout = work / "clean checkout"
+        for args in (["init", "-q"], ["add", "."], ["checkout-index", "--all", f"--prefix={checkout.as_posix()}/"]):
+            subprocess.run(["git", *args], cwd=repo, env=env, check=True, timeout=30)
+        (checkout / app.name).rename(app)
+        exported = file_set(app)
+        if exported != files:
+            raise RuntimeError(f"Git export differs from generated starter: {exported ^ files}")
+
+    package = work / "app.tar.gz"
+    with tarfile.open(package, mode="w:gz") as archive:
+        archive.add(app, arcname=app.name)
+    cache = work / "fetch cache"
+    digest = subprocess.check_output([*zig, "fetch", package], cwd=work, timeout=60, text=True,
+                                     env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(cache))).strip()
+    fetched = file_set(cache / "p" / digest)
+    if fetched != files:
+        raise RuntimeError(f"Zig fetch differs from generated starter: {fetched ^ files}")
+
+
 with TemporaryDirectory(prefix="tidal downstream ") as temp:
     work = Path(temp)
     subprocess.run([*zig, "fetch", source], cwd=work, check=True, timeout=60)
     with tarfile.open(source, mode="r:gz") as archive:
         archive.extractall(work, filter="data")
     dep = work / name
-    expected = {p.relative_to(dep) for p in dep.rglob("*") if p.is_file()}
+    expected = file_set(dep)
     # Keep nested Zig imports in the SDK without bundling the JS demo's PNGs.
     review = Path("examples/review")
     modules = {p.relative_to(root) for p in (root / review).glob("*.zig")}
@@ -55,6 +96,16 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     generate(empty, "--template", "projects", success=False)
     if list(empty.iterdir()):
         raise RuntimeError("Generator modified an existing empty directory")
+    incomplete = work / "Incomplete"
+    for path in ("starter/README.md", "starter/build.zig.zon", "examples/projects.zig",
+                 "src/fonts/ui-400.bin", "src/fonts/LICENSE-Inter.txt"):
+        (dep / path).rename(work / "held")
+        try:
+            message = generate(incomplete, "--template", "projects", success=False)
+            if path.encode() not in message or incomplete.exists():
+                raise RuntimeError(f"Missing {path} should be diagnosed before creating a project: {message!r}")
+        finally:
+            (work / "held").rename(dep / path)
     generate("--template", "projects", "Before")
     if (dep / "Before/main.zig").read_bytes() != (dep / "examples/projects.zig").read_bytes():
         raise RuntimeError("Template before destination selected the wrong source")
@@ -84,7 +135,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
             raise RuntimeError("Project generator did not preserve an existing directory")
         # The generator must neither omit files nor pull in local caches.
         sdk = app / "vendor/tidal"
-        actual = {p.relative_to(sdk) for p in sdk.rglob("*") if p.is_file()}
+        actual = file_set(sdk)
         if expected != actual:
             raise RuntimeError(f"Generated SDK differs from tarball: {expected ^ actual}")
         for path in expected:
@@ -92,6 +143,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
                 raise RuntimeError(f"Generated SDK has unexpected contents for {path}")
         app.rename(work / binary)
 
+    check_distribution(work, work / "projects")
     subprocess.run([*zig, "build", "-Doptimize=ReleaseSafe", "test", "test-apps", "--summary", "all"],
                    cwd=dep, timeout=420, check=True)
     prefix = work / "review only"

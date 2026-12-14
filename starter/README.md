@@ -13,13 +13,21 @@ Type `invoice` to filter the projects. Press Enter to review the selection, then
 
 For offline previews, use `zig build run -- --snapshot 60 17` or `zig build run -- --svg 84 20 > projects.svg` in your new Projects app. Both commands read the same initial cell grid as the interactive app.
 
+## Try another starter
+
+Run each `zig build new` command from the SDK root. Run `zig build run` from the new app's directory.
+
 For a multiline input example use `zig build new -- notes --template compose`. Enter adds a line. Ctrl+S outputs the text after the terminal closes. Esc cancels. Run `zig build run -- --snapshot` to read a sample draft without a terminal.
 
 For a large queue use `zig build new -- queue --template jobs`. In the new app, run `zig build run -- --snapshot` for an 80 × 12 preview or `zig build run` to browse 100,000 sample jobs. End moves to the last row. Enter returns the selected ID and Esc cancels. On Linux and macOS a foreground terminal can also read a bounded file of tab-separated ID, name and status fields with `--tsv`.
 
-For a smaller app, run `zig build new -- my-counter` from the SDK root. Enter or left click increments the counter. Esc quits. Run `zig build new -- --help` to see all choices.
+For a smaller app, run `zig build new -- my-counter`. Enter or left click increments the counter. Esc quits. Run `zig build new -- --help` to see all choices.
 
-The generator requires a new directory with an existing parent. It copies the SDK into `vendor/tidal`. Move the project anywhere, keeping that directory. It will not automatically track upstream changes. To update, replace the vendored directory with an unpacked, compatible Zig SDK and repeat the tests.
+## Share the app
+
+The generator requires a new directory with an existing parent. It copies the SDK into `vendor/tidal`. Commit that directory and the generated `.gitignore` with your app. Its rules keep the SDK and embedded fonts even when a parent repository ignores `vendor/` or `*.bin`. The generated `build.zig.zon` includes `vendor/tidal` in `.paths` so Zig keeps it when fetching a source archive.
+
+The copy will not automatically track upstream changes. To update, replace `vendor/tidal` with an unpacked, compatible Zig SDK and repeat the tests.
 
 ## Use a coding assistant
 
@@ -49,7 +57,7 @@ Run from the SDK root. The same examples are in the generated project's `vendor/
 
 ## Bring your own build
 
-Add `.tidal = .{ .path = "vendor/tidal" }` to the dependencies in your `build.zig.zon` with the SDK's `build.zig` directly inside that directory. Use the following in your build function.
+Add `.tidal = .{ .path = "vendor/tidal" }` to the dependencies in your `build.zig.zon` with the SDK's `build.zig` directly inside that directory. If you package your own source with Zig, include `"vendor/tidal"` in `.paths`. Use the following in your build function.
 
 ```zig
 const dep = b.dependency("tidal", .{ .target = target, .optimize = optimize });

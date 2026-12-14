@@ -395,8 +395,13 @@ def check(language, template=None, prefix=None):
             return dict(status="ready", details=details, commands=commands)
         files = ["build.zig.zon", "skills/tidal-kit/SKILL.md", "LICENSE", "NOTICE"]
         if language == "zig":
-            example = "starter/main.zig" if template == "counter" else f"examples/{template}.zig"
-            files.extend(["build.zig", "src/root.zig", "tools/new.zig", "starter/build.zig", example])
+            # Every generated app contains a standalone SDK, including its own starter.
+            files.extend(["build.zig", "src/root.zig", "tools/new.zig", "bench/main.zig", "examples/review/model.zig",
+                          "starter/build.zig", "starter/build.zig.zon", "starter/README.md", "starter/main.zig",
+                          "include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h",
+                          "src/fonts/LICENSE-Inter.txt", "src/fonts/ui-400.bin", "src/fonts/ui-600.bin"])
+            if template != "counter":
+                files.append(f"examples/{template}.zig")
         else:
             files.extend(["tools/new.py", "tools/native_artifacts.py", "tools/verify.py", "tools/versions.py", "include/tidal.h",
                           "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt"])

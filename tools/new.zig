@@ -3,6 +3,63 @@
 const std = @import("std");
 const Dir = std.fs.Dir;
 
+const sdk_files = [_][]const u8{
+    "skills/tidal-kit/SKILL.md",
+    "build.zig",
+    "build.zig.zon",
+    "LICENSE",
+    "NOTICE",
+    "src/fonts/LICENSE-Inter.txt",
+    "tools/new.zig",
+    "starter/build.zig",
+    "starter/main.zig",
+    "starter/build.zig.zon",
+    "starter/README.md",
+};
+
+// Directory copies below would silently skip missing source files.
+const required_files = sdk_files ++ [_][]const u8{
+    "src/root.zig",
+    "src/fonts/ui-400.bin",
+    "src/fonts/ui-600.bin",
+    "include/tidal.h",
+    "include/tidal_app.h",
+    "include/tidal_pixels.h",
+    "bench/main.zig",
+    "examples/review/model.zig",
+};
+
+// Git skips an ignored directory before it sees any rules inside it.
+const gitignore =
+    \\!/vendor/
+    \\!/vendor/tidal/
+    \\!/vendor/tidal/**/
+    \\!/vendor/tidal/**/*.zig
+    \\!/vendor/tidal/**/*.zig.zon
+    \\!/vendor/tidal/**/*.md
+    \\!/vendor/tidal/include/*.h
+    \\!/vendor/tidal/src/fonts/ui-400.bin
+    \\!/vendor/tidal/src/fonts/ui-600.bin
+    \\!/vendor/tidal/src/fonts/LICENSE-Inter.txt
+    \\!/vendor/tidal/LICENSE
+    \\!/vendor/tidal/NOTICE
+    \\.zig-cache/
+    \\zig-out/
+    \\
+;
+
+fn invalidInput(path: []const u8, reason: []const u8) noreturn {
+    std.debug.print("Cannot read {s} ({s}). Restore the SDK files.\n", .{ path, reason });
+    std.process.exit(1);
+}
+
+fn requireFile(root: Dir, path: []const u8) void {
+    const stat = root.statFile(path) catch |err| invalidInput(path, @errorName(err));
+    if (stat.kind != .file) invalidInput(path, "expected a regular file");
+    const file = root.openFile(path, .{}) catch |err| invalidInput(path, @errorName(err));
+    file.close();
+}
+
 fn copySources(dest: Dir, path: []const u8, ext: []const u8) !void {
     var source = try std.fs.cwd().openDir(path, .{ .iterate = true });
     defer source.close();
@@ -99,6 +156,17 @@ pub fn main() !void {
     const dest = directory orelse fail("Missing directory.");
     const template = choice orelse .counter;
     const root = std.fs.cwd();
+    const source = switch (template) {
+        .counter => "starter/main.zig",
+        .projects => "examples/projects.zig",
+        .jobs => "examples/jobs.zig",
+        .compose => "examples/compose.zig",
+    };
+    // Check fixed inputs and source directories before making the destination.
+    // An incomplete SDK should leave the name available for a retry.
+    requireFile(root, source);
+    for (required_files) |file| requireFile(root, file);
+
     // Keep destination paths out of Zig source, including mixed case and spaces.
     const build = try root.readFileAlloc(alloc, "starter/build.zig", 8192);
     defer alloc.free(build);
@@ -107,9 +175,12 @@ pub fn main() !void {
     if (template != .counter and std.mem.eql(u8, script, build)) return error.InvalidTemplate;
     const zon = try root.readFileAlloc(alloc, "starter/build.zig.zon", 8192);
     defer alloc.free(zon);
-    const manifest = try std.mem.replaceOwned(u8, alloc, zon, ".path = \"..\"", ".path = \"vendor/tidal\"");
+    const local = try std.mem.replaceOwned(u8, alloc, zon, ".path = \"..\"", ".path = \"vendor/tidal\"");
+    defer alloc.free(local);
+    if (std.mem.eql(u8, local, zon)) return error.InvalidTemplate;
+    const manifest = try std.mem.replaceOwned(u8, alloc, local, "\"main.zig\"", "\"main.zig\", \"vendor/tidal\", \"README.md\", \".gitignore\"");
     defer alloc.free(manifest);
-    if (std.mem.eql(u8, manifest, zon)) return error.InvalidTemplate;
+    if (std.mem.eql(u8, manifest, local)) return error.InvalidTemplate;
     // Exclusive creation also rejects an existing empty directory.
     root.makeDir(dest) catch |err| switch (err) {
         error.PathAlreadyExists => fail("Destination already exists."),
@@ -118,17 +189,11 @@ pub fn main() !void {
     };
     var project = try root.openDir(dest, .{});
     defer project.close();
-    const source = switch (template) {
-        .counter => "starter/main.zig",
-        .projects => "examples/projects.zig",
-        .jobs => "examples/jobs.zig",
-        .compose => "examples/compose.zig",
-    };
     try root.copyFile(source, project, "main.zig", .{});
     try project.writeFile(.{ .sub_path = "README.md", .data = guide(template) });
     try project.writeFile(.{ .sub_path = "build.zig", .data = script });
     try project.writeFile(.{ .sub_path = "build.zig.zon", .data = manifest });
-    try project.writeFile(.{ .sub_path = ".gitignore", .data = ".zig-cache/\nzig-out/\n" });
+    try project.writeFile(.{ .sub_path = ".gitignore", .data = gitignore });
 
     try project.makePath("vendor/tidal");
     var sdk = try project.openDir("vendor/tidal", .{});
@@ -142,19 +207,7 @@ pub fn main() !void {
     try sdk.makeDir("starter");
     try sdk.makeDir("tools");
     try sdk.makePath("skills/tidal-kit");
-    inline for (.{
-        "skills/tidal-kit/SKILL.md",
-        "build.zig",
-        "build.zig.zon",
-        "LICENSE",
-        "NOTICE",
-        "src/fonts/LICENSE-Inter.txt",
-        "tools/new.zig",
-        "starter/build.zig",
-        "starter/main.zig",
-        "starter/build.zig.zon",
-        "starter/README.md",
-    }) |file| try root.copyFile(file, sdk, file, .{});
+    for (sdk_files) |file| try root.copyFile(file, sdk, file, .{});
     try root.copyFile("starter/README.md", sdk, "README.md", .{});
     std.debug.print("Created {s} in {s}. From that directory run zig build test, then zig build run. Edit main.zig to customize the app.\n", .{ @tagName(template), dest });
 }

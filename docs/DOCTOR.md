@@ -57,6 +57,6 @@ The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64,
 - **Python binding mismatch.** Restore `bindings/python/tidal.py` from the same SDK as `build.zig.zon`. Run the check with the 64-bit Python interpreter you will use for the starter, including its standard `ctypes` module.
 - **Invalid WebAssembly.** Restore both `bindings/js/tidal.wasm` and `bindings/js/pixel.wasm` from the matching package. Node checks the module structure, memory and essential exports without running either module or importing package code. The separate `tidal doctor` command runs a rendering test with the installed package.
 
-Keep the generated `.gitignore` files when committing a C, JS or TS app. They preserve the bundled libraries even when a parent repository ignores `lib/`, `*.a` or `*.wasm`.
+Keep the generated `.gitignore` files when committing a Zig, C, JS or TS app. They preserve the bundled SDK files even when a parent repository ignores `vendor/`, `lib/`, `*.bin`, `*.a` or `*.wasm`.
 
 The check inspects SDK files and queries installed tools. It does not install dependencies, create projects, build apps, load native libraries or open a terminal. Toolchain managers and wrappers on PATH control their own behavior. Run the printed commands to verify the setup. See the [release checks](COMPATIBILITY.md) for distribution verification.
