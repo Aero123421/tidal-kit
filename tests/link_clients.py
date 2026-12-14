@@ -23,6 +23,7 @@ TARGETS = {
     "windows-x64": ("x86_64-windows-gnu", "bin/{}.dll"),
 }
 LIBRARIES = ("tidal", "tidal_pixels")
+HEADERS = ("include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h")
 
 
 def baseline(client):
@@ -51,7 +52,7 @@ def check(target, prefix, execute, zig):
     with TemporaryDirectory(prefix="tidal consumers ") as folder:
         scratch = Path(folder)
         hashes = {}
-        for name in ["include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h", *dlls, *imports]:
+        for name in [*HEADERS, *dlls, *imports]:
             data = (prefix / name).read_bytes()
             if name.startswith("include/") and data != (ROOT / name).read_bytes():
                 raise ValueError(f"Stale header {prefix / name}")

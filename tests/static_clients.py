@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from link_clients import ROOT, TARGETS, TESTS, LIBRARIES, baseline
+from link_clients import HEADERS, ROOT, TARGETS, TESTS, LIBRARIES, baseline
 from verify import STATIC_TARGETS, host
 
 
@@ -17,12 +17,13 @@ def check(target, execute, zig):
     with TemporaryDirectory(prefix="tidal static ") as folder:
         scratch = Path(folder)
         archives = []
+        for name in HEADERS:
+            data = (prefix / name).read_bytes()
+            if data != (ROOT / name).read_bytes():
+                raise ValueError(f"Stale header {prefix / name}")
+            (scratch / Path(name).name).write_bytes(data)
         for lib in LIBRARIES:
-            header = prefix / "include" / (lib + ".h")
             archive = prefix / "lib" / (lib + "_static.lib" if windows else "lib" + lib + "_static.a")
-            if header.read_bytes() != (ROOT / "include" / header.name).read_bytes():
-                raise ValueError(f"Stale header {header}")
-            (scratch / header.name).write_bytes(header.read_bytes())
             (scratch / archive.name).write_bytes(archive.read_bytes())
             archives.append(archive.name)
             members = subprocess.check_output([*zig, "ar", "t", archive.name],
