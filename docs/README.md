@@ -22,6 +22,8 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
+| Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
+| Fill paths or stroke arcs with color ramps | [Gradients and arcs](PAINTS.md) · [日本語](PAINTS.ja.md) | [A 24-hour dial](../examples/quiet-hours/dial.mjs) · [Cross-language pixel tests](../tests/image_parity.py) |
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |
 | Plot irregular readings or choose a logarithmic axis | [Scales](SCALES.md) · [日本語](SCALES.ja.md) | [Projection and inverse mapping](../tests/scale_parity.py) |
 | Zoom into a CSV and send selected records to a pipe | [Plot](PLOT.md) · [日本語](PLOT.ja.md) | [Real terminal captures](TERMINAL-CAPTURES.md) · [Selection and resize tests](../tests/plot.py) |

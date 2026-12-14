@@ -358,6 +358,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: |
           npm test --prefix bindings/js
+          node --test tests/*.test.mjs
+          python3 -I tests/quiet_hours.py
           node bench/captures.mjs
           python3 tests/review.py
           python3 tests/session_view.py

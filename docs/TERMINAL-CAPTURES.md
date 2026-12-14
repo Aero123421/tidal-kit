@@ -4,9 +4,10 @@ The PNGs below are **window captures of running programs**. Each program draws i
 
 ## Run the programs
 
-From a checkout with Zig 0.14.1, build once. For the RGB examples, run the binaries in a local Kitty terminal with normal stdin and stdout. Use the default font size in your own terminal if you just want to try the interface.
+From a checkout, run Quiet hours with Node.js 20+ or build the remaining examples with Zig 0.14.1. For the RGB examples, run the programs in a local Kitty terminal with normal stdin and stdout. Use the default font size in your own terminal if you just want to try the interface.
 
 ```sh
+node examples/quiet-hours.mjs
 zig build apps -Doptimize=ReleaseSafe
 zig-out/bin/inspect
 zig-out/bin/sheet
@@ -22,6 +23,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
 | --- | --- | --- |
+| [Quiet hours](QUIET-HOURS.md) | Compare [Kitty](quiet-hours.png), [`--images=cells`](quiet-hours-cells.png) and [`--images=sixel:12x24` in xterm](quiet-hours-sixel.png). Press **Tab**, then **Down**. | The [compact clock](quiet-hours-narrow.png) shows 06:15 the next day. Restore the width and check both times. |
 | [Plot](PLOT.md) | Compare [Kitty](plot.png), [`--images=cells`](plot-cells.png) and [`--images=sixel:12x24` in xterm](plot-sixel.png). Press **+** at 502 nm. | The [narrow window](plot-narrow.png) keeps the 502 nm reading and all three series. Returning to 96 × 24 restores the zoomed image exactly. |
 | [Inspect](INSPECT.md) | [Wipe centered](inspect.png) at 50%. Press **d** for [Changes](inspect-difference.png), then **w**. | [The map fits](inspect-narrow.png), with the same point on the divider. |
 | Inspect with help | Press **h** at the initial position for [the keyboard panel](inspect-help.png). | Leave the panel open and resize back. Check that the map outside the panel matches the original. |
