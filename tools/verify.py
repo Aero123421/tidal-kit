@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings",
+APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings", "plot",
         "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
@@ -182,6 +182,13 @@ def smoke(build=None, expect=None):
                 "max_ms": 10, "peak": 4, "over": 1, "budget_ms": 6}:
             raise ValueError(f"Unexpected timing summary: {result!r}")
         print(f"PASS {name} timings --range --budget")
+        binary = dist / "bin" / ("plot.exe" if sys.platform == "win32" else "plot")
+        result = subprocess.run([str(binary), "--snapshot", "--mono", "--log-y", "-"],
+                                input=b"time,volts\n1,1\n2,\n5,100\n", capture_output=True,
+                                cwd=tmp, timeout=10, check=True)
+        if result.stderr or any(s not in result.stdout for s in (b"time", b"volts", b"Log Y")):
+            raise ValueError(f"Unexpected plot snapshot: {result!r}")
+        print(f"PASS {name} plot --log-y")
         binary = dist / "bin" / ("easing.exe" if sys.platform == "win32" else "easing")
         result = subprocess.run([str(binary), "--curve", ".42, 0, .58, 1", "--duration", "275", "--css"],
                                 capture_output=True, cwd=tmp, timeout=10, check=True)
