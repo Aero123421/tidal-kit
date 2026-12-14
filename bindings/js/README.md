@@ -615,6 +615,38 @@ Use the same `labelWidth` minimum across rows to align fields. The default `minI
 
 `pane.measureFormRow(pane.width, 0, "Name", options).height` gives the requested height without painting. Supply the available height for actual geometry. Check `stacked`, `labelClipped` and `messageClipped` on tight layouts. The four rectangles (`label`, `input`, `message`, `marker`) start at the row’s origin, even with explicit `x` and `y`. Only the surroundings are painted. Forward absolute pointer coordinates unchanged to `Focus`. Label and message are single lines limited to 1 MiB of UTF-8 combined.
 
+For **multiple fields**, one `draw(tree, { focus })` must contain all the controls. Each draw replaces that router’s entire hit map and Tab order. In this two-field example, each row paints its label first and places its editor above it. Click either field or press Tab to switch. Enter accepts two nonblank values. Esc cancels.
+
+```js
+import { Focus, runApp, stack, text, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const focus = new Focus();
+const fields = ["From", "To"].map(id => ({ id, editor: new LineEditor() }));
+await runApp({
+  mouse: true, focus: true,
+  draw(ui, { stop }) {
+    if (ui.height < 2) return ui.draw(text("Need two rows"), { focus });
+    const height = Math.min(3, Math.floor(ui.height / fields.length));
+    const rows = fields.map(({ id, editor }, i) => {
+      const opts = { labelWidth: 6, minInput: 10, reserveMessage: true,
+        message: editor.canSubmit ? "Tab · Enter · Esc" : "Edit rejected input" };
+      const { input } = ui.measureFormRow(ui.width, height, id, opts);
+      return stack({ y: i * height, height },
+        view((screen, bounds) => screen.region(bounds).formRow(id, opts)),
+        view(editor, { id, ...input, onSubmit() {
+          if (fields.every(f => f.editor.canSubmit && f.editor.value.trim())) stop();
+        } }));
+    });
+    ui.draw(stack({}, ...rows), { focus });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") stop();
+    else focus.dispatch(event);
+  },
+});
+```
+
 ### Fit shortcuts on one row
 
 In `draw`, replace the first row of a region or pass local bounds to `ui.hints`. Higher priorities fit first. Ties favor earlier items. The visible shortcuts stay in their original order.

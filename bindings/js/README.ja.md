@@ -609,6 +609,38 @@ await runApp({
 
 `pane.measureFormRow(pane.width, 0, "名前", options).height` で描画せずに必要な高さを取得できます。実際の配置を求めるには使用可能な高さを渡します。狭い画面では `stacked`、`labelClipped`、`messageClipped` を確認します。4 個の矩形（`label`、`input`、`message`、`marker`）は、`x` と `y` を指定した場合も行の左上を原点とします。描くのは入力欄の周囲だけです。ポインターの絶対座標はそのまま `Focus` に渡します。ラベルとメッセージは各 1 行、合計で UTF-8 の 1 MiB までです。
 
+**複数の入力欄**で同じ `Focus` を使う場合は、すべての部品をまとめて 1 回の `draw(tree, { focus })` で描きます。呼び出すたびにクリックの対象と Tab 順がすべて置き換わるためです。次の例では各行でラベルを先に描き、入力欄を重ねます。クリックまたは Tab で移動し、両方に空白以外の値を入れて Enter で確定します。Esc で中止します。
+
+```js
+import { Focus, runApp, stack, text, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const focus = new Focus();
+const fields = ["From", "To"].map(id => ({ id, editor: new LineEditor() }));
+await runApp({
+  mouse: true, focus: true,
+  draw(ui, { stop }) {
+    if (ui.height < 2) return ui.draw(text("Need two rows"), { focus });
+    const height = Math.min(3, Math.floor(ui.height / fields.length));
+    const rows = fields.map(({ id, editor }, i) => {
+      const opts = { labelWidth: 6, minInput: 10, reserveMessage: true,
+        message: editor.canSubmit ? "Tab · Enter · Esc" : "Edit rejected input" };
+      const { input } = ui.measureFormRow(ui.width, height, id, opts);
+      return stack({ y: i * height, height },
+        view((screen, bounds) => screen.region(bounds).formRow(id, opts)),
+        view(editor, { id, ...input, onSubmit() {
+          if (fields.every(f => f.editor.canSubmit && f.editor.value.trim())) stop();
+        } }));
+    });
+    ui.draw(stack({}, ...rows), { focus });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") stop();
+    else focus.dispatch(event);
+  },
+});
+```
+
 ### ショートカットを 1 行に収める
 
 `draw` 内で領域の先頭行を置き換えます。`ui.hints` に領域内の座標と寸法を渡すこともできます。優先度の高い項目から場所を確保し、同じ優先度なら先の項目を優先します。表示順は元の配列と同じです。

@@ -103,3 +103,50 @@ test("form arguments are atomic, snapshots outlive scratch and option getters ma
   assert.throws(() => pane.formRow("A", { get message() { ui.destroy(); return ""; } }), /closed/);
   assert.throws(() => pane.measureFormRow(10, 1, "A"), /closed/);
 });
+
+test("the two-field guide keeps one click map and Tab order across a narrow resize", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const recipe = name => readFileSync(new URL(name, import.meta.url), "utf8")
+    .split("```js\n").find(block => block.includes('const fields = ["From", "To"]')).split("\n```")[0];
+  const source = recipe("README.md");
+  assert.equal(source, recipe("README.ja.md"));
+  async function drive(app) {
+    const { TestScreen } = await import("tidal-kit/testing");
+    const { strict: check } = await import("node:assert");
+    const screen = await TestScreen.create({ ...app, width: 32, height: 6 });
+    const click = id => {
+      const { x, y } = focus.bounds(id);
+      for (const kind of ["press", "release"])
+        screen.dispatch({ type: "mouse", kind, button: "left", x, y });
+    };
+    try {
+      await screen.render();
+      check.equal(focus.id, "From");
+      click("To");
+      screen.paste("Kyoto");
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      screen.press("tab");
+      check.equal(focus.id, "From");
+      screen.resize(15, 6);
+      const { rows } = await screen.render();
+      check.match(rows[4], /^Kyoto/);
+      click("From");
+      screen.paste("東京");
+      screen.press("tab");
+      check.equal(focus.id, "To");
+      screen.resize(15, 1);
+      await screen.render();
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      screen.resize(32, 6);
+      check.match((await screen.render()).rows[0], /From.*東京/);
+      click("From");
+      screen.press("enter");
+      check.equal(screen.stopped, true);
+    } finally { await screen.close(); }
+  }
+  const program = drive.toString() + "\n" + source.replace("await runApp(", "await drive(");
+  execFileSync(process.execPath, ["--input-type=module", "-e", program], { cwd: new URL(".", import.meta.url) });
+});
