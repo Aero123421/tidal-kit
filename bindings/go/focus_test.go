@@ -118,8 +118,18 @@ func TestFocusCaptureAndClipping(t *testing.T) {
 	check(t, s.Resize(10, 4))
 	id, err := r.Sync(s, base, false)
 	check(t, err)
-	if id != 1 || route(t, r, drag).Target != 0 {
+	if id != 0 || route(t, r, drag).Target != 0 {
 		t.Fatal("stale capture")
+	}
+	if got := route(t, r, Event{Kind: Key, Code: Enter}); got.Target != 0 || !got.Consumed || got.Activated != 0 {
+		t.Fatal("resize redirected Enter", got)
+	}
+	if got := route(t, r, Event{Kind: Key, Code: Tab}); got.Focused != 1 {
+		t.Fatal("Tab did not resume focus", got)
+	}
+	check(t, s.Resize(40, 8))
+	if id, err := r.Sync(s, base, false); err != nil || id != 1 {
+		t.Fatal("restored the old ID after explicit navigation", id, err)
 	}
 }
 

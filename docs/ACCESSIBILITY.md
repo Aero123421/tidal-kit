@@ -17,7 +17,9 @@ Monochrome still emits terminal controls for positioning and emphasis. Offer a p
 
 ## Follow focus without a mouse
 
-Resize a confirmation dialog down to one row and back with **Cancel** focused. An empty scope has no keyboard target. The native focus router remembers the preferred ID while all controls are hidden. If it is still eligible on return, focus goes back there. If another control takes focus, the old preference expires. Keep IDs stable, disable unavailable actions and check the selected record again in the action handler.
+Resize a confirmation dialog until **Cancel** no longer fits but **Delete** does. If **Cancel** had focus and is still registered, focus pauses. Enter and Space cannot confirm **Delete**. Expand the dialog to restore **Cancel**, or use Tab, Shift+Tab or a click to pick a visible control. In a native app, keep registering the same enabled ID with a zero-sized rectangle through the resize.
+
+Removing, disabling or covering the control with another target can transfer focus to the first eligible control. An empty scope keeps the preferred ID without an active keyboard target. Use stable IDs, invalidate a replaced record and check the selected record again in the action handler.
 
 In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabled controls are skipped. A modal keeps focus inside its body until the app removes it. Use visible labels and show shortcut keys in the UI.
 

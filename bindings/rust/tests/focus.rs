@@ -103,8 +103,13 @@ fn traversal_survives_reordering_and_clips_to_grid() -> Result<()> {
     assert!(focus.set(b.id));
     ui.resize(5, 3)?;
     focus.sync(&ui, &[a, b], false)?;
-    assert_eq!(focus.current(), Some(a.id));
+    assert_eq!(focus.current(), None);
+    let space = focus.route(key(Key::Character(' '))).unwrap();
+    assert!(space.consumed && space.target.is_none() && focus.confirmed().is_none());
     assert!(!focus.set(b.id));
+    ui.resize(8, 4)?;
+    focus.sync(&ui, &[a, b], false)?;
+    assert_eq!(focus.current(), Some(b.id));
     Ok(())
 }
 

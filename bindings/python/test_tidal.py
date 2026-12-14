@@ -3270,10 +3270,12 @@ class TestFocus(unittest.TestCase):
         with Focus() as focus, TestScreen(8, 2, draw, receive) as screen:
             screen.feed(b"\x1b[200~note")
             screen.resize(8, 1)
-            self.assertEqual(focus.current, 2)
+            self.assertIsNone(focus.current)
             screen.feed(b"\x1b[201~")
             self.assertEqual(seen.pop(), (PasteEvent(b"note"), None))
 
+            screen.send(KeyEvent("tab"))
+            self.assertEqual(focus.current, 2)
             screen.feed(b"\x1b[200~title")
             screen.resize(12, 2)
             self.assertTrue(focus.set(2))

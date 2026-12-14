@@ -2191,7 +2191,8 @@ test "view compacts gaps before clipping controls in short forms and stacked row
         try expect(v.handle(&m, mouseEvent(20, y, .left)).activated == .save);
     }
     v.draw(&m, c.view(.{ .w = 24, .h = 3 }), form);
-    try expect(v.bounds(.save) == null and v.focused() == .query);
+    try expect(v.bounds(.save) == null and v.focused() == null);
+    try expect(v.handle(&m, keyEvent(.enter)).activated == null);
     try expect(v.bounds(.cancel).?.y == 2);
     _ = v.handle(&m, .{ .key = .{ .code = .tab, .mods = .{ .shift = true } } });
     try expect(v.focused() == .cancel);

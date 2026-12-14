@@ -765,9 +765,11 @@ void tidal_focus_invalidate(tidal_focus *focus);
  * wins, even a disabled region blocks clicks below it. At least one cell
  * must be exposed after all later regions in the active scope. Only enabled
  * controls that pass this check can focus or report bounds. Focus persists
- * by ID, falling back to the first eligible control. An empty scope keeps
- * the preferred ID for the next eligible frame, with no current target
- * or captured pointer until then. modal=1 activates only
+ * by ID. If that enabled region clips to zero cells, suspend focus until
+ * it fits again or the user navigates. Enter and Space cannot implicitly
+ * confirm an adjacent action. Removing or disabling it falls back to the
+ * first eligible control. An empty scope retains a preferred ID without
+ * a current target or captured pointer. modal=1 activates only
  * MODAL regions (even an empty modal blocks input). modal=0 restores root
  * focus and forbids MODAL regions. Returns 1 on success. Invalid arguments,
  * IDs or flags return 0 and clear routing until a successful sync. */

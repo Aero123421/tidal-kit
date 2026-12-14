@@ -73,8 +73,11 @@ test "scroll form keeps a pinned action while Tab, shortcuts and batched typing 
     v.draw(&m, grid.canvas(), root);
     try t.expect(state.first == 0 and state.end == 6 and v.focused() == .four);
     v.draw(&m, c.view(.{ .w = 22, .h = 1 }), root);
-    try t.expect(v.focused() == .save and !v.focus(.one));
+    try t.expect(v.focused() == null and !v.focus(.one));
+    try t.expect(v.bounds(.save) != null and v.handle(&m, enter).activated == null);
     try t.expect(v.handle(&m, alt('d')).changed == null);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .four and v.bounds(.four) != null);
     v.draw(&m, c.view(.{}), root);
     try t.expect(v.focused() == null and !v.focus(.done));
     try t.expect(v.handle(&m, enter).target == null);
@@ -203,10 +206,12 @@ test "scroll form randomized reorder, removal, resize and focus always agree wit
         const h = rng.uintAtMost(usize, 12);
         const c = grid.canvas().view(.{ .x = 2, .y = 3, .w = w, .h = h });
         var count: usize = 0;
+        var suspended = false;
         for (ids[0..n], nodes[0..n]) |id, *node| {
             const disabled = rng.uintLessThan(u8, 5) == 0;
             const b = V.button(id, @tagName(id)).disabled(disabled);
             const size = rng.uintLessThan(u8, 7);
+            if (preferred == id and !disabled and size == 0) suspended = true;
             node.* = switch (size) {
                 0 => b.fixed(0),
                 1 => b.percent(1),
@@ -227,10 +232,18 @@ test "scroll form randomized reorder, removal, resize and focus always agree wit
             continue;
         }
         const index = if (preferred) |id| std.mem.indexOfScalar(Id, enabled[0..count], id) orelse 0 else 0;
-        try t.expect(v.focused() == enabled[index]);
+        if (suspended) {
+            try t.expect(v.focused() == null and v.handle(&m, enter).activated == null);
+        } else try t.expect(v.focused() == enabled[index]);
         const forward = rng.boolean();
         _ = v.handle(&m, if (forward) tab else back);
-        const next = enabled[(index + (if (forward) @as(usize, 1) else count - 1)) % count];
+        const next_index = if (suspended)
+            (if (forward) @as(usize, 0) else count - 1)
+        else if (forward)
+            (index + 1) % count
+        else
+            (index + count - 1) % count;
+        const next = enabled[next_index];
         try t.expect(v.focused() == next);
         preferred = next;
         v.draw(&m, c, root);

@@ -43,6 +43,9 @@ pub const Region = struct {
     hidden: bool,
     pointer: bool,
     capture: bool,
+    // A layout can briefly give the focused button no cells. Keep this
+    // distinct from deliberately hiding it or painting an overlay.
+    clipped: bool = false,
     exposed: bool = false, // Scratch for overlap classification only.
 };
 
@@ -132,7 +135,7 @@ pub const Scene = struct {
             if (opts.scope != null and scope != p.scope) return error.CrossScope;
             scope = p.scope;
             clip = clip.intersect(p.clip);
-            hidden = hidden or p.hidden;
+            hidden = hidden or (p.hidden and !p.clipped);
             disabled = disabled or p.disabled;
         }
         s.regions[s.len] = .{
@@ -146,6 +149,7 @@ pub const Scene = struct {
             .capture = opts.capture,
             .disabled = disabled,
             .hidden = hidden or clip.w == 0 or clip.h == 0,
+            .clipped = !hidden and (clip.w == 0 or clip.h == 0),
         };
         s.len += 1;
     }
@@ -238,8 +242,9 @@ pub const Scene = struct {
     /// it has pointer=false. A disabled overlay still covers controls below.
     /// Validate previous focus against all registrations before painting any
     /// focused indicators. A missing or now-disabled focus falls back to the
-    /// first eligible control in registration order. If every control is
-    /// unavailable, suspend focus until the next eligible frame.
+    /// first eligible control in registration order. If the same enabled
+    /// control is clipped to zero cells, suspend focus instead. Enter must
+    /// not implicitly confirm a different action after a resize.
     pub fn endFrame(s: *Scene) void {
         s.building = false;
         s.invalidated = false;
@@ -250,9 +255,15 @@ pub const Scene = struct {
     fn reconcileFocus(s: *Scene) void {
         if (s.focused_id == null) s.focused_id = s.suspended_id;
         s.suspended_id = null;
-        if (s.valid(s.focused_id, true) != null or s.traverse(false)) return;
+        if (s.valid(s.focused_id, true) != null) return;
+        if (!s.clippedFocus() and s.traverse(false)) return;
         s.suspended_id = s.focused_id;
         s.focused_id = null;
+    }
+    fn clippedFocus(s: *const Scene) bool {
+        const index = s.find(s.focused_id orelse return false) orelse return false;
+        const r = s.regions[index];
+        return r.clipped and r.focusable and !r.disabled and r.scope == s.activeScope();
     }
     pub fn isFocused(s: *const Scene, id: Id) bool {
         return s.focused_id == id;
@@ -260,6 +271,7 @@ pub const Scene = struct {
     pub fn focus(s: *Scene, id: Id) bool {
         if (s.building or s.valid(id, true) == null) return false;
         s.focused_id = id;
+        s.suspended_id = null;
         return true;
     }
     /// Move focus, wrapping within the active scope. True if a target exists.
@@ -271,6 +283,7 @@ pub const Scene = struct {
             const r = s.regions[i];
             if (s.enabled(r) and r.focusable) {
                 s.focused_id = r.id;
+                s.suspended_id = null;
                 return true;
             }
         }
@@ -369,6 +382,7 @@ pub const Scene = struct {
                     const ancestor = s.regions[j];
                     if (ancestor.focusable) {
                         s.focused_id = ancestor.id;
+                        s.suspended_id = null;
                         break;
                     }
                     p = ancestor.parent;
@@ -398,6 +412,9 @@ pub const Scene = struct {
         const previous = s.focused_id;
         if (event == .key and event.key.code == .tab and !event.key.mods.ctrl and !event.key.mods.alt) {
             return s.traverse(event.key.mods.shift) or blocked;
+        }
+        if (event == .key and s.suspended_id != null and event.key.activates()) {
+            for (s.regions[0..s.len]) |r| if (r.focusable and s.enabled(r)) return true;
         }
         if (event == .focus and !event.focus) s.release();
         var cursor = if (event == .mouse) s.mouseTarget(event.mouse) else s.valid(s.focused_id, true);
@@ -933,5 +950,55 @@ test "coverage at both grid axis limits includes the last cell" {
         try s.register(3, c.view(.{ .x = w - 1, .y = h - 1, .w = 1, .h = 1 }), .{});
         s.endFrame();
         try expect(!s.focus(1) and s.isFocused(2) and s.hit(w - 1, h - 1) == 3);
+    }
+}
+
+test "a clipped choice cannot redirect Enter and restores unless the user navigates" {
+    const t = std.testing;
+    var g = try core.Grid.init(t.allocator, 14, 2);
+    defer g.deinit();
+    const c = g.canvas();
+    var regions: [3]Region = undefined;
+    var scopes: [1]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    var rec = Recorder{};
+    const Form = struct {
+        fn draw(scene: *Scene, view: Canvas, opts: Options) !void {
+            scene.beginFrame();
+            try scene.register(1, view.view(.{ .w = 14, .h = 1 }), .{});
+            try scene.register(2, view.view(.{ .y = 1, .w = 14, .h = 1 }), opts);
+            scene.endFrame();
+        }
+    };
+    const small = c.view(.{ .w = 14, .h = 1 });
+    try Form.draw(&s, c, .{});
+    try t.expect(s.focus(2));
+    for (0..3) |_| {
+        try Form.draw(&s, small, .{});
+        try t.expect(s.focused_id == null and s.suspended_id == 2);
+        try t.expect(!s.focus(2));
+        try t.expect(s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive));
+        try t.expect(s.dispatch(.{ .key = .{ .code = .char, .cp = ' ' } }, &rec, Recorder.receive));
+        try t.expect(rec.len == 0);
+    }
+    try Form.draw(&s, c, .{});
+    try t.expect(s.isFocused(2));
+    for (0..3) |i| {
+        try t.expect(s.focus(2));
+        try Form.draw(&s, small, .{});
+        switch (i) {
+            0 => try t.expect(s.dispatch(.{ .key = .{ .code = .tab } }, &rec, Recorder.receive)),
+            1 => try t.expect(s.dispatch(mouse(0, 0, .press), &rec, Recorder.receive)),
+            2 => try t.expect(s.focus(1)),
+            else => unreachable,
+        }
+        try Form.draw(&s, c, .{});
+        try t.expect(s.isFocused(1) and s.suspended_id == null);
+    }
+    for ([_]Options{ .{ .disabled = true }, .{ .hidden = true }, .{ .focusable = false } }) |opts| {
+        try Form.draw(&s, c, .{});
+        try t.expect(s.focus(2));
+        try Form.draw(&s, small, opts);
+        try t.expect(s.isFocused(1));
     }
 }

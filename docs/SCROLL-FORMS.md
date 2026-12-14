@@ -43,7 +43,7 @@ After each draw, `window.first` is the first direct child in the window and `win
 | Input | Effect |
 | --- | --- |
 | Tab or Shift+Tab | Move through enabled controls in declaration order, including controls outside the window. Traversal can leave the column and continues within the active modal scope. |
-| Alt + shortcut | Focus the target. Buttons activate and checkboxes toggle. The terminal must report Alt. Try Alt+D for Weekly digest. |
+| Alt + shortcut | Focus the target. Buttons activate and checkboxes toggle. A visible `.pointerOnly()` action keeps the current keyboard focus. The terminal must report Alt. Try Alt+D for Weekly digest. |
 | `screen.focus(.city)` | After an initial draw, returns true for a reachable field even outside the window. Request a redraw to reveal it. |
 | Wheel over a field, checkbox or button | In an overflowing column, move focus by one eligible control without wrapping or activating it. The pointer must be over a control. Lists, pickers, tabs, text areas and custom controls keep their own wheel handling. |
 | Click | Hit only painted controls at their absolute terminal positions. |
@@ -51,6 +51,8 @@ After each draw, `window.first` is the first direct child in the window and `win
 A Tab followed by typing in one batch edits the newly focused field immediately. Its `screen.bounds(id)` stays null until it is drawn. A custom control receiving keyboard input before it becomes visible gets empty routed bounds. In a [headless test](TEST-SCREEN.md#zig), call `step` after Tab before using `clickId`. Reveal a control before anchoring a popup to it.
 
 When a resize or a new focus moves the selection outside the window, the view scrolls just far enough to reveal the direct child containing it. Growing the viewport or removing rows can bring earlier items back into view. Keep IDs attached to the same logical controls when reordering. If you remove or replace controls between draws, return `screen.invalidate()` to block events against the old layout. A removed or disabled focus falls back to the first eligible control. No control is reachable inside a zero-width or zero-height viewport.
+
+If the focused control is still in the tree but clips to zero cells, keyboard focus pauses. A pinned **Save** button cannot inherit Enter from a field when the viewport collapses. Expand to restore focus, or choose another action explicitly with Tab, a click or a shortcut.
 
 ## Size a row
 

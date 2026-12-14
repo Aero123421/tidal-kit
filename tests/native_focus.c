@@ -270,7 +270,14 @@ static void children(tidal_ctx *ctx, tidal_focus *focus) {
     assert(tidal_focus_event(focus, paste[3], &r) && !r.target && r.consumed);
     assert(tidal_resize(ctx, 8, 6));
     assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
-    assert(tidal_focus_current(focus) == 5);
+    assert(!tidal_focus_current(focus));
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(r.consumed && !r.target && !tidal_focus_confirmed(focus));
+    assert(tidal_resize(ctx, 20, 6));
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(tidal_focus_current(focus) == 6);
+    assert(tidal_focus_set(focus, 5));
+    assert(tidal_resize(ctx, 8, 6));
     fields[0].area.w = 0;
     assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
     assert(!tidal_focus_current(focus));
