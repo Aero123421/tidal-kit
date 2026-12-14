@@ -124,6 +124,62 @@ func TestCtrlCPTY(t *testing.T) {
 	}
 }
 
+type stalledPasteProbe struct{ ctrlCProbe }
+
+func (p *stalledPasteProbe) Event(e Event) Action {
+	p.events = append(p.events, e)
+	if e.Kind == PasteByte {
+		return Quit
+	}
+	return Redraw
+}
+
+func (p *stalledPasteProbe) Draw(s *Surface) error {
+	state := "ready"
+	if len(p.events) != 0 {
+		state = "pasting"
+	}
+	_, err := s.Text(0, 0, state, Style{})
+	return err
+}
+
+func TestStalledPastePTY(t *testing.T) {
+	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--paste-pty" {
+		p := &stalledPasteProbe{} // QuitOnCtrlC returns false.
+		want := []Event{{Kind: PasteBegin}}
+		if os.Args[len(os.Args)-1] == "cli" {
+			check(t, RunCLI(p, Options{}))
+		} else {
+			check(t, RunContext(context.Background(), p, Options{}))
+			want = append(want, Event{Kind: PasteByte, Byte: 3})
+		}
+		if !reflect.DeepEqual(p.events, want) {
+			t.Fatal(p.events)
+		}
+		return
+	}
+	for _, mode := range []string{"cli", "embedded"} {
+		t.Run(mode, func(t *testing.T) {
+			stage := 0
+			out := runPTY(t, "TestStalledPastePTY", "--paste-pty", mode, func(_ *os.Process, out string) string {
+				if stage == 0 && strings.Contains(out, "ready") {
+					stage++
+					return "\x1b[200~"
+				}
+				if stage == 1 && strings.Contains(out, "pasting") {
+					stage++
+					time.Sleep(650 * time.Millisecond)
+					return "\x03"
+				}
+				return ""
+			})
+			if stage != 2 || !strings.Contains(out, "\x1b[?2004l") {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
 type imageSession struct {
 	imageApp
 	mode    string

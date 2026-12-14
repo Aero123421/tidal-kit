@@ -6,6 +6,7 @@ from pathlib import Path
 import select
 import subprocess
 import sys
+import time
 import unittest
 
 from cli_examples import Pipeline, build
@@ -212,6 +213,17 @@ class Cases:
     def test_ctrl_c(self):
         self.start_editor()
         self.command(b"discard", "discard")
+        self.close_editor(key=b"\x03")
+
+    def test_ctrl_c_interrupts_stalled_paste(self):
+        self.start_editor()
+        # Ctrl+C inside a complete paste remains data. Reject the paste
+        # without executing either shortcut or losing the original draft.
+        self.command(b"draft" + paste("\x03\x13"), "Edit or F2 Keep")
+        packet = b"!\033[I\033[200~unfinished"
+        self.assertEqual(os.write(self.master, packet), len(packet))
+        self.expect("draft!")
+        time.sleep(.65)  # Only an isolated Ctrl+C after 500 ms interrupts.
         self.close_editor(key=b"\x03")
 
 

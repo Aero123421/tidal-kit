@@ -132,7 +132,7 @@ import (
 
 func main() {
     labels := []string{"開発", "検証", "本番"}
-    i, ok, err := tidal.Pick(labels)
+    i, ok, err := tidal.PickCLI(labels, tidal.TerminalOptions{ControllingTTY: !tidal.StandardTTY()})
     if err != nil {
         log.Fatal(err)
     }
@@ -142,9 +142,11 @@ func main() {
 }
 ```
 
-`ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`Pick`、`PickWithOptions`、`PickContext` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
+`ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`PickCLI`、`Pick`、`PickWithOptions`、`PickContext` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
 
-CLI の終了時やタイムアウト時にも入力待ちを解除するには、`tidal.PickContext(ctx, labels, term)` に呼び出し元のコンテキストを渡します。[choose](../bindings/go/cmd/choose/main.go) では `signal.NotifyContext` を使い、選択結果をパイプに書き出す前にシグナルの通知を解除します。コンテキストをキャンセルすると `ok=false` と `ctx.Err()` に一致するエラーが返ります。Linux と macOS では端末への出力が滞っているときもキャンセルできます。端末の復元にも失敗した場合は `errors.Is(err, tidal.ErrTerminalIO)` も真になります。
+単独のコマンドでは [choose](../bindings/go/cmd/choose/main.go) のように、単一選択には `PickCLI`、複数選択には `PickManyCLI` を使います。どちらも選択結果をパイプに書き出す前にシグナルの通知を解除します。
+
+呼び出し元で終了やタイムアウトを管理する場合は、`tidal.PickContext(ctx, labels, term)` や `tidal.PickManyContext(ctx, labels, term)` にコンテキストを渡します。単一選択ではコンテキストをキャンセルすると `ok=false` と `ctx.Err()` に一致するエラーが返ります。Linux と macOS では端末への出力が滞っているときもキャンセルできます。端末の復元にも失敗した場合は `errors.Is(err, tidal.ErrTerminalIO)` も真になります。
 
 ## 対話アプリを書く
 
@@ -154,9 +156,11 @@ CLI の終了時やタイムアウト時にも入力待ちを解除するには�
 - `Draw(*tidal.Surface) error` では `Size()` に合わせて 1 画面を描きます。`Resize`、`Present`、`Close` はランタイムが担当します。テストでは `tidal.New(40, 8)` の画面を `Draw` に渡し、`Snapshot()` で確認できます。
 - `tidal.Options{TickInterval: 100 * time.Millisecond}` を使う場合は `Tick() tidal.Action` を実装します。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `math.MaxUint32` ミリ秒です。
 
-既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickContext` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。`Run`、`RunContext`、`Pick` はシグナルハンドラーを変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
+既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickCLI` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。`Run`、`RunContext`、`Pick` はシグナルハンドラーを変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
 
-既定では Ctrl+C は `Event` に届く前にアプリを終了します。アプリ側で処理する場合は [QuitOnCtrlC() bool](../bindings/go/README.md#handle-ctrlc-in-your-app) を実装して `false` を返し、Esc など別の終了キーを用意します。`Run`、`RunCLI`、`RunContext`、`NewTestScreen` は開始時に 1 回だけ設定を読みます。貼り付け中のバイト値 3 は引き続き `PasteByte` で届きます。コンテキストのキャンセルや `Pick` の動作は変わりません。
+既定では Ctrl+C は `Event` に届く前にアプリを終了します。アプリ側で処理する場合は [QuitOnCtrlC() bool](../bindings/go/README.md#handle-ctrlc-in-your-app) を実装して `false` を返し、Esc など別の終了キーを用意します。`Run`、`RunCLI`、`RunContext`、`NewTestScreen` は開始時に 1 回だけ設定を読みます。通常の貼り付けに含まれるバイト値 3 は `PasteByte` で届きます。
+
+`RunCLI`、`PickCLI`、`PickManyCLI` では、貼り付けが途中で止まったとき、入力が途絶えてから 500 ミリ秒以上待って Ctrl+C だけを押すと、選択を確定せずに終了できます。`QuitOnCtrlC` が `false` の場合も有効です。この 3 関数には `TIDAL_INTERRUPT_PASTE` に対応する同じ SDK のネイティブライブラリが必要です。
 
 ### バックグラウンド処理と画面部品
 

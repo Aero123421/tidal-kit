@@ -1,6 +1,6 @@
 # Tidal Kit for Go
 
-Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
+Use [`tidal.PickCLI`](#cancel-a-prompt-during-shutdown) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
 Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
@@ -157,9 +157,10 @@ including duplicates. With no checks, Enter prints the current row.
 Esc cancels without output.
 
 `indices, err := tidal.PickMany(labels)` returns zero-based indices into
-`labels`. Use `PickManyContext(ctx, labels, term)` for cancellation and
-terminal options as in the example below. A dismissal returns a nil slice
-and nil error. A cancelled context returns a nil slice and an error.
+`labels`. Use `PickManyCLI(labels, term)` in a standalone command or
+`PickManyContext(ctx, labels, term)` with your own context. A dismissal
+returns a nil slice and nil error. A cancelled context returns a nil
+slice and an error.
 
 For an embedded list, call `NewMultiPicker(labels)` and defer `Close`.
 In a form, let the focus router consume Tab and Shift+Tab. F2 still
@@ -170,14 +171,21 @@ read `indices, err := picker.Checked()`.
 
 ## Restore the terminal on shutdown
 
-Use `tidal.RunCLI(app, opts)` in a standalone command. It calls
-`RunContext` with a context that Go cancels on interrupt, SIGTERM or
-SIGHUP where supported. A signal interrupts an input wait and, on Linux
-and macOS, can stop a stalled frame. The app attempts to restore terminal
-settings before returning an error matching `context.Canceled`.
+Use `tidal.RunCLI(app, opts)` in a standalone command. Go cancels
+the session on interrupt, SIGTERM or SIGHUP where supported. A signal
+interrupts an input wait and, on Linux and macOS, can stop a stalled frame.
+The app attempts to restore terminal settings before returning an error
+matching `context.Canceled`.
 Typed Ctrl+C in the prompt still uses the app's [Ctrl+C policy](#handle-ctrlc-in-your-app). If your host already handles
 signals, pass its context to `RunContext`. Plain `Run` and `RunContext`
 install no signal handlers.
+
+`RunCLI`, `PickCLI` and `PickManyCLI` also let you exit an unfinished
+bracketed paste. After 500 ms of input silence, press Ctrl+C on its own.
+The session ends normally, without submitting a draft or returning any
+checked rows. This works even if your app handles Ctrl+C as a shortcut.
+These three helpers require the matching native library with
+`TIDAL_INTERRUPT_PASTE`.
 
 For example, [Projects](cmd/projects/main.go) can write a selection to a pipe.
 
@@ -197,30 +205,29 @@ path instead. Keep the UI out of pipelines and report errors after return.
 
 ## Cancel a prompt during shutdown
 
-Use `PickContext` with your CLI's context or a deadline. For a command
-that handles process signals, use `context`, `os`, `os/signal` and
-`syscall` from the standard library.
+For a standalone command, `PickCLI` and `PickManyCLI` use the same scoped
+signal handling as `RunCLI`. They stop listening for signals before returning,
+so Ctrl+C still works if a later write blocks on a slow pipe.
 
 ```go
 func choose(labels []string) (string, bool, error) {
-    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-    defer stop()
     term := tidal.TerminalOptions{ControllingTTY: true}
-    i, ok, err := tidal.PickContext(ctx, labels, term)
+    i, ok, err := tidal.PickCLI(labels, term)
     if err != nil || !ok { return "", false, err }
     return labels[i], true, nil
 }
 ```
 
 The index refers to the original slice. Esc, Ctrl+C typed in the prompt
-and EOF return `ok=false` with a nil error when cleanup succeeds. Context
-cancellation interrupts an input wait and returns `ok=false` with an error
-matching `ctx.Err()`. On Linux and macOS it can also interrupt stalled
-terminal output. Check `errors.Is(err, tidal.ErrTerminalIO)` separately
-because cleanup can fail too. The picker installs no process signal handlers.
-`Pick` and `PickWithOptions` use a background context. Keep `defer stop()` inside
-the prompt helper so notification ends before the caller prints results.
-Otherwise a process blocked writing to a slow pipe may ignore Ctrl+C.
+and EOF return `ok=false` with a nil error when cleanup succeeds.
+
+If your host manages signals or deadlines, use
+`tidal.PickContext(ctx, labels, term)`. Context cancellation interrupts an
+input wait and returns `ok=false` with an error matching `ctx.Err()`.
+On Linux and macOS it can also interrupt stalled terminal output. Check
+`errors.Is(err, tidal.ErrTerminalIO)` separately because cleanup can fail too.
+`PickContext` installs no process signal handlers. `Pick` and `PickWithOptions`
+use a background context.
 
 `Run` and `Pick` use `tidal.TerminalMode()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `s.SetMode(tidal.TerminalMode())` to preview the terminal palette.
 
@@ -232,8 +239,10 @@ add `func (m *model) QuitOnCtrlC() bool { return false }`. Then handle
 in `Event`. Keep another exit key such as Esc.
 
 `Run`, `RunCLI`, `RunContext` and `NewTestScreen` read the setting once per session.
-A bracketed paste still delivers byte 3 as `PasteByte`. Context cancellation,
-process signals and the standalone `Pick` prompt are unaffected.
+An ordinary bracketed paste delivers byte 3 as `PasteByte`. Only `RunCLI`
+recognizes the [stalled paste exit](#restore-the-terminal-on-shutdown) in
+an app. `QuitOnCtrlC` leaves context cancellation, process signals and
+standalone picker prompts unchanged.
 
 ## Track hover and subcell positions
 

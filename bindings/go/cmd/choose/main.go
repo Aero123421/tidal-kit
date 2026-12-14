@@ -2,15 +2,12 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"runtime"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -79,12 +76,10 @@ func prompt(labels []string, multi bool) ([]uint32, error) {
 	if runtime.GOOS != "windows" {
 		term.InlineRows = 6
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
 	if multi {
-		return tidal.PickManyContext(ctx, labels, term)
+		return tidal.PickManyCLI(labels, term)
 	}
-	i, ok, err := tidal.PickContext(ctx, labels, term)
+	i, ok, err := tidal.PickCLI(labels, term)
 	if err != nil || !ok {
 		return nil, err
 	}

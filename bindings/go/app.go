@@ -335,15 +335,21 @@ func Run(app App, options Options) error {
 	return RunContext(context.Background(), app, options)
 }
 
+func cliContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
 // RunCLI runs a standalone command with scoped process signal handling.
-// It calls RunContext with a context cancelled on interrupt, SIGTERM or
-// SIGHUP. Typed Ctrl+C keeps the app's ordinary quit or shortcut behavior.
+// Interrupt, SIGTERM and SIGHUP cancel the session as in RunContext.
 // Signal notification stops before return, including on setup errors.
-// If the host already manages signals or cancellation, use RunContext.
+// An isolated Ctrl+C after 500 ms of silence during an unfinished paste
+// exits normally, even when QuitOnCtrlC returns false. Ordinary pasted
+// Ctrl+C remains paste data. Requires a matching native library with
+// TIDAL_INTERRUPT_PASTE. For embedded hosts use RunContext.
 func RunCLI(app App, options Options) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := cliContext()
 	defer stop()
-	return RunContext(ctx, app, options)
+	return runContext(ctx, app, options, C.TIDAL_INTERRUPT_PASTE)
 }
 
 // RunContext is Run with cancellation. The returned error matches ctx.Err()
@@ -353,7 +359,11 @@ func RunCLI(app App, options Options) error {
 // If Draw cancels the context, its frame is discarded.
 // A cancellable context or a Wake channel uses one helper goroutine, joined
 // before RunContext returns.
-func RunContext(ctx context.Context, app App, options Options) (err error) {
+func RunContext(ctx context.Context, app App, options Options) error {
+	return runContext(ctx, app, options, 0)
+}
+
+func runContext(ctx context.Context, app App, options Options, flags C.uint32_t) (err error) {
 	if ctx == nil {
 		return ErrRange
 	}
@@ -376,7 +386,7 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if err := term.checkPlatform(); err != nil {
 		return err
 	}
-	flags := term.flags() | input.flags
+	flags |= term.flags() | input.flags
 	if !quitOnCtrlC(app) {
 		flags |= C.TIDAL_HANDLE_CTRL_C
 	}
@@ -530,13 +540,26 @@ func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool,
 	return PickContext(context.Background(), labels, term)
 }
 
+// PickCLI is PickWithOptions for a standalone command. It scopes signal
+// handling and enables stalled-paste recovery as in RunCLI. Interrupting a
+// stalled paste dismisses the prompt with ok=false and a nil error.
+func PickCLI(labels []string, term TerminalOptions) (index int, ok bool, err error) {
+	ctx, stop := cliContext()
+	defer stop()
+	return pickOne(ctx, labels, term, C.TIDAL_INTERRUPT_PASTE)
+}
+
 // PickContext is PickWithOptions with cancellation. A cancelled context
 // interrupts an input wait and returns ok=false with ctx.Err(). Terminal
 // errors can accompany cancellation, so use errors.Is. On Linux and macOS
 // cancellation also interrupts stalled output. Esc, Ctrl+C and EOF return
 // ok=false and a nil error if cleanup succeeds. No signal handlers are installed.
 func PickContext(ctx context.Context, labels []string, term TerminalOptions) (index int, ok bool, err error) {
-	indices, err := pickContext(ctx, labels, term, false)
+	return pickOne(ctx, labels, term, 0)
+}
+
+func pickOne(ctx context.Context, labels []string, term TerminalOptions, flags C.uint32_t) (index int, ok bool, err error) {
+	indices, err := pickContext(ctx, labels, term, false, flags)
 	if len(indices) == 0 {
 		return 0, false, err
 	}
@@ -555,14 +578,22 @@ func PickManyWithOptions(labels []string, term TerminalOptions) ([]uint32, error
 	return PickManyContext(context.Background(), labels, term)
 }
 
+// PickManyCLI is PickManyWithOptions with PickCLI's scoped signal handling
+// and stalled-paste recovery. Dismissal discards any checked rows.
+func PickManyCLI(labels []string, term TerminalOptions) ([]uint32, error) {
+	ctx, stop := cliContext()
+	defer stop()
+	return pickContext(ctx, labels, term, true, C.TIDAL_INTERRUPT_PASTE)
+}
+
 // PickManyContext is PickManyWithOptions with PickContext's cancellation
 // behavior. A cancelled context returns a nil slice and an error matching
 // ctx.Err(), even if the user has already checked some labels.
 func PickManyContext(ctx context.Context, labels []string, term TerminalOptions) ([]uint32, error) {
-	return pickContext(ctx, labels, term, true)
+	return pickContext(ctx, labels, term, true, 0)
 }
 
-func pickContext(ctx context.Context, labels []string, term TerminalOptions, many bool) (indices []uint32, err error) {
+func pickContext(ctx context.Context, labels []string, term TerminalOptions, many bool, flags C.uint32_t) (indices []uint32, err error) {
 	if ctx == nil {
 		return nil, ErrRange
 	}
@@ -606,9 +637,10 @@ func pickContext(ctx context.Context, labels []string, term TerminalOptions, man
 		}()
 	}
 	ptr, length := (*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data))
+	flags |= term.flags()
 	if many {
 		out := make([]uint32, len(labels))
-		n := C.tidal_pick_many(ptr, length, C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows),
+		n := C.tidal_pick_many(ptr, length, C.uint32_t(mode), flags, C.uint32_t(term.InlineRows),
 			cancel, (*C.uint32_t)(unsafe.Pointer(&out[0])), C.uint32_t(len(out)))
 		if n == 0 {
 			return nil, nil
@@ -618,7 +650,7 @@ func pickContext(ctx context.Context, labels []string, term TerminalOptions, man
 		}
 		return pickerIndices(out[:n:n], len(labels))
 	}
-	choice := C.tidal_pick_with_waker(ptr, length, C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows), cancel)
+	choice := C.tidal_pick_with_waker(ptr, length, C.uint32_t(mode), flags, C.uint32_t(term.InlineRows), cancel)
 	if choice == 0 {
 		return nil, nil
 	}
