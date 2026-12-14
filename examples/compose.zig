@@ -68,21 +68,48 @@ fn footerHint(width: usize, rejected: bool) []const u8 {
     return if (rejected) "Err" else "Esc";
 }
 
+const usage =
+    \\usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+    \\Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+    \\Long lines scroll horizontally by default. Wrapping adds no newlines.
+    \\  --wrap=word   Prefer breaks after spaces and tabs.
+    \\  --wrap=glyph  Break at grapheme boundaries.
+    \\  --snapshot    Print a 60 x 12 sample without opening a terminal.
+    \\
+;
+
+const sample = "Release notes\n日本語のガイド";
+const wrapped_sample = sample ++ "\n\n" ++
+    "The editor now wraps long sentences as you resize the terminal. Saving keeps the original line breaks.\n\n" ++
+    "入力中の文章は画面の幅に合わせて折り返されます。保存した文章には改行が追加されません。";
+
 pub fn main() !void {
     const a = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(a);
     defer args.deinit();
     _ = args.skip();
     const out = std.io.getStdOut();
-    const snapshot = if (args.next()) |arg| blk: {
-        if (std.mem.eql(u8, arg, "--help")) return out.writeAll("usage: compose [--snapshot]\n");
-        if (!std.mem.eql(u8, arg, "--snapshot") or args.next() != null) return error.InvalidOption;
-        break :blk true;
-    } else false;
+    var snapshot = false;
+    var wrap: ?ui.TextArea.Wrap = null;
+    while (args.next()) |arg| {
+        if (!snapshot and std.mem.eql(u8, arg, "--snapshot")) {
+            snapshot = true;
+        } else if (wrap == null and std.mem.eql(u8, arg, "--wrap=word")) {
+            wrap = .word;
+        } else if (wrap == null and std.mem.eql(u8, arg, "--wrap=glyph")) {
+            wrap = .glyph;
+        } else if (!snapshot and wrap == null and (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) and args.next() == null) {
+            return out.writeAll(usage);
+        } else {
+            std.debug.print("{s}", .{usage});
+            std.process.exit(1);
+        }
+    }
 
-    const initial = if (snapshot) "Release notes\n日本語のガイド" else "";
+    const initial = if (!snapshot) "" else if (wrap == null) sample else wrapped_sample;
     var app = Compose{ .draft = try ui.TextArea.init(a, initial, 64 * 1024) };
     defer app.draft.deinit();
+    try app.draft.setWrap(wrap);
     if (snapshot) {
         var screen = try ui.testing.init(a, &app, 60, 12, .{});
         defer screen.deinit();

@@ -6,7 +6,7 @@ use std::{
 };
 use tidal_kit::{
     run_standalone, Action, Align, App, EditResult, Event, Key, Options, Result, TestScreen,
-    TextArea, Theme, Tidal, Track::*,
+    TextArea, Theme, Tidal, Track::*, Wrap,
 };
 
 struct Compose {
@@ -106,31 +106,65 @@ fn footer_hint(width: u32, rejected: bool) -> &'static str {
         .unwrap_or(if rejected { "Err" } else { "Esc" })
 }
 
-fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+const USAGE: &str = "usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+Long lines scroll horizontally by default. Wrapping adds no newlines.
+  --wrap=word   Prefer breaks after spaces and tabs.
+  --wrap=glyph  Break at grapheme boundaries.
+  --snapshot    Print a 60 x 12 sample without opening a terminal.";
+
+const SAMPLE: &str = "Release notes\n日本語のガイド";
+const PARAGRAPHS: &str = "\n\n\
+    The editor now wraps long sentences as you resize the terminal. Saving keeps the original line breaks.\n\n\
+    入力中の文章は画面の幅に合わせて折り返されます。保存した文章には改行が追加されません。";
+
+fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut snapshot = false;
+    let mut wrap = None;
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--snapshot") if !snapshot => snapshot = true,
+            Some("--wrap=word") if wrap.is_none() => wrap = Some(Wrap::Word),
+            Some("--wrap=glyph") if wrap.is_none() => wrap = Some(Wrap::Glyph),
+            Some("--help" | "-h") if !snapshot && wrap.is_none() && args.len() == 0 => {
+                writeln!(io::stdout().lock(), "{USAGE}")?;
+                return Ok(());
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
     let mut app = Compose::new()?;
+    app.editor.set_wrap(wrap)?;
     let mut options = Options {
         mouse: true,
         ..Options::default()
     };
-    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => {
-            options.terminal.controlling_tty = !io::stdout().is_terminal();
-            run_standalone(&mut app, options)?;
-            if let Some(text) = app.output {
-                io::stdout().lock().write_all(text?.as_bytes())?;
-            }
+    if snapshot {
+        app.editor.set(SAMPLE)?;
+        if wrap.is_some() {
+            app.editor.insert(PARAGRAPHS)?;
         }
-        [arg] if arg == "--snapshot" => {
-            let mut screen = TestScreen::new(&mut app, 60, 12, options)?;
-            screen.paste("Release notes\n日本語のガイド".as_bytes());
-            screen.step(Duration::ZERO)?;
-            io::stdout()
-                .lock()
-                .write_all(screen.snapshot()?.as_bytes())?;
+        let mut screen = TestScreen::new(&mut app, 60, 12, options)?;
+        screen.step(Duration::ZERO)?;
+        io::stdout()
+            .lock()
+            .write_all(screen.snapshot()?.as_bytes())?;
+    } else {
+        options.terminal.controlling_tty = !io::stdout().is_terminal();
+        run_standalone(&mut app, options)?;
+        if let Some(text) = app.output {
+            io::stdout().lock().write_all(text?.as_bytes())?;
         }
-        _ => return Err("usage: compose [--snapshot]".into()),
     }
     Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

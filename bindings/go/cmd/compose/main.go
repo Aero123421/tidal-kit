@@ -2,8 +2,8 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"os"
 
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
@@ -103,16 +103,45 @@ func footerHint(width int, rejected bool) string {
 	return fallback
 }
 
-func run(snapshot bool) (string, error) {
+const usage = `usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+Long lines scroll horizontally by default. Wrapping adds no newlines.
+  --wrap=word   Prefer breaks after spaces and tabs.
+  --wrap=glyph  Break at grapheme boundaries.
+  --snapshot    Print a 60 x 12 sample without opening a terminal.`
+
+func run(args []string) (string, error) {
+	snapshot, wrap := false, ui.WrapNone
+	for _, arg := range args {
+		switch {
+		case arg == "--snapshot" && !snapshot:
+			snapshot = true
+		case arg == "--wrap=word" && wrap == ui.WrapNone:
+			wrap = ui.WrapWord
+		case arg == "--wrap=glyph" && wrap == ui.WrapNone:
+			wrap = ui.WrapGlyph
+		case (arg == "--help" || arg == "-h") && len(args) == 1:
+			return usage + "\n", nil
+		default:
+			return "", errors.New(usage)
+		}
+	}
 	initial := ""
 	if snapshot {
 		initial = "Release notes\n日本語のガイド"
+		if wrap != ui.WrapNone {
+			initial += "\n\nThe editor now wraps long sentences as you resize the terminal. Saving keeps the original line breaks.\n\n" +
+				"入力中の文章は画面の幅に合わせて折り返されます。保存した文章には改行が追加されません。"
+		}
 	}
 	editor, err := ui.NewTextArea(initial, 64<<10)
 	if err != nil {
 		return "", err
 	}
 	defer editor.Close()
+	if err := editor.SetWrap(wrap); err != nil {
+		return "", err
+	}
 	app := &compose{editor: editor}
 	options := ui.Options{Mouse: true, Terminal: ui.TerminalOptions{ControllingTTY: true}}
 	if snapshot {
@@ -136,15 +165,12 @@ func run(snapshot bool) (string, error) {
 }
 
 func main() {
-	snapshot := len(os.Args) == 2 && os.Args[1] == "--snapshot"
-	if len(os.Args) > 1 && !snapshot {
-		log.Fatal("usage: compose [--snapshot]")
+	text, err := run(os.Args[1:])
+	if err == nil {
+		_, err = fmt.Print(text)
 	}
-	text, err := run(snapshot)
 	if err != nil {
-		log.Fatal(err)
-	}
-	if _, err := fmt.Print(text); err != nil {
-		log.Fatal(err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

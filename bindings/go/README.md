@@ -35,7 +35,9 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | `counter` (default) | Press Enter or click to count. Esc quits. | `--snapshot` (33 × 2) |
 | `projects` | Search and preview Markdown. Enter prints the selection. Tab to Review for confirmation. | `--snapshot` |
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
-| `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
+| `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` or `--wrap=word --snapshot` |
+
+In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go run . --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Omit `--snapshot` to edit a blank draft. Both modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
 
 Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
 

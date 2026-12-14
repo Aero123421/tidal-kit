@@ -56,7 +56,7 @@ func TestCompose(t *testing.T) {
 }
 
 func TestSnapshot(t *testing.T) {
-	grid, err := run(true)
+	grid, err := run([]string{"--snapshot"})
 	if err != nil {
 		t.Fatal(err)
 	}

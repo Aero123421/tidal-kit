@@ -22,22 +22,57 @@ def setUpModule():
 
 
 class Cases:
-    def test_snapshot(self):
-        result = subprocess.run([clients[self.name], "--snapshot"], cwd=self.cwd, env=env,
-                                stdin=subprocess.DEVNULL, start_new_session=True,
-                                capture_output=True, check=True, timeout=TIMEOUT)
+    def headless(self, *args):
+        return subprocess.run([clients[self.name], *args], cwd=self.cwd, env=env,
+                              stdin=subprocess.DEVNULL, start_new_session=True,
+                              capture_output=True, timeout=TIMEOUT)
+
+    def snapshot(self, *args):
+        result = self.headless(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, b"")
         self.assertNotIn(b"\033", result.stdout)
-        rows = result.stdout.decode().splitlines()
+        rows = result.stdout.decode().split("\n")
         self.assertEqual(len(rows), 12)
         for row in rows:
             self.assertEqual(sum(map(cell_width, row)), 60, row)
         self.assertIn("Compose", rows[0])
         self.assertIn("Release notes", rows[1])
         self.assertIn("日本語のガイド", rows[2])
+        return rows
 
-    def start_editor(self):
-        self.start_client(clients[self.name], env, "Compose", 60, 12)
+    def test_snapshot(self):
+        rows = self.snapshot("--snapshot")
+        self.assertFalse(any(row[1:-1].strip() for row in rows[3:10]))
+
+    def test_wrapped_snapshot(self):
+        for flag, end, start in (("--wrap=word", "the", "terminal."), ("--wrap=glyph", "the term", "inal.")):
+            with self.subTest(flag=flag):
+                rows = self.snapshot("--snapshot", flag)
+                self.assertEqual(rows, self.snapshot(flag, "--snapshot"))
+                self.assertTrue(rows[4][1:-1].rstrip().endswith(end), rows[4])
+                self.assertTrue(rows[5][1:-1].startswith(start), rows[5])
+                self.assertIn("入力中の文章", rows[7])
+                self.assertIn("改行が追加されません。", rows[8])
+
+    def test_options_without_terminal(self):
+        for flag in ("--help", "-h"):
+            help_text = self.headless(flag)
+            self.assertEqual(help_text.returncode, 0)
+            self.assertEqual(help_text.stderr, b"")
+            for option in (b"--wrap=word", b"--wrap=glyph", b"--snapshot"):
+                self.assertIn(option, help_text.stdout)
+        for args in (("--wrap",), ("--wrap=none",), ("--snapshot", "--snapshot"),
+                     ("--wrap=word", "--wrap=word"), ("--wrap=glyph", "--wrap=word"),
+                     ("--snapshot", "--other"), ("--help", "--other")):
+            with self.subTest(args=args):
+                result = self.headless(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"usage: compose", result.stderr)
+
+    def start_editor(self, *args):
+        self.start_client(clients[self.name], env, "Compose", 60, 12, args=args)
 
     def close_editor(self, expected="", key=b"\x13"):
         self.finish_client(key, expected)
@@ -77,6 +112,28 @@ class Cases:
         self.expect("東京")
         self.expect("╰" + "─" * 78 + "╯")
         self.close_editor("東京\nthe coast\r\n波と風")
+
+    def test_word_wrap_click_after_resize(self):
+        self.start_editor("--wrap=word")
+        self.command(paste("東京 hello wide text\r\n\tDraft  "), "Draft")
+        self.resize(14, 8)  # The panel leaves twelve editable columns.
+        self.expect("wide text")
+        # The second visual row starts before 'w'. Click its first cell.
+        self.command(b"\033[<0;2;3M\033[<0;2;3m!\033[F", "!wide text")
+        self.resize(60, 12)
+        self.expect("東京 hello !wide text")
+        self.close_editor("東京 hello !wide text\r\n\tDraft  ")
+
+    def test_glyph_wrap_navigation_after_resize(self):
+        self.start_editor("--wrap=glyph")
+        self.command(paste("東京 hello wide text"), "wide text")
+        self.resize(14, 8)
+        self.expect("東京 hello w")
+        # Home goes to the logical start. Down moves to the next visual row.
+        self.command(b"\033[H\033[B!\033[F", "!ide text")
+        self.resize(60, 12)
+        self.expect("東京 hello w!ide text")
+        self.close_editor("東京 hello w!ide text")
 
     def test_compact_draft_and_recovery(self):
         self.start_editor()

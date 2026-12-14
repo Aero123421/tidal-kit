@@ -59,7 +59,10 @@ fn guide(template: Template) []const u8 {
             "For your own data, pipe ID, name and status separated by tabs to\n" ++
             "`zig build run -- --tsv`. Omit the header. Add `--snapshot` for CI.\n\n" ++ body,
         .compose => "# Compose\n\nEnter inserts a line. Ctrl+S submits the draft to stdout. Esc cancels.\n" ++
-            "Preview a sample draft with `zig build run -- --snapshot`.\n\n" ++ body,
+            "Preview a sample draft with `zig build run -- --snapshot`. Long lines\n" ++
+            "scroll horizontally by default. Compare `zig build run -- --wrap=word --snapshot`\n" ++
+            "with `zig build run -- --wrap=glyph --snapshot`. Omit `--snapshot` to edit.\n" ++
+            "Soft wrapping adds no newlines to the submitted draft.\n\n" ++ body,
     };
 }
 

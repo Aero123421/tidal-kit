@@ -63,6 +63,8 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 
 All four templates accept `--snapshot`. The counter prints a 33 × 2 preview without opening a terminal. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
 
+In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapshot` with `cargo run --offline -- --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Omit `--snapshot` to edit a blank draft. Both modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
+
 ## Drive the terminal from your own loop
 
 Try the [file size monitor](examples/session.rs) in the full SDK with `cargo run --offline --features static --example session -- README.md`. Append to the watched file from another shell. The monitor polls until its next metadata check, redraws only on changes or terminal updates, and uses `?` for both filesystem and drawing errors. Press q or Esc to close.
