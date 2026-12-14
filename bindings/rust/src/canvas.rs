@@ -1,8 +1,8 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
     ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, Document, DocumentSpan,
-    Error, FormLayout, FormRow, Hint, HintLayout, HintStyle, Layer, LayerOptions, Rect, Result,
-    Style, Theme, Tidal, Wrap,
+    Error, FormLayout, FormRow, Hint, HintLayout, HintStyle, ImageMetrics, ImageOptions, Layer,
+    LayerOptions, Rect, Result, Style, Theme, Tidal, Wrap,
 };
 
 impl Rect {
@@ -211,6 +211,25 @@ impl Canvas<'_> {
     /// Like [Tidal::draw_layer], with the destination clipped to this view.
     pub fn draw_layer(&mut self, area: Rect, layer: &Layer, options: LayerOptions) -> Result<()> {
         self.ui.draw_layer(self.absolute(area), layer, options)
+    }
+
+    /// Measure the visible part of a local rectangle using [Tidal::measure_image].
+    pub fn measure_image(&self, area: Rect) -> Option<ImageMetrics> {
+        self.ui.measure_image(self.absolute(area))
+    }
+
+    /// Fit the source into the visible part of a local rectangle after
+    /// clipping to this canvas. See [Tidal::draw_rgb] for source requirements.
+    pub fn draw_rgb(
+        &mut self,
+        area: Rect,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+        options: ImageOptions,
+    ) -> Result<()> {
+        self.ui
+            .draw_rgb(self.absolute(area), rgb, width, height, options)
     }
 
     /// Apply [Tidal::restyle] to complete glyphs within a local rectangle.

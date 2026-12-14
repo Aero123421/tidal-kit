@@ -444,6 +444,28 @@ func TestPixelConcurrentAliases(t *testing.T) {
 	wg.Wait()
 }
 
+func TestPixelDrawToCanvas(t *testing.T) {
+	p := pixels(t, 2, 1)
+	check(t, p.Pixel(1, 0, 0xffffff, 255))
+	s, err := New(4, 1)
+	check(t, err)
+	defer s.Close()
+	check(t, s.Fill(0, 0, 4, 1, '.', Style{}))
+	check(t, s.SetMode(Mono))
+	pane, err := s.View(Rect{1, 0, 2, 1})
+	check(t, err)
+	check(t, p.DrawToCanvas(pane, s.Area(), ImageOptions{Fit: ImageStretch}))
+	got, err := s.Snapshot()
+	check(t, err)
+	if got != ". @." {
+		t.Fatal(got)
+	}
+	check(t, s.Close())
+	if err := p.DrawToCanvas(pane, Rect{}, ImageOptions{}); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
 func TestPixelDrawTo(t *testing.T) {
 	p := pixels(t, 2, 2)
 	check(t, p.Pixel(0, 0, 0xff00ff, 255))

@@ -600,6 +600,17 @@ impl PixelSurface {
         ui.draw_rgb(area, self.rgb(), self.width(), self.height(), options)
     }
 
+    /// Borrow the RGB data for [crate::Canvas::draw_rgb]. The destination
+    /// is clipped in local coordinates before fitting the image.
+    pub fn draw_to_canvas(
+        &self,
+        canvas: &mut crate::Canvas<'_>,
+        area: Rect,
+        options: ImageOptions,
+    ) -> Result<()> {
+        canvas.draw_rgb(area, self.rgb(), self.width(), self.height(), options)
+    }
+
     /// Encode the whole surface as a lossless, non-interlaced RGB8 PNG.
     /// The bytes borrow the surface's output buffer. Use `.to_vec()` to
     /// keep them while drawing or encoding another image. Large exports

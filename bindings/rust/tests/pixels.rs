@@ -7,6 +7,25 @@ use tidal_kit::{
 };
 
 #[test]
+fn pixel_surface_draws_into_a_local_canvas() -> Result<()> {
+    use tidal_kit::{ImageFit, Mode, Rect, Style};
+
+    let mut p = PixelSurface::new(2, 1)?;
+    p.rgb_mut()[3..].fill(255);
+    let mut ui = Tidal::new(4, 1)?;
+    ui.fill(ui.area(), '.', Style::default());
+    ui.set_mode(Mode::Mono)?;
+    let opts = ImageOptions {
+        fit: ImageFit::Stretch,
+        ..Default::default()
+    };
+    let area = ui.area();
+    p.draw_to_canvas(&mut ui.view(Rect::new(1, 0, 2, 1)), area, opts)?;
+    assert_eq!(ui.snapshot()?, ". @.");
+    Ok(())
+}
+
+#[test]
 fn rgb_resize_and_cell_output() -> Result<()> {
     for (w, h) in [(0, 1), (1, 8193), (4096, 2049), (u32::MAX, u32::MAX)] {
         assert!(matches!(

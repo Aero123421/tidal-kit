@@ -1406,6 +1406,8 @@ func (m *model) Draw(s *tidal.Surface) error {
 
 `DrawRGB` borrows the bytes until the call returns. Source axes are 1–8192 pixels, with a maximum of 16,777,216 pixels. The renderer clips the destination to the grid before fitting the image. The result participates in ordinary frame diffing.
 
+Inside a custom control, pass the same local rectangle to `canvas.MeasureImage(area)` and `canvas.DrawRGB(area, rgb, w, h, opts)`. Both clip to the canvas before fitting. A fully clipped rectangle returns `ok=false` and draws nothing. With `tidal_pixels`, use `image.DrawToCanvas(canvas, area, opts)` to avoid copying RGB into Go.
+
 - `ImageOptions{}` preserves aspect ratio, pads with black and samples four quadrants per cell. Use `Background` for a different padding color. Set `Fit` to `ImageCover` for a centered crop or `ImageStretch` to fill without cropping.
 - Set `Mode` to `ImageHalf` for two vertical samples per cell, or `ImageMono` for ASCII luminance. Calling `s.SetMode(tidal.Mono)` before drawing forces the latter, including when `Run` selects monochrome for `NO_COLOR`.
 

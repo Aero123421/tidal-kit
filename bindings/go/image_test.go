@@ -49,6 +49,47 @@ func TestDrawRGB(t *testing.T) {
 	}
 }
 
+func TestCanvasImages(t *testing.T) {
+	s, err := New(7, 3)
+	check(t, err)
+	defer s.Close()
+	check(t, s.Fill(0, 0, 7, 3, '.', Style{}))
+	parent, err := s.View(Rect{1, 0, 5, 2})
+	check(t, err)
+	pane, err := parent.View(Rect{1, 1, 99, 99})
+	check(t, err)
+	area := Rect{2, 0, 99, 99} // Only two cells at (4, 1) remain.
+	size, ok, err := pane.MeasureImage(area)
+	check(t, err)
+	if !ok || size != (ImageMetrics{16, 16, 8, 8, PaneCells}) {
+		t.Fatal(size, ok)
+	}
+	src := []byte{0, 0, 0, 255, 255, 255}
+	opts := ImageOptions{Fit: ImageStretch, Mode: ImageMono}
+	check(t, pane.DrawRGB(area, src, 2, 1, opts))
+	for _, r := range []Rect{{4, 0, 1, 1}, {0, 1, 1, 1}, {math.MaxInt32, 0, 99, 99}} {
+		if _, ok, err := pane.MeasureImage(r); ok || err != nil {
+			t.Fatal(r, ok, err)
+		}
+		check(t, pane.DrawRGB(r, src, 2, 1, opts))
+		if err := pane.DrawRGB(r, src[:3], 2, 1, opts); err != ErrRange {
+			t.Fatal("invalid source", err)
+		}
+	}
+	got, err := s.Snapshot()
+	check(t, err)
+	if got != ".......\n.... @.\n......." {
+		t.Fatalf("image escaped its view or fit before clipping: %q", got)
+	}
+	check(t, s.Resize(8, 3))
+	if _, _, err := pane.MeasureImage(area); err != ErrClosed {
+		t.Fatal("stale measurement", err)
+	}
+	if err := pane.DrawRGB(area, src, 2, 1, opts); err != ErrClosed {
+		t.Fatal("stale drawing", err)
+	}
+}
+
 func TestDrawRGBRejectsInvalidInput(t *testing.T) {
 	s := surface(t)
 	r := s.Area()

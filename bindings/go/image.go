@@ -66,6 +66,18 @@ type ImageMetrics struct {
 	Kind                      PaneKind
 }
 
+// MeasureImage measures the visible part of a local rectangle, using the
+// same target and raster rules as Surface.MeasureImage.
+func (c Canvas) MeasureImage(area Rect) (ImageMetrics, bool, error) {
+	return c.surface.MeasureImage(c.absolute(area))
+}
+
+// DrawRGB fits the full source into the visible part of a local rectangle
+// after clipping to this canvas. It uses the same options as Surface.DrawRGB.
+func (c Canvas) DrawRGB(area Rect, src []byte, width, height int, opts ImageOptions) error {
+	return c.surface.DrawRGB(c.absolute(area), src, width, height, opts)
+}
+
 // MeasureImage reports a clipped pane's target and recommended raster for
 // this frame. Call after setting the color mode, just before drawing. An
 // empty or fully clipped area returns ok=false and no error. Measuring

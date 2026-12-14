@@ -800,6 +800,8 @@ The default uses Unicode quadrant blocks and preserves the image’s aspect rati
 
 Call `ui.measure_image(area)` just before drawing. The core API returns `None` for an empty or fully clipped pane. Otherwise, `ImageMetrics` describes its visible size for this frame.
 
+Inside a custom control, pass the same local rectangle to `canvas.measure_image(area)` and `canvas.draw_rgb(area, &rgb, w, h, options)?`. Both clip to the canvas before fitting. A fully clipped rectangle returns `None` and draws nothing. With the `pixels` feature, `image.draw_to_canvas(&mut canvas, area, options)?` borrows the RGB data directly.
+
 - `width` and `height` are target pixels. `PaneKind::Measured` uses reported terminal dimensions or an explicit Sixel cell size. `Estimated` and `Cells` use 8 × 16 pixels per cell.
 - Allocate the bitmap using `raster_width` and `raster_height`. They preserve the aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. Cell rendering starts with four by eight samples per cell.
 

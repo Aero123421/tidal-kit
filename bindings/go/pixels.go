@@ -684,3 +684,9 @@ func (s *PixelSurface) DrawTo(dst *Surface, area Rect, opts ImageOptions) error 
 	defer st.mu.Unlock()
 	return dst.DrawRGB(area, st.rgb(), st.w, st.h, opts)
 }
+
+// DrawToCanvas uses local coordinates and clips the destination before
+// fitting, like Canvas.DrawRGB. It avoids copying the RGB data into Go.
+func (s *PixelSurface) DrawToCanvas(dst Canvas, area Rect, opts ImageOptions) error {
+	return s.DrawTo(&dst.surface, dst.absolute(area), opts)
+}

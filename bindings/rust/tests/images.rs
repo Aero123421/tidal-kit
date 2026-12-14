@@ -49,6 +49,40 @@ fn measure_clips_recomputes_on_resize_and_leaves_the_frame_clean() -> Result<()>
 }
 
 #[test]
+fn local_images_fit_after_clipping_to_nested_views() -> Result<()> {
+    let mut ui = Tidal::new(7, 3)?;
+    ui.fill(ui.area(), '.', Style::default());
+    let mut parent = ui.view(Rect::new(1, 0, 5, 2));
+    let mut pane = parent.view(Rect::new(1, 1, 99, 99));
+    let area = Rect::new(2, 0, 99, 99); // Only two cells at (4, 1) remain.
+    let size = pane.measure_image(area).unwrap();
+    assert_eq!(size.kind, PaneKind::Cells);
+    assert_eq!((size.width, size.height), (16, 16));
+    assert_eq!((size.raster_width, size.raster_height), (8, 8));
+    let rgb = [0, 0, 0, 255, 255, 255];
+    let opts = ImageOptions {
+        fit: ImageFit::Stretch,
+        mode: ImageMode::Mono,
+        ..Default::default()
+    };
+    pane.draw_rgb(area, &rgb, 2, 1, opts)?;
+    for outside in [
+        Rect::new(4, 0, 1, 1),
+        Rect::new(0, 1, 1, 1),
+        Rect::new(u32::MAX, 0, 99, 99),
+    ] {
+        assert!(pane.measure_image(outside).is_none());
+        pane.draw_rgb(outside, &rgb, 2, 1, opts)?;
+        assert_eq!(
+            pane.draw_rgb(outside, &rgb[..3], 2, 1, opts),
+            Err(Error::InvalidImage)
+        );
+    }
+    assert_eq!(ui.snapshot()?, ".......\n.... @.\n.......");
+    Ok(())
+}
+
+#[test]
 fn raster_limits_preserve_the_target_aspect_ratio() -> Result<()> {
     for (w, h) in [(8192, 4), (16, 8192), (512, 256)] {
         let ui = Tidal::new(w, h)?;
