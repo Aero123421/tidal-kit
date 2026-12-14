@@ -387,13 +387,15 @@ double tidal_oklch_max_chroma(double l, double h);
 uint32_t tidal_indexed_color(uint32_t rgb, uint32_t out[2]);
 
 /* Plain UTF-8 (up to 1 MiB). Word wrap breaks at ASCII spaces when
- * possible. Glyph wrap preserves them. CR, LF and CRLF end lines. The
+ * possible. PROSE adds breaks around East Asian text and keeps common
+ * punctuation with its neighbors when possible. GLYPH preserves spaces.
+ * CR, LF and CRLF end lines. The
  * final line separator adds no extra row. Height measures at most limit
  * rows, width 0..8192. Text paints from a zero-based wrapped row in the
  * clipped rectangle. Unused cells are untouched. Both calls return the
  * number of rows measured or painted, or TIDAL_RENDER_ERROR. */
 /* NONE is supported by editable text areas only. */
-enum tidal_wrap { TIDAL_WRAP_WORD = 0, TIDAL_WRAP_GLYPH = 1, TIDAL_WRAP_NONE = 2 };
+enum tidal_wrap { TIDAL_WRAP_WORD = 0, TIDAL_WRAP_GLYPH = 1, TIDAL_WRAP_NONE = 2, TIDAL_WRAP_PROSE = 3 };
 uint32_t tidal_wrapped_height(const char *text, uint32_t len, uint32_t width, uint32_t limit, uint32_t wrap);
 uint32_t tidal_wrapped_text(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                             uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs);
@@ -663,7 +665,8 @@ void tidal_textarea_destroy(tidal_textarea *editor);
 uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
 /* Soft wrapping preserves every byte, including indentation and trailing
  * spaces. NONE (default) scrolls horizontally. GLYPH breaks at grapheme
- * boundaries. WORD prefers breaks after ASCII spaces and tabs. Up/Down
+ * boundaries. WORD prefers breaks after ASCII spaces and tabs. PROSE
+ * also handles East Asian text as in tidal_wrapped_text. Up/Down
  * and Page keys use visual rows after drawing. Positions reported by
  * state and accepted by move remain logical. Redraw before mouse input.
  * Set returns 1 on success, 0 on invalid input or allocation failure.

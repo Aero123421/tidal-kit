@@ -931,7 +931,7 @@ test "wrapped height limits and scrolled slices match complete paintings" {
         const width = r.uintAtMost(usize, full.w);
         const limit = r.uintAtMost(usize, 7);
         const style = Style{ .bg = 7, .attrs = .{ .underline = true } };
-        inline for (.{ .word, .glyph }) |mode| {
+        inline for (.{ .word, .glyph, .prose }) |mode| {
             const block = WrappedText{ .text = bytes[0..len], .wrap = mode };
             const total = block.height(width, max);
             const first = r.uintAtMost(usize, total + 1);

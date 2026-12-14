@@ -3,6 +3,7 @@
 const std = @import("std");
 const grapheme = @import("grapheme.zig");
 const uni = @import("unicode.zig");
+const prose = @import("prose.zig");
 pub const Wrap = @import("text_flow.zig").Wrap;
 
 const Point = struct { number: u32 = 0, start: u32 = 0, column: u32 = 0 };
@@ -134,9 +135,20 @@ pub const View = struct {
         var split_logical: usize = 0;
         var in_text = false;
         var ellipsis = false;
-        while (i < self.text.len and x < width) {
+        var prior: prose.Kind = .space;
+        while (i < self.text.len) {
             const ch = self.text[i];
             if (ch == '\r' or ch == '\n') break;
+            if (self.index.mode == .prose) {
+                const kind = prose.first(self.text[i..]);
+                if (prose.between(prior, kind)) {
+                    split = i;
+                    split_x = x;
+                    split_logical = logical;
+                }
+                prior = kind;
+            }
+            if (x == width) break;
             const u = self.unit(i, x);
             if (u.cells > width - x) {
                 if (i == start) {
@@ -166,7 +178,7 @@ pub const View = struct {
                 after = null;
                 self.index.total = number + 1;
             } else after = i + @as(usize, if (self.text[i] == '\r') 2 else 1);
-        } else if (!hard and self.index.mode == .word and split > start) {
+        } else if (!hard and self.index.mode != .glyph and split > start) {
             i = split;
             x = split_x;
             logical = split_logical;

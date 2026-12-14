@@ -43,22 +43,14 @@ export fn tidal_textarea_set(handle: ?*TextArea, raw: ?[*]const u8, len: u32) u3
 
 export fn tidal_textarea_set_wrap(handle: ?*TextArea, value: u32) u32 {
     const h = handle orelse return 0;
-    const mode: ?TextArea.Wrap = switch (value) {
-        0 => .word,
-        1 => .glyph,
-        2 => null,
-        else => return 0,
-    };
+    const mode: ?TextArea.Wrap = if (value == 2) null else TextArea.Wrap.fromCode(value) orelse return 0;
     h.setWrap(mode) catch return 0;
     return 1;
 }
 
 export fn tidal_textarea_wrap(handle: ?*const TextArea) u32 {
     const h = handle orelse return failed;
-    return if (h.wrap()) |mode| switch (mode) {
-        .word => 0,
-        .glyph => 1,
-    } else 2;
+    return if (h.wrap()) |mode| @intFromEnum(mode) else 2;
 }
 
 export fn tidal_textarea_height(handle: ?*TextArea, width: u32, max_rows: u32) u32 {

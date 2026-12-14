@@ -33,13 +33,7 @@ const Span = extern struct {
     }
 };
 
-fn wrapMode(wrap: u32) ?Document.Wrap {
-    return switch (wrap) {
-        0 => .word,
-        1 => .glyph,
-        else => null,
-    };
-}
+const wrapMode = Document.Wrap.fromCode;
 
 export fn tidal_document_create(raw: ?[*]const u8, len: u32, width: u32, wrap: u32) ?*Document {
     const mode = wrapMode(wrap) orelse return null;

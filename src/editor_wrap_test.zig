@@ -48,7 +48,7 @@ test "soft rows map the last presented cells even with a queued wheel or measure
     var g = try Grid.init(t.allocator, 8, 6);
     defer g.deinit();
     const c = g.canvas().view(.{ .x = 2, .y = 2, .w = 2, .h = 2 });
-    for ([_]?model.Wrap{ null, .glyph, .word }) |mode| {
+    for ([_]?model.Wrap{ null, .glyph, .word, .prose }) |mode| {
         var e = try Editor.init(t.allocator, if (mode == null) "ab\ncd\nef\ngh\nij" else "abcdefghij", .{ .wrap = mode });
         defer e.deinit();
         e.draw(c, .{});
@@ -102,9 +102,9 @@ test "soft reflow preserves source coordinates through mixed edits, long tabs an
     var prng = std.Random.DefaultPrng.init(317929);
     const random = prng.random();
     const edits = [_][]const u8{ "🪶", " ", "\t", "\u{301}", "A変", "\r\n", "b", "क्" };
-    for (0..56) |i| {
+    for (0..84) |i| {
         const width: usize = ([_]usize{ 1, 7, 60, 233 })[(i / 7) % 4];
-        const mode: model.Wrap = if (i < 28) .word else .glyph;
+        const mode: model.Wrap = if (i < 28) .word else if (i < 56) .glyph else .prose;
         try e.setWrap(mode);
         const pos = model.Position{ .row = random.uintLessThan(usize, e.lineCount()), .column = random.uintLessThan(usize, 1870) };
         e.moveTo(pos, false);
@@ -207,4 +207,15 @@ test "soft wrap reserves for undo and preserves the document if an allocation fa
         }
     };
     try t.checkAllAllocationFailures(t.allocator, trial.run, .{});
+}
+
+test "prose reflow retains source bytes and maps a pointer to whole kana clusters" {
+    try rows("海辺。明日", 4, .prose, &.{ "海", "辺。", "明日", "" });
+    try rows("海「空」へ", 6, .prose, &.{ "海", "「空」", "へ" });
+    try rows("あか\u{3099}。い", 4, .prose, &.{ "あ", "か\u{3099}。", "い" });
+    try rows("森CLI。", 5, .prose, &.{ "森", "CLI。", "" });
+    try rows("手順 CLIを開く", 8, .prose, &.{ "手順 CLI", "を開く" });
+    try rows("「海」", 1, .prose, &.{ "「", "海", "」", "" });
+    try rows("Hi \t海  。", 5, .prose, &.{ "Hi \t", "海  ", "。" });
+    try rows("漢字です。", 5, .prose, &.{ "漢字", "で", "す。" });
 }

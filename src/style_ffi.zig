@@ -75,10 +75,10 @@ export fn tidal_indexed_color(rgb: u32, out: ?*[2]u32) u32 {
 }
 
 fn block(ptr: ?[*]const u8, len: u32, wrap: u32) ?WrappedText {
-    if (len > 1 << 20 or wrap > 1) return null;
+    if (len > 1 << 20) return null;
     return .{
         .text = if (len == 0) "" else (ptr orelse return null)[0..len],
-        .wrap = if (wrap == 0) .word else .glyph,
+        .wrap = @import("text_flow.zig").Wrap.fromCode(wrap) orelse return null,
     };
 }
 

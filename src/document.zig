@@ -399,7 +399,7 @@ test "indexed rows agree with immediate paint and round-trip both halves of each
     defer window.deinit();
     var random = std.Random.DefaultPrng.init(46302);
     const rng = random.random();
-    const tokens = [_][]const u8{ "a", " ", "   ", " \u{301}", "\x1b", "猫", "K", "👍🏾", "👩‍🔧", "🇧🇷", "e\u{301}", "\r", "\n", "\r\n" };
+    const tokens = [_][]const u8{ "a", " ", "   ", " \u{301}", "。", "「", "びゅ", "\x1b", "猫", "K", "👍🏾", "👩‍🔧", "🇧🇷", "e\u{301}", "\r", "\n", "\r\n" };
     var buffer: [256]u8 = undefined;
     for (0..350) |_| {
         var n: usize = 0;
@@ -413,7 +413,7 @@ test "indexed rows agree with immediate paint and round-trip both halves of each
         var doc = try initBorrowed(t.allocator, text, 0, .word);
         defer doc.deinit();
         if (text.len > 0) try doc.setSpans(&.{.{ .start = 0, .end = n, .style = .{ .fg = 3 }, .tag = 1 }});
-        for ([_]Wrap{ .word, .glyph }) |wrap| {
+        for ([_]Wrap{ .word, .glyph, .prose }) |wrap| {
             const width = rng.intRangeAtMost(usize, 1, 14);
             const count = try doc.reflow(width, wrap);
             const block = Wrapped{ .text = text, .wrap = wrap };

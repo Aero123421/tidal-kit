@@ -119,6 +119,7 @@ INLINE_API(tidal_text_in, U, Grid, tidal_rect, U, U, Text, U, U, U, U);
 VALUE(TIDAL_WRAP_WORD, 0);
 VALUE(TIDAL_WRAP_GLYPH, 1);
 VALUE(TIDAL_WRAP_NONE, 2);
+VALUE(TIDAL_WRAP_PROSE, 3);
 API(tidal_color_scale, U, const U *, U, U *, U);
 API(tidal_color_ink, U, U, U, U, U);
 API(tidal_theme_from_colors, U, U, U, U, U, tidal_theme *);
@@ -673,6 +674,8 @@ int check_textarea(void) {
     CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_NONE);
     CHECK(!tidal_textarea_set_wrap(NULL, TIDAL_WRAP_WORD));
     CHECK(!tidal_textarea_set_wrap(editor, UINT32_MAX));
+    CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_PROSE));
+    CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_PROSE);
     CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_GLYPH));
     CHECK(tidal_textarea_set(editor, (Bytes)"abcdef", 6));
     CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_GLYPH);
