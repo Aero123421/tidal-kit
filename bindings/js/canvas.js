@@ -135,7 +135,10 @@ function paint(ctx, frame, bytes, options) {
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
   const text = decoder.decode(bytes);
-  for (const match of text.matchAll(/\x1b\[([0-9;]+)([Hm])|([^\x1b]+)/g)) {
+  for (const match of text.matchAll(/\x1b\[([0-9;]*)([HmX])|([^\x1b]+)/g)) {
+    // Tidal emits ECH immediately before a glyph of uncertain terminal
+    // width. Canvas paints the full cell background with the glyph.
+    if (match[2] === "X") continue;
     if (match[2]) {
       const params = match[1].split(";").map(Number);
       if (match[2] === "H") {

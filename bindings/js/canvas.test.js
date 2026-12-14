@@ -121,3 +121,35 @@ test("disabled high-contrast buttons retain text contrast after canvas attribute
   ui.draw(control);
   assert.ok(ui.cellAt(0, 0).attrs & Attr.dim);
 });
+
+test("terminal width guards never become canvas text or move the next glyph", async t => {
+  const ui = await Tidal.create(6, 1), ctx = context(60, 16);
+  t.after(() => ui.destroy());
+  if (!globalThis.Path2D) {
+    globalThis.Path2D = class { rect() {} };
+    t.after(() => { delete globalThis.Path2D; });
+  }
+  const glyphs = [];
+  let left;
+  ctx.translate = x => { left = x; };
+  ctx.clip = () => {};
+  ctx.fillText = (ch, x, y, width) => glyphs.push([ch, left, width]);
+  const screen = new CanvasRenderer(ctx);
+  ui.text(1, 0, "✌︎🌊Z");
+  // Include both encodings of an erase of one cell regardless of the
+  // linked core's choice of terminal width guards.
+  for (const erase of ["\x1b[X", "\x1b[1X"]) {
+    const wire = new TextEncoder().encode("\x1b[1;2H" + erase + "✌︎\x1b[2X🌊Z");
+    const render = t.mock.method(ui, "render", () => wire);
+    assert.equal(screen.present(ui), wire.length);
+    render.mock.restore();
+    assert.deepEqual(glyphs, [["✌︎", 10, 10], ["🌊", 20, 20], ["Z", 40, 10]]);
+    glyphs.length = 0;
+  }
+  assert.ok(screen.present(ui) > 0);
+  assert.deepEqual(glyphs, [["✌︎", 10, 10], ["🌊", 20, 20], ["Z", 40, 10]]);
+  glyphs.length = 0;
+  ui.text(2, 0, "🎉");
+  assert.ok(screen.present(ui) > 0);
+  assert.deepEqual(glyphs, [["🎉", 20, 20]]);
+});
