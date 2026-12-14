@@ -71,6 +71,22 @@ fn convert(value: u32, from: u32, to: u32) u32 {
     return @intCast((@as(u64, value) * to + from / 2) / from);
 }
 
+fn thumbIndex(self: Slider, value: u32) u32 {
+    return convert(value, self.maximum, @intCast(self.extent() - 1));
+}
+
+/// Zero-based column from the left or row from the top, relative to the
+/// last synced track. Empty or invalid tracks have no thumb. Round first,
+/// then reverse the vertical direction.
+pub fn thumbCell(self: Slider) ?usize {
+    const area = self.area;
+    if (area.w == 0 or area.h == 0 or area.w > core.Grid.max_axis -| area.x or
+        area.h > core.Grid.max_axis -| area.y or area.w * area.h > core.Grid.max_cells or
+        self.maximum == 0 or self.maximum > limit or self.value > self.maximum) return null;
+    const index = self.thumbIndex(self.value);
+    return if (self.axis == .horizontal) index else self.extent() - 1 - index;
+}
+
 fn travel(self: Slider, scale: u16) ?u32 {
     const size = self.extent();
     if (self.area.w == 0 or self.area.h == 0 or size > core.Grid.max_axis) return null;
@@ -93,19 +109,23 @@ fn unit(self: Slider, m: input.Mouse, scale: u16, last: u32) u32 {
 
 fn seek(self: *Slider, at: u32, last: u32) void {
     const d = self.drag.?;
-    const thumb = convert(d.saved, self.maximum, last);
-    if (d.origin != thumb) {
+    // unit() already counts from the minimum, including for vertical rails.
+    // Grab the whole painted thumb cell and retain the exact press offset.
+    // A one-cell rail needs all its pixels for absolute seeks.
+    const grabbed = d.origin == convert(d.saved, self.maximum, last) or
+        (d.pixel_scale != 0 and self.extent() > 1 and d.origin / d.pixel_scale == self.thumbIndex(d.saved));
+    if (!grabbed) {
         self.value = convert(at, last, self.maximum);
-    } else if (at == thumb) {
+    } else if (at == d.origin) {
         // Pressing and releasing a quantized thumb must not round the model
         // to a coarser cell value, even if it shares a cell with an endpoint.
         self.value = d.saved;
     } else if (at == 0 or at == last) {
         self.value = if (at == 0) 0 else self.maximum;
-    } else if (at > thumb) {
-        self.value = @min(self.maximum, d.saved + convert(at - thumb, last, self.maximum));
+    } else if (at > d.origin) {
+        self.value = @min(self.maximum, d.saved + convert(at - d.origin, last, self.maximum));
     } else {
-        self.value = d.saved -| convert(thumb - at, last, self.maximum);
+        self.value = d.saved -| convert(d.origin - at, last, self.maximum);
     }
 }
 
@@ -147,6 +167,7 @@ fn pointer(self: *Slider, m: input.Mouse) Result {
         break :blk if (self.axis == .horizontal) p.cell_w else p.cell_h;
     } else 0;
     if (self.drag) |d| {
+        if (m.kind == .move and m.button == .none) return self.cancel();
         if (m.kind == .press or (m.button != .left and !(m.button == .none and m.kind == .release))) return .ignored;
         if (d.pixel_scale != scale) return self.cancel();
         const last = self.travel(scale) orelse return self.cancel();
@@ -171,21 +192,21 @@ fn pointer(self: *Slider, m: input.Mouse) Result {
 }
 
 /// Paint a centered rail and thumb with a shape cue in monochrome.
-/// For a custom draw call sync and paint from fraction() instead.
+/// For a custom draw call sync and paint from thumbCell().
 pub fn draw(self: *Slider, c: core.Canvas, axis: Axis, focused: bool, theme: widgets.Theme) Result {
     const result = self.sync(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h }, axis);
-    if (c.w == 0 or c.h == 0) return result;
+    const thumb = self.thumbCell() orelse return result;
     c.clear(theme.normal());
     const n = self.extent();
-    const thumb = convert(self.value, self.maximum, @intCast(n - 1));
     const horizontal = axis == .horizontal;
     for (0..n) |i| {
         const x = if (horizontal) i else (c.w - 1) / 2;
-        const y = if (horizontal) (c.h - 1) / 2 else n - i - 1;
+        const y = if (horizontal) (c.h - 1) / 2 else i;
+        const filled = if (horizontal) i < thumb else i > thumb;
         if (i == thumb) {
             const style = if (focused or self.dragging()) theme.focusStyle() else theme.normal();
             c.put(x, y, if (self.dragging()) '◆' else '●', style);
-        } else if (i < thumb) {
+        } else if (filled) {
             c.put(x, y, if (horizontal) '━' else '┃', .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
         } else {
             c.put(x, y, if (horizontal) '─' else '│', .{ .fg = theme.muted, .bg = theme.bg });

@@ -52,12 +52,14 @@ test "preview an opacity change and commit one value" {
 The three arguments are the maximum step, initial value and page size. Values include both endpoints. For 50 to 2,500 ms, use a maximum of 2,450 and add 50 when reading the value. A page size of zero uses a tenth of the range, rounded up. For a fraction use `slider.fraction()`.
 
 - Left and Down decrement by one. Right and Up increment by one. Shift with an arrow, Page Up and Page Down use a page. Home and End jump to the limits.
-- With pixel reporting, two pointer positions inside the same cell can select different steps. A press and release on the current thumb preserves the exact value even if the displayed position is rounded.
-- Esc during a drag restores the preview before a dialog handles Escape. Focus loss or a changed track can also cancel. Read the current value after layout to keep adjacent labels in sync.
+- On a track at least two cells long, grab anywhere in the thumb cell. Releasing without moving preserves the exact value. With pixel reporting, the drag starts at the pressed pixel, so even movement within the same cell can change the value. A one-cell track uses the full pixel span for seeking. Without pixel reporting, use the keys or wheel on that track.
+- Esc during a drag restores the starting value before a dialog handles Escape. Focus loss, a changed track or a motion report with no button held also cancels the drag. Read the current value after layout to keep adjacent labels in sync.
 
 ## Draw a custom track
 
 With `ui.Slider` alone, call `sync(absolute_rect, axis)` before painting the label and custom thumb. For the standard track, `draw(canvas, axis, focused, theme)` synchronizes the clipped rectangle too. Either operation can return `cancelled`. Dispatch keys only to the focused control. After a left press, route subsequent pointer events while `dragging()` is true. Pass focus changes through and call `cancel()` before removing the control or covering it with a dialog.
+
+Use `slider.thumbCell()` to match the standard thumb. It returns a zero-based column from the left or row from the top, relative to the synced track, or `null` for an empty or invalid track. The slider rounds halfway positions toward the maximum before reversing the vertical direction. For example, the midpoint of a four-row vertical track is row 1.
 
 For a two-dimensional control like a curve handle, use [PaneMap](VIEWPORT.md) to place the pointer on the drawing. The [timing editor](../examples/ease_model.zig) retains the starting point and the pointer offset until release. It restores both on cancellation.
 

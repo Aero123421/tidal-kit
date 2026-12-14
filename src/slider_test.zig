@@ -144,3 +144,104 @@ test "slider paints a clipped rail with distinct shape, drag and mono focus cues
     try t.expectEqual('│', v.get(0, 0).cp);
     try t.expectEqual('┃', v.get(0, 4).cp);
 }
+
+test "thumbCell uses the painted offset after rounding including vertical half steps" {
+    var s = try Slider.init(2, 1, 0);
+    try t.expectEqual(null, s.thumbCell());
+    var grid = try core.Grid.init(t.allocator, 9, 8);
+    defer grid.deinit();
+    const view = grid.canvas().view(.{ .x = 3, .y = 4, .w = 20, .h = 20 });
+    _ = s.draw(view, .horizontal, false, .{});
+    try t.expectEqual(3, s.thumbCell().?); // 2.5 rounds up
+    try t.expectEqual('●', view.get(3, 1).cp);
+    _ = s.draw(view, .vertical, false, .{});
+    try t.expectEqual(1, s.thumbCell().?); // 3 - round(1.5)
+    try t.expectEqual('●', view.get(2, 1).cp);
+    try s.set(2);
+    try t.expectEqual(0, s.thumbCell().?);
+    try s.set(0);
+    try t.expectEqual(3, s.thumbCell().?);
+    _ = s.sync(.{ .w = 1, .h = 1 }, .horizontal);
+    try t.expectEqual(0, s.thumbCell().?);
+    for ([_]Rect{ .{ .w = 1 }, .{ .h = 1 }, .{ .w = 8193, .h = 1 }, .{ .x = std.math.maxInt(usize), .w = 1, .h = 1 }, .{ .w = 8192, .h = 8192 } }) |area| {
+        _ = s.sync(area, .horizontal);
+        try t.expectEqual(null, s.thumbCell());
+    }
+    s = try Slider.init(Slider.limit, Slider.limit - 1, 0);
+    _ = s.sync(.{ .w = 8192, .h = 1 }, .horizontal);
+    try t.expectEqual(8191, s.thumbCell().?);
+    s.maximum = 0;
+    try t.expectEqual(null, s.thumbCell());
+}
+
+const Axis = @import("layout.zig").Axis;
+
+// Local pixel from the left or top of a track at (4,2).
+fn railPixel(axis: Axis, kind: input.MouseKind, pos: u16, scale: u16) input.Event {
+    return switch (axis) {
+        .horizontal => pixel(kind, 4 * scale + pos, 37, scale, 16),
+        .vertical => pixel(kind, 35, 2 * scale + pos, 8, scale),
+    };
+}
+
+test "every pixel on the displayed thumb preserves the original value through release" {
+    var s = try Slider.init(1000, 0, 0);
+    for ([_]Axis{ .horizontal, .vertical }) |axis| {
+        for ([_]u16{ 2, 5, 8, 11 }) |n| {
+            _ = s.sync(.{ .x = 4, .y = 2, .w = if (axis == .horizontal) n else 1, .h = if (axis == .vertical) n else 1 }, axis);
+            for ([_]u32{ 0, 1, 214, 500, 715, 999, 1000 }) |saved| {
+                try s.set(saved);
+                const cell: u16 = @intCast(s.thumbCell().?);
+                for ([_]u16{ 1, 3, 8, 17 }) |scale| {
+                    for (0..scale) |i| {
+                        const pos = cell * scale + @as(u16, @intCast(i));
+                        try t.expectEqual(R.preview, s.handle(railPixel(axis, .press, pos, scale)));
+                        try t.expectEqual(saved, s.value);
+                        try t.expectEqual(R.changed, s.handle(railPixel(axis, .release, pos, scale)));
+                        try t.expectEqual(saved, s.value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "grabbing off-center allows precise same-cell drags, reversal, endpoints and rollback" {
+    var s = try Slider.init(870, 438, 0); // 88 pixels, 10 steps per pixel
+    _ = s.sync(track, .horizontal);
+    try t.expectEqual(R.preview, s.handle(railPixel(.horizontal, .press, 41, 8)));
+    try t.expectEqual(438, s.value);
+    for ([_]u16{ 42, 40, 0, 87, 41 }, [_]u32{ 448, 428, 0, 870, 438 }) |pos, want| {
+        try t.expectEqual(R.preview, s.handle(railPixel(.horizontal, .move, pos, 8)));
+        try t.expectEqual(want, s.value);
+    }
+    try t.expectEqual(R.changed, s.handle(railPixel(.horizontal, .release, 45, 8)));
+    try t.expectEqual(478, s.value);
+    try t.expectEqual(R.preview, s.handle(railPixel(.horizontal, .press, 64, 8)));
+    try t.expectEqual(640, s.value); // outside the displayed thumb, seek absolutely
+    try t.expectEqual(R.cancelled, s.handle(railPixel(.horizontal, .move, 64, 10)));
+    try t.expectEqual(478, s.value);
+    _ = s.sync(.{ .x = 4, .y = 2, .w = 1, .h = 11 }, .vertical);
+    try t.expectEqual(R.preview, s.handle(railPixel(.vertical, .press, 46, 8)));
+    try t.expectEqual(R.changed, s.handle(railPixel(.vertical, .release, 45, 8)));
+    try t.expectEqual(488, s.value);
+}
+
+test "buttonless motion cancels lost releases and leaves keys usable" {
+    var s = try Slider.init(100, 13, 0);
+    _ = s.sync(track, .horizontal);
+    for ([_]bool{ false, true }) |precise| {
+        try s.set(13);
+        const press = if (precise) railPixel(.horizontal, .press, 65, 8) else mouse(.press, 11, 2);
+        try t.expectEqual(R.preview, s.handle(press));
+        try t.expect(s.value != 13);
+        var hover = if (precise) railPixel(.horizontal, .move, 88, 8) else mouse(.move, 15, 2);
+        hover.mouse.button = .none;
+        try t.expectEqual(R.cancelled, s.handle(hover));
+        try t.expect(!s.dragging() and s.value == 13);
+        try t.expectEqual(R.ignored, s.handle(hover));
+        try t.expectEqual(R.ignored, s.handle(mouse(.release, 9, 2)));
+        try t.expectEqual(R.changed, s.handle(key(.right, .{})));
+        try t.expectEqual(14, s.value);
+    }
+}
