@@ -22,6 +22,12 @@ test {
 
 const max_cell_bytes = unicode.max_glyph_bytes;
 
+/// Encode one lead cell, including its stored combining marks and emoji.
+/// The second column of a wide glyph has no text of its own.
+pub fn cellText(cell: core.Cell, buffer: *[max_cell_bytes]u8) []const u8 {
+    return buffer[0..encode(&.{cell}, buffer)];
+}
+
 inline fn scalar(dest: ?[]u8, cp: u21) usize {
     if (dest) |bytes| return std.unicode.utf8Encode(cp, bytes) catch unreachable;
     return std.unicode.utf8CodepointSequenceLength(cp) catch unreachable;

@@ -9,6 +9,8 @@ const layout = @import("layout.zig");
 const design = @import("design.zig");
 const scene = @import("scene.zig");
 
+pub const Viewer = @import("inspection_viewer.zig");
+
 pub const Kind = enum {
     row,
     column,
@@ -35,7 +37,37 @@ pub const Kind = enum {
     custom,
 };
 
-pub const ClipReason = enum { empty, track, padding, border, caption, text, covered };
+pub const ClipReason = enum { empty, track, padding, border, caption, text, covered, minimum };
+
+/// A local reason a control would refuse confirmation on this frame.
+/// Focus, modal scope and disabled state are independent. The application's
+/// own validation rules are never evaluated here.
+pub const InputIssue = enum {
+    pending_paste,
+    rejected,
+    stale,
+    no_matches,
+    too_small,
+    unreadable,
+};
+
+/// Snapshot of a picker. Indices are zero-based, with first in the
+/// filtered order and selected in the original collection. Bounds are
+/// absolute. A rejection replaces the query with a warning. A Grow
+/// placeholder has no query or result area. No query or label is stored.
+pub const PickerInfo = struct {
+    query: core.Rect,
+    results: core.Rect,
+    count: usize,
+    first: usize,
+    selected: ?usize,
+    /// All checked items, including hidden matches. Null for a single picker.
+    checked: ?usize,
+
+    pub fn visible(self: PickerInfo) usize {
+        return if (self.results.w == 0) 0 else @min(self.count -| self.first, self.results.h);
+    }
+};
 
 pub const Record = struct {
     kind: Kind,
@@ -65,6 +97,8 @@ pub const Record = struct {
     style: ?core.Style = null,
     text_cells: ?usize = null,
     reason: ?ClipReason = null,
+    input_issue: ?InputIssue = null,
+    picker: ?PickerInfo = null,
     focused: bool = false,
     captured: bool = false,
     pressed: bool = false,
@@ -81,6 +115,39 @@ pub const Record = struct {
     /// or border, a label its first cell, most controls their content origin.
     sample_x: usize = 0,
     sample_y: usize = 0,
+
+    /// Read only the state produced by this draw. A checked set can be
+    /// submitted when none of its items match the current filter.
+    pub fn recordPicker(self: *Record, p: *const @import("picker.zig").Picker, checked: ?usize) void {
+        const results = p.painted.area;
+        const small = results.w == 0 or results.h == 0;
+        self.picker = .{
+            .query = p.query_pointer.area,
+            .results = results,
+            .count = p.count,
+            .first = p.painted.first,
+            .selected = p.selected(),
+            .checked = checked,
+        };
+        self.input_issue = if (p.paste.active)
+            .pending_paste
+        else if (p.rejected)
+            .rejected
+        else if (small)
+            .too_small
+        else if (p.stale_press)
+            .stale
+        else if ((checked orelse 0) != 0 or p.confirmable() != null)
+            null
+        else if (p.count == 0)
+            .no_matches
+        else
+            .unreadable;
+        if (self.reason == null) {
+            if (small) self.reason = .minimum else if (self.input_issue == .unreadable) self.reason = .caption;
+        }
+        if (self.part != null) self.part = if (small) .marker else if (p.rejected) .warning else .field;
+    }
 };
 
 pub const Stats = struct {
@@ -94,6 +161,20 @@ pub const Stats = struct {
     clipped: usize = 0,
     disabled: usize = 0,
     error_name: ?[]const u8 = null,
+};
+
+/// Facts supplied by a custom painter. Use the same rectangles as its
+/// event handler. Coordinates are absolute, including for nested canvases.
+pub const Note = struct {
+    parent: ?usize = null,
+    content: ?core.Rect = null,
+    part: ?design.Part = null,
+    text_cells: ?usize = null,
+    reason: ?ClipReason = null,
+    focused: bool = false,
+    disabled: bool = false,
+    pointer: bool = false,
+    focusable: bool = false,
 };
 
 pub fn Recorder(comptime capacity: usize) type {
@@ -191,6 +272,52 @@ pub const Sink = struct {
         self.uncertain_hits = false;
     }
 
+    /// Add a record from an immediate-mode painter after reset(true).
+    /// Supply children directly after their parent, in paint order.
+    /// The optional ID must be a static name, never a file or a field value.
+    pub fn note(self: *Sink, kind: Kind, comptime id: ?[]const u8, outer: core.Rect, facts: Note) ?usize {
+        const index = self.stats.seen;
+        if (facts.pointer or facts.focusable) self.stats.controls += 1;
+        const depth = if (facts.parent) |p| blk: {
+            if (p >= self.records().len) return self.omit();
+            const d = self.storage[p].depth;
+            if (d + 1 >= self.ancestors.len or self.ancestors[d] != p or self.records()[self.records().len - 1].depth < d)
+                return self.omit();
+            break :blk d + 1;
+        } else 0;
+        // Keep an unbroken prefix. A child cannot refer to a parent that
+        // failed to fit and a partial frame must never invent a hit.
+        if (self.stats.omitted != 0 or index >= self.storage.len) return self.omit();
+        const r = self.append(.{
+            .kind = kind,
+            .id = id,
+            .depth = depth,
+            .scope = 0,
+            .outer = outer,
+            .content = outer.intersect(facts.content orelse outer),
+            .clip = outer,
+            .part = facts.part,
+            .text_cells = facts.text_cells,
+            .focused = facts.focused,
+            .disabled = facts.disabled,
+            .focusable = facts.focusable,
+            .pointer = facts.pointer,
+            .reason = facts.reason,
+        }).?;
+        if (r.reason == null and (r.text_cells orelse 0) > r.content.w) r.reason = .text;
+        r.clipped = r.reason != null;
+        if (r.clipped) self.stats.clipped += 1;
+        if (r.disabled) self.stats.disabled += 1;
+        return index;
+    }
+
+    fn omit(self: *Sink) ?usize {
+        self.stats.seen += 1;
+        self.stats.omitted += 1;
+        self.uncertain_hits = true;
+        return null;
+    }
+
     pub fn append(self: *Sink, item: Record) ?*Record {
         const index = self.stats.seen;
         self.stats.seen += 1;
@@ -213,8 +340,10 @@ pub const Sink = struct {
             self.stats.offscreen += 1;
             return r;
         }
-        r.sample_x = r.content.x - r.outer.x;
-        r.sample_y = r.content.y - r.outer.y;
+        // An empty intersection to the left or above outer can have its
+        // origin before the allocation. It has no meaningful sample.
+        r.sample_x = r.content.x -| r.outer.x;
+        r.sample_y = r.content.y -| r.outer.y;
         if (r.parent) |p| {
             const axis = self.storage[p].axis;
             const cells = if (axis == .horizontal) r.outer.w else r.outer.h;
@@ -274,4 +403,5 @@ pub const Sink = struct {
 
 test {
     _ = @import("inspection_test.zig");
+    _ = Viewer;
 }

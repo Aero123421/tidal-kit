@@ -149,3 +149,86 @@ test "inspection samples panel heading and picks zero-content padded controls wi
     try t.expect(items[1].reason == .padding and items[1].clip == null and items[1].style == null);
     try t.expect(sink.pick(3, 2) == 1 and sink.hit(3, 2) == null and v.hit(3, 2) == null);
 }
+
+test "inspection explains compact picker, filter, paste and checked set confirmation" {
+    const Picker = @import("picker.zig").Picker;
+    const MultiPicker = @import("multi_picker.zig");
+    var a: Picker.Storage(3, 8) = .{};
+    var b: MultiPicker.Storage(3, 8) = .{};
+    const labels = &.{ "海", "Tom", "Toe" };
+    var model = struct { first: Picker, last: MultiPicker }{
+        .first = try a.init(labels),
+        .last = try b.init(labels),
+    };
+    var grid = try core.Grid.init(t.allocator, 64, 8);
+    defer grid.deinit();
+    const sys = @import("design.zig").System{};
+    var recorder = inspection.Recorder(2){};
+    const sink = recorder.sink();
+    var v = V{ .inspector = sink, .system = &sys };
+    const single = V.picker(.first);
+    const screen = grid.canvas().view(.{ .x = 2, .y = 1, .w = 36, .h = 1 });
+    try v.tryDraw(&model, screen, single, null);
+    const row = sink.records()[0];
+    const facts = row.picker.?;
+    try t.expectEqual(core.Rect{ .x = 2, .y = 1, .w = 12, .h = 1 }, facts.query);
+    try t.expectEqual(core.Rect{ .x = 15, .y = 1, .w = 23, .h = 1 }, facts.results);
+    try t.expect(facts.visible() == 1 and facts.count == 3 and facts.selected == 0 and facts.checked == null);
+    try t.expect(row.part == .field and row.input_issue == null and row.focused);
+
+    try v.tryDraw(&model, screen.view(.{ .w = 5, .h = 1 }), single, null);
+    try t.expect(sink.records()[0].input_issue == .too_small);
+    try t.expect(sink.records()[0].part == .marker and sink.records()[0].reason == .minimum);
+    try t.expect(sink.records()[0].picker.?.visible() == 0 and sink.stats.clipped == 1);
+    try v.tryDraw(&model, grid.canvas().view(.{ .w = 1, .h = 4 }), single, null);
+    try t.expect(sink.records()[0].input_issue == .unreadable);
+    try t.expect(sink.records()[0].reason == .caption and model.first.confirmable() == null);
+
+    try v.tryDraw(&model, screen, single, null);
+    _ = v.handle(&model, .{ .key = .{ .code = .char, .cp = 'T' } });
+    try v.tryDraw(&model, screen, single, null);
+    try t.expect(sink.records()[0].picker.?.selected == 1 and sink.records()[0].picker.?.count == 2);
+    _ = v.handle(&model, .paste_begin);
+    try v.tryDraw(&model, screen, single, null);
+    try t.expect(sink.records()[0].input_issue == .pending_paste);
+    _ = v.handle(&model, .{ .paste_byte = '\r' });
+    _ = v.handle(&model, .paste_end);
+    try v.tryDraw(&model, screen, single, null);
+    try t.expect(sink.records()[0].input_issue == .rejected and sink.records()[0].part == .warning);
+    try t.expect(sink.records()[0].picker.?.query.w == 0);
+    try t.expectEqualStrings("T", model.first.query());
+
+    const multi = V.picker(.last);
+    try v.tryDraw(&model, grid.canvas(), multi, null);
+    _ = v.handle(&model, .{ .key = .{ .code = .char, .cp = 'z' } });
+    try v.tryDraw(&model, grid.canvas(), multi, null);
+    try t.expect(sink.records()[0].input_issue == .no_matches);
+    try t.expect(model.last.setChecked(2, true));
+    try v.tryDraw(&model, grid.canvas(), multi, null);
+    const checked = sink.records()[0];
+    try t.expect(checked.kind == .multi_picker and checked.picker.?.checked == 1);
+    try t.expect(checked.input_issue == null and checked.picker.?.visible() == 0);
+    try t.expect(v.handle(&model, .{ .key = .{ .code = .enter } }).activated == .last);
+}
+
+test "inspection only reports a rejected field while the value cannot be submitted" {
+    var bytes: [4]u8 = undefined;
+    var model = struct { first: view.Field }{ .first = view.Field.init(&bytes) };
+    var grid = try core.Grid.init(t.allocator, 32, 4);
+    defer grid.deinit();
+    var recorder = inspection.Recorder(1){};
+    const out = recorder.sink();
+    var v = V{ .inspector = out };
+    const field = V.field(.first, "Filter");
+    v.draw(&model, grid.canvas(), field);
+    _ = v.handle(&model, .paste_begin);
+    v.draw(&model, grid.canvas(), field);
+    try t.expect(out.records()[0].input_issue == .pending_paste);
+    for ("abc") |byte| _ = v.handle(&model, .{ .paste_byte = byte });
+    _ = v.handle(&model, .paste_end);
+    v.draw(&model, grid.canvas(), field);
+    try t.expect(out.records()[0].input_issue == .rejected);
+    _ = v.handle(&model, .{ .key = .{ .code = .escape } });
+    v.draw(&model, grid.canvas(), field);
+    try t.expect(out.records()[0].input_issue == null);
+}

@@ -931,7 +931,10 @@ pub fn UI(comptime Id: type) type {
                 self.dismiss_outside = d.dismiss_outside;
                 try self.walk(model, &pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
-            if (self.inspector) |sink| sink.finish(c, &s, @as([]const Control, &self.controls), self.captured_id, self.press.pressed());
+            if (self.inspector) |sink| {
+                self.inspectInputs(sink, model, &s);
+                sink.finish(c, &s, @as([]const Control, &self.controls), self.captured_id, self.press.pressed());
+            }
             // A split VT opener belongs to this view and keyboard owner.
             // Geometry can change independently while the owner survives.
             const targets = &c.grid.input_targets;
@@ -992,6 +995,43 @@ pub fn UI(comptime Id: type) type {
             pass.s.endFrame();
         }
 
+        // The measurement pass can run twice. Inspect only the final paint,
+        // after a compact picker has chosen which result it can confirm.
+        noinline fn inspectInputs(self: *const Self, sink: *inspection.Sink, model: anytype, s: *const scene.Scene) void {
+            var n: usize = 0;
+            for (sink.storage[0..sink.records().len]) |*r| {
+                if (r.id == null) continue;
+                const region = s.regions[n];
+                n += 1;
+                if (r.hidden or r.offscreen or region.hidden or r.blocked) continue;
+                const index: usize = @intCast(region.id);
+                const id = Index.keyForIndex(index);
+                const ctrl = &self.controls[index];
+                switch (ctrl.kind) {
+                    .picker => r.recordPicker(binding(Picker, model, id) catch continue, null),
+                    .multi_picker => {
+                        const state = binding(MultiPicker, model, id) catch continue;
+                        r.recordPicker(&state.picker, state.total);
+                    },
+                    .field => {
+                        const state = binding(Field, model, id) catch continue;
+                        if (state.submission() == null)
+                            r.input_issue = if (state.paste.active) .pending_paste else .rejected;
+                    },
+                    .list, .tabs => {
+                        const sel = binding(widgets.Selection, model, id) catch continue;
+                        if (ctrl.count == 0) {
+                            r.input_issue = .no_matches;
+                        } else if (sel.index < ctrl.readable_first or sel.index >= ctrl.readable_end) {
+                            r.input_issue = .unreadable;
+                            if (r.reason == null) r.reason = .caption;
+                        }
+                    },
+                    else => {},
+                }
+            }
+        }
+
         noinline fn inspectNode(sink: *inspection.Sink, pass: *const Pass, node: *const Node, outer: Canvas, c: Canvas, styled: bool, inactive: bool, depth: usize) void {
             const kind: inspection.Kind = switch (node.content) {
                 .group => |group| if (group.title != null) .panel else if (group.axis == .horizontal) .row else .column,
@@ -1014,7 +1054,7 @@ pub fn UI(comptime Id: type) type {
                     .muted => .secondary,
                     .accent => .accent,
                 },
-                .field, .text_area => .field,
+                .field, .text_area, .picker => .field,
                 .button, .checkbox => .button,
                 .list => .row,
                 .tabs => .tab,
