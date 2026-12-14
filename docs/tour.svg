@@ -113,7 +113,7 @@
 <svg x="260" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
 <svg x="300" y="360" width="50" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Focus</text></svg>
 <svg x="370" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="410" y="360" width="80" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">/ Q Quit</text></svg>
+<svg x="410" y="360" width="130" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">/ Ctrl+Q Quit</text></svg>
 <svg x="670" y="360" width="140" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Type to filter</text></svg>
 </svg>
 </g></g>
@@ -190,15 +190,15 @@
 <rect x="30" y="360" width="20" height="20" fill="#252c45"/>
 <rect x="120" y="360" width="50" height="20" fill="#252c45"/>
 <rect x="260" y="360" width="30" height="20" fill="#252c45"/>
-<rect x="440" y="360" width="10" height="20" fill="#252c45"/>
+<rect x="370" y="360" width="60" height="20" fill="#252c45"/>
 <svg x="30" y="360" width="20" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">↑↓</text></svg>
 <svg x="60" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Move</text></svg>
 <svg x="120" y="360" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
 <svg x="180" y="360" width="60" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Review</text></svg>
 <svg x="260" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="300" y="360" width="120" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="120" lengthAdjust="spacingAndGlyphs">Clear filter</text></svg>
-<svg x="440" y="360" width="10" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">Q</text></svg>
-<svg x="460" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
+<svg x="300" y="360" width="50" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Clear</text></svg>
+<svg x="370" y="360" width="60" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs" font-weight="bold">Ctrl+Q</text></svg>
+<svg x="440" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
 </svg>
 </g></g>
 <g class="review" opacity="0">
@@ -284,15 +284,18 @@
 <svg x="230" y="320" width="40" height="20" overflow="hidden" color="#2c314a" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
 <svg x="280" y="320" width="40" height="20" overflow="hidden" color="#2c314a" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
 <svg x="510" y="320" width="130" height="20" overflow="hidden" color="#656875" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">Mark complete</text></svg>
-<rect x="30" y="360" width="30" height="20" fill="#181d2f"/>
-<rect x="150" y="360" width="50" height="20" fill="#181d2f"/>
-<rect x="290" y="360" width="30" height="20" fill="#181d2f"/>
-<svg x="30" y="360" width="30" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
-<svg x="70" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Switch</text></svg>
-<svg x="150" y="360" width="50" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
-<svg x="210" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Select</text></svg>
-<svg x="290" y="360" width="30" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="330" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Cancel</text></svg>
+<rect x="30" y="360" width="20" height="20" fill="#181d2f"/>
+<rect x="140" y="360" width="30" height="20" fill="#181d2f"/>
+<rect x="250" y="360" width="50" height="20" fill="#181d2f"/>
+<rect x="390" y="360" width="30" height="20" fill="#181d2f"/>
+<svg x="30" y="360" width="20" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">←→</text></svg>
+<svg x="60" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Switch</text></svg>
+<svg x="140" y="360" width="30" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
+<svg x="180" y="360" width="50" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Cycle</text></svg>
+<svg x="250" y="360" width="50" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
+<svg x="310" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Select</text></svg>
+<svg x="390" y="360" width="30" height="20" overflow="hidden" color="#505679" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
+<svg x="430" y="360" width="60" height="20" overflow="hidden" color="#4b5064" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Cancel</text></svg>
 </svg>
 </g></g>
 <g class="complete" opacity="0">
@@ -367,15 +370,15 @@
 <rect x="30" y="360" width="20" height="20" fill="#252c45"/>
 <rect x="120" y="360" width="50" height="20" fill="#252c45"/>
 <rect x="260" y="360" width="30" height="20" fill="#252c45"/>
-<rect x="440" y="360" width="10" height="20" fill="#252c45"/>
+<rect x="370" y="360" width="60" height="20" fill="#252c45"/>
 <svg x="30" y="360" width="20" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">↑↓</text></svg>
 <svg x="60" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Move</text></svg>
 <svg x="120" y="360" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
 <svg x="180" y="360" width="60" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Review</text></svg>
 <svg x="260" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="300" y="360" width="120" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="120" lengthAdjust="spacingAndGlyphs">Clear filter</text></svg>
-<svg x="440" y="360" width="10" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">Q</text></svg>
-<svg x="460" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
+<svg x="300" y="360" width="50" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Clear</text></svg>
+<svg x="370" y="360" width="60" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs" font-weight="bold">Ctrl+Q</text></svg>
+<svg x="440" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
 </svg>
 </g></g>
 </svg>
