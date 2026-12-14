@@ -53,6 +53,32 @@ def check_input(browser, guide):
     assert mirror.input_value() == "東京x"
     entry.press("Control+z")
     assert mirror.input_value() == "東京Ａ"
+    # Trusted cut/copy events and the system clipboard in this private
+    # headless browser. Paste the result via the ordinary DOM route.
+    entry.press("End")
+    entry.press("Shift+ArrowLeft")
+    entry.press("Control+x")
+    assert mirror.input_value() == "東京"
+    entry.press("Control+v")
+    assert mirror.input_value() == "東京Ａ"
+    # Distinguish the content box, CSS and backing-store sizes, then
+    # select just the two columns belonging to 京 without losing IME focus.
+    canvas = page.locator("#preview")
+    canvas.evaluate("""c => { c.style.cssText =
+        'display:block;width:300px;height:60px;padding:8px;border:4px solid;transform:scale(1.25);transform-origin:top left'; }""")
+    box = canvas.bounding_box()
+    x, y = box["x"] + 15, box["y"] + 15 + 9
+    page.mouse.move(x + 2.2 * 375 / 40, y)
+    page.mouse.down()
+    page.mouse.move(x + 4.2 * 375 / 40, y, steps=3)
+    page.mouse.up()
+    assert entry.evaluate("el => document.activeElement === el")
+    page.keyboard.press("Control+c")
+    page.keyboard.press("End")
+    page.keyboard.press("Control+v")
+    assert mirror.input_value() == "東京Ａ京", mirror.input_value()
+    page.keyboard.press("Control+z")
+    assert mirror.input_value() == "東京Ａ"
     entry.press("End")
     entry.press("Enter")
     page.keyboard.type("z")
@@ -61,7 +87,7 @@ def check_input(browser, guide):
     assert mirror.evaluate("e => document.activeElement === e")
     page.evaluate("cleanup()")
     page.close()
-    print("PASS browser IME, selection, undo and keyboard focus", guide)
+    print("PASS browser IME, scaled drag, clipboard, undo and keyboard focus", guide)
 
 
 def check_recipe(browser, guide, *, width=800):
