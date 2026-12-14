@@ -101,7 +101,15 @@ impl Projects {
         })
     }
 
-    fn dialog(&mut self, ui: &mut Tidal, index: usize) -> Result<()> {
+    fn button_state(&self, id: u32, active: bool) -> ButtonState {
+        if active {
+            self.focus.button_state(id)
+        } else {
+            ButtonState::Normal
+        }
+    }
+
+    fn dialog(&mut self, ui: &mut Tidal, index: usize, active: bool) -> Result<()> {
         let theme = Theme::DUSK;
         if ui.width() < 16 || ui.height() < 4 {
             // An empty modal still blocks clicks and typing behind the dialog.
@@ -123,12 +131,16 @@ impl Projects {
             true,
         )?;
         ui.label(name, LABELS[index], Align::Center, theme)?;
-        ui.button_state(print, "Print", self.focus.button_state(PRINT), theme)?;
-        ui.button_state(cancel, "Cancel", self.focus.button_state(CANCEL), theme)
+        ui.button_state(print, "Print", self.button_state(PRINT, active), theme)?;
+        ui.button_state(cancel, "Cancel", self.button_state(CANCEL, active), theme)
     }
 }
 
 impl App for Projects {
+    fn focused_input(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, event: Event) -> Action {
         let held = self.focus.pressed();
         let Some(route) = self.focus.route(event) else {
@@ -140,7 +152,7 @@ impl App for Projects {
         }
         let confirmed = self.focus.confirmed();
         let redraw = route.consumed || held != self.focus.pressed();
-        if self.pasting && route.focused != Some(SEARCH) {
+        if self.pasting && (route.focused != Some(SEARCH) || event == Event::Focus(false)) {
             // The router drops the paste tail. Discard the prefix in the editor.
             self.picker.handle(Event::Focus(false));
             self.picker.handle(Event::PasteEnd);
@@ -258,13 +270,16 @@ impl App for Projects {
                 false,
             )?;
         }
+        // Preserve the router's keyboard target while the window is inactive.
+        let active = ui.frame_info().map_or(true, |frame| frame.focused);
         let focused = self.focus.current().filter(|_| !self.modal_visible);
-        self.picker.draw(ui, list, focused == Some(SEARCH), theme)?;
+        self.picker
+            .draw(ui, list, active && focused == Some(SEARCH), theme)?;
         if enabled && review.w > 0 {
             let state = if self.modal_visible {
                 ButtonState::Disabled
             } else {
-                self.focus.button_state(REVIEW)
+                self.button_state(REVIEW, active)
             };
             ui.button_state(review, "Review", state, theme)?;
         }
@@ -281,7 +296,7 @@ impl App for Projects {
             ui.label(footer, keys, Align::Center, theme)?;
         }
         if let Some(index) = self.reviewing {
-            self.dialog(ui, index)?;
+            self.dialog(ui, index, active)?;
         }
         Ok(())
     }
@@ -361,6 +376,46 @@ mod tests {
             y: area.y,
             mods: Default::default(),
         }
+    }
+
+    #[test]
+    fn blur_preserves_search_and_modal_but_drops_the_press() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"release");
+        screen.step(Duration::ZERO)?;
+        let cursor = screen.text_cursor().unwrap();
+        screen.feed(b"\x1b[Ostray\r");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.text_cursor(), None);
+        assert_eq!(screen.app().focus.current(), Some(SEARCH));
+        assert_eq!(screen.app().picker.selected(), Some(2));
+        screen.feed(b"\x1b[I");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.text_cursor(), Some(cursor));
+        screen.feed(b"\t\r");
+        screen.step(Duration::ZERO)?;
+        let print = screen.app().focus.bounds(PRINT).unwrap();
+        screen.dispatch(pointer(MouseKind::Press, print));
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.pressed(), Some(PRINT));
+        screen.feed(b"\x1b[O\t\r");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.pressed(), None);
+        assert_eq!(screen.app().focus.current(), Some(PRINT));
+        let attrs = screen.cell_at(print.x, print.y).unwrap().style.attrs;
+        assert!(!attrs.contains(Attrs::REVERSE) && !attrs.contains(Attrs::UNDERLINE));
+        screen.feed(b"\x1b[I");
+        screen.dispatch(pointer(MouseKind::Release, print));
+        screen.step(Duration::ZERO)?;
+        assert!(!screen.finished() && screen.app().reviewing == Some(2));
+        let attrs = screen.cell_at(print.x, print.y).unwrap().style.attrs;
+        assert!(attrs.contains(Attrs::REVERSE) && !attrs.contains(Attrs::UNDERLINE));
+        screen.feed(b"\t\r");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+        Ok(())
     }
 
     #[test]
@@ -592,15 +647,16 @@ mod tests {
 
     #[test]
     fn rejected_and_interrupted_pastes_do_not_confirm_stale_choices() -> Result<()> {
-        for interrupt in [false, true] {
+        for interrupt in [None, Some(&b"\t"[..]), Some(&b"\x1b[O\x1b[I"[..])] {
             let mut app = Projects::new()?;
             let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
             screen.step(Duration::ZERO)?;
-            if interrupt {
+            if let Some(keys) = interrupt {
                 screen.dispatch(Event::PasteBegin);
                 screen.dispatch(Event::PasteByte(b'x'));
-                screen.feed(b"\t");
+                screen.feed(keys);
                 screen.dispatch(Event::PasteEnd);
+                assert!(!screen.app().pasting);
             } else {
                 screen.paste(b"release\n");
                 screen.feed(b"\t");

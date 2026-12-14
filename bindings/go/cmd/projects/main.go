@@ -97,6 +97,8 @@ type projects struct {
 	err               error
 }
 
+func (*projects) FocusedInput() bool { return true }
+
 func (p *projects) Event(e ui.Event) ui.Action {
 	action, err := p.route(e)
 	if err != nil {
@@ -125,7 +127,7 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 	if err != nil {
 		return ui.Quit, err
 	}
-	if p.pasting && r.Focused != searchID {
+	if p.pasting && (r.Focused != searchID || e.Kind == ui.Focus && !e.Focused) {
 		// The router drops the rest of the paste. Discard the picker's prefix.
 		if _, err := p.picker.Handle(ui.Event{Kind: ui.Focus}); err != nil {
 			return ui.Quit, err
@@ -189,6 +191,12 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 	return ui.Ignore, nil
 }
 
+// Keep the keyboard target in the router while the window is inactive.
+func active(s *ui.Surface) bool {
+	frame, live := s.FrameInfo()
+	return !live || frame.Focused
+}
+
 func (p *projects) Draw(s *ui.Surface) error {
 	theme := ui.DuskTheme()
 	if err := s.Clear(theme.BG); err != nil {
@@ -246,7 +254,7 @@ func (p *projects) Draw(s *ui.Surface) error {
 			return err
 		}
 	}
-	if err := p.picker.Draw(s, search, focused == searchID, theme); err != nil {
+	if err := p.picker.Draw(s, search, focused == searchID && active(s), theme); err != nil {
 		return err
 	}
 	if review.Height > 0 {
@@ -282,7 +290,7 @@ func (p *projects) Draw(s *ui.Surface) error {
 
 func (p *projects) button(s *ui.Surface, area ui.Rect, label string, id, focused ui.FocusID, theme ui.Theme) error {
 	state := ui.ButtonNormal
-	if focused == id {
+	if focused == id && active(s) {
 		state = ui.ButtonFocused
 		held, err := p.focus.Pressed()
 		if err != nil {

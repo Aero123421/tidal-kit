@@ -216,14 +216,23 @@ func TestReviewPointerAndResize(t *testing.T) {
 }
 
 func TestReviewRejectsStaleSelection(t *testing.T) {
-	for _, interrupted := range []bool{false, true} {
+	for _, events := range [][]ui.Event{
+		nil,
+		{{Kind: ui.Key, Code: ui.Tab}},
+		{{Kind: ui.Focus}, {Kind: ui.Focus, Focused: true}},
+	} {
 		app, screen := setupProjects(t)
-		if interrupted {
+		if events != nil {
 			if err := screen.Feed([]byte("\x1b[200~prefix")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := screen.Dispatch(ui.Event{Kind: ui.Key, Code: ui.Tab}); err != nil {
-				t.Fatal(err)
+			for _, event := range events {
+				if _, err := screen.Dispatch(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if app.pasting {
+				t.Fatal("interrupted paste still active")
 			}
 			if err := screen.Feed([]byte("suffix\x1b[201~")); err != nil {
 				t.Fatal(err)
@@ -347,4 +356,52 @@ func TestReviewSuspendsWhenClipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectFrame(t, app, screen, reviewID, "Enter Review")
+}
+
+func TestBlurPreservesSearchAndModalButDropsPress(t *testing.T) {
+	app, screen := setupProjects(t)
+	feed := func(keys string, id ui.FocusID, text string) {
+		t.Helper()
+		if err := screen.Feed([]byte(keys)); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, id, text)
+	}
+	feed("release", searchID, details[2])
+	x, y, ok, err := screen.TextCursor()
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	feed("\x1b[Ostray\r", searchID, details[2])
+	if _, _, ok, err := screen.TextCursor(); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	feed("\x1b[I", searchID, details[2])
+	if a, b, ok, err := screen.TextCursor(); !ok || a != x || b != y || err != nil {
+		t.Fatal(a, b, ok, err)
+	}
+	feed("\t\r", printID, "Review project")
+	button, ok, err := app.focus.Bounds(printID)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	checkButton := func(want ui.Attrs) {
+		t.Helper()
+		cell, ok, err := screen.CellAt(button.X, button.Y)
+		if err != nil || !ok || cell.Style.Attrs&(ui.Reverse|ui.Underline) != want {
+			t.Fatal(cell, ok, err)
+		}
+	}
+	sendPointer(t, screen, ui.Press, button.X, button.Y)
+	expectFrame(t, app, screen, printID, "Review project")
+	checkButton(ui.Reverse | ui.Underline)
+	feed("\x1b[O\t\r", printID, "Review project")
+	checkButton(0)
+	if held, err := app.focus.Pressed(); held != 0 || err != nil {
+		t.Fatal(held, err)
+	}
+	feed("\x1b[I", printID, "Review project")
+	checkButton(ui.Reverse)
+	sendPointer(t, screen, ui.Release, button.X, button.Y)
+	feed("\t\r", reviewID, "Enter Review")
 }

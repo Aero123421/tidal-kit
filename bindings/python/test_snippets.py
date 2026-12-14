@@ -2,7 +2,7 @@
 import unittest
 
 from snippets import Composer, SNIPPETS
-from tidal import Action, Focus, FocusEvent, Picker, TestScreen, TextArea
+from tidal import Action, Attr, Focus, FocusEvent, Picker, TestScreen, TextArea
 
 
 class ComposerTest(unittest.TestCase):
@@ -62,6 +62,30 @@ class ComposerTest(unittest.TestCase):
                 screen.feed(b"\t\r")
                 self.assertEqual(draft.text, "")
 
+    def test_blur_hides_focus_and_restores_filter_and_draft(self) -> None:
+        with Picker(["one", "two"]) as picker, TextArea("notes") as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(64, 8, editor.draw, editor.on_event) as screen:
+                screen.feed(b"\x1b[B")
+                for x in (0, 29):
+                    if x:
+                        screen.feed(b"\t")
+                    owner, anchor = focus.current, screen.text_cursor
+                    self.assertIsNotNone(anchor)
+                    screen.send(FocusEvent(False))
+                    screen.resize(66, 9)
+                    self.assertIsNone(screen.text_cursor)
+                    header = screen.cell_at(x, 0)
+                    assert header is not None
+                    self.assertFalse(header.attrs & Attr.REVERSE)
+                    self.assertEqual(picker.selected, 1)
+                    screen.send(FocusEvent(True))
+                    self.assertEqual(focus.current, owner)
+                    self.assertEqual(screen.text_cursor, anchor)
+                    header = screen.cell_at(x, 0)
+                    assert header is not None
+                    self.assertTrue(header.attrs & Attr.REVERSE)
+
     def test_ignore_background_input_until_foreground_draw(self) -> None:
         with Picker([title for title, _ in SNIPPETS]) as picker, TextArea("notes") as draft, Focus(6) as focus:
             editor = Composer(picker, draft, focus)
@@ -89,13 +113,19 @@ class ComposerTest(unittest.TestCase):
             with TestScreen(64, 8, editor.draw, editor.on_event) as screen:
                 screen.feed(b"\x1b[<0;57;8M")
                 self.assertIsNotNone(focus.pressed)
-                screen.feed(b"\x1b[O\x1b[I")
+                screen.feed(b"\x1b[O")
+                self.assertNotIn("* Print", screen.snapshot())
+                self.assertNotIn("> Print", screen.snapshot())
+                screen.feed(b"\x1b[I")
+                self.assertIn("> Print", screen.snapshot())
                 screen.feed(b"\x1b[<0;57;8m")
                 self.assertFalse(editor.saved)
                 self.assertFalse(screen.done)
                 screen.feed(b"\x1b[Z\r\x1b[O")
                 self.assertTrue(editor.confirming)
+                self.assertNotIn("> Keep editing", screen.snapshot())
                 screen.feed(b"\t\r\x13\x1b[I")
+                self.assertIn("> Keep editing", screen.snapshot())
                 self.assertTrue(editor.confirming)
                 self.assertEqual(draft.text, "notes")
                 screen.feed(b"\r")

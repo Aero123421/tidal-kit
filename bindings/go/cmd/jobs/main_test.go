@@ -51,6 +51,23 @@ func TestNavigateResizeAndPrint(t *testing.T) {
 	if got := draw(); !strings.Contains(got, "> #100000") {
 		t.Fatal(got)
 	}
+	for _, tc := range []struct {
+		keys string
+		bg   ui.Color
+	}{
+		{"\x1b[O\x1b[H\r", ui.DefaultTheme().BG},
+		{"\x1b[I", ui.DefaultTheme().Selected},
+	} {
+		if err := screen.Feed([]byte(tc.keys)); err != nil || screen.Finished() {
+			t.Fatal(err)
+		}
+		if got := draw(); !strings.Contains(got, "> #100000") {
+			t.Fatal(got)
+		}
+		if cell, ok, err := screen.CellAt(0, 10); !ok || err != nil || cell.Style.BG != tc.bg {
+			t.Fatal(cell, err)
+		}
+	}
 	if err := screen.Resize(21, 4); err != nil {
 		t.Fatal(err)
 	}

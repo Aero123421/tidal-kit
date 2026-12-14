@@ -166,7 +166,7 @@ def main(argv):
                         _example_write((screen.snapshot() + "\n").encode("utf-8"))
                     return 0
                 redirected = not _example_tty()
-                with App(mouse=True, mouse_pixels="auto", images=args.images, sixel_cell=args.cell,
+                with App(mouse=True, focused_input=True, mouse_pixels="auto", images=args.images, sixel_cell=args.cell,
                          controlling_tty=redirected, handle_signals="cli") as app:
                     app.run(view.draw, view.event)
                 if app.termination_signal is not None:

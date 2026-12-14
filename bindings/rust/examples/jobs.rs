@@ -105,10 +105,13 @@ impl Queue<'_> {
         selected: bool,
     ) -> Result<()> {
         let mut theme = Theme::default();
-        if selected {
+        let active = selected && ui.frame_info().map_or(true, |frame| frame.focused);
+        if active {
             theme.bg = theme.selected;
             theme.fg = theme.accent;
             ui.fill(row, ' ', Style::new(theme.fg, theme.bg));
+        } else if selected {
+            theme.fg = theme.muted;
         }
         let (job_id, title, state) = self.get(index);
         // Give the ID the entire row and use reverse video for selection
@@ -116,7 +119,11 @@ impl Queue<'_> {
         if row.w < job_id.len() as u32 + 2 {
             let mut style = Style::new(theme.fg, theme.bg);
             if selected {
-                style.attrs = Attrs::REVERSE;
+                style.attrs = if active {
+                    Attrs::REVERSE
+                } else {
+                    Attrs::UNDERLINE
+                };
             }
             let text = if selected && row.w < job_id.len() as u32 {
                 match row.w {
@@ -184,6 +191,10 @@ impl<'a> Jobs<'a> {
 }
 
 impl App for Jobs<'_> {
+    fn focused_input(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, event: Event) -> Action {
         match event {
             Event::Key {
@@ -357,6 +368,16 @@ fn choose_from_last_page() -> Result<()> {
     assert!(snapshot.contains("Test 日本語"));
     assert!(snapshot.contains("> #100000 Sync cache"));
     assert!(!snapshot.contains("queued"));
+    let active = screen.cell_at(0, 3).unwrap().style;
+    screen.feed(b"\x1b[O\x1b[H\r");
+    screen.step(Duration::ZERO)?;
+    assert!(!screen.finished());
+    assert_eq!(screen.app().list.visible(), 99_997..100_000);
+    assert_eq!(screen.snapshot()?, snapshot);
+    assert_eq!(screen.cell_at(0, 3).unwrap().style.bg, Theme::default().bg);
+    screen.feed(b"\x1b[I");
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.cell_at(0, 3).unwrap().style, active);
     screen.feed(b"\x1b[<0;1;2M\r");
     assert!(screen.finished());
     assert_eq!(screen.app().choice, Some(99_997));

@@ -37,6 +37,14 @@ List and picker rows reserve space for a marker only when at least four content 
 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
 
+### Switch to another terminal
+
+In this checkout, Zig typed views and retained JavaScript views keep the keyboard target when the terminal reports focus loss. The caret, focus mark and pressed state disappear. The selection and modal stay put. Returning restores the focus mark. Releasing an interrupted click cannot confirm it.
+
+Forward focus reports to `view.handle` in Zig or `focus.dispatch` in JavaScript, including during a drag or paste. Use the built-in frame's focus flag for custom drawing. The logical owner (`view.focused()` or `focus.id`) can still be present while a [recorded control](LAYOUT-INSPECTION.md) has `focused = false`. Keep your own hover and press state separate from selection and clear it on blur.
+
+For a native callback, combine your current control ID with the terminal's foreground state when passing a widget's `focused` flag. See [Rust](../bindings/rust/examples/projects.rs), [Go](../bindings/go/cmd/projects/main.go) and [Python](../bindings/python/snippets.py). A terminal without focus reports starts and stays foregrounded. Validate the action again when accepting input.
+
 ### Leave a browser canvas with Tab
 
 Open [Studio](../TidalStudio.html) and press Tab through the canvas controls. Tab after **Speed** reaches **Help** when the adjustment panel is closed. Shift+Tab from **Help** returns to the last visible control. Shift+Tab from the first control leaves the canvas. Open Help with Enter on the button or with **?** on the canvas. Esc returns to the opener.
@@ -78,6 +86,8 @@ Clicking **Help** next to a search field should leave the caret in the field. If
 Map the key to the same action in your handler when you use these lower-level options. For a [shortcut bar](HINTS.md), register only the spans that fit and keep their action IDs stable. If the keyboard owner changes while a click is held, the old action must not run. In a native app, buttonless movement after a lost release resumes hover over the actual target.
 
 ### Make input errors visible
+
+For a [multiline editor](TEXTAREA.md#accept-a-draft), keep a rejected draft visible, hide or disable Submit and allow a separate action to keep the previous text. Recheck submission in the handler even if the button was enabled in the last frame.
 
 Give the field a persistent label. Placeholder text disappears as soon as the user types. [Form rows](FORM-ROWS.md) can reserve space for an error while the user is typing.
 

@@ -118,6 +118,8 @@ func (j *jobs) at(i int) job {
 	return job{fmt.Sprintf("#%06d", i+1), names[i%len(names)], states[i%len(states)]}
 }
 
+func (*jobs) FocusedInput() bool { return true }
+
 func (j *jobs) Event(e ui.Event) ui.Action {
 	if e.Kind == ui.Key && e.Mods == 0 {
 		switch e.Code {
@@ -194,12 +196,19 @@ func (j *jobs) Draw(s *ui.Surface) error {
 func (j *jobs) drawJob(s *ui.Surface, row ui.Rect, i int, selected bool) error {
 	theme := ui.DefaultTheme()
 	marker := " "
+	active := false
 	if selected {
 		marker = ">"
+		frame, live := s.FrameInfo()
+		active = !live || frame.Focused
+	}
+	if active {
 		theme.BG, theme.FG = theme.Selected, theme.Accent
 		if err := s.Fill(row.X, row.Y, row.Width, 1, ' ', ui.Style{BG: theme.BG, FG: theme.FG}); err != nil {
 			return err
 		}
+	} else if selected {
+		theme.FG = theme.Muted
 	}
 	record := j.at(i)
 	// IDs are ASCII. If the marker would clip the ID, use reverse video
@@ -208,7 +217,10 @@ func (j *jobs) drawJob(s *ui.Surface, row ui.Rect, i int, selected bool) error {
 		style := ui.Style{FG: theme.FG, BG: theme.BG}
 		text := record.id
 		if selected {
-			style.Attrs = ui.Reverse
+			style.Attrs = ui.Underline
+			if active {
+				style.Attrs = ui.Reverse
+			}
 			if row.Width < len(record.id) {
 				switch {
 				case row.Width >= 17:

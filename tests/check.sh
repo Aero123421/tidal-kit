@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 python3 tests/session.py sh demo.sh
 python3 tests/session.py node bindings/js/demo.js
 python3 bindings/python/test_tidal.py
+(cd bindings/python && python3 -m unittest test_counter test_snippets test_visual_examples)
 python3 -I tests/coverage_atlas.py
 case "$(uname -s)/$(uname -m)" in
  Darwin/arm64) target=macos-arm64 ;;

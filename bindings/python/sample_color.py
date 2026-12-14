@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from tidal import _example_cli, _example_tty
-from tidal import (Action, App, Attr, ImageViewport, KeyEvent, Mode, MouseEvent,
+from tidal import (Action, App, Attr, FocusEvent, ImageViewport, KeyEvent, Mode, MouseEvent,
                    PaneMap, PixelSurface, ink)
 
 PAPER = 0x101419
@@ -20,6 +20,8 @@ class Picker:
         self.pane: Optional[PaneMap] = None
         self.painted = None
         self.accepted = False
+        self.window_focused = True
+        self.dragging = False
 
     @property
     def color(self):
@@ -35,9 +37,9 @@ class Picker:
 
     def _paint(self, cells: bool) -> None:
         view, canvas = self.view, self.canvas
-        pose = view.width, view.height, view.zoom, view.center_x, view.center_y, cells
+        pose = view.width, view.height, view.zoom, view.center_x, view.center_y, cells, self.window_focused
         if self.painted and pose == self.painted[0]:
-            if cells:
+            if cells or not self.window_focused:
                 return
             # Moving the marker doesn't require resampling a whole photograph.
             with canvas.clip(*self.painted[1]):
@@ -47,7 +49,7 @@ class Picker:
             canvas.resize(view.width, view.height)
             canvas.clear(PAPER)
             canvas.draw_view(self.image, view)
-            if cells:
+            if cells or not self.window_focused:
                 self.painted = pose, None
                 return
 
@@ -80,7 +82,7 @@ class Picker:
         cells = metrics.kind == "cells"
         self._paint(cells)
         self.canvas.draw_to(ui, *area, fit="stretch")
-        if cells:
+        if cells and self.window_focused:
             x, y = self.pane.project(*self._cursor())
             ui.text(int(x), int(y), "+", bg=color, fg=ink(color, 0, 0xFFFFFF, ui.mode),
                     attrs=Attr.BOLD | (Attr.REVERSE if ui.mode == Mode.MONO else 0))
@@ -105,6 +107,17 @@ class Picker:
         ui.text(1, rows + 1, footer if cols >= 19 else "Enter  q", fg=MUTED, bg=PAPER)
 
     def event(self, event):
+        if isinstance(event, FocusEvent):
+            self.window_focused = event.focused
+            if not self.window_focused:
+                self.dragging = False
+            return Action.REDRAW
+        if not self.window_focused:
+            return
+        if isinstance(event, MouseEvent):
+            if event.kind == "move" and not self.dragging:
+                return
+            self.dragging = event.button == "left" and event.kind != "release"
         if isinstance(event, KeyEvent):
             if event.code == "enter":
                 self.accepted = True

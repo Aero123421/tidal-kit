@@ -86,6 +86,7 @@ class ProofView:
         self.selected = self.start = 0
         self.count = 1
         self.accepted = self.editing = False
+        self.window_focused = True
         self.table = self.hints = self.pane = self.ruler = None
         self.button, self.pressed = Gesture(), None
         self.footer = None
@@ -118,7 +119,8 @@ class ProofView:
             self._cancel_press()
             self.footer = x, y, w, items
         self.hints = ui.hints(x, y, w, items, gap=3 if w >= 76 else 2,
-                              pressed=self.pressed, align="center", key_fg=WHITE, key_bg=INK,
+                              pressed=self.pressed if self.window_focused else None,
+                              align="center", key_fg=WHITE, key_bg=INK,
                               label_fg=0xCDDAF4, label_bg=INK)
 
     def _cancel_press(self):
@@ -142,7 +144,8 @@ class ProofView:
             ok = text is not None and self.valid(text)
             if ok:
                 item = sheet.measure(text)
-            self.field.draw(ui, 0, h - 2, w, theme=self.theme, placeholder="Enter a label")
+            self.field.draw(ui, 0, h - 2, w, focused=self.window_focused,
+                            theme=self.theme, placeholder="Enter a label")
             note = "Paste rejected" if text is None else "Label required"
             if ok and not item.fits(sheet.width):
                 note = f"{item.metrics.missing} missing" if item.metrics.missing else f"+{item.width-sheet.width} px"
@@ -256,8 +259,13 @@ class ProofView:
                     return result
         else:
             self._cancel_press()
-        if isinstance(event, FocusEvent) and not event.focused:
-            self.drag = None
+        if isinstance(event, FocusEvent):
+            self.window_focused = event.focused
+            if not event.focused:
+                self.drag = None
+                if self.editing:
+                    self.field.handle(event)
+            return Action.REDRAW
         if self.editing:
             result = self.field.handle(event)
             if result == FieldResult.SUBMITTED:
@@ -274,6 +282,4 @@ class ProofView:
             return self._key(event)
         if isinstance(event, MouseEvent):
             return self._mouse(event)
-        if isinstance(event, FocusEvent):
-            return Action.REDRAW
         return None

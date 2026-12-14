@@ -91,6 +91,10 @@ impl Jobs {
 }
 
 impl App for Jobs {
+    fn focused_input(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, event: Event) -> Action {
         self.input(event).unwrap_or_else(|error| {
             self.error = Some(error);
@@ -104,7 +108,8 @@ impl App for Jobs {
         let rejected = self.query.state()?.rejected;
         let footer = u32::from(ui.height() >= 3 || (ui.height() == 2 && rejected));
         let [search, rows, status] = ui.rows(ui.area(), 0, [Fixed(1), Flex(1), Fixed(footer)])?;
-        self.query.draw(ui, search, "Filter jobs", true, theme)?;
+        let active = ui.frame_info().map_or(true, |frame| frame.focused);
+        self.query.draw(ui, search, "Filter jobs", active, theme)?;
         self.list.draw(ui, rows, |ui, row, i, selected| {
             let label = self
                 .labels
@@ -112,7 +117,11 @@ impl App for Jobs {
                 .expect("stored UTF-8");
             let mut style = Style::new(theme.fg, theme.bg);
             if selected {
-                style.attrs = Attrs::REVERSE;
+                style.attrs = if active {
+                    Attrs::REVERSE
+                } else {
+                    Attrs::UNDERLINE
+                };
                 ui.fill(row, ' ', style);
                 ui.text(row.x, row.y, ">", style)?;
             }
@@ -200,6 +209,20 @@ fn append_during_filter_and_reject_before_submit() -> Result<()> {
         .style
         .attrs
         .contains(Attrs::REVERSE));
+    let cursor = screen.text_cursor().unwrap();
+    screen.feed(b"\x1b[Ostray\r");
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.text_cursor(), None);
+    assert!(!screen.finished() && screen.app().selected() == Some(5));
+    assert!(!screen
+        .cell_at(0, 2)
+        .unwrap()
+        .style
+        .attrs
+        .contains(Attrs::REVERSE));
+    screen.feed(b"\x1b[I");
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.text_cursor(), Some(cursor));
     screen.resize(28, 6)?;
     screen.paste(b"bad\r\ninput");
     screen.feed(b"\r");

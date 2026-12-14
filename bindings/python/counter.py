@@ -3,14 +3,20 @@ import argparse
 from typing import Optional
 
 from tidal import _example_cli, _example_tty, _example_write
-from tidal import Action, App, Event, KeyEvent, MouseEvent, TestScreen, Tidal
+from tidal import Action, App, Event, FocusEvent, KeyEvent, MouseEvent, TestScreen, Tidal
 
 
 class Counter:
     def __init__(self) -> None:
         self.count = 0
+        self.window_focused = True
 
     def on_event(self, event: Event) -> Optional[Action]:
+        if isinstance(event, FocusEvent):
+            self.window_focused = event.focused
+            return None
+        if not self.window_focused:
+            return None
         if event == KeyEvent("escape"):
             return Action.QUIT
         click = isinstance(event, MouseEvent) and event.button == "left" and event.kind == "press"

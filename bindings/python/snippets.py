@@ -106,15 +106,18 @@ class Composer:
             keep = Region(KEEP, x + 2, y + 3, 16, 1, capture=True, modal=True)
             discard = Region(DISCARD, x + 20, y + 3, 16, 1, capture=True, modal=True)
             regions.extend((keep, discard))
-        active = self.focus.sync(ui, regions, modal=self.confirming)
+        owner = self.focus.sync(ui, regions, modal=self.confirming)
         if self.suspended is not None:
             self.focus.set(self.suspended)
             self.suspended = None
-            active = self.focus.current
+            owner = self.focus.current
+        # Keep keyboard ownership across blur, but paint no active control.
+        active = owner if self.window_focused else None
+        pressed = self.focus.pressed if self.window_focused else None
 
         def button(region: Region, label: str) -> None:
             focused = active == region.id
-            marker = "* " if self.focus.pressed == region.id else "> " if focused else ""
+            marker = "* " if pressed == region.id else "> " if focused else ""
             ui.button(*region.area, marker + label, focused=focused, theme=theme)
 
         if self.confirming:
@@ -132,9 +135,9 @@ class Composer:
         ui.fill(left, 0, 1, h - 1, "│", fg=self.divider_color, bg=theme.bg)
         self.picker.draw(ui, *search.area, focused=active == FILTER, theme=theme)
         self.draft.draw(ui, *body.area, focused=active == DRAFT, theme=theme)
-        assert active is not None  # The visible layout always includes enabled controls.
+        assert owner is not None  # The visible layout always includes enabled controls.
         action = {FILTER: "Enter insert", DRAFT: "Ctrl+S print",
-                  CLEAR: "Enter clear", PRINT: "Enter print"}[active]
+                  CLEAR: "Enter clear", PRINT: "Enter print"}[owner]
         hint = action + ("   Tab switch   Esc cancel" if w >= 57 else "  Tab  Esc cancel")
         status = self.submission_state
         if status is SubmissionState.REJECTED:
