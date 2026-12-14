@@ -1,6 +1,7 @@
 //! Exact comparisons of two borrowed RGB images aligned at their top left.
 //! The lightest entry point is Pair.measure(). Index also locates changes
-//! without a per-pixel mask or an allocation. All coordinates are zero-based.
+//! without a per-pixel mask or an allocation. Thresholds reuses one scan for
+//! many tolerance settings. All coordinates are zero-based.
 const std = @import("std");
 const core = @import("core.zig");
 const image = @import("image.zig");
@@ -63,7 +64,9 @@ pub const Pair = struct {
         return p.scan(threshold, null);
     }
 
-    fn scan(p: Pair, threshold: u8, tiles: ?*Tiles) Stats {
+    // Specialize the optional output so measure and Index pay no cost
+    // for the histogram and per-tile maxima used by Thresholds.
+    fn scan(p: Pair, threshold: u8, output: anytype) Stats {
         const common_w = @min(p.before.w, p.after.w);
         const common_h = @min(p.before.h, p.after.h);
         const pixels = p.before.w * p.before.h + p.after.w * p.after.h - common_w * common_h;
@@ -82,17 +85,20 @@ pub const Pair = struct {
                 if (std.mem.eql(u8, a, b)) start = common_w;
             }
             for (start..w) |x| {
+                var delta: u16 = 256; // Unpaired pixels exceed every u8 threshold.
                 if (x < common_w and y < common_h) {
                     const d = p.sample(x, y).delta().?;
                     stats.max_delta = @max(stats.max_delta, d);
                     if (d <= threshold) continue;
+                    delta = d;
                 }
                 stats.changed += 1;
                 x0 = @min(x0, x);
                 x1 = @max(x1, x + 1);
                 y0 = @min(y0, y);
                 y1 = y + 1;
-                if (tiles) |bits| bits.set(block(x, y));
+                if (@TypeOf(output) == *Tiles) output.set(block(x, y));
+                if (@TypeOf(output) == *Thresholds) output.record(x, y, delta);
             }
         }
         if (stats.changed > 0) stats.bounds = .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
@@ -171,6 +177,109 @@ pub const Index = struct {
             }
         }
         return null;
+    }
+};
+
+/// Reuse a single comparison when adjusting the threshold interactively.
+/// Keep both images valid and immutable while using this cache or any Index
+/// it returns. The cache owns one allocation of 3 KiB plus two bytes per
+/// 32 × 32 tile in the bounding image (at most 131 KiB in total).
+pub const Thresholds = struct {
+    allocator: std.mem.Allocator,
+    pair: Pair,
+    stats: Stats,
+    columns: usize,
+    storage: []align(@alignOf(Bucket)) u8,
+
+    // Each Image has at most 2^24 pixels and axes up to 8192.
+    const Bucket = struct {
+        count: u32 = 0,
+        left: u16 = 8192,
+        top: u16 = 8192,
+        right: u16 = 0,
+        bottom: u16 = 0,
+
+        fn merge(self: *Bucket, other: Bucket) void {
+            self.count += other.count;
+            self.left = @min(self.left, other.left);
+            self.top = @min(self.top, other.top);
+            self.right = @max(self.right, other.right);
+            self.bottom = @max(self.bottom, other.bottom);
+        }
+    };
+    const header_size = @sizeOf([256]Bucket);
+
+    fn buckets(self: *const Thresholds) *[256]Bucket {
+        return std.mem.bytesAsValue([256]Bucket, self.storage[0..header_size]);
+    }
+
+    fn maxima(self: *const Thresholds) []u16 {
+        return std.mem.bytesAsSlice(u16, self.storage[header_size..]);
+    }
+
+    /// One linear pass over the images plus initialization of the tile grid.
+    pub fn init(allocator: std.mem.Allocator, pair: Pair) !Thresholds {
+        const size = pair.size();
+        const columns = (size.w + side - 1) / side;
+        const rows = (size.h + side - 1) / side;
+        var self = Thresholds{
+            .allocator = allocator,
+            .pair = pair,
+            .stats = undefined,
+            .columns = columns,
+            .storage = try allocator.alignedAlloc(u8, @alignOf(Bucket), header_size + columns * rows * @sizeOf(u16)),
+        };
+        const histogram = self.buckets();
+        @memset(histogram, .{});
+        @memset(self.maxima(), 0);
+        self.stats = pair.scan(0, &self);
+        // Bucket d - 1 initially holds exactly delta d. Fold backwards so
+        // bucket t describes every pixel with delta strictly above t.
+        var i: usize = 255;
+        while (i > 0) : (i -= 1) histogram[i - 1].merge(histogram[i]);
+        return self;
+    }
+
+    pub fn deinit(self: *Thresholds) void {
+        self.allocator.free(self.storage);
+        self.* = undefined;
+    }
+
+    fn record(self: *Thresholds, x: usize, y: usize, delta: u16) void {
+        const peak = &self.maxima()[y / side * self.columns + x / side];
+        peak.* = @max(peak.*, delta);
+        self.buckets()[delta - 1].merge(.{
+            .count = 1,
+            .left = @intCast(x),
+            .top = @intCast(y),
+            .right = @intCast(x + 1),
+            .bottom = @intCast(y + 1),
+        });
+    }
+
+    /// O(number of tiles), without allocation or reading image bytes.
+    /// The returned Index is independent of this cache and may outlive it.
+    pub fn index(self: *const Thresholds, threshold: u8) Index {
+        const bucket = self.buckets()[threshold];
+        var stats = self.stats;
+        stats.changed = bucket.count;
+        stats.bounds = if (bucket.count == 0) null else .{
+            .x = bucket.left,
+            .y = bucket.top,
+            .w = bucket.right - bucket.left,
+            .h = bucket.bottom - bucket.top,
+        };
+        var tiles = Tiles.initEmpty();
+        if (stats.changed != 0) {
+            var rows = std.mem.window(u16, self.maxima(), self.columns, self.columns);
+            var start: usize = 0;
+            while (rows.next()) |row| : (start += stride) {
+                for (row, 0..) |peak, x| {
+                    if (peak > threshold) tiles.set(start + x);
+                }
+            }
+        }
+        return .{ .pair = self.pair, .threshold = threshold, .stats = stats, .tiles = tiles };
     }
 };
 
@@ -322,4 +431,74 @@ test "a corner change survives reduction and an anchored zoom samples exact colo
     try paint(&idx, view, dest, .{});
     try t.expectEqual(0, dest.image().pixel(0, 0));
     try t.expectEqual(0x800000, dest.image().pixel(2, 2));
+}
+
+fn expectThresholds(pair: Pair) !void {
+    var cache = try Thresholds.init(t.allocator, pair);
+    defer cache.deinit();
+    // Visit thresholds out of order, including 0 and 255.
+    for (0..256) |i| {
+        const threshold: u8 = @truncate(i * 73);
+        const expected = Index.init(pair, threshold);
+        const actual = cache.index(threshold);
+        try t.expectEqual(expected.threshold, actual.threshold);
+        try t.expectEqual(expected.stats, actual.stats);
+        try t.expect(expected.tiles.eql(actual.tiles));
+        for ([_]bool{ false, true }) |reverse| {
+            var point: ?Point = null;
+            for (0..expected.tiles.count() + 1) |_| {
+                const next = actual.next(point, reverse);
+                try t.expectEqual(expected.next(point, reverse), next);
+                point = next;
+            }
+        }
+    }
+}
+
+test "threshold cache matches every direct index, tile and navigation step" {
+    const w = 65;
+    const h = 33;
+    const before = [_]u8{0} ** (w * h * 3);
+    var after = before;
+    const a = try image.Image.init(w, h, &before);
+    const b = try image.Image.init(w, h, &after);
+    try expectThresholds(.{ .before = a, .after = b });
+    for (0..256) |i| after[3 * i + i % 3] = @intCast(i);
+    after[3 * (31 * w + 31)] = 254;
+    after[3 * (32 * w + 32) + 1] = 255;
+    after[3 * (32 * w + 64) + 2] = 1;
+    try expectThresholds(.{ .before = b, .after = a });
+    // Neither image covers the bottom-right corner of their bounding box.
+    const tall = try image.Image.init(31, 49, before[0 .. 31 * 49 * 3]);
+    try expectThresholds(.{ .before = tall, .after = b });
+    try expectThresholds(.{ .before = b, .after = tall });
+}
+
+test "threshold cache allocates once and the index can outlive it" {
+    const a = try image.Image.init(1, 1, &.{ 255, 0, 0 });
+    const b = try image.Image.init(2, 1, &.{ 0, 0, 0, 0, 0, 0 });
+    const pair = Pair{ .before = a, .after = b };
+    try t.expectError(error.OutOfMemory, Thresholds.init(t.failing_allocator, pair));
+    var allocator = t.FailingAllocator.init(t.allocator, .{ .fail_index = 1 });
+    var cache = try Thresholds.init(allocator.allocator(), pair);
+    const index = cache.index(255);
+    cache.deinit();
+    try t.expectEqual(1, index.stats.changed);
+    try t.expectEqual(Point{ .x = 1, .y = 0 }, index.next(null, false).?);
+}
+
+test "threshold cache covers the final row and column at maximum extent" {
+    const bytes = [_]u8{0} ** (8192 * 3);
+    const pair = Pair{
+        .before = try image.Image.init(8192, 1, &bytes),
+        .after = try image.Image.init(1, 8192, &bytes),
+    };
+    var cache = try Thresholds.init(t.allocator, pair);
+    defer cache.deinit();
+    const actual = cache.index(255);
+    try t.expectEqual(pair.measure(255), actual.stats);
+    try t.expectEqual(2 * stride - 1, actual.tiles.count());
+    try t.expect(actual.tiles.isSet(block(8191, 0)));
+    try t.expect(actual.tiles.isSet(block(0, 8191)));
+    try t.expect(!actual.tiles.isSet(block(8191, 8191)));
 }
