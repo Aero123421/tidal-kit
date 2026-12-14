@@ -64,7 +64,9 @@ from tidal import pick
 
 jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
 labels = [label for _, label in jobs]
-index = pick(labels, controlling_tty=True, handle_signals="cli")
+index = pick(
+    labels, controlling_tty=True, handle_signals="cli"
+)
 if index is not None:
     print(jobs[index][0])
 ```
@@ -74,7 +76,11 @@ if index is not None:
 ```python
 from tidal import pick_many
 
-indices = pick_many(labels, controlling_tty=True, handle_signals="cli")
+indices = pick_many(
+    labels,
+    controlling_tty=True,
+    handle_signals="cli",
+)
 if indices is not None:
     for index in indices:
         print(jobs[index][0])
