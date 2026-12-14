@@ -1,97 +1,92 @@
 # Tidal Kit
 
-A terminal UI framework written in Zig. Build and test interactive tools in **Zig, Rust or Go**.
+Build terminal apps in **Zig, Rust, Go, C, Python, JavaScript or TypeScript**. Combine keyboard-driven controls with a drawing surface, from a single progress line to a zoomable map. The core is written in Zig and has no third-party runtime dependencies.
 
-[日本語](README.ja.md) · [Documentation](docs/README.md) · [Zig](docs/EMBED.md) · [Rust](bindings/rust/README.md) · [Go](bindings/go/README.md) · [TypeScript](bindings/js/README.md) · [AI coding guide](docs/AI.md) · [MIT](LICENSE)
+[日本語](README.ja.md) · [Start an app](docs/STARTERS.md) · [Documentation](docs/README.md) · [Terminal support](docs/TERMINAL.md) · [2.0.0 candidate](docs/VALIDATION.md) · [MIT](LICENSE)
 
 <picture>
-  <source media="(max-width: 700px)" srcset="docs/horizon-narrow.svg">
-  <img src="docs/horizon.svg" alt="Horizon at two seconds. A white diamond picks a point on a wave. The graph below shows its height over time.">
+  <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
+  <img src="docs/inspect.png" alt="The red trail moves inland at the divider. Inspect compares two versions of a walking map and reads both colors at the same coordinate.">
 </picture>
 
-**Click the water in the running demo.** The diamond follows one wave at the column you pick. The curve below shows its height twelve seconds into the past and future. [Horizon](examples/demo.zig) draws the water with Braille dots and the sun with block characters.
+**Where did the trail move?** Drag the divider or press **← →**. Press **d** to [isolate the change](docs/inspect-difference.png), **]** to jump to it and **+** to zoom. The map, the readout and the [help menu](docs/inspect-help.png) share one terminal window.
 
-Try it offline in a browser. Open [TidalDemo.html](TidalDemo.html) on GitHub, choose **Download raw file**, then open the saved file. It runs [the same Zig demo](examples/demo_web.zig) with no install. Change the terminal size or save a frame as SVG.
-
-Run it from a checkout with [Zig 0.14.1](https://ziglang.org/download/) in a truecolor terminal at least 36 columns wide and 12 rows tall. The Zig core has no third-party dependencies.
+Run [Inspect](docs/INSPECT.md) from a checkout with [Zig 0.14.1](https://ziglang.org/download/). It [draws both maps](examples/inspect_map.zig) locally. Press **q** to quit.
 
 ```sh
-zig build demo
+zig build inspect -Doptimize=ReleaseSafe
 ```
 
-Drag the probe or use **A** and **D** to move it. Press **Space** to pause and **[** or **]** to step by a quarter second. **T** changes the palette. Press **Tab** to rotate a [trefoil knot](docs/GRAPHICS.md#orbit) with the mouse or **WASD**. Press it again to [inspect the bytes of a glyph](docs/GRAPHICS.md#type). **Ctrl+C** quits. [Explore the drawing code](examples/ocean.zig) · [Export this frame](docs/GRAPHICS.md#horizon)
+The [image pane](docs/PANES.md) uses Kitty graphics on a compatible local terminal. Compare the [cell rendering](docs/inspect-cells.png) and [opt-in SIXEL in xterm](docs/inspect-sixel.png). The [screenshots](docs/TERMINAL-CAPTURES.md) are captures of the running programs.
 
-## Find the change that matters
+## Start with your language
 
-This is [Tidal reviewing its own history](docs/GIT-REVIEW.md). Each column represents a file. Additions rise above the line and deletions fall below it. On a small screen, neighboring files share a column. Select a group and press **Enter** to zoom in.
+Choose a [starter](docs/STARTERS.md) to generate a local app with tests, or follow a binding guide to add Tidal to an existing project. The native bindings use the Zig core through a [C ABI](include/tidal.h). The JavaScript package includes WebAssembly. [Check your setup](docs/DOCTOR.md) before building for a new target.
 
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/git-review-map-narrow.svg">
-  <img src="docs/git-review-map.svg" alt="File map of 57 changed files in Tidal Kit. The amber marker locates src/diff.zig or its group on a narrow screen.">
-</picture>
+| Language | First project | Where to look next |
+| --- | --- | --- |
+| [Zig 0.14.1](docs/EMBED.md) | [Review a project](docs/STARTERS.md#build-a-project-review-app-with-zig) | [Typed controls](docs/COMPONENTS.md) · [Zig 0.17.1 adapter](bindings/zig17/README.md) |
+| [Rust 1.74+](bindings/rust/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) | [Compose a view](docs/RUST-COMPONENTS.md) |
+| [Go 1.20+ with cgo](bindings/go/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) | [Compose a view](docs/GO-COMPONENTS.md) |
+| [C11](docs/C.md) | [Run a counter](docs/STARTERS.md#start-with-c-or-python) | [Print queue](examples/queue.c) · [Callback runner](include/tidal_app.h) |
+| [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#choose-the-native-sdk) | [Async dashboard](bindings/python/async_dashboard.py) · [Measure labels](docs/LABELS.md) |
+| [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) | [Review a session](docs/AGENT-UI.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) |
+| [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#start-with-javascript-or-typescript) | [Prompt from a CLI](bindings/js/README.md#add-a-prompt-to-a-typescript-cli) |
 
-Try the latest commit in a clone with at least two commits and Git on your path.
+**No compiler handy?** Run either example from the repository with Node.js 20+. The first opens a time picker. The second searches the local manual in English and Japanese. Both work offline.
 
 ```sh
-zig build review -- --base HEAD~1 --map
+node examples/quiet-hours.mjs
+node tools/help.mjs python pick_many
 ```
 
-Open a file with **Enter**. Click a bar above the code to jump to a hunk, press **/** to search, or **m** to return to the map. **Space** marks a file viewed and opens the next unread file. In color at 100 × 20 or larger, the boat in the sidebar tracks your progress. Press **v** to hide it or **q** to quit. [The reviewer](examples/review.zig) never stages or edits your files.
+<table>
+  <tr><th width="50%"><a href="docs/QUIET-HOURS.md">Choose quiet hours in JavaScript</a></th><th width="50%"><a href="docs/LABELS.md">Check a translation in Python</a></th></tr>
+  <tr>
+    <td><img src="docs/quiet-hours.png" width="100%" alt="A 24-hour dial with handles at 22:30 and 07:15, spanning midnight."></td>
+    <td><img src="docs/labels.png" width="100%" alt="A ruler cuts through the k in Shin-Osaka. The last 78 pixels extend past the 760 pixel limit."></td>
+  </tr>
+  <tr>
+    <td>Drag either end of the arc or paste <code>23:15-06:40</code>. Enter prints a JSON record. <a href="examples/quiet-hours/dial.mjs">Draw the dial</a></td>
+    <td>Move the guide one pixel at a time. Press <b>f</b> to fit every label. The Japanese text uses a <a href="docs/LABELS.md#add-the-characters-your-app-needs">local font atlas</a>.</td>
+  </tr>
+</table>
+
+## Select data with a graph
 
 <picture>
-  <source media="(max-width: 700px)" srcset="docs/git-review-narrow.svg">
-  <img src="docs/git-review.svg" alt="The same file open in Tidal, with a hunk overview, syntax coloring and a changed part of a Zig declaration highlighted.">
+  <source media="(max-width: 700px)" srcset="docs/plot-narrow.png">
+  <img src="docs/plot.png" alt="Three blackbody spectra with a probe at 502 nm, near the peak of the 5,772 K curve.">
 </picture>
 
-The [chart](docs/CHARTS.md) and [diff view](docs/DIFF.md) are reusable in Zig, Rust and Go. [Cross-language tests](tests/review_parity.py) compare the characters and the RGB terminal output for the same interactions.
+Run `zig build plot` for the spectra. Move the probe with **← →**. Drag over a range to zoom, press **u** to go back or **Enter** to keep the visible rows. [Plot](docs/PLOT.md) draws a reduced path for each series and keeps the original samples for inspection and export. [Compare the cell view](docs/plot-cells.png).
 
-<details>
-<summary>Keep your place when a split diff becomes unified</summary>
-
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
-  <img src="docs/changes.svg" alt="Changes shows a two-file patch side by side in wide windows and as unified lines in narrow ones.">
-</picture>
-
-Run `zig build changes -- --sample --split`. Press **n** to jump to the next hunk, then shrink the terminal below 72 columns. The [diff viewer](examples/changes.zig) switches to unified lines and keeps your place. Widen it to bring the two sides back. Compare the [48-column](docs/changes-narrow.svg) and [96-column](docs/changes.svg) captures.
-
-</details>
-
-### Use a pipe
-
-In a foreground Linux or macOS terminal, you can also feed a patch to `changes` or put a picker in a pipeline. The picker draws on the controlling terminal and writes just the chosen line to stdout.
+With your own readings, the terminal can carry the controls while stdin and stdout carry the data. In a foreground POSIX shell, try the commands below. The missing reading at four seconds leaves a gap.
 
 ```sh
-zig build apps
-git diff --no-color | zig-out/bin/changes --split
+zig build apps -Doptimize=ReleaseSafe
+printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | zig-out/bin/plot --tty - | cat
 printf '%s\n' London 東京 Lima | zig-out/bin/choose
+printf 'abc' | zig-out/bin/meter --label Index --total 3 | wc -c
 ```
 
-## Paint a coastline with one character
+[Choose](docs/CHOOSE.md) returns the selected line. [Meter](docs/LIVE.md) sends progress to stderr and passes all three bytes to `wc`. For CI, [Inspect](docs/INSPECT.md#use-the-result-in-ci) can compare two PNGs and return JSON and an exit status.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/coast-still.svg">
-  <img src="docs/coast.svg" alt="Tidal Kit at sunset. Gulls cross the sky above a sailboat and light ripples on the water below the lighthouse.">
-</picture>
+## Build and test an app
 
-**Every character in this picture is `▀`.** The foreground paints the top half of a cell and the background paints the bottom. That gives the [scene](examples/coast_art.zig) 160 × 72 color samples in a 160 × 36 terminal.
+The [Projects starter](examples/projects.zig) has a filter, a detail pane and a confirmation dialog. At 59 columns the details move below the list. [Watch it resize](docs/tour.svg).
 
 ```sh
-zig build coast
+zig build new -- review --template projects
+(cd review && zig build test && zig build run -- --snapshot 60 17)
 ```
 
-Click a wave or press **I** to freeze the scene and see both RGB values. Move with the arrow keys, tap **Space** to step one frame and press **I** again to resume. **T** hides the lettering. **Q** quits.
-
-The [replay above](examples/coast_svg.zig) comes from 48 frames of the [running app](examples/coast.zig). The renderer skips unchanged cells. It writes **5,760 glyphs** on the first frame and a median of **294** on the next 47. Run `zig build coast -- --stats` to measure it yourself without opening a terminal.
+Run `zig build run` inside `review`. Type `invoice` and press **Enter** twice. The app owns the data. Its `event` method updates the model and its `draw` method paints the view. [Test screens](docs/TEST-SCREEN.md) drive those same methods with key sequences, clicks, resizes and a clock you control.
 
 <details>
-<summary>Draw one glint of sunlight in Zig</summary>
+<summary>Paint two colors in a single cell</summary>
 
-This is [Coast](examples/coast.zig) running in kitty at 160 × 36 with `TIDAL_REDUCED_MOTION=1`. Press **I** on the first frame. The crosshair lands on cell `(80, 28)`, right where the gold of the reflection meets the blue of the sea.
-
-![The inspector in kitty shows #ffce6d above #416a92 in the selected cell.](docs/coast-inspect.png)
-
-Given a `ui.Canvas` named `c` in your `draw` method, the top of row 28 is at `2 × 28`. The next sample fills the bottom of the same cell.
+[Coast](examples/coast.zig) paints the sea with `▀`. One character holds two samples. Given a `ui.Canvas` named `c`, these lines set the top and bottom of cell `(80, 28)` in a 160 × 36 window.
 
 ```zig
 const pixels = ui.graphics.Pixels.half(c);
@@ -99,55 +94,14 @@ pixels.plot(80, 56, 0xffce6d);
 pixels.plot(80, 57, 0x416a92);
 ```
 
+Run `zig build coast` and press **i** to [inspect a cell](docs/coast-inspect.png). [Watch the replay](docs/coast.svg).
+
 </details>
 
-## One landscape, two renderers
-
-<table>
-  <tr><th width="50%">120 × 36 cells</th><th width="50%">960 × 576 pixels</th></tr>
-  <tr>
-    <td><img src="docs/cells.jpg" width="100%" alt="Alpine rendered in terminal cells, with stepped mountain ridges and a control strip."></td>
-    <td><img src="docs/alpine.jpg" width="100%" alt="Alpine rendered as an RGB image, with fine contours and reflected light."></td>
-  </tr>
-</table>
-
-Run `zig build studio -- --auto --scene 3`. On a supported local terminal, [Studio](examples/studio.zig) uses Kitty graphics. Pause with **Space** and press **M** to see the same moment in cells. For the cell version on its own, use `zig build studio -- --cells --scene 3`. [How graphics work](docs/GRAPHICS.md)
-
-You can also open [Studio](TidalStudio.html), the [widget gallery](TidalKit.html) and the [session viewer](TidalSession.html) from disk. They run offline in a browser with English and Japanese controls.
-
-## Build a tool you already need
-
-| Use case | Try it from the repository root | What to look for |
-| --- | --- | --- |
-| [Search commands](docs/COMMANDS.md) | `zig build commands` | Press Ctrl+P and type `show log` to match a title and an alias. |
-| [Browse 100,000 jobs](docs/JOBS.md) | `zig build jobs` | End jumps to the last job. Only visible rows need labels. |
-| [Compose a draft](docs/TEXTAREA.md) | `zig build compose` | Enter inserts a line. Ctrl+S returns the draft to the caller. |
-| [Follow a build log](docs/STREAMING.md) | `zig build stream -- --sample` | Scroll back while a worker adds lines to a bounded log. |
-| [Run background work](docs/WORKERS.md) | `zig build worker -- --sample` | Enter starts a hash. The worker wakes an idle UI. |
-| [Draw a live scene](docs/GRAPHICS.md) | `zig build hybrid` | Control the wind and pause the scene in a cell grid or a Kitty graphics image. |
-| [Review an agent session](docs/AGENT-UI.md) | `node examples/session.mjs` | Inspect a transcript and compare linked screenshots locally. |
-
-For production tools, check [keyboard and color behavior](docs/ACCESSIBILITY.md), [multilingual input](docs/IME.md), [text width limits](docs/TEXT-WIDTH.md) and [terminal I/O](docs/TERMINAL.md).
-
-## Start an app
-
-![Projects shows an editable queue, a progress indicator and seven days of activity for the selected project.](docs/projects.svg)
-
-The [Projects starter](docs/STARTERS.md) gives you a searchable list, a detail pane and a confirmation dialog. Generate a directory with its own build file, source dependency and tests. Other templates include `counter`, `compose` and `jobs`.
-
-```sh
-zig build new -- review --template projects
-cd review
-zig build test
-zig build run -- --snapshot 60 17
-```
-
-Run `zig build run` to interact. Edit `main.zig` to change the data, controls and layout. For an existing codebase, [add the Zig module](docs/EMBED.md) or use the [Zig 0.17.1 native adapter](bindings/zig17/README.md).
-
 <details>
-<summary>See a complete Zig app with a checkbox and a button</summary>
+<summary>Build a complete Zig app with a checkbox and a button</summary>
 
-From the repository root, run `zig build new -- build-view`. Replace `build-view/main.zig` with this code. Run `zig build run` in `build-view`. Enter toggles the checkbox, Tab moves to Close and Esc quits. The `.details` tag binds the checkbox to the model’s `details` field.
+Run `zig build new -- build-view` at the repository root. Replace `build-view/main.zig` with this code and run `zig build run` inside `build-view`. Enter toggles the bound field. Tab moves focus to Close. Esc quits.
 
 ```zig
 const std = @import("std");
@@ -183,11 +137,10 @@ pub fn main() !void {
 
 </details>
 
-### Test what the user sees
+<details>
+<summary>Test the invoice workflow without opening a terminal</summary>
 
-The app owns its state. Its `event` method handles input and requests a redraw. Its `draw` method builds a screen with [typed controls](docs/COMPONENTS.md) or paints directly on a `Canvas`. Tests can drive both methods using terminal bytes and a clock you control.
-
-Append this test to `review/main.zig` and run `zig build test` from `review`.
+Append this test to `review/main.zig` and run `zig build test` inside `review`.
 
 ```zig
 test "complete the invoice project" {
@@ -207,38 +160,36 @@ test "complete the invoice project" {
 }
 ```
 
-[Screen tests](docs/TEST-SCREEN.md) can also resize the viewport, split a key sequence across reads, send clicks, inspect the text cursor and capture ANSI output or SVG. No terminal or wall-clock delays are required.
+</details>
 
-## Use Rust or Go
+## Explore the examples
 
-The native bindings include pickers, text areas, virtual lists, command palettes, patch views, worker notifications and headless screens. For an existing CLI, [unpack a standalone Rust or Go archive](docs/INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) and point Cargo or Go at that directory. You can build offline without Zig or Python.
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/contact-sheet-narrow.png">
+  <img src="docs/contact-sheet.png" alt="Tidal’s contact sheet browsing screenshots of a map, a curve editor, a color picker, a timing trace, a daylight spreadsheet and a log viewer.">
+</picture>
 
-For a new app, use Python 3.9+ and a supported static target. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe`. The full SDK includes the archive. To [check your setup](docs/DOCTOR.md), run `python3 tools/doctor.py rust --template jobs` or `python3 tools/doctor.py go --template jobs`.
+[Contact sheet](docs/TILES.md) is itself a Tidal app. It loads PNGs in the background, keeps marked files across resizes and prints the chosen paths. [Reproduce this screen](docs/TERMINAL-CAPTURES.md).
 
-**Rust 1.74+** with Cargo and a native linker
+| Try from the repository | Look for |
+| --- | --- |
+| [`zig build easing`](docs/MOTION.md) | Drag a Bézier handle and export the curve as CSS. |
+| [`zig build palette`](docs/PALETTE.md) | Check contrast after reducing a theme to 256 colors. |
+| [`zig build timings`](docs/TRACE.md) | Find a slow frame and select the interval around it. |
+| [`zig build sheet`](docs/SHEET.md) | Select a rectangle of daylight hours with the keyboard. |
+| [`zig build logs`](docs/LOGS.md) | Find an error across files and drag the divider for context. |
+| [`zig build review -- --base HEAD~1 --map`](docs/GIT-REVIEW.md) | Open a changed file from a [map of a commit](docs/git-review-map.svg). Requires Git and two commits. |
+| [`zig build jobs`](docs/JOBS.md) | Jump to the last of 100,000 jobs with End. |
+| [`zig build demo`](docs/GRAPHICS.md#horizon) | Sample a wave, rotate a knot and inspect a Unicode glyph. |
 
-```sh
-python3 tools/new.py rust rust-jobs --template jobs
-(cd rust-jobs && cargo test --offline && cargo run --offline -- --snapshot)
-```
+For a browser preview, download a raw HTML file and open it locally. [Horizon](TidalDemo.html) · [Widget gallery](TidalKit.html) · [Studio](TidalStudio.html) · [Session viewer](TidalSession.html)
 
-**Go 1.20+** with cgo and a C compiler
+## Before you ship
 
-```sh
-python3 tools/new.py go go-jobs --template jobs
-(cd go-jobs && go test ./... && go run . --snapshot)
-```
+**2.0.0 is an unpublished release candidate.** Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews. Read [what ran on each platform](docs/VALIDATION.md) and the [terminal limits](docs/TERMINAL.md). Local binaries are unsigned.
 
-Both commands render the same 80 × 12 grid. For the interactive app, remove `-- --snapshot` from the Cargo command or `--snapshot` from the Go command. Keep the generated `sdk/` directory with your source.
-
-Other entry points include [C](include/tidal.h), [Node.js 20+](bindings/js/README.md), [React](bindings/react/README.md), [Solid](bindings/solid/README.md) and [Python](bindings/python/README.md). See the [documentation map](docs/README.md) for the scope of each binding.
-
-## Release status and contributing
-
-**2.0.0 is an unpublished release candidate.** Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews with [different levels of verification](docs/VALIDATION.md). The local binaries are unsigned.
-
-Upgrading from 1.x? Read the [migration guide](docs/PORTING.md) and [changelog](CHANGELOG.md). To evaluate Tidal for your project, see [design choices](docs/ECOSYSTEM.md), [terminal latency](docs/TYPING.md) and [JavaScript rendering measurements](docs/COMPARISON.md).
-
-Run `zig build test test-apps` before sending a change. [Contributions](CONTRIBUTING.md) and reproducible terminal reports are welcome. Use the [security policy](SECURITY.md) for private reports.
+- Design for [keyboard and color accessibility](docs/ACCESSIBILITY.md), [IME input](docs/IME.md), [text width](docs/TEXT-WIDTH.md) and [small windows](docs/ARRANGE.md).
+- Check [measurements](docs/PERFORMANCE.md), [typing latency](docs/TYPING.md), [design choices](docs/ECOSYSTEM.md) and the [migration guide](docs/PORTING.md).
+- Run `zig build test test-apps` before [contributing](CONTRIBUTING.md). See the [AI coding guide](docs/AI.md), [agent skill](skills/tidal-kit/SKILL.md), [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
 
 [MIT license](LICENSE) · [Third-party notices](NOTICE)
