@@ -149,6 +149,126 @@ fn topmost_hit_can_capture_and_clamp_outside_motion() -> Result<()> {
 }
 
 #[test]
+fn clicking_a_hint_across_redraws_keeps_typing_in_the_field() -> Result<()> {
+    use tidal_kit::{ButtonState, Field};
+
+    let ui = Tidal::new(16, 3)?;
+    let mut focus = FocusRouter::new(3)?;
+    let mut field = Field::new("", 64)?;
+    let hint = FocusRegion::new(2, Rect::new(0, 2, 7, 1))
+        .pointer_only()
+        .capture();
+    let regions = [
+        hint,
+        FocusRegion::new(1, Rect::new(0, 0, 16, 1)),
+        FocusRegion::new(3, Rect::new(0, 1, 16, 1)),
+    ];
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.current(), Some(1));
+    assert!(!focus.set(2));
+    assert_eq!(focus.bounds(2), Some(hint.area));
+    assert_eq!(focus.hit(1, 2), Some(2));
+    let first = focus.route(key(Key::Character('a'))).unwrap();
+    assert_eq!(first.target, Some(1));
+    field.handle(first.event)?;
+
+    let press = focus.route(mouse(MouseKind::Press, 1, 2)).unwrap();
+    assert_eq!(
+        (press.target, press.captured, press.focused),
+        (Some(2), Some(2), Some(1))
+    );
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.button_state(2), ButtonState::Pressed);
+    focus.route(mouse(MouseKind::Release, 2, 2)).unwrap();
+    assert_eq!(focus.confirmed(), Some(2));
+    assert_eq!(focus.button_state(2), ButtonState::Normal);
+    let second = focus.route(key(Key::Character('b'))).unwrap();
+    assert_eq!(second.target, Some(1));
+    field.handle(second.event)?;
+    assert_eq!(field.text()?, "ab");
+    assert_eq!(focus.route(key(Key::Tab)).unwrap().focused, Some(3));
+    assert_eq!(focus.route(key(Key::Tab)).unwrap().focused, Some(1));
+    Ok(())
+}
+
+#[test]
+fn pointer_only_scope_has_no_keyboard_target_and_capture_is_opt_in() -> Result<()> {
+    let ui = Tidal::new(8, 1)?;
+    let mut focus = FocusRouter::new(1)?;
+    let hint = FocusRegion::new(1, ui.area()).pointer_only();
+    focus.sync(&ui, &[hint], false)?;
+    assert!(!focus.set(1));
+    for k in [Key::Tab, Key::Enter, Key::Character(' ')] {
+        let routed = focus.route(key(k)).unwrap();
+        assert_eq!(
+            (routed.focused, routed.target, focus.confirmed()),
+            (None, None, None)
+        );
+    }
+    let press = mouse(MouseKind::Press, 0, 0);
+    let release = mouse(MouseKind::Release, 0, 0);
+    assert!(focus.route(press).unwrap().activates(1));
+    assert_eq!(focus.pressed(), None);
+    focus.route(release).unwrap();
+    assert_eq!(focus.confirmed(), None);
+    focus.sync(&ui, &[hint.capture()], false)?;
+    focus.route(press).unwrap();
+    assert_eq!((focus.current(), focus.pressed()), (None, Some(1)));
+    focus.route(release).unwrap();
+    assert_eq!((focus.current(), focus.confirmed()), (None, Some(1)));
+    Ok(())
+}
+
+#[test]
+fn pointer_only_capture_cancels_on_owner_change_modal_switch_or_lost_drag() -> Result<()> {
+    let ui = Tidal::new(8, 3)?;
+    let mut focus = FocusRouter::new(3)?;
+    let a = FocusRegion::new(1, Rect::new(0, 0, 8, 1));
+    let b = FocusRegion::new(2, Rect::new(0, 1, 8, 1));
+    let hint = FocusRegion::new(3, Rect::new(0, 2, 8, 1))
+        .capture()
+        .pointer_only();
+    let press = mouse(MouseKind::Press, 0, 2);
+    let late_release = |focus: &mut FocusRouter, cause: &str| {
+        assert_eq!(focus.pressed(), None);
+        let end = focus.route(mouse(MouseKind::Release, 0, 2)).unwrap();
+        assert!(end.consumed && end.target.is_none(), "{cause}: {end:?}");
+        assert_eq!(focus.confirmed(), None);
+    };
+    focus.sync(&ui, &[a, b, hint], false)?;
+    focus.route(press).unwrap();
+    let hover = focus
+        .route(Event::Mouse {
+            kind: MouseKind::Move,
+            button: Button::None,
+            x: 1,
+            y: 1,
+            mods: Default::default(),
+        })
+        .unwrap();
+    assert_eq!(
+        (hover.target, hover.focused, hover.captured),
+        (Some(2), Some(1), None)
+    );
+    late_release(&mut focus, "buttonless move");
+
+    focus.route(press).unwrap();
+    focus.sync(&ui, &[a.modal(), hint.modal()], true)?;
+    late_release(&mut focus, "new modal");
+
+    focus.sync(&ui, &[a, b, hint], false)?;
+    focus.route(press).unwrap();
+    assert!(focus.set(2));
+    late_release(&mut focus, "explicit focus change");
+
+    focus.route(press).unwrap();
+    focus.sync(&ui, &[a, hint], false)?;
+    assert_eq!(focus.current(), Some(1));
+    late_release(&mut focus, "previous owner removed");
+    Ok(())
+}
+
+#[test]
 fn capture_confirms_a_release_only_over_the_original_exposed_button() -> Result<()> {
     let ui = Tidal::new(10, 2)?;
     let mut focus = FocusRouter::new(2)?;

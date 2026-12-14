@@ -111,7 +111,8 @@ pub fn place_popup(bounds: Rect, anchor: Rect, options: PopupOptions) -> Result<
     }))
 }
 
-/// One control in paint and Tab order. IDs must be unique, stable and nonzero.
+/// One control in paint order, which also sets Tab order for keyboard controls.
+/// IDs must be unique, stable and nonzero.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -141,6 +142,39 @@ impl FocusRegion {
     /// Make this a child of the active dialog.
     pub const fn modal(mut self) -> Self {
         self.flags |= 4;
+        self
+    }
+
+    /// Accept pointer events without taking keyboard focus. Tab skips this
+    /// region and [FocusRouter::set] rejects it. Combine with [Self::capture]
+    /// for press feedback and release-inside confirmation. Changing keyboard
+    /// owner or modal scope cancels a pending click.
+    ///
+    /// Provide an equivalent keyboard shortcut, even if the hint is hidden.
+    /// Clicking this F1 hint keeps the search field focused.
+    ///
+    /// ```
+    /// use tidal_kit::{Event, FocusRegion, FocusRouter, Hint, Key, Rect, Tidal};
+    /// let mut ui = Tidal::new(24, 2)?;
+    /// let mut focus = FocusRouter::new(2)?;
+    /// let bar = Rect::new(0, 1, 24, 1);
+    /// let layout = ui.hints(bar, &[Hint::new("F1", "Help")], Default::default())?;
+    /// let span = layout.spans()[0];
+    /// let help = Rect::new(bar.x + span.x, bar.y, span.width, 1);
+    /// focus.sync(&ui, &[
+    ///     FocusRegion::new(1, Rect::new(0, 0, 24, 1)),
+    ///     FocusRegion::new(2, help).pointer_only().capture(),
+    /// ], false)?;
+    /// let f1 = Event::Key { key: Key::Function(1), mods: Default::default() };
+    /// let mut show_help = |event| {
+    ///     let routed = focus.route(event).unwrap();
+    ///     focus.confirmed() == Some(2) || (routed.target == Some(1) && event == f1)
+    /// };
+    /// assert!(show_help(f1));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub const fn pointer_only(mut self) -> Self {
+        self.flags |= 8;
         self
     }
 }
@@ -329,7 +363,7 @@ impl FocusRouter {
         id(unsafe { ffi::tidal_focus_hit(self.handle.as_ptr(), x, y) })
     }
 
-    /// Move keyboard focus to a visible enabled control in the active layer.
+    /// Focus a visible, enabled keyboard control in the active layer.
     pub fn set(&mut self, id: u32) -> bool {
         // SAFETY: exclusive access to the live router.
         unsafe { ffi::tidal_focus_set(self.handle.as_ptr(), id) == 1 }
