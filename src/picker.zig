@@ -5,6 +5,7 @@ const core = @import("core.zig");
 const input = @import("input.zig");
 const Query = @import("casefold.zig").Query;
 const widgets = @import("widgets.zig");
+const design = @import("design.zig");
 const hints = @import("hints.zig");
 const Paste = @import("interaction.zig").Paste;
 const filter_placeholder = "Filter";
@@ -342,7 +343,17 @@ pub const Picker = struct {
     /// Share the picker with other focusable controls. Keep the selection
     /// visible when another control owns the keyboard.
     pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
-        self.drawRows(c, theme, focused, self, drawLabel);
+        self.drawWith(c, Appearance.themed(theme, focused));
+    }
+
+    /// Apply a scoped system without changing selection or hit geometry.
+    /// Only focused and disabled participate. The host still routes events.
+    pub fn drawStyled(self: *Picker, c: core.Canvas, sys: *const design.System, state: design.State) void {
+        self.drawWith(c, Appearance.styled(sys, state));
+    }
+
+    fn drawWith(self: *Picker, c: core.Canvas, look: Appearance) void {
+        look.drawRows(self, c, LabelContext{ .owner = self, .styles = &look.rows }, drawLabel);
         self.painted.labels = .single;
     }
 
@@ -355,11 +366,16 @@ pub const Picker = struct {
         style: core.Style,
     };
 
-    fn drawLabel(self: *Picker, row: core.Canvas, item: Row) void {
+    const LabelContext = struct { owner: *Picker, styles: *const widgets.ListStyles };
+
+    fn drawLabel(ctx: LabelContext, row: core.Canvas, item: Row) void {
         const pad = LabelLayout.single.padding(row.w);
-        if (item.selected and pad > 0) row.put(0, 0, '>', item.style);
+        var caption = item;
+        if (item.selected) {
+            if (pad > 0) row.put(0, 0, '>', ctx.styles.marker) else caption.style = ctx.styles.compact_label orelse item.style;
+        }
         const label = row.view(.{ .x = pad, .w = row.w - pad, .h = 1 });
-        self.paintLabel(label, item);
+        ctx.owner.paintLabel(label, caption);
     }
 
     /// Draw the label after custom row decorations. A one-column row
@@ -423,38 +439,147 @@ pub const Picker = struct {
     /// On one line, share the row between the query and selected item.
     /// Fewer than six columns cannot fit both. Enter waits for a resize.
     pub fn drawRows(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Row) void) void {
-        c.clear(theme.normal());
-        const compact = c.h == 1;
-        if (compact and c.w < 6) {
-            self.beginRowsWithQuery(.{}, c.view(.{}), focused);
-            _ = c.text(0, 0, if (c.w >= 4) "Grow" else "↔", theme.normal());
+        const look = Appearance.themed(theme, focused);
+        look.drawRows(self, c, ctx, paint);
+    }
+};
+
+// Shared by typed lists and both pickers. Resolve once per state, never
+// once per row. A label or marker inherits the surface unless explicitly set.
+pub fn listStyles(sys: *const design.System, focused: bool, disabled: bool) widgets.ListStyles {
+    const normal = design.State{ .disabled = disabled };
+    const selected = design.State{ .disabled = disabled, .selected = true, .focused = focused };
+    const surface = sys.style(.row, normal);
+    const selected_surface = sys.style(.row, selected);
+    var label = sys.style(.body, normal);
+    var selected_label = sys.style(.body, selected);
+    var marker = sys.style(.marker, selected);
+    if (sys.styles.body.bg == null) {
+        label.bg = surface.bg;
+        selected_label.bg = selected_surface.bg;
+    }
+    if (sys.styles.marker.bg == null) marker.bg = selected_surface.bg;
+    return .{
+        .surface = surface,
+        .label = label,
+        .selected_surface = selected_surface,
+        .selected_label = selected_label,
+        .compact_label = if (focused) marker else null,
+        .marker = marker,
+    };
+}
+
+pub const Appearance = struct {
+    theme: widgets.Theme,
+    system: ?*const design.System = null,
+    focused: bool,
+    disabled: bool = false,
+    rows: widgets.ListStyles,
+
+    pub fn themed(theme: widgets.Theme, focused: bool) Appearance {
+        const selected = theme.selectionStyle(focused);
+        return .{
+            .theme = theme,
+            .focused = focused,
+            .rows = .{
+                .surface = theme.normal(),
+                .label = theme.normal(),
+                .selected_surface = selected,
+                .selected_label = selected,
+                .marker = selected,
+            },
+        };
+    }
+
+    pub fn styled(sys: *const design.System, state: design.State) Appearance {
+        const focused = state.focused and !state.disabled;
+        return .{
+            .theme = sys.theme,
+            .system = sys,
+            .focused = focused,
+            .disabled = state.disabled,
+            .rows = listStyles(sys, focused, state.disabled),
+        };
+    }
+
+    fn surface(look: *const Appearance) core.Style {
+        return if (look.system) |sys| sys.style(.body, .{ .disabled = look.disabled }) else look.theme.normal();
+    }
+
+    pub fn grow(look: *const Appearance, p: *Picker, c: core.Canvas) void {
+        const normal = look.surface();
+        c.clear(normal);
+        p.beginRowsWithQuery(.{}, c.view(.{}), look.focused);
+        const style = if (!look.focused) normal else if (look.system) |sys|
+            sys.style(.marker, .{ .focused = true })
+        else
+            look.theme.focusStyle();
+        _ = c.text(0, 0, if (c.w >= 4) "Grow" else "↔", style);
+    }
+
+    fn query(look: *const Appearance, p: *Picker, field: core.Canvas) void {
+        if (!p.rejected) {
+            widgets.field(field, &p.editor, filter_placeholder, look.focused, look.theme);
+            if (look.system) |sys| {
+                if (look.disabled) field.restyle(.{ .fg = look.theme.muted, .add = look.theme.disabledAttrs() });
+                field.restyle(sys.styles.field);
+            }
             return;
         }
+        const full = "! Input rejected   Edit or move";
+        const medium = "! Rejected  Edit or move";
+        const short = "! Edit or move";
+        const retry = "! Retry";
+        const text: []const u8 = if (field.w >= full.len)
+            full
+        else if (field.w >= medium.len)
+            medium
+        else if (field.w >= short.len)
+            short
+        else if (field.w >= retry.len)
+            retry
+        else
+            "!";
+        var warning = if (look.system) |sys| sys.style(.warning, .{ .disabled = look.disabled }) else core.Style{
+            .fg = look.theme.accent,
+            .bg = look.theme.bg,
+            .attrs = .{ .bold = true },
+        };
+        if (look.system != null) field.clear(warning);
+        _ = field.text(1, 0, text[1..], warning);
+        if (look.focused and (look.system == null or !look.system.?.styles.warning.remove.reverse)) warning.attrs.reverse = true;
+        field.put(0, 0, '!', warning);
+    }
+
+    pub fn drawRows(look: *const Appearance, self: *Picker, c: core.Canvas, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Picker.Row) void) void {
+        const compact = c.h == 1;
+        if (compact and c.w < 6) return look.grow(self, c);
+        c.clear(look.surface());
+        const theme = look.theme;
         const query_width = if (compact) c.w / 3 else c.w;
         const field = c.view(.{ .w = query_width, .h = 1 });
-        if (self.rejected) {
-            const text: []const u8 = if (field.w >= 32) "! Input rejected   Edit or move" else if (field.w >= 16) "! Edit or move" else "! Retry";
-            widgets.label(field, text, .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
-        } else widgets.field(field, &self.editor, filter_placeholder, focused, theme);
+        look.query(self, field);
         const list = if (compact) blk: {
-            c.put(query_width, 0, '│', .{ .fg = theme.muted, .bg = theme.bg });
+            const divider = if (look.system) |sys| sys.style(.secondary, .{ .disabled = look.disabled }) else core.Style{ .fg = theme.muted, .bg = theme.bg };
+            c.put(query_width, 0, '│', divider);
             break :blk c.view(.{ .x = query_width + 1, .w = c.w - query_width - 1, .h = 1 });
         } else c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
         const scroll = !compact and list.w >= 3 and self.count > list.h;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, focused);
+        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, look.focused);
         if (list.h == 0 or width == 0) return;
         if (compact) self.painted.confirmation = .{ .only = self.selected() };
         if (self.count == 0) {
-            widgets.label(list, "No matches", .left, .{ .fg = theme.muted, .bg = theme.bg });
+            const empty = if (look.system) |sys| sys.style(.secondary, .{ .disabled = look.disabled }) else core.Style{ .fg = theme.muted, .bg = theme.bg };
+            widgets.label(list, "No matches", .left, empty);
             return;
         }
         const first = self.selection.first;
         for (self.matches[first..][0..@min(self.count - first, list.h)], 0..) |index, y| {
             const row = list.view(.{ .y = y, .w = width, .h = 1 });
             const active = first + y == self.selection.index;
-            const style = if (active) theme.selectionStyle(focused) else theme.normal();
-            if (active) row.clear(style);
+            const style = if (active) look.rows.selected_label else look.rows.label;
+            if (active) row.clear(look.rows.selected_surface) else if (look.system != null) row.clear(look.rows.surface);
             paint(ctx, row, .{
                 .index = index,
                 .label = if (index < self.labels.len) self.labels[index] else "",
@@ -462,7 +587,10 @@ pub const Picker = struct {
                 .style = style,
             });
         }
-        if (scroll) self.drawScrollbar(list, theme);
+        if (scroll) {
+            self.drawScrollbar(list, theme);
+            if (look.disabled) list.view(.{ .x = width, .w = 1, .h = list.h }).restyle(.{ .add = theme.disabledAttrs() });
+        }
     }
 };
 
@@ -966,4 +1094,85 @@ test "picker checks the actual caption after a click, filter, scrollbar change o
     // A host can supply its own identifying text, such as a row number.
     p.beginRows(.{ .w = 5, .h = 4 });
     try t.expect(p.handle(enter).chosen == 2);
+}
+
+test "picker rejection fits the measured query and never hides the focused warning" {
+    const t = std.testing;
+    var storage = Picker.Storage(1, 8){};
+    var p = try storage.init(&.{"one"});
+    var g = try core.Grid.init(t.allocator, 80, 3);
+    defer g.deinit();
+    const sys = design.System{ .styles = .{ .warning = .{ .fg = 0xfe12ca }, .secondary = .{ .fg = 0x809090 } } };
+    try t.expect(feedPaste(&p, "z") == .changed and p.count == 0);
+    try t.expect(feedPaste(&p, "\x00") == .rejected);
+    for ([_]usize{ 6, 36, 56, 80, 36 }, [_]usize{ 1, 1, 1, 1, 3 }, [_][]const u8{
+        "!", "! Retry", "! Edit or move", "! Rejected  Edit or move", "! Input rejected   Edit or move",
+    }) |w, h, expected| {
+        const c = g.canvas().view(.{ .w = w, .h = h });
+        for ([_]bool{ true, false }) |focused| {
+            p.drawStyled(c, &sys, .{ .focused = focused });
+            for (expected, 0..) |ch, x| {
+                const cell = c.get(x, 0);
+                try t.expect(cell.cp == ch and cell.style.fg == 0xfe12ca);
+                try t.expect(cell.style.attrs.reverse == (focused and x == 0));
+            }
+            if (h > 1) try t.expect(c.get(0, 1).style.fg == 0x809090);
+            try t.expect(g.text_cursor == null and p.query_pointer.area.w == 0 and p.confirmable() == null);
+        }
+    }
+    var custom = sys;
+    custom.styles.warning.remove.reverse = true;
+    p.drawStyled(g.canvas(), &custom, .{ .focused = true });
+    try t.expect(!g.canvas().get(0, 0).style.attrs.reverse);
+    try t.expectEqualStrings("z", p.query());
+}
+
+test "picker focus and disabled cues survive clipping, high contrast and mono" {
+    const palette = @import("palette.zig");
+    const t = std.testing;
+    var g = try core.Grid.init(t.allocator, 28, 6);
+    defer g.deinit();
+    const root = g.canvas();
+    inline for (.{ Picker, @import("multi_picker.zig") }) |T| {
+        var storage = T.Storage(2, 8){};
+        var control = try storage.init(&.{ "海", "blue" });
+        const p = if (T == Picker) &control else &control.picker;
+        for ([_]design.Preset{ .harbor, .high_contrast_light, .high_contrast_dark }) |preset| {
+            const sys = design.System{ .theme = design.preset(preset) };
+            const high = preset != .harbor;
+            for ([_]bool{ true, false }) |disabled| {
+                for ([_]bool{ false, true }) |rejected| for (0..5) |h| for (0..27) |w| {
+                    p.rejected = rejected;
+                    root.fill(root.bounds(), '~', .{});
+                    const c = root.view(.{ .x = 1, .y = 1, .w = w, .h = h });
+                    control.drawStyled(c, &sys, .{ .focused = true, .disabled = disabled });
+                    for (g.cells, 0..) |cell, i| {
+                        const x = i % g.w;
+                        const y = i / g.w;
+                        if (x == 0 or x > w or y == 0 or y > h) {
+                            try t.expect(cell.cp == '~');
+                            continue;
+                        }
+                        const attrs = cell.style.attrs;
+                        if (disabled) {
+                            try t.expect(!attrs.reverse and (if (high) attrs.italic and !attrs.dim else attrs.dim));
+                        }
+                        if (cell.cp != ' ' and cell.cp != 0)
+                            try t.expect(palette.score(cell.style.fg, &.{cell.style.bg}) >= @as(f64, if (high) 7 else 4.5));
+                    }
+                    if (disabled) try t.expect(g.text_cursor == null);
+                    if (w == 0 or h == 0) continue;
+                    if (p.area.h == 0) {
+                        try t.expect(c.get(0, 0).style.attrs.reverse == !disabled);
+                        try t.expect(g.text_cursor == null and p.query_pointer.area.h == 0 and p.confirmable() == null);
+                    } else if (!disabled) {
+                        try t.expect((g.text_cursor == null) == rejected and c.get(0, 0).style.attrs.reverse);
+                        if (rejected) try t.expect(c.get(0, 0).cp == '!' and p.query_pointer.area.w == 0);
+                        const selected = root.get(p.area.x, p.area.y);
+                        try t.expect(selected.style.attrs.reverse);
+                    }
+                };
+            }
+        }
+    }
 }

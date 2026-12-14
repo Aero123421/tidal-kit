@@ -8,6 +8,8 @@ const input = @import("input.zig");
 const widgets = @import("widgets.zig");
 const hints = @import("hints.zig");
 const Picker = @import("picker.zig").Picker;
+const Appearance = @import("picker.zig").Appearance;
+const design = @import("design.zig");
 const MultiPicker = @This();
 
 /// Read selected(), count and query() here. Mutate through MultiPicker only.
@@ -261,6 +263,17 @@ pub fn draw(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme) void {
 }
 
 pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
+    self.drawWith(c, Appearance.themed(theme, focused));
+}
+
+/// Draw the same measured query, checks and status using a scoped system.
+/// Only focused and disabled participate. The host still routes events.
+pub fn drawStyled(self: *MultiPicker, c: core.Canvas, sys: *const design.System, state: design.State) void {
+    self.drawWith(c, Appearance.styled(sys, state));
+}
+
+fn drawWith(self: *MultiPicker, c: core.Canvas, look: Appearance) void {
+    const theme = look.theme;
     var buf: [64]u8 = undefined;
     const hidden = self.total - self.visible;
     const summary = if (hidden == 0)
@@ -276,27 +289,23 @@ pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, foc
     else
         std.fmt.bufPrint(&compact, "{d} ({d}h)", .{ self.total, hidden }) catch unreachable;
     self.usable = c.h != 0 and c.w >= min_picker and room >= status.len;
-    if (!self.usable) {
-        c.clear(theme.normal());
-        self.picker.beginRowsWithQuery(.{}, c.view(.{}), focused);
-        _ = c.text(0, 0, if (c.w >= 4) "Grow" else "↔", theme.normal());
-        return;
-    }
+    if (!self.usable) return look.grow(&self.picker, c);
     const width = if (inline_status) c.w - status.len - 1 else c.w;
     const pane = c.view(.{ .w = width, .h = @max(1, c.h - 1) });
-    const PaintContext = struct {
-        owner: *MultiPicker,
-        theme: widgets.Theme,
-        fn paintRow(ctx: @This(), area: core.Canvas, row: Picker.Row) void {
-            ctx.owner.paint(area, row, ctx.theme);
-        }
+    const ctx = PaintContext{
+        .owner = self,
+        .marker = look.rows.marker,
+        .normal = Checks.init(&look, false),
+        .selected = Checks.init(&look, true),
     };
-    self.picker.drawRows(pane, theme, focused, PaintContext{ .owner = self, .theme = theme }, PaintContext.paintRow);
+    look.drawRows(&self.picker, pane, ctx, PaintContext.paint);
     self.picker.painted.labels = .multi;
     const x = if (inline_status) width + 1 else 0;
     const y = c.h - 1;
-    c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(theme.normal());
-    _ = c.text(x, y, status, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
+    const state = design.State{ .disabled = look.disabled };
+    const footer = if (look.system) |sys| sys.style(.footer, state) else core.Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } };
+    c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(if (look.system != null) footer else theme.normal());
+    _ = c.text(x, y, status, footer);
     if (inline_status) return;
     const at = status.len + 2;
     if (c.w <= at) return;
@@ -304,24 +313,63 @@ pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, foc
     const toggle: []const u8 = if (self.tab_hint) "Tab" else "F2";
     const accept = selected != null or (self.total != 0 and !self.picker.rejected and !self.picker.paste.active and !self.picker.stale_press);
     const row = c.view(.{ .x = at, .y = y, .w = c.w - at, .h = 1 });
+    var options = hints.Options.themed(theme);
+    if (look.system) |sys| {
+        options.key = sys.style(.body, state);
+        options.label = sys.style(.secondary, state);
+        if (sys.styles.body.bg == null) options.key.bg = footer.bg;
+        if (sys.styles.secondary.bg == null) options.label.bg = footer.bg;
+        if (!look.disabled and !sys.styles.body.remove.bold) options.key.attrs.bold = true;
+    }
     _ = hints.draw(row, &.{
         .{ .key = if (selected != null) toggle else "", .label = if (selected != null and self.isChecked(selected.?)) "uncheck" else "check", .priority = 4 },
         .{ .key = if (accept) "Enter" else "", .label = "accept", .compact = "", .priority = 3 },
         .{ .key = if (selected != null) "Ctrl+T" else "", .label = "matches" },
         .{ .key = "Esc", .label = "cancel", .compact = "", .priority = 2 },
-    }, hints.Options.themed(theme)) catch unreachable;
+    }, options) catch unreachable;
 }
 
-fn paint(self: *MultiPicker, c: core.Canvas, row: Picker.Row, theme: widgets.Theme) void {
-    const pad = Picker.LabelLayout.multi.padding(c.w);
-    const full = pad == 6;
-    const on = self.isChecked(row.index);
-    _ = c.text(0, 0, if (row.selected) ">" else " ", row.style);
-    const check_style: core.Style = if (row.selected) row.style else .{ .fg = if (on) theme.accent else theme.muted, .bg = theme.bg, .attrs = .{ .bold = on } };
-    _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), check_style);
-    const label = c.view(.{ .x = pad, .w = c.w -| pad, .h = 1 });
-    self.picker.paintLabel(label, row);
-}
+// A check is independent from the selection and keyboard focus. Resolve
+// both variants once per surface, regardless of the number of matches.
+const Checks = struct {
+    on: core.Style,
+    off: core.Style,
+
+    fn init(look: *const Appearance, selected: bool) Checks {
+        if (look.system) |sys| {
+            const state = design.State{ .disabled = look.disabled, .selected = selected };
+            const surface = if (selected) look.rows.selected_surface else look.rows.surface;
+            var on = sys.style(.accent, state);
+            var off = sys.style(.secondary, state);
+            if (sys.styles.accent.bg == null) on.bg = surface.bg;
+            if (sys.styles.secondary.bg == null) off.bg = surface.bg;
+            return .{ .on = on, .off = off };
+        }
+        if (selected) return .{ .on = look.rows.selected_label, .off = look.rows.selected_label };
+        return .{
+            .on = .{ .fg = look.theme.accent, .bg = look.theme.bg, .attrs = .{ .bold = true } },
+            .off = .{ .fg = look.theme.muted, .bg = look.theme.bg },
+        };
+    }
+};
+
+const PaintContext = struct {
+    owner: *MultiPicker,
+    marker: core.Style,
+    normal: Checks,
+    selected: Checks,
+
+    fn paint(ctx: PaintContext, c: core.Canvas, row: Picker.Row) void {
+        const pad = Picker.LabelLayout.multi.padding(c.w);
+        const full = pad == 6;
+        const on = ctx.owner.isChecked(row.index);
+        if (row.selected) c.put(0, 0, '>', ctx.marker);
+        const checks = if (row.selected) ctx.selected else ctx.normal;
+        _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), if (on) checks.on else checks.off);
+        const label = c.view(.{ .x = pad, .w = c.w -| pad, .h = 1 });
+        ctx.owner.picker.paintLabel(label, row);
+    }
+};
 
 test {
     _ = @import("multi_picker_test.zig");

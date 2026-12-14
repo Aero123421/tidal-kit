@@ -94,28 +94,7 @@ const Appearance = struct {
     }
 };
 
-fn listStyles(sys: *const System, focused: bool, disabled: bool) widgets.ListStyles {
-    const normal = design.State{ .disabled = disabled };
-    const selected = design.State{ .disabled = disabled, .selected = true, .focused = focused };
-    const surface = sys.style(.row, normal);
-    const selected_surface = sys.style(.row, selected);
-    var label = sys.style(.body, normal);
-    var selected_label = sys.style(.body, selected);
-    var marker = sys.style(.marker, selected);
-    if (sys.styles.body.bg == null) {
-        label.bg = surface.bg;
-        selected_label.bg = selected_surface.bg;
-    }
-    if (sys.styles.marker.bg == null) marker.bg = selected_surface.bg;
-    return .{
-        .surface = surface,
-        .label = label,
-        .selected_surface = selected_surface,
-        .selected_label = selected_label,
-        .compact_label = if (focused) marker else null,
-        .marker = marker,
-    };
-}
+const listStyles = @import("picker.zig").listStyles;
 
 const Custom = struct {
     ctx: *anyopaque,
@@ -1212,7 +1191,7 @@ pub fn UI(comptime Id: type) type {
             try self.paint(model, node, c, look, active, inactive);
             if (inactive and node.id != null) switch (node.content) {
                 .button, .checkbox, .custom => {},
-                .list, .tabs => if (look.system == null) c.restyle(.{ .add = t.disabledAttrs() }),
+                .list, .tabs, .picker => if (look.system == null) c.restyle(.{ .add = t.disabledAttrs() }),
                 else => c.restyle(.{ .add = t.disabledAttrs() }),
             };
             // Preserve editor-owned caret, selection and placeholder cues.
@@ -1414,13 +1393,17 @@ pub fn UI(comptime Id: type) type {
                 },
                 .picker => {
                     const id = node.id.?;
+                    const state_flags = design.State{ .focused = active, .disabled = inactive };
                     if (self.controls[Index.indexOf(id)].kind == .multi_picker) {
                         const state = try binding(MultiPicker, model, id);
                         const saved = state.tab_hint;
                         state.tab_hint = false;
                         defer state.tab_hint = saved;
-                        state.drawFocused(c, t, active);
-                    } else (try binding(Picker, model, id)).drawFocused(c, t, active);
+                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, active);
+                    } else {
+                        const state = try binding(Picker, model, id);
+                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, active);
+                    }
                 },
                 .list, .tabs => |labels| {
                     const sel = try binding(widgets.Selection, model, node.id.?);
@@ -3061,6 +3044,95 @@ test "a released pointer cannot confirm a different control, label, frame or ges
     try t.expect(v.handle(&m, keyEvent(.enter)).activated == .save);
     v.draw(&m, c, V.button(.save, "Apply"));
     try t.expect(v.handle(&m, mouseEvent(3, 0, .left)).activated == .save);
+}
+
+test "typed picker scopes style query, rows, checks and status independently" {
+    const t = std.testing;
+    const sys = System{ .styles = .{
+        .body = .{ .fg = 0xf4f5f6 },
+        .row = .{ .bg = 0x142434 },
+        .field = .{ .fg = 0xe5e7ea, .bg = 0x302440 },
+        .marker = .{ .fg = 0xaaeeff },
+        .accent = .{ .fg = 0xffaacc },
+        .footer = .{ .fg = 0xf8efcc, .bg = 0x392416 },
+    } };
+    var g = try core.Grid.init(t.allocator, 36, 7);
+    defer g.deinit();
+    const c = g.canvas();
+    const V = TestUI;
+    var v = V{ .system = &sys };
+    var a = MultiPicker.Storage(2, 8){};
+    var b = Picker.Storage(2, 8){};
+    var m = struct { other: MultiPicker, query: Picker }{
+        .other = try a.init(&.{ "Blue", "Red" }),
+        .query = try b.init(&.{ "Sea", "Sky" }),
+    };
+    try t.expect(m.other.setChecked(0, true));
+    const picker_node = V.picker(.other).fixed(4);
+    const single = V.picker(.query).fixed(3);
+    const tree = V.column(.{}, &.{ picker_node, single.withSystem(&sys).themed(.dusk) });
+    v.draw(&m, c, tree);
+    try t.expect(v.focused() == .other);
+    try t.expect(c.get(0, 0).style.bg == 0x302440 and c.get(0, 0).style.attrs.reverse);
+    try t.expect(c.get(2, 0).style.fg == 0xe5e7ea);
+    try t.expect(c.get(0, 1).style.attrs.reverse and c.get(0, 1).style.fg == 0xaaeeff);
+    try t.expect(c.get(3, 1).cp == 'x' and c.get(3, 1).style.fg == 0xffaacc);
+    try t.expect(c.get(6, 1).cp == 'B' and c.get(6, 1).style.attrs.underline);
+    try t.expect(c.get(6, 2).style.fg == 0xf4f5f6);
+    for ([_]usize{ 0, 3, 6, 18 }) |x| for (1..3) |y|
+        try t.expect(c.get(x, y).style.bg == 0x142434);
+    try t.expect(c.get(0, 3).cp == '1' and c.get(0, 3).style.fg == 0xf8efcc);
+    try t.expect(c.get(11, 3).style.bg == 0x392416);
+    try t.expect(c.get(0, 4).style.bg == Theme.dusk.selected);
+    try t.expect(c.get(2, 5).style.eql(Theme.dusk.selectionStyle(false)));
+    _ = v.handle(&m, keyEvent(.tab));
+    v.draw(&m, c, V.column(.{}, &.{ picker_node, single.themed(.dusk).withSystem(&sys) }));
+    try t.expect(v.focused() == .query);
+    try t.expect(!c.get(0, 1).style.attrs.reverse and c.get(6, 1).style.attrs.underline);
+    try t.expect(c.get(3, 1).cp == 'x');
+    try t.expect(c.get(0, 4).style.bg == 0x302440 and c.get(0, 4).style.attrs.reverse);
+    try t.expect(c.get(0, 5).style.fg == 0xaaeeff and c.get(0, 5).style.attrs.reverse);
+    try t.expect(c.get(2, 5).style.fg == 0xf4f5f6 and c.get(2, 5).style.bg == 0x142434);
+}
+
+test "typed picker retains a visible keyboard owner through rejection and tiny resizes" {
+    const t = std.testing;
+    const sys = System{};
+    var g = try core.Grid.init(t.allocator, 36, 5);
+    defer g.deinit();
+    const c = g.canvas();
+    const V = TestUI;
+    inline for (.{ Picker, MultiPicker }) |T| {
+        var storage = T.Storage(2, 8){};
+        var m = struct { other: T }{ .other = try storage.init(&.{ "sea", "sky" }) };
+        const p = if (T == Picker) &m.other else &m.other.picker;
+        for ([_]?*const System{ null, &sys }) |system| {
+            var v = V{ .system = system };
+            const tree = V.column(.{}, &.{ V.picker(.other), V.button(.save, "Save").fixed(1) });
+            v.draw(&m, c, tree);
+            try t.expect(v.focused() == .other);
+            try t.expect(pasteInto(&v, &m, "z").changed == .other);
+            try t.expect(pasteInto(&v, &m, "\x00").rejected == .other);
+            try t.expect(p.count == 0);
+            for ([_]usize{ 36, 4, 1, 36 }) |w| {
+                const pane = c.view(.{ .w = w, .h = if (w == 36) 5 else 2 });
+                v.draw(&m, pane, tree);
+                const ch: u21 = if (w == 36) '!' else if (w == 4) 'G' else '↔';
+                try t.expect(c.get(0, 0).cp == ch and c.get(0, 0).style.attrs.reverse);
+                try t.expect(g.text_cursor == null and p.confirmable() == null);
+                try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+                _ = v.handle(&m, keyEvent(.tab));
+                v.draw(&m, pane, tree);
+                try t.expect(v.focused() == .save and !c.get(0, 0).style.attrs.reverse);
+                _ = v.handle(&m, keyEvent(.tab));
+                try t.expect(v.focused() == .other);
+                try t.expectEqualStrings("z", p.query());
+            }
+            try t.expect(v.handle(&m, keyEvent(.backspace)).changed == .other);
+            v.draw(&m, c, tree);
+            try t.expect(!p.rejected and p.confirmable() == 0 and g.text_cursor != null);
+        }
+    }
 }
 
 test "multi picker keeps Tab for focus, owns F2, and scrolls only the result rows" {
