@@ -277,6 +277,35 @@ typedef struct tidal_popup { tidal_rect area; uint32_t side; } tidal_popup;
 uint32_t tidal_place_popup(const tidal_rect *bounds, const tidal_rect *anchor,
                            const tidal_popup_options *options, tidal_popup *out);
 
+/* A virtual grid of equally spaced cards. All indices are zero-based.
+ * Sizes and gaps are cells, at most 8192. Both minimums must be positive.
+ * A zero maximum removes the cap on that axis. If even one tile cannot
+ * fit, it shrinks to the available space. A zero extent yields no tiles.
+ * No allocation or per-item storage. Use the output unchanged for queries. */
+#define TIDAL_TILE_NONE UINT32_MAX
+typedef struct tidal_tile_options {
+    uint32_t min_width, min_height, gap_x, gap_y, max_columns, max_rows;
+} tidal_tile_options;
+typedef struct tidal_tiles {
+    tidal_rect area;
+    uint32_t count, first, end, columns, rows, gap_x, gap_y;
+} tidal_tiles;
+/* Align first to the new row width, clamping at the last page. If reveal
+ * is not TIDAL_TILE_NONE, scroll just enough to include that item, clamped
+ * to the last item. Paint only [first, end). Columns and rows are capacity.
+ * Bounds must end at or before cell boundary 8192. Returns 1 on success,
+ * 0 without writing on invalid input. */
+uint32_t tidal_tiles_layout(const tidal_rect *bounds, uint32_t count, const tidal_tile_options *options,
+                            uint32_t first, uint32_t reveal, tidal_tiles *out);
+/* Absolute cell rectangle. Returns 0 without writing for an invisible index. */
+uint32_t tidal_tiles_rect(const tidal_tiles *tiles, uint32_t index, tidal_rect *out);
+/* Absolute cells. Gutters and unoccupied slots return TIDAL_TILE_NONE. */
+uint32_t tidal_tiles_hit(const tidal_tiles *tiles, uint32_t x, uint32_t y);
+/* Compute a new index, including beyond this page. Arrow keys do not wrap.
+ * Page Up/Down move by the row capacity. Home/End jump to the first/last
+ * item. Returns TIDAL_TILE_NONE for no change, no items or invalid input. */
+uint32_t tidal_tiles_step(const tidal_tiles *tiles, uint32_t index, uint32_t code);
+
 /* Portable colors. Mode 0 RGB, 1 standard xterm indexed, 2 monochrome.
  * Contrast is a ratio from 1 to 21, or 0 for an unknown or monochrome mode.
  * Ink returns the more legible input foreground. Ties and monochrome use

@@ -158,6 +158,10 @@ API(tidal_document_selection, U, const tidal_document *, U, U, tidal_doc_range *
 API(tidal_document_find, U, const tidal_document *, Bytes, U, U, tidal_doc_range *, U);
 API(tidal_document_draw, U, const tidal_document *, Grid, const tidal_rect *, U, U, U, U, const tidal_doc_span *);
 API(tidal_place_popup, U, const tidal_rect *, const tidal_rect *, const tidal_popup_options *, tidal_popup *);
+API(tidal_tiles_layout, U, const tidal_rect *, U, const tidal_tile_options *, U, U, tidal_tiles *);
+API(tidal_tiles_rect, U, const tidal_tiles *, U, tidal_rect *);
+API(tidal_tiles_hit, U, const tidal_tiles *, U, U);
+API(tidal_tiles_step, U, const tidal_tiles *, U, U);
 VALUE(sizeof(tidal_split), 48);
 API(tidal_split_layout, U, tidal_split *, const tidal_rect *, U, U, U, U, U, tidal_rect [3]);
 API(tidal_split_event, U, tidal_split *, const U [6], U);

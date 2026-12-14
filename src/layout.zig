@@ -7,6 +7,11 @@ pub const Axis = enum { horizontal, vertical };
 pub const Point = struct { x: usize, y: usize };
 pub const Popup = @import("popup.zig");
 pub const placePopup = Popup.place;
+pub const Tiles = @import("tiles.zig");
+
+test {
+    _ = Tiles;
+}
 
 pub const Track = union(enum) {
     /// Columns or rows. Earlier fixed tracks take precedence if over budget.
