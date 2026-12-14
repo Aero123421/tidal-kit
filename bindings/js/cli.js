@@ -196,7 +196,9 @@ async function init(args) {
 Use Node 22.18+ with type stripping or install TypeScript 5.5+ in this project or on PATH. With tsc available, run npm run typecheck or npm run build.`;
   if (dashboard) guide = `The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
 
-The viewer reads visible rows on demand from regular files up to 4 GiB. Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
+The viewer reads visible rows on demand from regular files up to 4 GiB. At 24 columns by 6 rows, press Home and then Down. Widen the terminal to 80 columns, then return to 24. The same byte is back at the start of the selected row. For a light background add preset: "paper" beside name: basename(path) in main.js.
+
+Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
   files.set("README.md", `# Tidal app
 
 ${guide}
@@ -305,7 +307,7 @@ async function main([command, ...args]) {
     }
     function geometry(createViewer, bytes) {
       const app = createViewer(bytes.length, (at, n) => bytes.subarray(at, at + n));
-      return ui.inspect(app.tree(w, h));
+      return ui.inspect(app.tree(w, h, ui));
     }
     const response = command === "doctor" ? {
       version: pkg.version, node: process.version, platform: process.platform, arch: process.arch,

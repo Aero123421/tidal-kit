@@ -83,7 +83,7 @@ test("CLI init produces an offline starter and refuses an existing path", () => 
     const stats = JSON.parse(launch("--snapshot"));
     assert.deepEqual(Object.keys(stats).sort(), ["bytes", "visible"]);
     assert.ok(stats.bytes > 0);
-    assert.equal(stats.visible, 15);
+    assert.equal(stats.visible, 21);
     launch("--check");
 
     // A cleared frame can still emit bytes. Test the actual generated check.

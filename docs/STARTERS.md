@@ -72,7 +72,11 @@ node bindings/js/cli.js init my-viewer
 (cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
 ```
 
-Run `npm start` in `my-viewer` to inspect its own source, or `node main.js FILE` to open another file. Press End to jump to the last row and q to quit. For a different starter, add `--pixels` (drawing), `--agent` (screenshot review), `--session` (transcript) or `--embed` (image notes) after the new directory name.
+Run `npm start` in `my-viewer` to inspect its source, or `node main.js FILE` to open a local file up to 4 GiB. Press End to jump to the last row, ? for help and q to quit.
+
+Try a resize in the current checkout. At 24 columns by 6 rows, press Home and then ↓ to select the row at `00000004`. Widen the terminal to 80 columns. That byte now belongs to the row at `00000000`. Shrink back to 24 columns and the marker returns to `00000004`. The list only reads the rows on screen. To try a light background, add `preset: "paper"` beside `name: basename(path)` in `main.js`.
+
+For a different starter, add `--pixels` (drawing), `--agent` (screenshot review), `--session` (transcript) or `--embed` (image notes) after the new directory name.
 
 **TypeScript color picker** (`palette`)
 

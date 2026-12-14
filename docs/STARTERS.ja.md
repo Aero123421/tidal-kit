@@ -68,7 +68,11 @@ node bindings/js/cli.js init my-viewer
 (cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
 ```
 
-`my-viewer` で `npm start` を実行するとアプリ自身のソースが開きます。別のファイルを開くには `node main.js FILE` を使います。End で最終行へ移動し、q で終了します。別のひな形を選ぶには、新しいディレクトリ名の後に `--pixels`（描画）、`--agent`（スクリーンショットの確認）、`--session`（会話履歴）、`--embed`（画像へのメモ）のいずれかを付けます。
+`my-viewer` で `npm start` を実行するとアプリ自身のソースが開きます。`node main.js FILE` では 4 GiB までのローカルファイルを開けます。End で最終行へ移動し、? でヘルプを開き、q で終了します。
+
+このチェックアウトでは、24 列 × 6 行で Home、↓ の順に押して `00000004` の行を選んでみてください。80 列まで広げると、そのバイトを含む行の先頭は `00000000` になります。24 列に戻すと、選択マークは `00000004` に戻ります。読み込むのは表示中の行だけです。明るい背景を試すには `main.js` の `name: basename(path)` の横に `preset: "paper"` を追加します。
+
+別のひな形を選ぶには、新しいディレクトリ名の後に `--pixels`（描画）、`--agent`（スクリーンショットの確認）、`--session`（会話履歴）、`--embed`（画像へのメモ）のいずれかを付けます。
 
 **TypeScript のカラーピッカー**（`palette`）
 
