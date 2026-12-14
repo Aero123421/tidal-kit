@@ -205,13 +205,17 @@ def worker(library, slave, case, control):
             os.waitpid(pid, 0)
             raise AssertionError("background job suspended")
         assert status == 0
-    elif case in ("wake", "pending"):
+    elif case == "startup-timeout":
+        start = time.monotonic()
+        assert lib.tidal_pick_ex(*args, TTY | STANDALONE, 3) == FAIL
+        assert time.monotonic() - start >= 1.9
+    elif case in ("wake", "pending", "standalone-wake"):
         cancel = lib.tidal_waker_create()
         assert cancel
         received = []
 
         def send():
-            if case == "wake":
+            if case != "pending":
                 assert os.read(control, 1) == b"w"
             received.append(lib.tidal_waker_notify(cancel))
 
@@ -220,12 +224,21 @@ def worker(library, slave, case, control):
         else:
             sender = threading.Thread(target=send, daemon=True)
             sender.start()
-        result = lib.tidal_pick_with_waker(*args, TTY, 3, cancel)
-        if case == "wake":
+        flags = TTY | STANDALONE if case == "standalone-wake" else TTY
+        result = lib.tidal_pick_with_waker(*args, flags, 3, cancel)
+        if case != "pending":
             sender.join(LIMIT)
             assert not sender.is_alive()
         lib.tidal_waker_destroy(cancel)
         assert result == 0 and received == [1]
+    elif case == "startup-stop":
+        lib.tidal_app_next.argtypes = [c.c_void_p, c.c_uint32, c.POINTER(c.c_uint32)]
+        session = lib.tidal_app_open_ex(0, 0, TTY | STANDALONE, 3)
+        assert session and lib.tidal_app_next(session, 0, (c.c_uint32 * 6)()) == 0
+        assert lib.tidal_app_close(session) == 1
+    elif case == "startup-input":
+        assert lib.tidal_pick_ex(*args, TTY | STANDALONE, 3) == 3
+        sys.stdout.buffer.write(labels[2] + b"\n")
     elif case == "standalone":
         seen = []
         signal.signal(signal.SIGTERM, lambda sig, frame: seen.append(sig))
@@ -233,7 +246,7 @@ def worker(library, slave, case, control):
         assert not seen
         signal.raise_signal(signal.SIGTERM)
         assert seen == [signal.SIGTERM]
-    elif case in ("reuse", "alternate", "poll"):
+    elif case in ("reuse", "alternate", "poll", "startup-routed"):
         # Pre-render a same-size surface to an independent destination.
         lib.tidal_create.restype = c.c_void_p
         lib.tidal_destroy.argtypes = [c.c_void_p]
@@ -242,11 +255,15 @@ def worker(library, slave, case, control):
         lib.tidal_app_present.argtypes = [c.c_void_p, c.c_void_p]
         ctx = lib.tidal_create(50, 3)
         assert ctx and lib.tidal_render(ctx) > 0
-        session = lib.tidal_app_open_ex(0, 0, TTY, 3)
+        flags = TTY | STANDALONE | 0x10 if case == "startup-routed" else TTY
+        session = lib.tidal_app_open_ex(0, 0, flags, 3)
         words = (c.c_uint32 * 6)()
         assert session and lib.tidal_app_next(session, 0, words) == 3
         assert words[:2] == [50, 3]
         assert lib.tidal_app_present(session, ctx) == 1
+        if case == "startup-routed":
+            assert lib.tidal_app_next(session, 0, words) == 1
+            assert words[:4] == [1, 0, ord("c"), 1]
         if case == "poll":
             lib.tidal_app_poll.argtypes = lib.tidal_app_next.argtypes + [c.c_void_p, c.c_uint32]
             lib.tidal_app_poll.restype = c.c_uint32
@@ -345,7 +362,7 @@ def worker(library, slave, case, control):
 
 @unittest.skipUnless(os.name == "posix", "requires a POSIX PTY")
 class TerminalIO(unittest.TestCase):
-    def start(self, case="inline"):
+    def start(self, case="inline", *, blocked=False):
         self.master, self.slave = pty.openpty()
         self.addCleanup(os.close, self.slave)
         self.addCleanup(lambda: self.master is None or os.close(self.master))
@@ -354,6 +371,9 @@ class TerminalIO(unittest.TestCase):
         else:
             self.resize(50, 12)
         self.before = termios.tcgetattr(self.slave)
+        if blocked:
+            termios.tcflow(self.slave, termios.TCOOFF)
+            self.addCleanup(termios.tcflow, self.slave, termios.TCOON)
         self.raw = bytearray()
         self.offset = 0
         slave = self.slave if case != "detached" else -1
@@ -464,6 +484,58 @@ class TerminalIO(unittest.TestCase):
         self.control.sendall(b"c")
         self.finish(inline=False, tail=None)
         self.assertNotIn(b"END", self.raw)
+
+    def stalled_startup(self, case="standalone"):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("requires Linux PTY output flow control")
+        self.start(case, blocked=True)
+        deadline = time.monotonic() + LIMIT
+        while termios.tcgetattr(self.slave)[3] & termios.ICANON:
+            self.assertTrue(self.child.poll() is None and time.monotonic() < deadline)
+            time.sleep(.005)
+
+    def test_picker_ctrl_c_during_startup(self):
+        self.stalled_startup()
+        os.write(self.master, b"\x03")
+        self.finish(drawn=False)
+
+    def test_picker_signal_during_startup(self):
+        self.stalled_startup()
+        self.child.send_signal(signal.SIGTERM)
+        self.finish(drawn=False)
+
+    def test_picker_cancel_waker_during_startup(self):
+        self.stalled_startup("wake")
+        self.control.sendall(b"w")
+        self.finish(drawn=False)
+
+    def test_standalone_picker_cancel_waker_during_startup(self):
+        self.stalled_startup("standalone-wake")
+        self.control.sendall(b"w")
+        self.finish(drawn=False)
+
+    def test_pull_session_stopped_before_first_draw(self):
+        self.stalled_startup("startup-stop")
+        os.write(self.master, b"\x03")
+        self.finish(drawn=False)
+
+    def test_picker_startup_timeout(self):
+        self.stalled_startup("startup-timeout")
+        self.finish(drawn=False)
+
+    def test_picker_startup_keeps_input_in_order(self):
+        self.stalled_startup("startup-input")
+        os.write(self.master, b"c\x1b[200~har\x1b[201~\r")
+        time.sleep(.15)  # allow input inspection during the stalled write
+        termios.tcflow(self.slave, termios.TCOON)
+        self.finish(b"charlie\n")
+
+    def test_routed_ctrl_c_during_startup(self):
+        self.stalled_startup("startup-routed")
+        os.write(self.master, b"\x03")
+        time.sleep(.15)
+        termios.tcflow(self.slave, termios.TCOON)
+        self.finish()
 
     def test_stalled_picker_waker(self):
         self.stopping("picker")

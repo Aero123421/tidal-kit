@@ -35,11 +35,15 @@ pub const Session = struct {
     }
 
     pub fn initOptions(options: terminal.Options, tick_ms: u32) !Session {
+        return initManaged(options, tick_ms, true, null);
+    }
+
+    pub fn initManaged(options: terminal.Options, tick_ms: u32, ctrl_c: bool, cancel: ?*Waker) !Session {
         const clock = try std.time.Timer.start();
         return .{
-            .tty = try terminal.Terminal.init(options),
+            .tty = try terminal.initManaged(options, ctrl_c, cancel),
             .clock = clock,
-            .loop = runtime.Loop.init(.{}, .rgb, app.Capabilities.detect().reduced_motion),
+            .loop = runtime.Loop.init(.{ .quit_on_ctrl_c = ctrl_c }, .rgb, app.Capabilities.detect().reduced_motion),
             .tick_ms = tick_ms,
         };
     }
@@ -159,6 +163,7 @@ pub const Session = struct {
 /// Return an index plus one, or fill many with zero-based indices and return
 /// their count. Both modes use zero for cancellation.
 pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode, cancel: ?*Waker, many: ?[]u32) !u32 {
+    if (terminal.stopRequested(&session.tty)) return 0;
     const Picker = @import("picker.zig").Picker;
     const MultiPicker = @import("multi_picker.zig");
     const count = std.mem.count(u8, packed_labels, "\x00");

@@ -232,6 +232,7 @@ const PosixTerminal = struct {
     private_output: ?posix.fd_t = null,
     external_stop: std.atomic.Value(bool) = .init(false),
     ctrl_c_during_output: bool = false,
+    entry: enum { unsent, partial, ready } = .ready,
     frame_pressure_since: ?u64 = null,
     cancel_output: ?*Waker = null,
     signals: ?SignalPipe = null,
@@ -304,6 +305,11 @@ const PosixTerminal = struct {
     /// Enter raw mode. Input pending at the mode switch is flushed.
     /// Immediately pair with defer terminal.deinit().
     pub fn init(options: Options) !Self {
+        return open(options, null, null);
+    }
+
+    // null means a manual Terminal owner, without a loop to consume a stop.
+    fn open(options: Options, ctrl_c: ?bool, cancel: ?*Waker) !Self {
         if (options.inline_rows > @import("core.zig").Grid.max_axis) return error.InvalidSize;
         if (options.inline_rows != 0 and options.mouse) return error.InlineMouseUnsupported;
         const clock = try std.time.Timer.start();
@@ -331,15 +337,25 @@ const PosixTerminal = struct {
                 .saved = saved,
                 .clock = clock,
                 .guard = guard,
+                .entry = if (interruptible) .unsent else .partial,
+                .ctrl_c_during_output = ctrl_c orelse false,
+                .cancel_output = cancel,
             };
         };
         errdefer self.deinit();
-        self.enterModes() catch |err| {
-            // The built-in loops accept a stop as success only if the
-            // original input settings could also be restored.
-            if (err == error.TerminalStopped) try self.restore();
-            return err;
-        };
+        if (self.enterModes()) |_| {
+            self.entry = .ready;
+        } else |err| {
+            if (err != error.TerminalStopped) return err;
+            if (ctrl_c == null) {
+                try self.restore();
+                return err;
+            }
+            // A managed loop observes the stop before its first draw and
+            // restores the tty on its usual exit path, including pull hosts.
+            self.cancelled = true;
+        }
+        self.cancel_output = null;
         return self;
     }
 
@@ -369,7 +385,9 @@ const PosixTerminal = struct {
     fn leaveModes(self: *Self) !void {
         if (!try foreground(self.inputFd(), self.private_fd != null)) return error.NotForeground;
         beginCleanup(self);
-        const output = self.setModes(false);
+        // A stop before the first successful write needs only termios
+        // restoration. Partial setup must still attempt all VT resets.
+        const output = if (self.entry == .unsent) {} else self.setModes(false);
         if (self.interruptibleFd() != null) {
             standalone.flushInput(self.inputFd());
             try posix.tcsetattr(self.inputFd(), .NOW, self.saved);
@@ -450,7 +468,7 @@ const PosixTerminal = struct {
         var stalled_since: ?u64 = null;
         while (true) {
             if (self.cleanup_deadline == null and self.stopped()) return error.TerminalStopped;
-            return posix.write(fd, bytes) catch |err| switch (err) {
+            const written = posix.write(fd, bytes) catch |err| switch (err) {
                 error.WouldBlock => {
                     if (self.cleanup_deadline) |deadline| {
                         const delay = pollDelay(self.clock.read(), deadline);
@@ -465,7 +483,7 @@ const PosixTerminal = struct {
                         const now = self.clock.read();
                         if (stalled_since == null) stalled_since = now;
                         const stalled = now -| stalled_since.?;
-                        if (self.guard == null and stalled >= 2 * std.time.ns_per_s) return error.OutputStalled;
+                        if ((self.entry != .ready or self.guard == null) and stalled >= 2 * std.time.ns_per_s) return error.OutputStalled;
                         // A slow reader can make progress every few milliseconds
                         // for an entire multi-megabyte frame. Progress restarts
                         // the no-output timeout but not the Ctrl+C grace period.
@@ -476,6 +494,8 @@ const PosixTerminal = struct {
                 },
                 else => return err,
             };
+            if (self.entry == .unsent and written != 0) self.entry = .partial;
+            return written;
         }
     }
 
@@ -731,8 +751,15 @@ const PosixTerminal = struct {
     }
 };
 
-/// A stop while entering VT modes is a normal exit for both built-in
-/// loops. Terminal.init already rolls the partially opened session back.
+/// Install the loop's output policy before the first VT write. Only a
+/// one-shot picker may supply a cancel waker, borrowed during this call.
+/// Pair with deinit even when stopRequested is already true on return.
+pub fn initManaged(options: Options, ctrl_c: bool, cancel: ?*Waker) !Terminal {
+    if (builtin.os.tag == .windows) return Terminal.init(options);
+    return PosixTerminal.open(options, ctrl_c, cancel);
+}
+
+/// A stop during VT setup returns null after restoring the terminal.
 pub fn initForLoop(options: Options) !?Terminal {
     return Terminal.init(options) catch |err| {
         if (@as(anyerror, err) == error.TerminalStopped) return null;

@@ -68,7 +68,15 @@ def exercise(exe, master, slave, case, private=False):
     with subprocess.Popen([exe], stdin=slave, stdout=subprocess.PIPE if private else slave,
                           stderr=subprocess.PIPE, preexec_fn=launch) as proc:
         try:
-            if background:
+            if case == "startup":
+                end = time.monotonic() + TIMEOUT
+                while termios.tcgetattr(slave)[3] & termios.ICANON:
+                    check(proc.poll() is None and time.monotonic() < end, "Raw setup failed")
+                    time.sleep(.005)
+                os.write(master, b"\x03")
+                check(proc.wait(timeout=TIMEOUT) == 0, "Ctrl+C failed during VT setup")
+                check(not select.select([master], [], [], 0)[0], "Unexpected output during stall")
+            elif background:
                 check(proc.wait(timeout=TIMEOUT) != 0, "Background job opened terminal")
                 check(b"NotForeground" in proc.stderr.read(), "Unexpected startup error")
                 check(not select.select([master], [], [], 0)[0], "Background job wrote to shell")
@@ -134,6 +142,14 @@ def session(exe):
         exercise(exe, master, slave, "detached")
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
         for private in [False, True]:
+            if sys.platform.startswith("linux"):
+                flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+                termios.tcflow(slave, termios.TCOOFF)
+                try:
+                    exercise(exe, master, slave, "startup", private)
+                finally:
+                    termios.tcflow(slave, termios.TCOON)
+                check(fcntl.fcntl(slave, fcntl.F_GETFL) == flags, "TTY file flags changed")
             for case in ("background", "background-ignore", "suspend", "background-resume",
                          "forced", "cancel", "ignored"):
                 exercise(exe, master, slave, case, private)

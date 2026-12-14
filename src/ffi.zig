@@ -902,6 +902,10 @@ fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {
 }
 
 fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Session {
+    return openSession(mouse, tick_ms, flags, inline_rows, null);
+}
+
+fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) ?*Session {
     if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
     if (flags & ~@as(u32, 0xf31) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
@@ -916,7 +920,7 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
         active_session.store(false, .release);
         return null;
     };
-    session.* = Session.initOptions(.{
+    session.* = Session.initManaged(.{
         .focus = true,
         .mouse = mouse == 1,
         .hover = flags & 0x100 != 0,
@@ -924,13 +928,11 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
         .controlling_tty = flags & 1 != 0,
         .standalone = flags & 0x20 != 0,
         .inline_rows = @intCast(inline_rows),
-    }, tick_ms) catch {
+    }, tick_ms, flags & 0x10 == 0, cancel) catch {
         allocator.destroy(session);
         active_session.store(false, .release);
         return null;
     };
-    session.loop.quit_on_ctrl_c = flags & 0x10 == 0;
-    terminal.outputCancellation(&session.tty, session.loop.quit_on_ctrl_c, null);
     return session;
 }
 
@@ -1177,7 +1179,7 @@ fn pickMany(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u
 fn prompt(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker, result_indices: ?[]u32) u32 {
     if (len == 0 or len > max_text or mode > 2 or flags & 0x10 != 0) return failed;
     const labels = (bytes orelse return failed)[0..len];
-    const session = openAppOptions(@intFromBool(inline_rows == 0), 0, flags, inline_rows) orelse return failed;
+    const session = openSession(@intFromBool(inline_rows == 0), 0, flags, inline_rows, cancel) orelse return failed;
     const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode), cancel, result_indices) catch |err|
         sessionFailure(session, err);
     if (closeApp(session) != 1) return failed;
