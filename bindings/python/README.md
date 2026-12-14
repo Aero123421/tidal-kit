@@ -254,6 +254,8 @@ Build the scale once outside the draw loop. It samples 1–256 evenly spaced RGB
 
 Measure with the clipped width (0–8192) and optional `max_rows`. Both calls take up to 1 MiB of plain UTF-8 (`str` or `bytes`) and default to `wrap="word"`. Use `wrap="glyph"` on both to keep indentation. `offset` skips wrapped rows, including blank ones. A glyph too wide for the area becomes `…`. Clear old text before repainting because unused cells stay unchanged.
 
+For mixed East Asian and Latin text, pass `wrap="prose"` to both calls. At six cells wide, `海「空」へ` displays as three rows, `海`, `「空」` and `へ`. This mode keeps common closing punctuation and small kana off the start of a row when possible. It falls back to a hard break when space runs out. Use the same option with `Document`, `Document.reflow()` and [`TextArea`](#wrap-a-draft-to-fit-a-narrow-pane).
+
 ### Preview an accent in RGB and indexed mode
 
 ```python
@@ -642,7 +644,7 @@ with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
     assert editor.text == "one blue"
 ```
 
-- `None` (default) scrolls horizontally. `"glyph"` wraps at grapheme boundaries. `"word"` prefers breaks after ASCII spaces and tabs, then falls back to graphemes. Both preserve spaces, tabs and line endings. Changing `editor.wrap` keeps the selection, undo history and revision. Assigning `text` keeps the wrap mode.
+- `None` (default) scrolls horizontally. `"glyph"` wraps at grapheme boundaries. `"word"` prefers breaks after ASCII spaces and tabs. `"prose"` also looks for breaks around East Asian characters. All editor modes preserve spaces, tabs and line endings. Changing `editor.wrap` keeps the selection, undo history and revision. Assigning `text` keeps the wrap mode.
 - `height_for_width(width, max_rows=None)` measures up to the given limit without moving the viewport. Use 0–8,192 cells. Zero width or a zero limit gives zero rows. Allow a cell for the caret. For example, six ASCII letters at width three need three wrapped rows.
 - Redraw after changing mode or width before handling pointer input. Up, Down, Page Up and Page Down use the visual rows from the last draw. Home, End, `move_to` and `state` use logical lines. Selection offsets remain UTF-8 bytes. The `wrap` argument to `find` controls search only.
 - These options require a native library with editor wrapping support. Older builds still support the default editor and raise `NotImplementedError` on the new calls.

@@ -16,6 +16,21 @@ from tidal import (
 
 
 class TestDocument(unittest.TestCase):
+    def test_prose_reflow_preserves_utf8_offsets(self):
+        with self.assertRaises(ValueError):
+            Document("x", 1, wrap=None)
+        with Document("海辺。明日", 4, wrap="prose") as doc:
+            self.assertEqual((doc.wrap, doc.rows), ("prose", 3))
+            self.assertEqual(doc.row(0), DocumentRow(0, 3, 3))
+            self.assertEqual(doc.row(1), DocumentRow(3, 9, 9))
+            self.assertEqual(doc.locate(6), DocumentPosition(1, 2))
+            self.assertEqual(doc.reflow(6), 2)
+            self.assertEqual(doc.wrap, "prose")
+            doc.reflow(4, wrap="word")
+            self.assertEqual(doc.locate(6), DocumentPosition(1, 0))
+            doc.reflow(4, wrap="prose")
+            self.assertEqual(doc.locate(6), DocumentPosition(1, 2))
+
     def test_search_reveal_and_scrolled_click(self):
         with Document("aaa abcdeXy bla", 10) as doc:
             self.assertEqual(doc.rows, 3)

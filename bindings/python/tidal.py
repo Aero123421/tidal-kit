@@ -545,10 +545,15 @@ def graphemes(text: _Text, *, library: _Library = None) -> list[str]:
     return result
 
 
-def _wrap(wrap):
-    if wrap not in ("word", "glyph"):
-        raise ValueError("Expected word or glyph wrapping")
-    return int(wrap == "glyph")
+_DocWrap = Literal["word", "glyph", "prose"]
+# Indexed by the native wrap mode. Only TextArea accepts horizontal scrolling (2).
+_WRAPS: tuple[Optional[_DocWrap], ...] = ("word", "glyph", None, "prose")
+
+
+def _wrap(wrap: _DocWrap) -> int:
+    if wrap is None or wrap not in _WRAPS:
+        raise ValueError("Expected word, glyph or prose wrapping")
+    return _WRAPS.index(wrap)
 
 
 def _wrapped_rows(count):
@@ -558,8 +563,11 @@ def _wrapped_rows(count):
 
 
 def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int] = None, *,
-                   wrap: Literal["word", "glyph"] = "word", library: _Library = None) -> int:
-    """Measure wrapped rows, stopping at max_rows. Use glyph to preserve spaces."""
+                   wrap: _DocWrap = "word", library: _Library = None) -> int:
+    """Measure wrapped rows, stopping at max_rows.
+
+    Use glyph to keep spaces or prose for mixed East Asian text.
+    """
     data = _encode(label)
     limit = 0xFFFFFFFF if max_rows is None else _uint(max_rows, 0xFFFFFFFF)
     return _wrapped_rows(_style_api(_library(library)).tidal_wrapped_height(
@@ -1011,7 +1019,7 @@ class Tidal(_Owned, _Controls):
                                     len(data), _rgb(fg), _rgb(bg), _attrs(attrs))
 
     def wrapped_text(self, x: int, y: int, width: int, height: int, label: Union[str, bytes],
-                     *, offset: int = 0, wrap: Literal["word", "glyph"] = "word",
+                     *, offset: int = 0, wrap: _DocWrap = "word",
                      fg: int = _FG, bg: int = _BG, attrs: int = 0) -> int:
         """Paint from a zero-based wrapped row. Return visible rows, including blank ones."""
         area = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
@@ -4745,7 +4753,6 @@ class DocumentSpan(NamedTuple):
     tag: int = 0
 
 
-_DocWrap = Literal["word", "glyph"]
 _DocSpan = C.c_uint32 * 6
 
 
@@ -5020,9 +5027,6 @@ class TextAreaState:
     selection_end: int
 
 
-_EDITOR_WRAPS: tuple[Optional[_DocWrap], ...] = ("word", "glyph", None)
-
-
 class TextArea(_Editable):
     """Bounded multiline editor with selection, undo and a private clipboard."""
 
@@ -5040,23 +5044,23 @@ class TextArea(_Editable):
 
     @property
     def wrap(self) -> Optional[_DocWrap]:
-        """Soft wrap at words or glyphs, or None for horizontal scrolling.
+        """Use word, glyph or prose wrapping, or None for horizontal scrolling.
 
         Wrapping preserves text, selection and undo history. Redraw after
         changing the mode so mouse input uses the new visual rows.
         """
-        mode = self._api.wrap(self._ctx)
-        if mode >= len(_EDITOR_WRAPS):
+        mode: int = self._api.wrap(self._ctx)
+        if mode >= len(_WRAPS):
             raise RuntimeError("Cannot read editor wrap mode")
-        return _EDITOR_WRAPS[mode]
+        return _WRAPS[mode]
 
     @wrap.setter
     def wrap(self, value: Optional[_DocWrap]) -> None:
         if value is not None and type(value) is not str:
             raise TypeError("Expected a wrap mode string or None")
-        if value not in _EDITOR_WRAPS:
-            raise ValueError("Expected word, glyph or None for editor wrapping")
-        if not self._api.set_wrap(self._ctx, _EDITOR_WRAPS.index(value)):
+        if value not in _WRAPS:
+            raise ValueError("Expected word, glyph, prose or None for editor wrapping")
+        if not self._api.set_wrap(self._ctx, _WRAPS.index(value)):
             raise MemoryError("Cannot allocate editor wrap index")
 
     def height_for_width(self, width: int, max_rows: Optional[int] = None) -> int:

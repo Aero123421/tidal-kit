@@ -625,10 +625,22 @@ class TestStyle(unittest.TestCase):
                 if mode != Mode.MONO:
                     self.assertGreaterEqual(contrast_ratio(cell.bg, cell.fg, mode), 4.5)
 
+    def test_prose_breaks_keep_quotes_and_mixed_words_together(self):
+        label = "海「空」へ"
+        self.assertEqual(wrapped_height(label, 6), 2)
+        self.assertEqual(wrapped_height(label, 6, wrap="prose"), 3)
+        self.assertEqual(wrapped_height(label, 6, max_rows=2, wrap="prose"), 2)
+        with Tidal(6, 3) as ui:
+            self.assertEqual(ui.wrapped_text(0, 0, 6, 3, label.encode(), wrap="prose"), 3)
+            self.assertEqual(ui.snapshot(), "海    \n「空」\nへ    ")
+        with Tidal(8, 2) as ui:
+            self.assertEqual(ui.wrapped_text(0, 0, 8, 2, "手順 CLIを開く", wrap="prose"), 2)
+            self.assertEqual(ui.snapshot(), "手順 CLI\nを開く  ")
+
     def test_wrap_clip_and_glyphs(self):
         label = "a   b\r\n\r👩‍💻e\u0301\n海\r"
         self.assertEqual(wrapped_height(label, 3, wrap="glyph"), 5)
-        for wrap in ("word", "glyph"):
+        for wrap in ("word", "glyph", "prose"):
             self.assertEqual(wrapped_height("海\r\n", 1, wrap=wrap), 1)
         self.assertEqual(wrapped_height("", 4), 0)
         self.assertEqual(wrapped_height(label, 0), 0)
@@ -663,7 +675,7 @@ class TestStyle(unittest.TestCase):
         with self.assertRaises(ValueError):
             wrapped_height("x", 1, 2**32)
         with Tidal(2, 1) as ui:
-            for data, wrap in (("海" * 350000, "word"), ("x", "character")):
+            for data, wrap in (("海" * 350000, "word"), ("x", "character"), ("x", None)):
                 with self.assertRaises(ValueError):
                     wrapped_height(data, 2, wrap=wrap)
                 with self.assertRaises(ValueError):

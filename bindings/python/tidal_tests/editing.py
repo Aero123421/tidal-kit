@@ -283,11 +283,26 @@ class TestField(unittest.TestCase):
 
 
 class TestTextAreaWrap(unittest.TestCase):
+    def test_prose_wrap_keeps_punctuation_and_final_caret_row(self):
+        with TextArea("海辺。明日", wrap="prose") as editor, Tidal(4, 4) as ui:
+            self.assertEqual(editor.wrap, "prose")
+            self.assertEqual(editor.height_for_width(4), 4)
+            editor.move_to(0, 0)
+            editor.draw(ui)
+            self.assertEqual(ui.snapshot(), "海  \n辺。\n明日\n    ")
+            editor.handle(KeyEvent("down", shift=True))
+            self.assertEqual(editor.selected_text, "海")
+            editor.wrap = "word"
+            self.assertEqual(editor.height_for_width(4), 3)
+            editor.wrap = "prose"
+            self.assertEqual(editor.wrap, "prose")
+            self.assertEqual(editor.selected_text, "海")
+
     def test_visual_rows_and_logical_coordinates(self):
         with TextArea("abc defg") as editor, Tidal(6, 2) as ui:
             self.assertIsNone(editor.wrap)
             self.assertEqual(editor.height_for_width(6), 1)
-            for mode, start in (("word", 4), ("glyph", 6)):
+            for mode, start in (("word", 4), ("glyph", 6), ("prose", 4)):
                 editor.wrap = mode
                 editor.move_to(0, 0)
                 editor.draw(ui)
