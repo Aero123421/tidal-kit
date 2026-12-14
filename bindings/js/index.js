@@ -269,6 +269,12 @@ export class Tidal {
       // The frame driver passes no owner on terminal blur.
       if (this.#editorCursor && (!owner || this.#editorCursor.owner === owner))
         this.clearTextCursor();
+    } else if (this.#wasm._tidal_set_editor_cursor) {
+      // The renderer sees the exact cells touched by sparse layers, lines
+      // and clipped glyphs. Manual setTextCursor anchors stay independent.
+      if (!this.#wasm._tidal_set_editor_cursor(this.#ptr, x, y, 1))
+        throw new RangeError("Editor cursor must be on a visible glyph");
+      this.#editorCursor = { owner };
     } else {
       this.setTextCursor(x, y);
       // Painting over the continuation of a wide caret also erases its lead.
@@ -615,11 +621,10 @@ export class Tidal {
     this.#coverEditor(x, y, width, height);
   }
 
-  // Automatic editor anchors follow their painted cells. Application-set
-  // anchors are independent of paint order.
+  // Legacy Wasm fallback for rectangular overpainting.
   #coverEditor(x, y, width, height) {
     const c = this.#editorCursor;
-    if (c && width && c.x + c.width > x && c.x < x + width && c.y >= y && c.y < y + height)
+    if (c?.width && width && c.x + c.width > x && c.x < x + width && c.y >= y && c.y < y + height)
       this.clearTextCursor();
   }
 

@@ -1278,3 +1278,54 @@ test("buttonCaption follows the painted modal scope and rejects stale owners wit
   ui.destroy();
   assert.equal(caption(), "hidden");
 });
+
+test("sparse overlays release only a covered editor anchor, including a wide continuation", async t => {
+  const { ui, draw } = await setup(t, 24, 4);
+  ui.text(2, 0, "X");
+  const overlay = ui.captureLayer({ width: 3, height: 1 });
+  const doc = ui.document("X", 1);
+  const first = { x: 0, y: 0 };
+  for (const editor of [new LineEditor({ value: "海" }), ui.textArea({ value: "海" })]) {
+    if (editor instanceof LineEditor) editor.select(0);
+    else editor.moveTo(0, 0);
+    const field = view(editor, { id: "field" });
+    draw(field);
+    assert.deepEqual(ui.textCursor, first);
+    ui.drawLayer(overlay, { skipSpaces: true });
+    ui.line(8, 0, 0, 11);
+    ui.restyle({ bg: 0x013861 });
+    assert.deepEqual(ui.textCursor, first);
+    for (const paint of [
+      () => ui.line(2, 0, 2, 1),
+      () => ui.wrappedText("X", { x: 1 }),
+      () => ui.drawLayer(overlay, { sourceX: 1, skipSpaces: true }),
+      () => doc.draw(ui),
+      () => ui.drawRGB(1, 1, Uint8Array.of(255, 255, 255), { width: 1, height: 1 }),
+    ]) {
+      draw(field);
+      assert.deepEqual(ui.textCursor, first);
+      paint();
+      assert.equal(ui.textCursor, null);
+    }
+  }
+  ui.setTextCursor(0, 0);
+  ui.line(0, 0, 4, 2);
+  ui.drawLayer(overlay);
+  assert.deepEqual(ui.textCursor, first);
+});
+
+test("older Wasm keeps rectangular cover detection for one-line fields", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, _tidal_set_editor_cursor: undefined } };
+  });
+  const { ui, draw } = await setup(t);
+  const field = new LineEditor({ value: "海" });
+  field.select(0);
+  draw(view(field, { id: "field" }));
+  ui.text(2, 0, "A");
+  assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
+  ui.text(1, 0, "B");
+  assert.equal(ui.textCursor, null);
+});
