@@ -22,7 +22,7 @@ export function rowLimit(inlineRows = 0, options) {
 // public event shape unchanged and retain neither events nor their targets.
 let sequence = 0;
 export function inputSequence() { return ++sequence; }
-// Private ownership tags for terminal paste, browser composition and beforeinput.
+// Private ownership tags for terminal paste and presses, browser composition and beforeinput.
 export const inputStarts = new WeakMap();
 // Internal route for a browser clipboard event. A control ID alone does
 // not distinguish different documents or modal scopes.
@@ -31,8 +31,8 @@ export const clipboardEditor = Symbol("clipboardEditor");
 // exact gesture still held by Focus. IDs can survive a cancelled drag.
 export const pointerFrame = Symbol("pointerFrame");
 export const pointerOwner = Symbol("pointerOwner");
-export function tagInput(event, start) {
-  const tag = { start, committed: 0 };
+export function tagInput(event, start, received) {
+  const tag = { start, received, committed: 0 };
   inputStarts.set(event, tag);
   return tag;
 }

@@ -1,7 +1,7 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { jobTerminal, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, tagInput } from "./input.js";
+import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, inputStarts, tagInput } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -27,7 +27,7 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   const out = ptr + size;
   const advance = active ? wasm._tidal_host_step : wasm.tidal_parser_step;
   let view, bytes, used, truncated, started, pasting = false;
-  let touched = false, reportLayout, reportWrite;
+  let touched = false, reportLayout, reportWrite, received;
   // A leading U+FEFF belongs to the pasted text.
   const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // Rendering in an event handler may have grown memory.
@@ -56,6 +56,7 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
           x: view.getUint32(24, true), y: view.getUint32(28, true),
           cellWidth: view.getUint32(32, true), cellHeight: view.getUint32(36, true),
         };
+        if (started != null && event.kind === "press" && event.button === "left") tagInput(event, started, received);
         emit(event, reportLayout, reportWrite);
         break;
       }
@@ -75,7 +76,7 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
         try { text = utf8.decode(bytes.subarray(0, used)); }
         catch { truncated = true; }
         const event = { type: "paste", text, truncated };
-        if (started != null) tagInput(event, started);
+        if (started != null || received != null) tagInput(event, started ?? undefined, received);
         started = undefined;
         emit(event);
         break;
@@ -91,10 +92,11 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
     if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
     while (offset < chunk.length) {
       const byte = chunk[offset++];
-      // Zig decides which report (if any) this introduces. Remember only
-      // the ownership and display epochs of its first byte, not the read.
+      // Keep both the arrival time (a redraw can replace the owner while
+      // earlier keys run) and the report start (after intentional Tabs).
       // ESCs in a paste, including false terminators, are literal data.
       if (byte === 27 && !pasting) {
+        received = source?.received;
         started = waitingForLayout?.() ? null : inputSequence();
         reportLayout = source?.layout;
         reportWrite = source?.visible;
@@ -301,6 +303,9 @@ export async function runSession(ui, wasm, {
   let writingGrid = false, writes = 0;
   let layout = 0, painted = -1, stalePress = false, discardDrag, held;
   let queued = [], pasteUnits = 0;
+  // A queued paste may only be rejected once Focus sees the next layout.
+  // Link adjacent plain Enter events to its result without retaining the read.
+  const afterPaste = new WeakMap();
   // A resize can reflow the prompt even when both heights exceed the cap.
   let physicalRows = ui.height;
   const wrongSize = () => ui.width !== stdout.columns || (inlineRows ? physicalRows : ui.height) !== stdout.rows;
@@ -363,7 +368,7 @@ export async function runSession(ui, wasm, {
       held = undefined;
       discardDrag = "cancelled";
     }
-    if (stalePress && event.type === "key" && event.code === "enter") return;
+    if (event.type === "key" && event.code === "enter" && (stalePress || afterPaste.get(event)?.stale)) return;
     if (painted !== layout) {
       if (event.type === "paste") pasteUnits += event.text.length;
       if (queued.length >= 4096 || pasteUnits > 1048576)
@@ -372,6 +377,12 @@ export async function runSession(ui, wasm, {
     } else {
       if (!count) deadline = performance.now() + 8;
       sync(onEvent(event, controls));
+      if (event.type === "mouse" && inputStarts.get(event)?.stale) {
+        // An identical-looking editor can replace the original without a write.
+        held = undefined;
+        stalePress = true;
+        discardDrag = "unseen";
+      }
       spent = ++count >= 1024 || performance.now() >= deadline;
     }
     redraw();
@@ -475,6 +486,10 @@ export async function runSession(ui, wasm, {
       stop();
       return;
     }
+    const read = reads[0];
+    if (read?.paste && event.type === "key" && event.code === "enter" && !event.ctrl && !event.alt && !event.shift)
+      afterPaste.set(event, read.paste);
+    else if (read) read.paste = event.type === "paste" ? inputStarts.get(event) : undefined;
     deliver(event, reportLayout, reportWrite);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
   let parser = createParser();
@@ -515,7 +530,8 @@ export async function runSession(ui, wasm, {
     // Deliver an overdue Escape before any other key, without marking it Alt.
     if (escapeDue && chunk[0] !== 0x5b && chunk[0] !== 0x4f) expired = true;
     escapeDue = pollOnResume = false;
-    reads.push({ chunk, offset: 0, layout: painted, visible: writingGrid ? -1 : writes });
+    reads.push({ chunk, offset: 0, layout: painted, visible: writingGrid ? -1 : writes,
+      received: painted === layout ? inputSequence() : undefined });
     pump();
   }
   function pump() {

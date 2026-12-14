@@ -278,7 +278,10 @@ export class LineEditor {
     if (event.type === "mouse") return this.#mouse(event);
     // A browser edit or terminal paste may span a selection or history change.
     const tag = inputStarts.get(event);
-    if (tag?.start < this.#pasteBarrier) return true;
+    if (tag?.start < this.#pasteBarrier) {
+      tag.stale = true;
+      return true;
+    }
     this.cancelPointer();
     if (event.type === "focus") return false;
     this.#error = null;

@@ -2626,6 +2626,7 @@ export class Focus {
   #nodes = [];
   #active;
   #changed = 0;
+  #replaced = 0;
   #history = new Map();
   #dialog;
   #cells = new Int32Array(0);
@@ -2687,7 +2688,7 @@ export class Focus {
     this.#cells = new Int32Array(0);
     this.#views = this.#pending = this.#stalePick = false;
     this.#pendingTree = undefined;
-    this.#changed = inputSequence();
+    this.#replaced = this.#changed = inputSequence();
     // Clear routing before invoking user callbacks. Keep ignoring the
     // interrupted drag until release or a fresh press.
     this.#cancelPointer();
@@ -2886,9 +2887,14 @@ export class Focus {
         (event.type === "mouse" && event.button !== "left" &&
           !(event.kind === "release" && event.button === "none"))))
       this.#cancelPointer();
-    // Terminal pastes and browser edits can span redraws. Reject even a
-    // temporary change of owner between the start and the final input.
-    if (inputStarts.get(event)?.start < this.#changed) return true;
+    // A terminal read can span redraws before its next report starts.
+    // Earlier Tabs may move focus, but a repaint must not retarget that
+    // report. Once started, even a temporary owner change invalidates it.
+    const origin = inputStarts.get(event);
+    if (origin?.received < this.#replaced || origin?.start < this.#changed) {
+      origin.stale = true;
+      return true;
+    }
     if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
     const mouse = event.type === "mouse";
     const clicked = mouse && event.kind === "press" && event.button === "left";
@@ -3179,7 +3185,7 @@ export class Focus {
     this.#active = suspended ? undefined :
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const sameOwner = sameScope && previousLayout?.screen.deref() === ui && sameControl(prior, this.#active);
-    if (!sameOwner) this.#changed = inputSequence();
+    if (!sameOwner) this.#replaced = this.#changed = inputSequence();
     if (this.#capture) {
       const old = this.#capture.target;
       // A pointer-only action has an independent target. Both it and

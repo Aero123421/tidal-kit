@@ -245,7 +245,10 @@ export class TextArea {
     const input = { ...event };
     const owner = this.#open();
     const tag = owner.inputStarts.get(event);
-    if (tag?.start < this.#pasteBarrier) return "ignored";
+    if (tag?.start < this.#pasteBarrier) {
+      tag.stale = true;
+      return "ignored";
+    }
     let result;
     if (input.type === "paste") {
       const data = input.truncated ? undefined : areaInput(owner, input.text, this.#limit);

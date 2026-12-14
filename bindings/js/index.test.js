@@ -2365,6 +2365,129 @@ test("an invalid UTF-8 paste cannot replace a selection or submit a changed comm
   assert.deepEqual(submits, ["a�b"]);
 });
 
+test("a redraw between keys of one read cannot retarget pastes or submit a replacement editor", async t => {
+  const { LineEditor } = await import("./line-editor.js");
+  const clock = frameClock(t), paste = "\x1b[200~private\x1b[201~";
+  for (const mode of ["queued", "yield", "same-size", "same-owner"]) {
+    const ui = await screen(t), host = terminal(), focus = new Focus(), submits = [], events = [];
+    const original = new LineEditor(), replacement = new LineEditor();
+    const send = data => host.stdin.emit("data", Buffer.from(data));
+    let editor = original;
+    function change() {
+      if (mode !== "same-owner") editor = replacement;
+      if (mode === "same-size") return focus.invalidate();
+      host.stdout.columns++;
+      host.stdout.emit("resize");
+    }
+    const session = runSession(ui, await core(), {
+      draw(grid) {
+        grid.draw(view(editor, { id: "field", onSubmit() { submits.push(editor.value); } }), { focus });
+      },
+      onEvent(event) {
+        if (event.text === "x") {
+          if (mode === "queued") change(); // Decode before the new grid is published.
+          else clock.advance(9); // Decode after the redraw, in a later turn.
+          return;
+        }
+        events.push(event.code ?? event.type);
+        focus.dispatch(event);
+      },
+    }, host);
+    try {
+      await tick();
+      send("x" + paste + paste + "\r");
+      if (mode !== "queued") change();
+      await tick();
+      await tick();
+      assert.equal(replacement.value, "", mode);
+      if (mode === "same-owner") {
+        assert.equal(original.value, "privateprivate");
+        assert.deepEqual(submits, ["privateprivate"]);
+        assert.deepEqual(events, ["paste", "paste", "enter"]);
+      } else {
+        assert.equal(original.value, "", mode);
+        assert.deepEqual(submits, [], mode);
+        assert.deepEqual(events, ["paste", "paste"], mode);
+        send("\r"); // A later read is independent, even before the next draw.
+        assert.deepEqual(submits, [""], mode);
+      }
+    } finally {
+      host.emit("SIGTERM");
+      await session;
+    }
+    clock.idle();
+  }
+});
+
+test("only plain Enter adjacent to a stale paste terminator is suppressed in that read", async t => {
+  const { LineEditor } = await import("./line-editor.js");
+  const ui = await screen(t), host = terminal(), focus = new Focus(), events = [];
+  const line = new LineEditor(), area = ui.textArea();
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const session = runSession(ui, await core(), {
+    draw(grid) { grid.draw(column({}, view(line, { id: "a" }), view(area, { id: "b" })), { focus }); },
+    onEvent(event) {
+      events.push(event.shift ? "shift-" + event.code : event.code ?? event.type);
+      focus.dispatch(event);
+    },
+  }, host);
+  try {
+    await tick();
+    send("\x1b[200~late\x1b[201");
+    line.select(0);
+    send("~\r\n!\r");
+    assert.equal(line.value, "!");
+    assert.deepEqual(events.splice(0), ["paste", "char", "enter"]);
+    send("\t\x1b[200~ok\x1b[201~\r");
+    assert.equal(area.value, "ok\n");
+    assert.deepEqual(events.splice(0), ["tab", "paste", "enter"]);
+    send("\x1b[200~old");
+    area.moveTo(0, 0);
+    send("\x1b[201~\r\x1b[13;2u");
+    assert.deepEqual(events, ["paste", "shift-enter"]);
+    assert.ok(!area.value.includes("old"));
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+});
+
+test("a deferred press cannot select or submit an identical-looking replacement", async t => {
+  const { LineEditor } = await import("./line-editor.js");
+  const ui = await screen(t), host = terminal(), focus = new Focus(), clock = frameClock(t), submits = [];
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const click = "\x1b[<0;1;1M\x1b[<0;1;1m\r";
+  let editor = new LineEditor({ value: "abc" });
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) {
+      grid.draw(view(editor, { id: "field", onSubmit() { submits.push(editor.cursor); } }), { focus });
+    },
+    onEvent(event) {
+      if (event.text === "x") clock.advance(9);
+      else focus.dispatch(event);
+    },
+  }, host);
+  try {
+    await tick();
+    const writes = host.stdout.output.length;
+    send("x" + click);
+    editor = new LineEditor({ value: "abc" });
+    await tick();
+    await tick();
+    assert.equal(host.stdout.output.length, writes);
+    assert.equal(editor.cursor, 3);
+    assert.equal(focus.capturedId, undefined);
+    assert.deepEqual(submits, []);
+    send(click);
+    assert.deepEqual(submits, [0]);
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+  clock.idle();
+});
+
 test("split left reports belong to the frame at ESC across startup, resize and replacement", async t => {
   const ui = await screen(t), host = terminal(), focus = new Focus(), actions = [], events = [];
   const down = "\x1b[<0;1;1M", up = "\x1b[<0;1;1m";
