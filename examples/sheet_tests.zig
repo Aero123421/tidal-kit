@@ -197,7 +197,7 @@ test "daylight fits whole month labels, retains the active cell and restores ide
     try screen.expectContains("Reykjavík");
     try screen.expectContains("solar noon");
     try screen.expectContains("E3");
-    for ([_]usize{ 1, 2, 3, 5, 6, 16, 23, 24 }) |h| {
+    for ([_]usize{ 1, 2, 3, 4, 5, 6, 16, 23, 24 }) |h| {
         for (1..111) |w| {
             try screen.resize(w, h);
             _ = screen.step(0);
@@ -206,6 +206,8 @@ test "daylight fits whole month labels, retains the active cell and restores ide
             const active = f.cell(cursor.row, cursor.column).?;
             try t.expect(active.x + active.w <= w and active.y < h);
             try t.expect(screen.renderer.canvas().get(active.x, active.y).style.attrs.reverse);
+            if (h == 4 and w == 16) try screen.expectContains("E3  Hours q quit");
+            if (h == 2 and w == 4) try screen.expectContains("E3 q");
             if (w >= 24) {
                 for (f.spans) |s| {
                     if (s.column != 0) try t.expect(s.width >= 4);

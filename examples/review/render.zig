@@ -133,13 +133,16 @@ fn files(m: *Model, c: Canvas, mono: bool, sidebar: bool) void {
     if (scene_height > 0) {
         harbor.draw(c.view(.{ .w = c.w, .h = scene_height }), m.list.viewed, m.list.files.len);
     }
-    const heading = line(c, scene_height);
-    heading.clear(ink(theme.fg, theme.selected));
-    _ = heading.print(1, 0, "{s}Files   {d}", .{ if (m.files_focused) "> " else "", m.list.files.len }, bold(if (m.files_focused) gold else theme.fg, theme.selected));
-    if (heading.w >= 25) {
-        ui.widgets.label(part(heading, 15, heading.w - 17), "f find", .right, ink(chrome.blue, theme.selected));
+    const top = if (c.h >= 2) scene_height + 1 else 0;
+    if (top != 0) {
+        const heading = line(c, scene_height);
+        heading.clear(ink(theme.fg, theme.selected));
+        _ = heading.print(1, 0, "{s}Files   {d}", .{ if (m.files_focused) "> " else "", m.list.files.len }, bold(if (m.files_focused) gold else theme.fg, theme.selected));
+        if (heading.w >= 25) {
+            ui.widgets.label(part(heading, 15, heading.w - 17), "f find", .right, ink(chrome.blue, theme.selected));
+        }
     }
-    const rows = c.view(.{ .y = scene_height + 1, .w = c.w, .h = c.h -| (scene_height + 1) });
+    const rows = c.view(.{ .y = top, .w = c.w, .h = c.h - top });
     m.files_rect = .{ .x = rows.ox, .y = rows.oy, .w = rows.w, .h = rows.h };
     // A distant jump should land among its neighbors instead of directly
     // against the footer. Single steps keep the current window stable.
@@ -265,7 +268,8 @@ fn dialog(m: *Model, c: Canvas) void {
     surface.bg = rail;
     surface.accent = chrome.blue;
     surface.edge = 0x62739a;
-    const box = ui.scene.modal(c, if (help) "Keys   j/k scroll   Esc back" else "Find file   Enter open   Esc back", .{
+    const caption = if (help) "Keys   j/k scroll   Esc back" else "Find file   Enter open   Esc back";
+    const box = ui.scene.modal(c, if (width >= caption.len + 6) caption else if (width >= 14) "Esc back" else "Esc", .{
         .width = width,
         .height = height,
         .theme = surface,
@@ -290,8 +294,9 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     m.files_rect = .{};
     m.patch_rect = .{};
     const mono = frame.mode == .mono;
-    const top: usize = @intFromBool(c.h >= 4);
-    const bottom: usize = @intFromBool(c.h >= 5 or m.overlay == .search);
+    // Give the last row to controls before spending one on the title.
+    const top: usize = @intFromBool(c.h >= 5 or (m.overlay == .map and c.h >= 4));
+    const bottom: usize = @intFromBool(c.h >= 2 or m.overlay == .search);
     const h = c.h -| top -| bottom;
     const sidebar = !m.zoom and c.w >= 100 and h >= 3 and m.list.files.len > 0;
     const width = if (sidebar) @min(42, c.w - 73, c.w * (if (m.split) @as(usize, 28) else 30) / 100) else 0;

@@ -31,9 +31,9 @@ const Preferences = struct {
     // The footer paints after the fields, so the range includes this draw's
     // focus and resize changes. Each direct child here is one setting.
     fn range(window: *ui.view.Scroll, c: ui.Canvas, theme: ui.widgets.Theme, _: bool) void {
-        _ = c.print(0, 0, "{d}-{d}/{d}", .{
-            window.first + 1, window.end, std.meta.fields(Settings).len,
-        }, .{ .fg = theme.muted, .bg = theme.bg });
+        const style = ui.Style{ .fg = theme.muted, .bg = theme.bg };
+        const x = c.print(0, 0, "{d}-{d}", .{ window.first + 1, window.end }, style);
+        if (c.w >= 5) _ = c.print(x, 0, "/{d}", .{std.meta.fields(Settings).len}, style);
     }
 
     pub fn draw(self: *Preferences, c: ui.Canvas, _: ui.app.Frame) void {
@@ -47,10 +47,11 @@ const Preferences = struct {
         });
         // Keep the actions outside the scrolling area. With only one row,
         // give it to the fields. Ctrl+S and Escape still work.
-        // Let the range disappear before either action loses its name.
-        // Ctrl+S and Esc work even below the minimum for both labels.
-        const actions = V.row(.{ .gap = 1, .tracks = &.{
-            .{ .min = 5, .max = 5, .priority = 1 },
+        // At 15–16 columns omit the total to keep both gaps. Below 15
+        // the optional range disappears before either button loses its name.
+        const range_cells: usize = if (c.w == 15 or c.w == 16) 3 else 5;
+        const buttons = V.row(.{ .gap = 1, .tracks = &.{
+            .{ .min = range_cells, .max = range_cells, .priority = 1 },
             .{ .min = if (c.w >= 32) 12 else 4 },
             .{ .min = if (c.w >= 32) 11 else 6 },
         } }, &.{
@@ -58,11 +59,18 @@ const Preferences = struct {
             V.button(.save, if (c.w >= 32) "Save  Ctrl+S" else "Save"),
             V.button(.cancel, if (c.w >= 32) "Cancel  Esc" else "Cancel"),
         });
-        const title = if (c.w >= 40) "Notifications   Tab move   Space toggle" else "Notifications";
+        const actions = if (c.w >= 10) buttons else V.text(if (c.w >= 6) "^S Esc" else "Esc");
+        const title = switch (c.w) {
+            0...15 => "^S  Esc",
+            16...21 => "Ctrl+S save  Esc",
+            22...31 => "Notifications  ^S  Esc",
+            32...39 => "Notifications",
+            else => "Notifications   Tab move   Space toggle",
+        };
         self.screen.draw(&self.settings, c, V.column(.{}, &.{
-            V.text(title).accent().fixed(@intFromBool(c.h >= 4)),
+            V.text(title).accent().fixed(@intFromBool(c.h >= 4 and c.w >= 10)),
             fields,
-            actions.fixed(@intFromBool(c.h >= 2)),
+            actions.fixed(@intFromBool(c.h >= 2 and c.w >= 3)),
         }));
     }
 };
@@ -117,6 +125,11 @@ test "edit the last setting on a three-row screen and save using the pinned foot
     try screen.expectContains("[x] Weekly digest");
     try screen.expectContains("5-6/6");
     try t.expectEqual(save, model.screen.bounds(.save).?);
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("Ctrl+S save  Esc");
+    try screen.expectContains("5-6 Save");
+    try screen.expectContains(" Cancel");
     try screen.clickId(&model.screen, .save);
     try t.expect(model.saved and screen.finished());
 }
@@ -128,6 +141,12 @@ test "one row still supports keyboard editing and cancellation" {
     defer screen.deinit();
     _ = screen.step(0);
     screen.feed("\x1b[Z ");
+    _ = screen.step(0);
+    try screen.expectContains("[x] Weekly digest");
+    try screen.resize(4, 2);
+    _ = screen.step(0);
+    try screen.expectContains("Esc");
+    try screen.resize(20, 1);
     _ = screen.step(0);
     try screen.expectContains("[x] Weekly digest");
     try t.expect(screen.press(.escape) == .quit and !model.saved);
@@ -150,7 +169,9 @@ test "footer keeps both labels intact down to ten columns" {
         const cancel = model.screen.bounds(.cancel).?;
         try t.expect(save.w >= 4 and cancel.w >= 6);
         try t.expect(save.x + save.w <= cancel.x and cancel.x + cancel.w == width);
-        try t.expectEqual(width >= 15, save.x >= 5);
+        try t.expectEqual(width >= 15, save.x != 0);
+        if (width >= 15) try t.expectEqual(' ', c.get(save.x - 1, 2).cp);
+        if (width > 10) try t.expect(save.x + save.w < cancel.x);
         if (width == 10) for ("SaveCancel", 0..) |ch, x| try t.expectEqual(ch, c.get(x, 2).cp);
     }
 }

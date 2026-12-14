@@ -94,16 +94,20 @@ const Model = struct {
 
     pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
         const header: usize = @intFromBool(c.h >= 5);
-        const footer: usize = @intFromBool(c.h >= 6);
+        const footer: usize = @intFromBool(c.h >= 2);
         if (header != 0) self.heading(chrome.line(c, 0));
         self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), chrome.palette);
         if (footer != 0) {
             const bar = chrome.line(c, c.h - 1);
             bar.clear(chrome.ink(chrome.theme.muted, chrome.rail));
-            chrome.hints(bar, &.{
+            // Keep movement ahead of layout if the first four hints won't fit.
+            const hints: []const chrome.Hint = if (bar.w < 37) &.{
+                .{ "q", "quit" }, .{ "↑↓", "move" }, .{ "n/p", "hunk" }, .{ "←/→", "pan" },
+            } else &.{
                 .{ "q", "quit" },      .{ "s", "layout" }, .{ "n/p", "hunk" },       .{ "j/k", "line" },
                 .{ "←/→", "pan" }, .{ "0", "reset" },  .{ "PgUp/PgDn", "page" }, .{ "g/G", "ends" },
-            }, frame.mode == .mono);
+            };
+            chrome.hints(bar, hints, frame.mode == .mono);
         }
     }
 };
@@ -265,6 +269,14 @@ test "new-side selection survives switching layouts and resizing" {
     _ = screen.step(0);
     try screen.expectContains("Unified (narrow)");
     try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("q quit  ↑↓ move");
+    try screen.expectContains(">  4 + const");
+    try screen.resize(4, 2);
+    _ = screen.step(0);
+    try t.expectEqual('+', screen.renderer.canvas().get(0, 0).cp);
+    try t.expectEqual('q', screen.renderer.canvas().get(0, 1).cp);
     try screen.resize(96, 12);
     _ = screen.step(0);
     try t.expect(model.view.split_active);

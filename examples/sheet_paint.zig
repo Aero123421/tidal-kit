@@ -242,7 +242,10 @@ fn status(self: *View, c: Canvas) void {
     label(line(c, x, 0), if (value) |s| if (s.len != 0) preview(self, s) else "(empty)" else "(missing)", .left, style(paper, bg, false));
 }
 
-fn hints(self: *View, c: Canvas) void {
+fn footer(self: *View, c: Canvas) void {
+    // On one line, leave two thirds for the address and value preview.
+    const shared = c.h == 1;
+    const room = if (shared) (c.w + 2) / 3 else c.w;
     const action = if (self.options.emit) "Enter export" else "Enter inspect";
     var tmp: [144]u8 = undefined;
     const wide = fmt(&tmp, "Arrows move   Shift range   g go to   s sort   +/- width   {s}   ? help   q quit", .{action});
@@ -255,12 +258,13 @@ fn hints(self: *View, c: Canvas) void {
     // Enter and Go to require a row in a settled display order.
     const columns = [_]Text{ "←→ column   +/- width   ? help   q quit", "+/- width  ? help  q quit" };
     const options: []const Text = if (self.grid.rows == 0 or self.pending != null) &columns else &rows;
-    for (options) |s| {
-        if (ui.width(s) <= c.w) return label(c, s, .left, style(muted, bg, false));
-    }
-    for ([_]Text{ "? help  q quit", "q quit", "q" }) |s| {
-        if (s.len <= c.w) return label(c, s, .left, style(muted, bg, false));
-    }
+    const keys: Text = for (options) |s| {
+        if (ui.width(s) <= room) break s;
+    } else if (room >= 14) "? help  q quit" else if (room >= 6) "q quit" else "q";
+    const x = if (shared) c.w - ui.width(keys) else 0;
+    const width = if (shared) x -| 1 else c.w;
+    if (width != 0) status(self, c.view(.{ .w = width, .h = 1 }));
+    label(line(c, x, c.h - 1), keys, .left, style(muted, bg, false));
 }
 
 const help =
@@ -324,9 +328,9 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
     const narrow = c.w < 64;
     const margin: usize = @intFromBool(c.w >= 24);
     const inner = c.view(c.bounds().inset(@max(margin, (c.w -| max_width) / 2), 0));
-    const footer: usize = if (c.h >= 6) 2 else if (c.h >= 3) 1 else 0;
+    const bottom: usize = if (c.h >= 6) 2 else @intFromBool(c.h >= 2);
     const top: usize = if (self.options.sample and !narrow and c.h >= 16) 6 else @intFromBool(c.h >= 5);
-    const mid = inner.view(.{ .y = top, .w = inner.w, .h = c.h - top - footer });
+    const mid = inner.view(.{ .y = top, .w = inner.w, .h = c.h - top - bottom });
     if (top != 0) {
         const area = inner.view(.{ .w = inner.w, .h = top });
         if (self.options.sample) solar(self, area, frame) else title(self, area);
@@ -347,8 +351,5 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
         if (self.notice.len != 0 and c.h == 1) return label(prompt, self.notice, .left, keyStyle());
         const x = if (inner.w > 15) prompt.text(0, 0, "Go to  ", keyStyle()) else 0;
         self.prompt.draw(line(prompt, x, 0), "B2 or B2:D8", true, theme);
-    } else {
-        if (footer != 0) status(self, line(inner, 0, c.h - footer));
-        if (footer == 2) hints(self, line(inner, 0, c.h - 1));
-    }
+    } else if (bottom != 0) footer(self, inner.view(.{ .y = c.h - bottom, .w = inner.w, .h = bottom }));
 }

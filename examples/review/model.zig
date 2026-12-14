@@ -491,6 +491,20 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
         try t.expectEqual(width >= 100, m.files_rect.w != 0);
         try t.expectEqual(2, m.view().?.selectedRow().?);
     }
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("Québec");
+    try screen.expectContains("q quit  ? keys");
+    screen.feed("?");
+    _ = screen.step(0);
+    try screen.expectContains("Esc back");
+    _ = screen.press(.escape);
+    screen.feed("\t");
+    try screen.resize(16, 2);
+    _ = screen.step(0);
+    try screen.expectContains("海.zig");
+    try screen.expectContains("q quit");
+    _ = screen.press(.escape);
     for ([_][]const u8{ "?", "f海", "/", "\t" }) |keys| {
         screen.feed(keys);
         for (1..14) |height| {
