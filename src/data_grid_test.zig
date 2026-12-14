@@ -209,6 +209,7 @@ test "grid header separates host sort requests from resize preview, rollback and
         .{ .key = .{ .code = .escape } },
         .{ .focus = false },
         .paste_begin,
+        .{ .mouse = .{ .kind = .move, .button = .none, .x = 0, .y = 0 } },
         .{ .mouse = .{ .kind = .press, .button = .left, .x = edge, .y = heading.y } },
     }) |cancel| {
         _ = try publish(&g, area);
@@ -236,6 +237,33 @@ test "grid header separates host sort requests from resize preview, rollback and
     _ = mouse(&g, .press, edge, heading.y);
     const effect = mouse(&g, .release, std.math.maxInt(usize), 0).resized;
     try t.expect(effect.column == 0 and effect.width == 8192 and !g.dragging());
+}
+
+test "grid buttonless motion rolls back cells and scrollbar even during a pending paint" {
+    const area = Rect{ .x = 2, .y = 3, .w = 18, .h = 7 };
+    const hover = input.Event{ .mouse = .{ .kind = .move, .button = .none, .x = 0, .y = 0 } };
+    var g = try Grid.init(100, &.{ 4, 4, 4 }, 1);
+    try t.expect(g.select(.{ .row = 38 }, false));
+    try t.expect(g.select(.{ .row = 41, .column = 1 }, true));
+    for ([_]bool{ false, true }) |thumb| {
+        const f = try publish(&g, area);
+        const start = if (thumb) f.thumb else f.body;
+        const cursor = g.cursor;
+        const anchor = g.anchor;
+        const scroll = g.scroll;
+        try t.expect(mouse(&g, .press, start.x, start.y) == .changed);
+        _ = mouse(&g, .move, 15, 1000);
+        const ticket = g.begin(area).ticket;
+        if (!thumb) try t.expect(g.commit(ticket));
+        try t.expect(g.dragging() and g.cursor.row != cursor.row);
+        try t.expect(g.handle(hover) == .changed);
+        try t.expect(!g.dragging() and !g.commit(ticket));
+        try t.expect(g.handle(hover) == .ignored);
+        try t.expect(mouse(&g, .release, 15, 1000) == .ignored);
+        try t.expectEqual(cursor, g.cursor);
+        try t.expectEqual(anchor, g.anchor);
+        try t.expectEqual(scroll, g.scroll);
+    }
 }
 
 test "grid track paging, thumb endpoints and captured range selection" {

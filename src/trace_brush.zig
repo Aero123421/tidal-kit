@@ -253,11 +253,14 @@ test "brush draws live previews, rolls back on blur and resize, and ignores stal
     b.set(.{ .first = 4, .end = 10 });
     const press = mouse(.press, 0);
     const release = mouse(.release, 11);
-    for ([_]input.Event{ .{ .focus = false }, .{ .key = .{ .code = .escape } } }) |abort| {
+    var hover = mouse(.move, 20);
+    hover.mouse.button = .none;
+    for ([_]input.Event{ .{ .focus = false }, .{ .key = .{ .code = .escape } }, hover }) |abort| {
         _ = b.handle(press);
         _ = b.draw(c, &samples, .{});
         try t.expect(c.get(0, 2).style.attrs.reverse and !c.get(11, 2).style.attrs.reverse);
         try t.expect(b.handle(abort) == .cancelled);
+        try t.expect(!b.dragging() and b.handle(hover) == .ignored);
         try t.expect(b.handle(release) == .ignored);
         try check(&b, 4, 10, 9);
     }

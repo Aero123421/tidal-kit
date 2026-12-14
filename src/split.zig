@@ -173,6 +173,11 @@ fn pointer(self: *Self, m: input.Mouse) bool {
         },
         .move, .release => {
             if (!self.dragging() or (m.button != .left and m.button != .none)) return false;
+            // Hover after a lost release has no trustworthy drop position.
+            if (m.kind == .move and m.button == .none) {
+                self.cancel();
+                return true;
+            }
             self.move(at);
             if (m.kind == .release) self.drag_origin = null;
         },
@@ -222,14 +227,21 @@ test "nested canvases use absolute pointer coordinates, clamp drags and restore 
     const adjusted = s.views(parent, opts);
     try t.expectEqual(26, adjusted.divider.ox);
     try t.expect(!s.handle(mouse(.press, 26, 12), false));
-    for ([_]input.Event{ .{ .key = .{ .code = .escape } }, .{ .focus = false }, .paste_begin }) |cancel_event| {
+    var hover = mouse(.move, 0, 0);
+    hover.mouse.button = .none;
+    var release = hover;
+    release.mouse.kind = .release;
+    for ([_]input.Event{ .{ .key = .{ .code = .escape } }, .{ .focus = false }, .paste_begin, hover }) |cancel_event| {
         try t.expect(s.handle(mouse(.press, 26, 5), false));
         try t.expect(s.handle(mouse(.move, std.math.maxInt(usize), 0), false));
         try t.expect(s.dragging());
         try t.expectEqual(7000, s.position);
         try t.expectEqual(28, s.views(parent, opts).first.w);
-        try t.expectEqual(cancel_event == .key, s.handle(cancel_event, false));
+        try t.expectEqual(cancel_event == .key or cancel_event == .mouse, s.handle(cancel_event, false));
         try t.expect(!s.dragging());
+        try t.expect(!s.handle(hover, false));
+        try t.expect(!s.handle(release, false));
+        try t.expectEqual(5250, s.position);
         try t.expectEqualDeep(adjusted, s.views(parent, opts));
     }
     try t.expect(s.handle(mouse(.press, 26, 5), false));
@@ -241,7 +253,7 @@ test "nested canvases use absolute pointer coordinates, clamp drags and restore 
     try t.expect(!s.handle(mouse(.release, 0, 0), false));
     try t.expectEqualDeep(adjusted, s.views(parent, opts));
     try t.expect(s.handle(mouse(.press, 26, 5), false));
-    try t.expect(s.handle(mouse(.release, 0, 0), false));
+    try t.expect(s.handle(release, false));
     try t.expect(!s.dragging());
     try t.expectEqual(8, s.views(parent, opts).first.w);
     try t.expect(s.handle(.{ .key = .{ .code = .enter } }, true));

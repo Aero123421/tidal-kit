@@ -334,12 +334,16 @@ fn continueDrag(self: *Grid, frame: Frame, m: input.Mouse) Result {
 }
 
 fn pointer(self: *Grid, m: input.Mouse) Result {
+    // A buttonless move means the release was lost. Roll back even when
+    // there is no published frame to hit-test, and retire its paint ticket.
+    const lost_release = m.kind == .move and m.button == .none;
+    const stale_end = !self.painted and (m.kind == .release or (m.kind == .press and m.button == .left));
+    if (self.drag != null and (lost_release or stale_end)) {
+        self.cancelDrag();
+        if (!self.painted) self.stale_press = true;
+        return .changed;
+    }
     if (!self.painted) {
-        if (self.drag != null and (m.kind == .release or (m.kind == .press and m.button == .left))) {
-            self.cancelDrag();
-            self.stale_press = true;
-            return .changed;
-        }
         if (m.kind == .press and m.button == .left and
             (inside(self.published, m.x, m.y) or inside(self.window.bounds, m.x, m.y)))
             self.stale_press = true;
