@@ -64,7 +64,7 @@ Use **Tab** and **Shift+Tab** to move focus. Press **Enter** or **Space** to act
 | Show a large list | `VirtualList` takes `itemCount`, `start`, `rows` and `renderItem(index)`. Each item occupies one row. Your component owns scrolling. |
 | Handle events | `useKey` receives keys. `useInput` also receives mouse, paste and focus events. Focused controls get the first chance to consume events. |
 | Track the terminal | `useSize()` returns `width` and `height`. `useFrame()` returns `time` and `delta` in seconds plus `focused`. |
-| Control the session | `useApp()` provides `stop` and `redraw`. Call `redraw` after changing a mutable controller outside React. |
+| Control the session | `useApp()` provides `ui`, `focus`, `stop` and `redraw`. Call `redraw` after changing a mutable controller outside React. |
 
 By default, `App.render` targets 24 fps while an automatic frame hook or animated spinner is subscribed. Set `fps: 0` for event-driven rendering or choose a fixed rate up to 240. Enable `focus: true` for terminal focus reports.
 
@@ -160,6 +160,57 @@ try {
 ```
 
 A `View` painter can be a synchronous function or a persistent object with `draw` and optional `handle`. Controllers with `handle` take focus by default and need a unique ID. Keep drawing within the absolute cell coordinates supplied in `bounds`. The host clears that area before the call. Own your subscriptions and release any externally created image deck after rendering stops.
+
+## Edit a draft with a browser IME
+
+`useApp()` provides the borrowed screen `ui` and `focus`. The same editor setup works in Node with `render`. Component cleanup runs before `onDispose(ui)` and before the host destroys the screen.
+
+In a browser, pass an existing `Tidal`, a sized canvas and a dedicated empty textarea. Route both IME and pointer events through `root.focus`.
+
+```tsx
+import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
+import { CanvasRenderer } from "tidal-kit/canvas";
+import { useLayoutEffect, useState } from "react";
+import type { TextArea, Tidal } from "tidal-kit";
+import { View, createRoot, useApp } from "tidal-kit-react";
+
+function Draft() {
+  const { ui } = useApp();
+  const [field, setField] = useState<TextArea | null>(null);
+  useLayoutEffect(() => {
+    const editor = ui.textArea({ wrap: "word" });
+    setField(editor);
+    return () => editor.destroy();
+  }, [ui]);
+  return field && <View id="draft" painter={field} />;
+}
+
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+  const screen = new CanvasRenderer(canvas.getContext("2d")!);
+  let pending: number | undefined;
+  function redraw() {
+    pending ??= requestAnimationFrame(() => {
+      pending = undefined;
+      root.draw();
+      screen.present(ui);
+    });
+  }
+  const root = createRoot(ui, { redraw });
+  root.render(<Draft />);
+  screen.present(ui);
+  const keyboard = bindTextInput(input, root.focus, redraw);
+  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+  input.focus();
+  return () => {
+    keyboard();
+    pointer();
+    root.unmount();
+    if (pending !== undefined) cancelAnimationFrame(pending);
+  };
+}
+```
+
+Call the returned function before `ui.destroy()`. The browser bindings send input to controls only. For a custom event source, `root.dispatch(event)` also forwards unhandled events to `useInput`. Send each event through just one path.
 
 ## Test without a terminal
 

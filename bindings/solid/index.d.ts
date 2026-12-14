@@ -15,6 +15,8 @@ export interface Clock extends Partial<Pick<Frame, "cellPixels" | "reducedMotion
   focused?: boolean;
 }
 export interface Session extends Controls {
+  /** Borrowed for the owner lifetime. The host owns presentation and destruction. */
+  readonly ui: Tidal;
   readonly size: Accessor<Readonly<{ width: number; height: number }>>;
   /** Reading the frame is passive. Request a continuation while drawing. */
   readonly frame: Accessor<Readonly<Clock & Pick<Frame, "focused" | "reducedMotion" | "requestFrame">>>;
@@ -24,6 +26,8 @@ export interface Session extends Controls {
 }
 export type Setup = (session: Session) => () => Tree;
 export interface Root {
+  /** Pass to browser input bindings. Routes to mounted controls only. */
+  readonly focus: Focus;
   /** Repaint the borrowed surface if needed. Call ui.render() separately. */
   draw(frame?: Clock): void;
   dispatch(event: InputEvent): void;

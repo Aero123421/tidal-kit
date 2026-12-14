@@ -101,6 +101,20 @@ for platform in DOM WebWorker; do
   node_modules/.bin/tsc browser.mts --strict --noEmit --exactOptionalPropertyTypes \
     --module NodeNext --target ES2022 --lib ES2022,$platform --typeRoots ./empty-types
 done
+# Build the bilingual browser examples and run their actual bindings after packing.
+for adapter in react solid; do
+  for guide in README.md README.ja.md; do
+    awk '/^import [{] bindCanvasPointer, bindTextInput / { draft=1 }
+      draft && /^```$/ { exit } draft' "node_modules/tidal-kit-$adapter/$guide" > "$adapter-$guide.tsx"
+    test -s "$adapter-$guide.tsx"
+  done
+  cmp "$adapter-README.md.tsx" "$adapter-README.ja.md.tsx"
+  mv "$adapter-README.md.tsx" "$adapter-draft.tsx"
+done
+cp "$root/tests/adapter-forms.tsx" "$root/tests/adapter-hosts.mjs" .
+node_modules/.bin/tsc adapter-forms.tsx react-draft.tsx solid-draft.tsx --strict --exactOptionalPropertyTypes \
+  --noUncheckedIndexedAccess --module NodeNext --target ES2022 --jsx react-jsx --lib ES2022,DOM --types react
+node --test adapter-hosts.mjs
 # Compile the shipped CLI recipe without browser globals, then run it headlessly.
 awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
 test -s query.mts

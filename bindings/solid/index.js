@@ -39,6 +39,7 @@ export function mount(ui, setup, controls = {}, initialFrame) {
 
 function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   const focus = new Focus();
+  let paintedId, paintedPress;
   const listeners = new Set();
   let dirty = true, painting = false, closed = false, dispose;
   let publishingClock = false;
@@ -63,7 +64,11 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
     listeners.clear();
     // Cancel previews before component cleanup releases their controllers.
     try { focus.reset(); }
-    finally { dispose?.(); }
+    catch (error) {
+      try { dispose?.(); } catch { /* preserve cancellation failure */ }
+      throw error;
+    }
+    dispose?.();
   }
   const first = clockFrame(initialFrame);
   try {
@@ -71,7 +76,12 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       dispose = cleanup;
       const [size, resize] = createSignal({ width: ui.width, height: ui.height });
       const [frame, tick] = createSignal(first.value);
-      const view = sync(setup({ size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
+      // Preserve the actual Focus for browser ownership checks. Route its
+      // events through the same signal batch as root.dispatch.
+      const sameSize = () => ui.width === size().width && ui.height === size().height;
+      const dispatchControl = focus.dispatch.bind(focus);
+      focus.dispatch = event => !closed && dispatch(event, false);
+      const view = sync(setup({ ui, size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
       const pending = { ui, tree: () => untrack(view) };
       // Invalidate once, then wait for the host's next frame before tracking
@@ -82,7 +92,6 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         if (!publishingClock) focus.invalidate(pending);
         invalidate();
       });
-      const sameSize = () => ui.width === size().width && ui.height === size().height;
       function draw(next, hover) {
         check();
         const current = next && clockFrame(next);
@@ -105,8 +114,10 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           });
           publishingClock = false;
           // A deck needs its placements on every frame, including idle redraws.
-          if (dirty || focus.hasViews) {
+          if (dirty || focus.hasViews || paintedId !== focus.id || paintedPress !== focus.pressedId) {
             track(() => ui.draw(sync(view(), "Solid view"), { focus }));
+            paintedId = focus.id;
+            paintedPress = focus.pressedId;
             dirty = false;
           }
         } catch (error) {
@@ -118,39 +129,52 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           painting = false;
         }
       }
-      function dispatch(event) {
+      function dispatch(event, bubble = true) {
         check();
         const pressed = focus.pressedId;
         // Painting here would route events to unshown controls and could race
         // an in-flight overlay write.
         if (publishingClock || !sameSize()) focus.invalidate();
+        let handled;
         batch(() => {
-          const handled = focus.dispatch(event);
+          handled = dispatchControl(event);
           if (handled || pressed !== focus.pressedId) invalidate();
-          if (handled) return;
+          if (handled || !bubble) return;
           for (const fn of [...listeners]) {
             if (listeners.has(fn)) sync(fn(event), "onInput callbacks");
           }
         });
+        return !closed && handled;
       }
-      return { draw, dispatch, dispose: close };
+      return { get focus() { return focus; }, draw, dispatch(event) { dispatch(event); }, dispose: close };
     });
     root.draw();
     first.end();
     return root;
   } catch (error) {
     first.end();
-    close();
+    try { close(); } catch { /* preserve setup or initial draw error */ }
     throw error;
   }
 }
 
 /** Use Tidal's Node session for input decoding, terminal restoration and pacing. */
 export async function render(setup, options = {}) {
+  const { onDispose } = options;
+  if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
   let root, hover, held = false;
   try {
     await runApp({
       ...options,
+      onDispose(ui) {
+        // Component cleanup must still be able to use screen-owned controls.
+        try { root?.dispose(); }
+        catch (error) {
+          try { Promise.resolve(onDispose?.(ui)).catch(noop); } catch { /* preserve the first error */ }
+          throw error;
+        }
+        return onDispose?.(ui);
+      },
       draw(ui, frame) {
         if (!root) root = attach(ui, setup, frame, frame);
         else root.draw(frame, hover);

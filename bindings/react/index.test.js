@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useState } from "react";
 import { Tidal, Attr, themes } from "tidal-kit";
+import { bindTextInput } from "tidal-kit/browser-input";
 import { TestScreen } from "tidal-kit/testing";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
@@ -796,4 +797,85 @@ test("hover, blur and an unfocused host frame each cancel once before a late rel
   root.dispatch(press);
   root.dispatch(release);
   assert.deepEqual(events, ["cancel", "move", "cancel", "cancel", "save"]);
+});
+
+test("IME edits update the current form synchronously and cannot follow a replacement editor", async t => {
+  let session, changes = 0, redraws = 0;
+  const fields = [];
+  const { root, ui } = await harness(t);
+  function Compose() {
+    session = useApp();
+    useInput(assert.fail);
+    const [draft, setDraft] = useState(null);
+    const [edits, setEdits] = useState(0);
+    useLayoutEffect(() => {
+      const field = session.ui.textArea();
+      fields.push(field);
+      setDraft(field);
+      return () => field.destroy();
+    }, []);
+    return h(Column, {}, h(Text, {}, "edits ", edits),
+      draft && h(View, { id: "draft", painter: draft, onEdit: () => setEdits(++changes) }));
+  }
+  root.render(h(Compose, { key: "a" }));
+  assert.equal(session.ui, ui);
+  assert.equal(session.focus, root.focus);
+  assert.equal(root.focus.id, "draft");
+  const input = Object.assign(new EventTarget(), { localName: "textarea", value: "" });
+  const emit = (type, data = "") => input.dispatchEvent(Object.assign(new Event(type), { data }));
+  const detach = bindTextInput(input, root.focus, () => { root.draw(); redraws++; });
+  t.after(detach);
+  emit("compositionstart");
+  emit("compositionend", "海");
+  assert.equal(fields[0].value, "海");
+  assert.equal(changes, 1);
+  assert.equal(redraws, 1);
+  assert.match(ui.snapshot(), /海/);
+  assert.match(ui.snapshot(), /edits 1/);
+  emit("compositionstart");
+  root.render(h(Compose, { key: "b" }));
+  assert.throws(() => fields[0].value, /closed/);
+  emit("compositionend", "誤");
+  assert.equal(fields[1].value, "");
+  assert.equal(changes, 1);
+  emit("compositionstart");
+  emit("compositionend", "波");
+  assert.equal(fields[1].value, "波");
+  assert.equal(changes, 2);
+  emit("compositionstart");
+  root.unmount();
+  const before = redraws;
+  emit("compositionend", "遅");
+  assert.equal(redraws, before);
+  assert.equal(root.focus.dispatch(key("enter")), false);
+  assert.equal(root.focus.id, undefined);
+  assert.equal(changes, 2);
+  assert.equal(ui.measure("海"), 2);
+});
+
+test("direct focus and cancelled pointer capture repaint an otherwise idle button tree", async t => {
+  const options = { id: "save", activateOn: "release", onActivate: assert.fail };
+  const { ui, root } = await harness(t);
+  let unhandled = 0;
+  function Actions() {
+    useInput(() => { unhandled++; });
+    return h(Column, {}, h(Button, { id: "first" }, "First"), h(Button, options, "Save"));
+  }
+  root.render(h(Actions));
+  ui.render();
+  assert.ok(root.focus.focus("save"));
+  root.draw();
+  assert.ok(ui.render().length > 0);
+  const { x, y } = root.focus.bounds();
+  assert.equal(root.focus.dispatch({ type: "mouse", kind: "press", button: "left", x, y }), true);
+  root.draw();
+  assert.equal(root.focus.pressedId, "save");
+  assert.ok(ui.render().length > 0);
+  assert.ok(root.focus.cancelPointer());
+  root.draw();
+  assert.ok(ui.render().length > 0);
+  assert.equal(root.focus.dispatch(key("escape")), false);
+  assert.equal(unhandled, 0);
+  root.dispatch(key("escape"));
+  assert.equal(unhandled, 1);
 });

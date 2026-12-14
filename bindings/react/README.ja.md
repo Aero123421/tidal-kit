@@ -81,7 +81,7 @@ await App.render(<Panel />, { mouse: true, focus: true });
 | 仮想リスト | `VirtualList` は itemCount、start、rows、renderItem(index) を受け取ります。1 項目は 1 行です。表示位置をアプリ側で管理します。 |
 | 入力 | `useInput(callback, enabled?)` はキー・マウス・フォーカス・貼り付けを区別します。`useKey` はキーだけを受け取ります。選択中のボタンやダイアログが処理したイベントは届きません。 |
 | 画面情報 | `useSize()` が width と height を返します。`useFrame(enabled?)` は time、delta を秒で、focused を真偽値で返します。 |
-| 制御 | `useApp()` で stop と redraw を取得します。 |
+| 制御 | `useApp()` で `ui`、`focus`、`stop`、`redraw` を取得します。 |
 
 自動描画は fps を省略すると 自動更新の useFrame または動作中の Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
 
@@ -177,6 +177,57 @@ try {
 - `Stack` の末尾に `Modal` を置き、同じ階層のダイアログには一意で安定した ID を付けます。領域が縮むと位置指定したダイアログは内側に移動します。外側のクリックは背面に届きません。選択中のビューが Esc を処理しなければ `onDismiss` が呼ばれます。閉じると元の層の入力先に戻ります。
 - `<Modal id="menu" anchor="file" width={18} height={4} dismissOnOutsidePress onDismiss={close}>` で、先に配置した ID が `file` のボタンにメニューを付けます。ボタンが消えると背面への入力を遮ったまま非表示になるため、閉じる処理を用意してください。外側の左クリックはボタンを離すまで背面に届きません。
 - 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で React が変更をコミットすると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
+
+## ブラウザーで日本語を入力する
+
+`useApp()` から画面 `ui` と `focus` を取得できます。Node の `render` でも、エディターを一度だけ作って終了処理で解放できます。終了処理は `onDispose(ui)` と画面の破棄より先に実行されます。
+
+ブラウザーでは、作成済みの `Tidal`、描画用の canvas、文字入力専用の空の textarea を渡します。IME とポインターの入力先には同じ `root.focus` を使います。
+
+```tsx
+import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
+import { CanvasRenderer } from "tidal-kit/canvas";
+import { useLayoutEffect, useState } from "react";
+import type { TextArea, Tidal } from "tidal-kit";
+import { View, createRoot, useApp } from "tidal-kit-react";
+
+function Draft() {
+  const { ui } = useApp();
+  const [field, setField] = useState<TextArea | null>(null);
+  useLayoutEffect(() => {
+    const editor = ui.textArea({ wrap: "word" });
+    setField(editor);
+    return () => editor.destroy();
+  }, [ui]);
+  return field && <View id="draft" painter={field} />;
+}
+
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+  const screen = new CanvasRenderer(canvas.getContext("2d")!);
+  let pending: number | undefined;
+  function redraw() {
+    pending ??= requestAnimationFrame(() => {
+      pending = undefined;
+      root.draw();
+      screen.present(ui);
+    });
+  }
+  const root = createRoot(ui, { redraw });
+  root.render(<Draft />);
+  screen.present(ui);
+  const keyboard = bindTextInput(input, root.focus, redraw);
+  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+  input.focus();
+  return () => {
+    keyboard();
+    pointer();
+    root.unmount();
+    if (pending !== undefined) cancelAnimationFrame(pending);
+  };
+}
+```
+
+`attachDraft` の戻り値を呼んでから `ui.destroy()` で画面を破棄します。ブラウザー用のバインディングはコントロールだけに入力を送ります。未処理のイベントを `useInput` にも渡す場合は、独自に変換したイベントを `root.dispatch(event)` で送ります。同じイベントの二重送信は避けてください。
 
 ## ヘッドレスで確かめる
 

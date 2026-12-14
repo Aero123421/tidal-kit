@@ -6,6 +6,8 @@
 
 Solid の signal と effect で Tidal Kit の端末画面を更新する小さなアダプターです。Node.js 20 以上の ESM 用です。画面は Tidal Kit の `box`、`row`、`button` などを組み合わせて返します。JSX コンパイラーや DOM は不要です。Solid JSX の独自レンダラーは含みません。
 
+Node でも Solid の型定義は DOM 型を参照します。TypeScript の `lib` を明示する場合は `["ES2022", "DOM"]` を指定してください。実行時には DOM は不要です。
+
 ## 動かす
 
 配布アーカイブ 2 個を同じディレクトリに置いた場合は、アプリ側で次のように導入できます。peer 依存は `tidal-kit@^2.0.0` と `solid-js@~1.9.0` です。Solid 1.9.20 で確認しました。
@@ -45,6 +47,7 @@ await render(({ onInput, stop, size }) => {
 | `size()` | 端末の列数と行数を `width`、`height` で取得 |
 | `frame()` | 経過秒数 `time`、前回との差 `delta`、フォーカス状態 `focused` を取得 |
 | `onInput(fn)` | フォーカス中のコントロールが処理しなかった入力を同期処理。戻り値で購読を解除 |
+| `ui` | 文字列の幅を測定し、入力欄などの部品を作成。画面の破棄はホストが担当 |
 | `focus` | コントロールのフォーカス管理。ボタンとモーダルには一意の `id` を指定 |
 | `redraw()` | `Viewport` など signal 以外の状態を変更したときに再描画を要求 |
 | `stop()` | セッションを終了 |
@@ -133,6 +136,50 @@ try {
 - 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で追跡対象が変わると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
 
 RGB24 の配列を signal で扱う場合は `view((ui, bounds) => ui.drawRGB(width, height, rgb(), bounds))` を返します。元画像の寸法は画素単位、表示領域はセル単位です。新しい配列を signal に渡すと再描画を予約します。
+
+## ブラウザーで日本語を入力する
+
+`setup` から画面 `ui` と `focus` を取得できます。Node の `render` でも、エディターを一度だけ作って終了処理で解放できます。終了処理は `onDispose(ui)` と画面の破棄より先に実行されます。
+
+ブラウザーでは、作成済みの `Tidal`、描画用の canvas、文字入力専用の空の textarea を渡します。IME とポインターの入力先には同じ `root.focus` を使います。
+
+```ts
+import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
+import { CanvasRenderer } from "tidal-kit/canvas";
+import type { Tidal } from "tidal-kit";
+import { mount, onCleanup, view, type Setup } from "tidal-kit-solid";
+
+const draft: Setup = ({ ui }) => {
+  const field = ui.textArea({ wrap: "word" });
+  onCleanup(() => field.destroy());
+  return () => view(field, { id: "draft" });
+};
+
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+  const screen = new CanvasRenderer(canvas.getContext("2d")!);
+  let pending: number | undefined;
+  function redraw() {
+    pending ??= requestAnimationFrame(() => {
+      pending = undefined;
+      root.draw();
+      screen.present(ui);
+    });
+  }
+  const root = mount(ui, draft, { redraw });
+  screen.present(ui);
+  const keyboard = bindTextInput(input, root.focus, redraw);
+  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+  input.focus();
+  return () => {
+    keyboard();
+    pointer();
+    root.dispose();
+    if (pending !== undefined) cancelAnimationFrame(pending);
+  };
+}
+```
+
+`attachDraft` の戻り値を呼んでから `ui.destroy()` で画面を破棄します。ブラウザー用のバインディングはコントロールだけに入力を送ります。未処理のイベントを `onInput` にも渡す場合は、独自に変換したイベントを `root.dispatch(event)` で送ります。同じイベントの二重送信は避けてください。
 
 ## 端末を使わずに描画する
 

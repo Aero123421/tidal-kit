@@ -167,11 +167,16 @@ function attach(ui, { stop = noop, redraw = noop }) {
   let publishingClock = false;
   const listeners = new Set();
   const focus = new Focus();
+  let paintedId, paintedPress;
+  // Browser bridges need the real Focus (including ownership checks), but
+  // control callbacks must commit through the reconciler, as in root.dispatch.
+  const dispatchControl = focus.dispatch.bind(focus);
+  focus.dispatch = event => !closed && dispatch(event, false);
   const pending = { ui, tree: () => hostTree(root) };
   const size = store(Object.freeze({ width: ui.width, height: ui.height }));
   const clock = store(initial);
   const session = {
-    controls: Object.freeze({ stop, redraw }), listeners, size, clock, measure: s => ui.measure(s),
+    controls: Object.freeze({ ui, focus, stop, redraw }), listeners, size, clock, measure: s => ui.measure(s),
   };
   function requestPaint() {
     dirty = true;
@@ -191,7 +196,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
     if (closed) throw new Error("Root is unmounted");
   }
   const host = createHost(root, reason => {
-    failure = reason instanceof Error ? reason : new Error(String(reason));
+    failure ??= reason instanceof Error ? reason : new Error(String(reason));
     root.dirty();
   });
 
@@ -216,20 +221,23 @@ function attach(ui, { stop = noop, redraw = noop }) {
     check();
     // Custom views may read mutable controllers and reserve image placements
     // between overlay.begin() and overlay.prepare(), even on a clean commit.
-    if (!dirty && !focus.hasViews) return;
+    if (!dirty && !focus.hasViews && paintedId === focus.id && paintedPress === focus.pressedId) return;
     ui.draw(hostTree(root), { focus });
+    paintedId = focus.id;
+    paintedPress = focus.pressedId;
     dirty = false;
   }
-  function dispatch(event) {
+  function dispatch(event, bubble = true) {
     check();
     const pressed = focus.pressedId;
     // Input may arrive during an asynchronous overlay write. Never paint here.
     if (publishingClock || !sameSize()) focus.invalidate();
+    let handled;
     host.sync(() => {
-      const handled = focus.dispatch(event);
+      handled = dispatchControl(event);
       // An unrelated shortcut can disarm a held button and still belong to the app.
       if (handled || pressed !== focus.pressedId) requestPaint();
-      if (handled) return;
+      if (handled || !bubble) return;
       for (const listener of [...listeners]) {
         if (!listeners.has(listener)) continue;
         const result = listener(event);
@@ -239,9 +247,12 @@ function attach(ui, { stop = noop, redraw = noop }) {
         }
       }
     });
+    if (!bubble && closed) return false;
     check();
+    return handled;
   }
   return {
+    get focus() { return focus; },
     get clockActive() { return !closed && clock.active; },
     render(element, frame) {
       check();
@@ -278,14 +289,17 @@ function attach(ui, { stop = noop, redraw = noop }) {
         painting = false;
       }
     },
-    dispatch,
+    dispatch(event) { dispatch(event); },
     unmount() {
       if (closed) return;
       closed = true;
       listeners.clear();
       // Cancel previews before component cleanup releases their controllers.
+      const previous = failure;
       try { focus.reset(); }
       finally { host.unmount(); }
+      // React reports effect cleanup errors to the host, not to unmount().
+      if (!previous && failure) throw failure;
     },
   };
 }
@@ -297,14 +311,24 @@ export function createRoot(ui, controls = {}) {
 
 /** Node owns the terminal. With no explicit fps the clock runs only while observed. */
 export async function render(element, options = {}) {
-  const { fps, animating, ...settings } = options;
+  const { fps, animating, onDispose, ...settings } = options;
   if (animating !== undefined && typeof animating !== "function")
     throw new TypeError("Expected an animating() function");
+  if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
   let root, hover, held = false;
   try {
     await runApp({
       ...settings, fps: fps ?? 24,
       animating: () => (fps !== undefined || root?.clockActive) && (animating?.() ?? true),
+      onDispose(ui) {
+        // Component cleanup must still be able to use screen-owned controls.
+        try { root?.unmount(); }
+        catch (error) {
+          try { Promise.resolve(onDispose?.(ui)).catch(noop); } catch { /* preserve the first error */ }
+          throw error;
+        }
+        return onDispose?.(ui);
+      },
       draw(ui, frame) {
         if (!root) {
           root = createRoot(ui, frame);

@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import type {
   AppOptions, Box as BoxLayout, Container, Controls, Frame, InputEvent,
-  KeyEvent, Layout, Painter, TextLayout, Tidal, ViewLayout,
+  Focus, KeyEvent, Layout, Painter, TextLayout, Tidal, ViewBounds, ViewController, ViewLayout,
 } from "tidal-kit";
 export { Attr, defaultTheme, themes } from "tidal-kit";
 export type { Theme } from "tidal-kit";
@@ -14,7 +14,14 @@ export type GridProps = Parameters<typeof import("tidal-kit").grid>[0] & { child
 export type ButtonProps = Parameters<typeof import("tidal-kit").button>[1] & { children?: TextProps["children"] };
 export type StackProps = Parameters<typeof import("tidal-kit").stack>[0] & { children?: ReactNode };
 export type ModalProps = Parameters<typeof import("tidal-kit").modal>[0] & { children?: ReactNode };
-export type ViewProps = ViewLayout & { painter: Painter };
+type PassivePainter = ((ui: Tidal, bounds: ViewBounds) => void) | (ViewController & { handle?: never });
+type ViewOptions<T> = ViewLayout & (
+  | { painter: T; id: string }
+  | { painter: T; focusable: false; pointerOnly?: false }
+  | { painter: PassivePainter; focusable?: false; pointerOnly?: false }
+);
+/** Interactive controllers and pointer targets require an id. */
+export type ViewProps = ViewOptions<Painter>;
 export type ProgressProps = Layout & { value: number };
 export type SpinnerProps = TextLayout & {
   variant?: "dots" | "wave" | "ascii";
@@ -36,6 +43,7 @@ export function Button(props: ButtonProps): ReactElement;
 export function Stack(props: StackProps): ReactElement;
 export function Modal(props: ModalProps): ReactElement;
 export function Text(props: TextProps): ReactElement;
+export function View(props: ViewOptions<ViewController>): ReactElement;
 export function View(props: ViewProps): ReactElement;
 export function Progress(props: ProgressProps): ReactElement;
 export function Spacer(props: { flex?: number }): ReactElement;
@@ -44,7 +52,12 @@ export function VirtualList(props: VirtualListProps): ReactElement;
 export type RenderOptions = Omit<AppOptions, "draw" | "onEvent">;
 export interface Time extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> { readonly time: number; readonly delta: number; readonly focused?: boolean }
 export interface Size { readonly width: number; readonly height: number }
-export function useApp(): Readonly<Controls>;
+export interface Session extends Controls {
+  /** Borrowed for the component lifetime. The host owns presentation and destruction. */
+  readonly ui: Tidal;
+  readonly focus: Focus;
+}
+export function useApp(): Readonly<Session>;
 export function useSize(): Size;
 /** "manual" observes draws without starting a periodic clock. */
 export function useFrame(enabled?: boolean | "manual"): Readonly<Time & Pick<Frame, "focused" | "reducedMotion" | "requestFrame">>;
@@ -55,6 +68,8 @@ export function useInput(callback: (event: InputEvent) => void, enabled?: boolea
 /** Synchronous callback. Returning a promise is a runtime error. */
 export function useKey(callback: (event: KeyEvent) => void, enabled?: boolean): void;
 export interface Root {
+  /** Pass to browser input bindings. Routes to mounted controls only. */
+  readonly focus: Focus;
   /** Automatic clock subscribers remain. False for manual-only or unmounted roots. */
   readonly clockActive: boolean;
   /** Reconcile and draw. Call ui.render() separately to commit the frame. */

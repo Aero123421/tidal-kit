@@ -6,6 +6,8 @@ Build terminal interfaces with Solid signals, effects and Tidal Kit’s layout f
 
 **Unpublished 2.0.0 release candidate.** The peer dependencies are `tidal-kit@^2.0.0` and `solid-js@~1.9.0`. The examples use Solid 1.9.20.
 
+Solid’s type declarations reference DOM types even in Node. If you set TypeScript’s `lib` explicitly, use `["ES2022", "DOM"]`. Node needs no DOM at runtime.
+
 ## Try the packaged demo
 
 Copy the two tarballs from the full SDK’s `dist/npm/` directory into your project. npm also needs Solid in its cache or access to your configured registry.
@@ -47,6 +49,7 @@ await render(({ onInput, stop, size }) => {
 | `size()` | Read the current terminal `width` and `height` in cells. |
 | `frame()` | Read elapsed `time` and `delta` in seconds, plus `focused`. |
 | `onInput(fn)` | Handle events left over after focused controls. The return value unsubscribes early. |
+| `ui` | Measure text or create controls on the host-owned screen. |
 | `focus` | Manage focus. Give buttons and modals unique IDs. Use **Tab** and **Shift+Tab** to navigate. |
 | `redraw()` | Request a repaint after changing state outside Solid, such as a `Viewport`. |
 | `stop()` | End the session and let the terminal restore its previous state. |
@@ -135,6 +138,50 @@ try {
 ```
 
 Use `view(painter, options)` for a synchronous drawing function or a controller with `draw` and optional `handle`. Controllers with `handle` take focus by default and need a unique ID. The host clears the assigned area. Draw within the absolute cell coordinates in `bounds`. Signal reads inside a painter are tracked. Keep the controller between frames and destroy externally owned resources after rendering stops.
+
+## Edit a draft with a browser IME
+
+`setup` provides the borrowed screen `ui` and `focus`. The same editor setup works in Node with `render`. Component cleanup runs before `onDispose(ui)` and before the host destroys the screen.
+
+In a browser, pass an existing `Tidal`, a sized canvas and a dedicated empty textarea. Route both IME and pointer events through `root.focus`.
+
+```ts
+import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
+import { CanvasRenderer } from "tidal-kit/canvas";
+import type { Tidal } from "tidal-kit";
+import { mount, onCleanup, view, type Setup } from "tidal-kit-solid";
+
+const draft: Setup = ({ ui }) => {
+  const field = ui.textArea({ wrap: "word" });
+  onCleanup(() => field.destroy());
+  return () => view(field, { id: "draft" });
+};
+
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+  const screen = new CanvasRenderer(canvas.getContext("2d")!);
+  let pending: number | undefined;
+  function redraw() {
+    pending ??= requestAnimationFrame(() => {
+      pending = undefined;
+      root.draw();
+      screen.present(ui);
+    });
+  }
+  const root = mount(ui, draft, { redraw });
+  screen.present(ui);
+  const keyboard = bindTextInput(input, root.focus, redraw);
+  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+  input.focus();
+  return () => {
+    keyboard();
+    pointer();
+    root.dispose();
+    if (pending !== undefined) cancelAnimationFrame(pending);
+  };
+}
+```
+
+Call the returned function before `ui.destroy()`. The browser bindings send input to controls only. For a custom event source, `root.dispatch(event)` also forwards unhandled events to `onInput`. Send each event through just one path.
 
 ## Test without a terminal
 
