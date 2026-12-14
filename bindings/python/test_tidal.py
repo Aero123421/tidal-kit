@@ -2986,6 +2986,84 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_pointer_only_hint_keeps_editor_active(self):
+        with Focus() as focus, Field("sea") as field, Tidal(12, 3) as ui:
+            span, = ui.hints(0, 2, 12, [Hint("F1", "Help")]).spans
+            hint = Region(2, span.x, 2, span.width, 1, capture=True, pointer_only=True)
+            regions = [hint, Region(1, 0, 0, 12, 1), Region(3, 0, 1, 12, 1)]
+            self.assertEqual(focus.sync(ui, regions), 1)
+            self.assertEqual(focus.hit(0, 2), 2)
+            self.assertEqual(focus.bounds(2), hint.area)
+            self.assertFalse(focus.set(2))
+            press = MouseEvent("left", "press", 1, 2)
+            route = focus.route(press)
+            self.assertEqual((route.target, route.captured, route.focused), (2, 2, 1))
+            self.assertEqual(focus.sync(ui, regions), 1)
+            self.assertEqual(focus.pressed, 2)
+            move = focus.route(replace(press, kind="move", y=0))
+            self.assertEqual((move.target, move.captured, move.inside), (2, 2, False))
+            self.assertIsNone(focus.pressed)
+            focus.route(replace(press, kind="move"))
+            self.assertEqual(focus.pressed, 2)
+            focus.route(replace(press, kind="release"))
+            self.assertEqual((focus.confirmed, focus.current), (2, 1))
+            for event in (KeyEvent("char", "s"), PasteEvent(b"ide")):
+                self.assertEqual(focus.route(event).target, 1)
+                self.assertEqual(field.handle(event), FieldResult.EDITED)
+            self.assertEqual(field.text, "seaside")
+            self.assertEqual(focus.route(KeyEvent("tab", shift=True)).focused, 3)
+            self.assertEqual(focus.route(KeyEvent("tab")).focused, 1)
+
+    def test_pointer_only_without_keyboard_owner(self):
+        item = Region(2, 0, 0, 4, 1, pointer_only=True)
+        click = MouseEvent("left", "press", 0, 0)
+        with Tidal(4, 1) as ui, Focus() as focus:
+            for capture in (False, True):
+                targets = [replace(item, capture=capture)]
+                self.assertIsNone(focus.sync(ui, targets))
+                self.assertFalse(focus.set(2))
+                for event in (KeyEvent("enter"), KeyEvent("char", " "), KeyEvent("tab")):
+                    self.assertIsNone(focus.route(event).target)
+                    self.assertIsNone(focus.current)
+                    self.assertIsNone(focus.confirmed)
+                route = focus.route(click)
+                self.assertEqual(route.target, 2)
+                self.assertEqual(route.captured, 2 if capture else None)
+                self.assertIsNone(focus.sync(ui, targets))
+                self.assertEqual(focus.pressed, 2 if capture else None)
+                focus.route(replace(click, kind="release"))
+                self.assertEqual(focus.confirmed, 2 if capture else None)
+                self.assertIsNone(focus.current)
+            with self.assertRaises(TypeError):
+                focus.sync(ui, [replace(item, pointer_only=1)])
+            self.assertIsNone(focus.hit(0, 0))
+
+    def test_pointer_only_capture_cancel_and_recover_hover(self):
+        first = Region(1, 0, 0, 8, 1)
+        second = Region(2, 0, 1, 8, 1)
+        hint = Region(3, 0, 2, 8, 1, pointer_only=True, capture=True)
+        press = MouseEvent("left", "press", 2, 2)
+        for loss in ("set", "remove", "modal", "hover"):
+            with self.subTest(loss=loss), Tidal(8, 3) as ui, Focus() as focus:
+                focus.sync(ui, [first, second, hint])
+                focus.route(press)
+                self.assertEqual(focus.pressed, 3)
+                if loss == "set":
+                    self.assertTrue(focus.set(2))
+                elif loss == "remove":
+                    self.assertEqual(focus.sync(ui, [second, hint]), 2)
+                elif loss == "modal":
+                    dialog = Region(4, 0, 2, 8, 1, capture=True, modal=True)
+                    self.assertEqual(focus.sync(ui, [first, second, hint, dialog], modal=True), 4)
+                else:
+                    hover = focus.route(MouseEvent("none", "move", 2, 1))
+                    self.assertEqual((hover.target, hover.focused, hover.captured), (2, 1, None))
+                self.assertIsNone(focus.pressed)
+                stale = focus.route(replace(press, kind="release"))
+                self.assertTrue(stale.consumed)
+                self.assertIsNone(stale.target)
+                self.assertIsNone(focus.confirmed)
+
     def test_invalidate_blocks_input_and_preserves_modal_restore(self):
         root = [Region(1, 0, 0, 4, 1), Region(2, 4, 0, 4, 1, capture=True)]
         modal = root + [replace(r, id=r.id + 2, modal=True) for r in root]

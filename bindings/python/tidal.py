@@ -3565,7 +3565,7 @@ def place_popup(bounds: _Area, anchor: _Area, width: int, height: int, *,
 
 @dataclass(frozen=True)
 class Region:
-    """A stable, nonzero integer ID and its absolute cell rectangle."""
+    """An absolute cell rectangle with a stable ID. Pointer-only targets skip keyboard focus."""
     id: int
     x: int
     y: int
@@ -3574,6 +3574,7 @@ class Region:
     disabled: bool = False
     capture: bool = False
     modal: bool = False
+    pointer_only: bool = False
 
     @property
     def area(self) -> tuple[int, int, int, int]:
@@ -3662,7 +3663,8 @@ class Focus(_Owned):
                     raise ValueError("Too many focus regions")
                 if not isinstance(region, Region):
                     raise TypeError("Expected a Region")
-                flags = _flag(region.disabled) | _flag(region.capture) << 1 | _flag(region.modal) << 2
+                flags = (_flag(region.disabled) | _flag(region.capture) << 1 |
+                         _flag(region.modal) << 2 | _flag(region.pointer_only) << 3)
                 packed[count][:] = [_focus_id(region.id), *map(_uint, region.area), flags]
                 count += 1
         except BaseException:
@@ -3674,7 +3676,10 @@ class Focus(_Owned):
             raise
         if not self._api.sync(self._ctx, ui._ctx, packed, count, overlay):
             self._remember(None)
-            raise ValueError("Expected unique region IDs and modal regions only in a modal frame")
+            message = "Expected unique region IDs and modal regions only in a modal frame"
+            if any(row[5] & 8 for row in packed[:count]):
+                message += ". Pointer-only regions also require a matching native library"
+            raise ValueError(message)
         previous, self._scope = self._scope, (weakref.ref(ui), overlay)
         return self._remember(self.current, scope_changed=previous != self._scope)
 
@@ -3689,7 +3694,7 @@ class Focus(_Owned):
         self._remember(None, scope_changed=True)
 
     def set(self, control_id: int) -> bool:
-        """Focus a visible, enabled control in the active scope."""
+        """Focus an eligible keyboard target. Return False for pointer-only regions."""
         control_id = _focus_id(control_id)
         if not self._api.set(self._ctx, control_id):
             return False

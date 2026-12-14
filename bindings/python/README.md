@@ -147,6 +147,33 @@ On a screen or canvas, `hints(x, y, width, items)` replaces one row. Higher `pri
 
 The caller handles input. Pass `pressed=index` for feedback without moving hints. Use `theme=...` or supply `key_fg`, `key_bg`, `key_attrs`, `label_fg`, `label_bg` and `label_attrs` individually.
 
+### Click a hint without moving keyboard focus
+
+Use `pointer_only=True` for a shortcut that already has a keyboard alternative. This example routes both **F1** and a click to Help while the search field keeps keyboard focus.
+
+```python
+from tidal import Field, Focus, Hint, KeyEvent, MouseEvent, Region, Tidal, measure_hints
+
+with Field("sea") as search, Focus() as focus, Tidal(16, 2) as ui:
+    items = [Hint("F1", "Help")]
+    span, = measure_hints(items, ui.width).spans
+    hint = Region(2, span.x, 1, span.width, 1, capture=True, pointer_only=True)
+    focus.sync(ui, [Region(1, 0, 0, ui.width, 1), hint])
+    search.draw(ui)
+    ui.hints(0, 1, ui.width, items, pressed=0 if focus.pressed == hint.id else None)
+
+    def wants_help(event):
+        route = focus.route(event)
+        return focus.confirmed == hint.id or (route.target == 1 and event == KeyEvent("f1"))
+
+    assert wants_help(KeyEvent("f1"))
+    assert not wants_help(MouseEvent("left", "press", 0, 1))
+    assert wants_help(MouseEvent("left", "release", 0, 1))
+    assert focus.current == 1
+```
+
+Pointer-only regions participate in `hit()` and `bounds()`. They skip Tab navigation, reject `focus.set()` and never receive keyboard activation. Set `capture=True` for held feedback and release-inside confirmation. A change of keyboard owner, a modal switch or motion with no button down cancels the gesture.
+
 ## Color a reading and scroll its details
 
 ```python
