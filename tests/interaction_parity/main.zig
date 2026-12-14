@@ -110,4 +110,52 @@ pub fn main() !void {
     try out.writeByte(0);
     _ = try ui.present(out);
     try out.writeByte(0);
+
+    c.clear(.{ .bg = 0x101820 });
+    const strip = c.view(.{ .x = 1, .y = 1, .w = 10, .h = 5 });
+    const harbor = t.design.preset(.harbor);
+    const actions = [_]t.hints.Item{
+        .{ .key = "e\u{301}", .label = "編集" },
+        .{ .key = "海", .label = "Go", .compact = "" },
+        .{ .key = "?", .label = "Help" },
+    };
+    const opts = t.hints.BarOptions{
+        .variant = .toolbar,
+        .alignment = .center,
+        .wrap = true,
+        .padding = 0,
+        .separator = "·",
+        .theme = harbor,
+        .primary = 0,
+        .trailing = 1,
+        .surface = .{ .fg = harbor.muted, .bg = harbor.bg, .attrs = .{ .reverse = true } },
+        .hovered = 0,
+        .selected = 1,
+        .pressed = 2,
+        .disabled = 1 << 2,
+        .label = .{ .fg = 0xabcdef, .bg = 0x123456, .attrs = .{ .italic = true } },
+        .divider = t.design.style(harbor, .keycap, .{ .focused = true }),
+    };
+    for ([_]t.Rect{ .{ .w = 20, .h = 4 }, .{ .y = 4, .w = 20, .h = 1 } }) |rect| {
+        const layout = try t.hints.bar(strip.view(rect), &actions, opts);
+        try std.testing.expectEqual(harbor.muted, layout.background);
+        for (0..rect.h) |y| {
+            for (0..10) |x| {
+                try out.writeByte(if (layout.hit(x, y)) |i| '0' + @as(u8, @intCast(i)) else '.');
+            }
+        }
+        try out.writeByte(0);
+    }
+    for ([_][]const u8{ "Play", "Pause" }, 0..) |caption, i| {
+        const row_view = c.view(.{ .y = i * 6, .w = 12, .h = 1 });
+        const playback = try t.hints.bar(row_view, &.{
+            .{ .key = "P", .label = caption }, .{ .key = "Q" },
+        }, .{ .reserve = &.{7} });
+        try std.testing.expect((playback.hit(6, 0) != null) == (i == 1));
+        try std.testing.expect(playback.hit(9, 0) == 1);
+    }
+    try t.snapshot.write(&ui.grid, out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

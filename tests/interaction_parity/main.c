@@ -3,6 +3,7 @@
 #include <io.h>
 #endif
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <tidal_app.h>
 
@@ -155,6 +156,62 @@ int main(void) {
         CHECK(form.stacked == 1 - i && form.height == 3 - i && !form.label_clipped && !form.message_clipped);
         tidal_rect input = tidal_subrect(rows[i], form.input);
         CHECK(tidal_text_in(ui, input, 0, 0, "Ada", 3, 0x90abc0, 0x101820, TIDAL_DIM) == 3);
+    }
+    size = tidal_snapshot(ui, snap, sizeof snap);
+    CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);
+    size = tidal_render(ui);
+    CHECK(size && size != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, size, stdout) == size);
+    CHECK(putchar(0) != EOF);
+
+    tidal_clear(ui, 0x101820);
+    const tidal_rect strip = {1, 1, 10, 5}, parts[] = {{0, 0, 20, 4}, {0, 4, 20, 1}};
+    const tidal_hint actions[] = {
+        {"e\xcc\x81", 3, "編集", 6, NULL, 0, 0},
+        {"海", 3, "Go", 2, "", 0, 0},
+        {"?", 1, "Help", 4, NULL, 0, 0},
+    };
+    CHECK(tidal_theme_preset(TIDAL_PRESET_HARBOR, &t));
+    tidal_hint_bar_options opts = {
+        TIDAL_HINT_TOOLBAR, TIDAL_CENTER, 0, 1, 1, 1, 2, 0, 3, 1 << 2, 0,
+        TIDAL_HINT_LABEL | TIDAL_HINT_DIVIDER | TIDAL_HINT_SURFACE,
+        {0, 0, 0}, {0xabcdef, 0x123456, TIDAL_ITALIC},
+        {t.muted, t.bg, TIDAL_REVERSE}, {0, 0, 0}, 1, 2, "·", 2, NULL, 0
+    };
+    CHECK(tidal_design_style(&t, TIDAL_ROLE_KEYCAP, TIDAL_STATE_FOCUSED, &opts.divider));
+    for (unsigned p = 0; p < 2; ++p) {
+        tidal_rect area = tidal_subrect(strip, parts[p]);
+        tidal_hint_placement slots[3];
+        tidal_hint_bar_layout layout;
+        CHECK(tidal_hint_bar(ui, &area, actions, 3, &opts, &t, slots, &layout) == 3 - p);
+        CHECK(layout.background == t.muted);
+        CHECK(layout.variant == (p ? TIDAL_HINT_KEYCAPS : TIDAL_HINT_TOOLBAR));
+        for (unsigned y = 0; y < area.h; ++y) {
+            for (unsigned x = 0; x < area.w; ++x) {
+                int target = '.';
+                for (unsigned i = 0; i < 3; ++i) {
+                    tidal_rect b = slots[i].bounds;
+                    if (!slots[i].disabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+                        target = '0' + i;
+                }
+                CHECK(putchar(target) != EOF);
+            }
+        }
+        CHECK(putchar(0) != EOF);
+    }
+    const uint32_t reserve[] = {7};
+    tidal_hint_bar_options playback;
+    memset(&playback, 0, sizeof playback);
+    playback.reserve = reserve;
+    playback.reserve_len = 1;
+    for (unsigned y = 0; y <= 6; y += 6) {
+        const tidal_rect area = {0, y, 12, 1};
+        const tidal_hint items[] = {
+            {"P", 1, y ? "Pause" : "Play", y ? 5u : 4u, NULL, 0, 0},
+            {"Q", 1, "", 0, NULL, 0, 0},
+        };
+        tidal_hint_placement slots[2];
+        CHECK(tidal_hint_bar(ui, &area, items, 2, &playback, NULL, slots, NULL) == 2);
+        CHECK(slots[0].bounds.w == (y ? 7u : 6u) && slots[1].bounds.x == 9);
     }
     size = tidal_snapshot(ui, snap, sizeof snap);
     CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);

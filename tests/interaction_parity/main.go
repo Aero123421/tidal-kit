@@ -114,4 +114,46 @@ func main() {
 		must(screen.Text(area.X+form.Input.X, area.Y+form.Input.Y, "Ada", style))
 	}
 	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
+
+	check(screen.Clear(0x101820))
+	strip := must(screen.View(ui.Rect{X: 1, Y: 1, Width: 10, Height: 5}))
+	harbor := must(ui.ThemePreset(ui.PresetHarbor))
+	divider := must(harbor.DesignStyle(ui.RoleKeycap, ui.StateFocused))
+	actions := []ui.Hint{
+		{Key: "e\u0301", Label: "編集"},
+		{Key: "海", Label: "Go", Compact: &bare},
+		{Key: "?", Label: "Help"},
+	}
+	zero, hovered, selected, pressed, separator := 0, 0, 1, 2, "·"
+	opts := ui.HintBarOptions{
+		Variant: ui.HintToolbar, Alignment: ui.AlignCenter, Wrap: true, Padding: &zero, Separator: &separator,
+		Theme: &harbor, Primary: &zero, Trailing: &selected, Hovered: &hovered, Selected: &selected, Pressed: &pressed, Disabled: []int{2},
+		Surface: &ui.Style{FG: harbor.Muted, BG: harbor.BG, Attrs: ui.Reverse},
+		Label:   &ui.Style{FG: 0xabcdef, BG: 0x123456, Attrs: ui.Italic}, Divider: &divider,
+	}
+	for _, area := range []ui.Rect{{Width: 20, Height: 4}, {Y: 4, Width: 20, Height: 1}} {
+		layout := must(strip.HintBar(area, actions, opts))
+		if layout.Background != harbor.Muted {
+			panic("wrong reversed background")
+		}
+		for y := 0; y < area.Height; y++ {
+			for x := 0; x < 10; x++ {
+				if index, ok := layout.Hit(x, y); ok {
+					fmt.Print(index)
+				} else {
+					fmt.Print(".")
+				}
+			}
+		}
+		fmt.Print("\x00")
+	}
+	for i, caption := range []string{"Play", "Pause"} {
+		area := ui.Rect{Y: i * 6, Width: 12, Height: 1}
+		items := []ui.Hint{{Key: "P", Label: caption}, {Key: "Q"}}
+		bar := must(screen.HintBar(area, items, ui.HintBarOptions{Reserve: []int{7}}))
+		if _, hit := bar.Hit(6, 0); hit != (i == 1) || bar.Slots[1].Bounds.X != 9 {
+			panic("wrong reserved width")
+		}
+	}
+	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
 }

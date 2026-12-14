@@ -1,11 +1,14 @@
-"""Compare pointer mapping and slider interaction across SDKs. Use --prefix zig-out [--static]."""
+"""Compare interaction, layout and rendering across SDKs. Use --prefix zig-out [--static]."""
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Hint, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal, measure_form_row
+from tidal import (
+    Attr, Hint, HintBarOptions, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider,
+    Style, Theme, Tidal, measure_form_row, measure_hint_bar,
+)
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
@@ -15,6 +18,7 @@ RECORDS += ["derived colors", "high-contrast colors"]
 RECORDS += ["shortcut row", "held shortcut ANSI"]
 RECORDS += ["layer crops", "replayed ANSI"]
 RECORDS += ["responsive form", "validation ANSI"]
+RECORDS += ["toolbar hits", "fallback hits", "hint bars", "hint bar ANSI"]
 
 
 def python_client(library):
@@ -121,7 +125,41 @@ def python_client(library):
         yield ui.snapshot().encode()
         yield ui.render()
 
+        ui.clear(0x101820)
+        strip = ui.view(1, 1, 10, 5)
+        harbor = Theme.preset("harbor", library=library)
+        actions = [Hint("e\u0301", "編集"), Hint("海", "Go", ""), Hint("?", "Help")]
+        opts = HintBarOptions(
+            variant="toolbar", align="center", wrap=True, padding=0, separator="·",
+            theme=harbor, primary=0, trailing=1, hovered=0, selected=1, pressed=2, disabled=[2],
+            surface=Style(harbor.muted, harbor.bg, Attr.REVERSE),
+            label=Style(0xABCDEF, 0x123456, Attr.ITALIC),
+            divider=harbor.style("keycap", focused=True, library=library),
+        )
+        for top, height in ((0, 4), (4, 1)):
+            layout = strip.hint_bar(0, top, 20, height, actions, opts)
+            assert layout == measure_hint_bar(actions, 10, height, opts, library=library)
+            assert layout.background == harbor.muted
+            if top == 0:
+                assert layout.variant == "toolbar" and layout.shown == 3
+                assert layout.slots[2].bounds == (6, 2, 4, 2) and layout.hit(9, 3) is None
+            else:
+                assert layout.variant == "keycaps" and layout.shown == 2 and layout.slots[1].compact
+            hits = [layout.hit(x, y) for y in range(height) for x in range(10)]
+            targets = "".join("." if i is None else str(i) for i in hits)
+            assert targets == ("0000....11" * 2 + "." * 20 if top == 0 else "000000..11")
+            yield targets.encode()
+        label = ui.cell_at(1, 2)
+        assert (label.fg, label.bg, label.attrs) == (harbor.fg, harbor.selected, Attr.ITALIC | Attr.BOLD)
+        # Keep Q in place across Play/Pause without making the spare cell clickable.
+        for y, caption in ((0, "Play"), (6, "Pause")):
+            items = [Hint("P", caption), Hint("Q")]
+            bar = ui.hint_bar(0, y, 12, 1, items, HintBarOptions(reserve=(7,)))
+            assert bar.hit(6, 0) == (None if y == 0 else 0) and bar.hit(9, 0) == 1
+        yield ui.snapshot().encode()
+        yield ui.render()
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints, layers, forms")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints, layers, forms, hint bars")

@@ -43,10 +43,10 @@ def archive_names(target):
 # Shared with new.py. A glob alone silently omits a lost source file.
 # tests/doctor.py checks this list against both complete binding trees.
 BINDING_FILES = {
-    "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs", "src/session.rs", "src/canvas.rs", "src/hints.rs", "src/layer.rs", "src/form.rs",
+    "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs", "src/session.rs", "src/canvas.rs", "src/hints.rs", "src/design.rs", "src/layer.rs", "src/form.rs",
              "src/cells.rs", "src/diff.rs", "src/document.rs", "src/ffi.rs", "src/field.rs", "src/filter.rs", "src/grid.rs", "src/focus.rs", "src/split.rs", "src/trace.rs", "src/scale.rs", "src/input.rs", "src/interaction.rs", "src/motion.rs", "src/palette.rs", "src/testing.rs",
              "src/virtual_list.rs", "src/widgets.rs", "src/paths.rs", "src/pixels.rs", "src/pixel_ffi.rs", "src/viewport.rs"),
-    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "canvas.go", "hints.go", "layer.go", "form.go", "cells.go", "color.go", "diff.go", "document.go", "field.go", "filter.go", "grid.go",
+    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "canvas.go", "hints.go", "hint_bar.go", "design.go", "layer.go", "form.go", "cells.go", "color.go", "diff.go", "document.go", "field.go", "filter.go", "grid.go",
            "image.go", "input.go", "interaction.go", "motion.go", "palette.go", "paths.go", "pixels.go", "pixel_trace.go",
            "testing.go", "textarea.go", "trace.go", "scale.go", "viewport.go", "virtual_list.go", "widgets.go"),
 }
@@ -334,7 +334,7 @@ def node_project(language, template, details, commands):
     package = json.loads(require_file(base / "package.json").read_text(encoding="utf-8"))
     assets = package["files"]
     required = {"index.js", "cli.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm",
-                "input.js", "batch.js", "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js"}
+                "input.js", "batch.js", "abi.js", "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js"}
     required.update({
         "dashboard": ("starter.js",),
         "palette": ("index.d.ts", "line-editor.js", "line-editor.d.ts", "batch.d.ts",
@@ -403,7 +403,8 @@ def check(language, template=None, prefix=None):
             files.extend(["build.zig", "src/root.zig", "tools/new.zig", "bench/main.zig", "examples/review/model.zig",
                           "starter/build.zig", "starter/build.zig.zon", "starter/README.md", "starter/main.zig", "examples/session.ms",
                           "include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h",
-                          "src/fonts/LICENSE-Inter.txt", "src/fonts/ui-400.bin", "src/fonts/ui-600.bin"])
+                          "src/fonts/LICENSE-Inter.txt", "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
+                          "src/fonts/mono-400.bin", "src/fonts/mono-700.bin"])
             if template != "counter":
                 files.append(f"examples/{template}.zig")
         else:

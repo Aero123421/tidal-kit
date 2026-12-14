@@ -70,6 +70,32 @@ export async function run(wasm = new Uint8Array()) {
     ui.text(x + form.input.x, y + form.input.y, "Ada", style);
   }
   frames.push(ui.snapshot(), ui.render());
+
+  ui.clear(0x101820);
+  const strip = ui.region({ x: 1, y: 1, width: 10, height: 5 });
+  const harbor = ui.themePreset("harbor");
+  const actions = [{ key: "e\u0301", label: "編集" }, { key: "海", label: "Go", compact: "" }, { key: "?", label: "Help" }];
+  for (const [top, height] of [[0, 4], [4, 1]]) {
+    const layout = strip.hintBar(actions, {
+      y: top, width: 20, height, variant: "toolbar", align: "center", wrap: true, padding: 0, separator: "·",
+      theme: harbor, primary: 0, trailing: 1, hovered: 0, selected: 1, pressed: 2, disabled: [2],
+      surface: { fg: harbor.muted, bg: harbor.bg, attrs: Attr.reverse },
+      label: { fg: 0xabcdef, bg: 0x123456, attrs: Attr.italic },
+      divider: ui.designStyle("keycap", { theme: harbor, focused: true }),
+    });
+    if (layout.background !== harbor.muted) throw new Error("Bad reversed background");
+    if (layout.variant !== (top ? "keycaps" : "toolbar")) throw new Error("Bad hint variant");
+    let hits = "";
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < 10; x++) hits += layout.hit(x, y) ?? ".";
+    }
+    frames.push(hits);
+  }
+  for (const [i, label] of ["Play", "Pause"].entries()) {
+    const playback = ui.hintBar([{ key: "P", label }, { key: "Q" }], { y: i * 6, height: 1, reserve: [7] });
+    if (playback.hit(6, 0) !== (i ? 0 : null) || playback.hit(9, 0) !== 1) throw Error("Bad reserved width");
+  }
+  frames.push(ui.snapshot(), ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }

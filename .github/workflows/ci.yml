@@ -261,6 +261,7 @@ jobs:
           (cd bindings/js && "$TSC" --strict --noEmit --module nodenext --target es2022 view.types.mts typescript-starter.mts)
           python -I tests/coverage_atlas.py
           python -I tests/cross_language.py --prefix zig-out
+          python tests/bar_terminal.py
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --examples

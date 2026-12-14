@@ -190,5 +190,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write!(out, "{}\0", ui.snapshot()?)?;
     ui.present(&mut out)?;
     out.write_all(&[0])?;
+
+    use tidal_kit::{DesignRole, DesignState, HintBarOptions, HintVariant, ThemePreset};
+    ui.clear(0x101820);
+    let mut strip = ui.view(Rect::new(1, 1, 10, 5));
+    let harbor = Theme::preset(ThemePreset::Harbor)?;
+    let actions = [
+        Hint::new("e\u{301}", "編集"),
+        Hint {
+            compact: Some(""),
+            ..Hint::new("海", "Go")
+        },
+        Hint::new("?", "Help"),
+    ];
+    let opts = HintBarOptions {
+        variant: HintVariant::Toolbar,
+        alignment: Align::Center,
+        wrap: true,
+        padding: Some(0),
+        separator: Some("·"),
+        theme: harbor,
+        primary: Some(0),
+        trailing: Some(1),
+        surface: Some(Style::new(harbor.muted, harbor.bg).with(Attrs::REVERSE)),
+        hovered: Some(0),
+        selected: Some(1),
+        pressed: Some(2),
+        disabled: &[2],
+        label: Some(Style::new(0xabcdef, 0x123456).with(Attrs::ITALIC)),
+        divider: Some(harbor.style(DesignRole::Keycap, DesignState::FOCUSED)?),
+        ..Default::default()
+    };
+    for area in [Rect::new(0, 0, 20, 4), Rect::new(0, 4, 20, 1)] {
+        let layout = strip.hint_bar(area, &actions, opts)?;
+        assert_eq!(layout.background, harbor.muted);
+        for y in 0..area.h {
+            for x in 0..10 {
+                out.write_all(&[layout.hit(x, y).map_or(b'.', |i| b'0' + i as u8)])?;
+            }
+        }
+        out.write_all(&[0])?;
+    }
+    for (y, caption) in [(0, "Play"), (6, "Pause")] {
+        let items = [Hint::new("P", caption), Hint::new("Q", "")];
+        let playback = HintBarOptions {
+            reserve: &[7],
+            ..Default::default()
+        };
+        let bar = ui.hint_bar(Rect::new(0, y, 12, 1), &items, playback)?;
+        assert_eq!(bar.hit(6, 0), (y != 0).then_some(0));
+        assert_eq!(bar.hit(9, 0), Some(1));
+    }
+    write!(out, "{}\0", ui.snapshot()?)?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
     Ok(())
 }
