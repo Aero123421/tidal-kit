@@ -14,6 +14,14 @@ We plan to ship compatible fixes in patch releases and compatible additions in m
 
 Run `zig build soak -j1 -Doptimize=ReleaseSafe -- 14400` with Zig 0.14.1. In a four-hour Linux x64 run, the [workload](../bench/soak.zig) completed 304,947,200 frames in 297,800 batches. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes across the run. The sink discarded output. These figures measure the renderer and exclude terminal display speed and process RSS.
 
+## Editing over a long session
+
+The [12-hour test](../reports/interactive-2.0.0.json) completed 172,426 edits and 8,621 resizes. In each cycle the Python app searched a multiline paste, edited a match, received a worker’s save confirmation for the previous revision and checked the dirty flag before and after undo. A mouse click, Down and Enter had to activate the expected row in a 100,000-item list. Every seventh paste split a UTF-8 character across two writes.
+
+The [driver](../bench/interactive.py) measured two round trips together, from the final paste write to the acknowledgement of the list choice. The p95 was 6.8 ms and the maximum was 264.489 ms. The timer excludes the deliberate input gap, resize handshake, pacing and terminal display. All 145 samples showed five open file descriptors. RSS ranged from 28.0 to 28.3 MiB. Ctrl+C restored the original terminal settings.
+
+This run used development revision `1d85ee9` on Linux x86-64 and Python 3.12.14. Its report identifies the exact binding, library and runner by hash. To try a minute on your build, run `python3 -I bench/interactive.py --prefix dist/linux-x64 --seconds 60 --rate 4`. Use `--seconds 43200` for the full workload.
+
 ## What passed
 
 | Area | Evidence |
