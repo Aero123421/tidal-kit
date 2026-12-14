@@ -3,8 +3,8 @@ use crate::{pixel_ffi as ffi, pixels, Error, Gradient, PixelCanvas, PixelError, 
 use std::{ffi::c_void, ptr::NonNull};
 
 /// One path instruction in local coordinates. Each contour starts with
-/// [Self::move_to]. After [Self::close], start another contour before adding
-/// segments. The slice of commands is needed only during compilation.
+/// [Self::move_to] or [Self::arc], including after [Self::close].
+/// The slice of commands is needed only during compilation.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PathCommand {
@@ -38,6 +38,16 @@ impl PathCommand {
         Self {
             kind: 3,
             points: [cx1, cy1, cx2, cy2, x, y],
+        }
+    }
+    /// Trace an ellipse centered at (cx, cy) with positive radii rx and ry.
+    /// Angles are radians from the right, positive clockwise. The signed sweep
+    /// spans at most one turn. Start a new contour at the arc's first point or
+    /// connect an open contour to it, even with zero sweep.
+    pub const fn arc(cx: f32, cy: f32, rx: f32, ry: f32, start: f32, sweep: f32) -> Self {
+        Self {
+            kind: 5,
+            points: [cx, cy, rx, ry, start, sweep],
         }
     }
     /// Join the current contour back to its first point.

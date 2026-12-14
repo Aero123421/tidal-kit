@@ -248,3 +248,53 @@ fn empty_and_collapsed_paths_are_distinct() -> Result<()> {
     assert!(path.bounds(dot)?.unwrap().contains(3., 4.));
     Ok(())
 }
+
+#[test]
+fn elliptical_arcs_preserve_winding_and_device_queries() -> Result<()> {
+    use std::f32::consts::TAU;
+    let ring = VectorPath::new(&[
+        P::arc(0., 0., 10., 6., 0., TAU),
+        P::close(),
+        P::arc(0., 0., 4., 2., 0., -TAU),
+        P::close(),
+    ])?;
+    let m = Transform::IDENTITY.translate(20., 12.);
+    assert_eq!(
+        ring.bounds(m)?,
+        Some(PathBounds {
+            min_x: 10.,
+            min_y: 6.,
+            max_x: 30.,
+            max_y: 18.
+        })
+    );
+    assert!(!ring.contains(20., 12., m, NonZero)?);
+    assert!(ring.contains(27., 12., m, NonZero)?);
+    let h = ring.nearest(32., 12., m)?.unwrap();
+    assert_eq!((h.x, h.y, h.distance), (30., 12., 2.));
+    let quarter = VectorPath::new(&[P::arc(20., 12., 10., 6., 0., FRAC_PI_2)])?;
+    assert!(quarter.contains_stroke(20., 18., Transform::IDENTITY, 1.)?);
+    let line = VectorPath::new(&[P::move_to(0., 0.), P::arc(2., 0., 2., 1., 0., 0.)])?;
+    assert_eq!(
+        line.bounds(Transform::IDENTITY)?,
+        Some(PathBounds {
+            min_x: 0.,
+            min_y: 0.,
+            max_x: 4.,
+            max_y: 0.
+        })
+    );
+    for invalid in [
+        P::arc(0., 0., 0., 1., 0., 1.),
+        P::arc(0., 0., 1., -1., 0., 1.),
+        P::arc(0., 0., 1., 1., f32::NAN, 1.),
+        P::arc(0., 0., 1., 1., 0., -7.),
+        P::arc(1_048_576., 0., 1., 1., 0., 1.),
+    ] {
+        assert!(matches!(
+            VectorPath::new(&[invalid]),
+            Err(Error::Pixels(PixelError::Path))
+        ));
+    }
+    Ok(())
+}

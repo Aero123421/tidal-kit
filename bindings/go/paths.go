@@ -69,7 +69,7 @@ import (
 )
 
 // PathCommand describes one segment of a VectorPath. Begin each contour
-// with MoveTo. The zero value moves to (0, 0).
+// with MoveTo or Arc. The zero value moves to (0, 0).
 type PathCommand C.tidal_path_command
 
 // MoveTo starts a new contour at (x, y).
@@ -93,8 +93,17 @@ func CubicTo(cx1, cy1, cx2, cy2, x, y float32) PathCommand {
 		x2: C.float(cx2), y2: C.float(cy2), x3: C.float(x), y3: C.float(y)}
 }
 
+// Arc traces an ellipse centered at (cx, cy) with positive radii rx and ry.
+// Angles are radians from the right, positive clockwise, with up to one
+// turn of signed sweep. A new contour starts at the arc's first point.
+// An open contour connects to that point even when sweep is zero.
+func Arc(cx, cy, rx, ry, start, sweep float32) PathCommand {
+	return PathCommand{kind: C.TIDAL_PATH_ARC, x1: C.float(cx), y1: C.float(cy),
+		x2: C.float(rx), y2: C.float(ry), x3: C.float(start), y3: C.float(sweep)}
+}
+
 // ClosePath joins the current contour to its start. Follow with MoveTo
-// before adding another segment.
+// or Arc before adding another segment.
 func ClosePath() PathCommand { return PathCommand{kind: C.TIDAL_PATH_CLOSE} }
 
 // Transform maps path coordinates to device pixels. Its zero value is

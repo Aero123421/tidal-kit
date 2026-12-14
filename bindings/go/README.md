@@ -1627,11 +1627,18 @@ or `pin.ContainsStroke(m, 1.5, x, y)`. Use image pixel coordinates. These
 queries ignore opacity and clips. Stroke width stays in device pixels.
 Transforms apply in call order. `Rotate` takes radians clockwise.
 
-Use `LineTo` for straight segments and `MoveTo` for each contour. Fill
-implicitly closes open contours. `EvenOdd` cuts out nested holes regardless
-of direction. `NonZero` uses winding direction. Paths accept 1–1,024 commands
-and up to 1,024 flattened vertices. Tolerance zero selects 0.2 path units.
-A smaller value preserves detail when enlarging and can use more vertices.
+Start a contour with `MoveTo` or `Arc`, including after `ClosePath()`.
+With `math` imported, `tidal.Arc(20, 12, 10, 6, 0, math.Pi/2)` traces
+a quarter ellipse clockwise from (30, 12) to (20, 18). Supply positive
+radii and a signed sweep of at most one turn in radians. An open contour
+connects to the arc’s first point. A zero sweep stops there. A pixel
+library that predates this command can return `ErrRange` for a valid arc.
+
+Use `LineTo` for straight segments. Fill implicitly closes open contours.
+`EvenOdd` cuts out nested holes regardless of direction. `NonZero` uses
+winding direction. Paths accept 1–1,024 commands and up to 1,024 flattened
+vertices. Tolerance zero selects 0.2 path units. A smaller value preserves
+detail when enlarging and can use more vertices.
 
 ### Snap a pointer to an outline
 

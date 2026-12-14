@@ -383,3 +383,47 @@ func BenchmarkVectorPathQueries(b *testing.B) {
 		}
 	}
 }
+
+func TestVectorPathArcs(t *testing.T) {
+	ring, err := NewVectorPath([]PathCommand{
+		Arc(0, 0, 10, 6, 0, 2*math.Pi), ClosePath(),
+		Arc(0, 0, 4, 2, 0, -2*math.Pi), ClosePath(),
+	}, 0)
+	check(t, err)
+	defer ring.Close()
+	m := Transform{}.Translate(20, 12)
+	if b, ok, err := ring.Bounds(m, 0); err != nil || !ok || b != (PathBounds{10, 6, 30, 18}) {
+		t.Fatal(b, ok, err)
+	}
+	if hit, err := ring.Contains(m, NonZero, 20, 12); err != nil || hit {
+		t.Fatal("reverse winding", hit, err)
+	}
+	if hit, err := ring.Contains(m, NonZero, 27, 12); err != nil || !hit {
+		t.Fatal("missing fill", hit, err)
+	}
+	if h, ok, err := ring.Nearest(m, 32, 12); err != nil || !ok || h.X != 30 || h.Y != 12 || h.Distance != 2 {
+		t.Fatal(h, ok, err)
+	}
+
+	quarter, err := NewVectorPath([]PathCommand{Arc(20, 12, 10, 6, 0, math.Pi/2)}, 0)
+	check(t, err)
+	defer quarter.Close()
+	if hit, err := quarter.ContainsStroke(Transform{}, 1, 20, 18); err != nil || !hit {
+		t.Fatal("clockwise endpoint", hit, err)
+	}
+	line, err := NewVectorPath([]PathCommand{MoveTo(0, 0), Arc(2, 0, 2, 1, 0, 0)}, 0)
+	check(t, err)
+	defer line.Close()
+	if b, ok, err := line.Bounds(Transform{}, 0); err != nil || !ok || b != (PathBounds{0, 0, 4, 0}) {
+		t.Fatal("zero sweep connector", b, ok, err)
+	}
+	for _, invalid := range []PathCommand{
+		Arc(0, 0, 0, 1, 0, 1), Arc(0, 0, 1, -1, 0, 1), Arc(0, 0, 1, 1, float32(math.NaN()), 1),
+		Arc(0, 0, 1, 1, 0, -7), Arc(1<<20, 0, 1, 1, 0, 1),
+	} {
+		if p, err := NewVectorPath([]PathCommand{invalid}, 0); err != ErrRange {
+			p.Close()
+			t.Fatal("invalid arc accepted", invalid, err)
+		}
+	}
+}
