@@ -106,6 +106,52 @@ pub fn checkKind(path: Text, expected: File.Kind) !void {
     if (now.kind != expected) return error.EntryChanged;
 }
 
+// Zig 0.14's NT device-to-drive lookup can fail on Wine. Ask Win32
+// for the resolved DOS path instead, still following the initial directory.
+fn windowsRealpath(a: Allocator, path: Text) !Text {
+    const win = std.os.windows;
+    const api = struct {
+        extern "kernel32" fn GetFinalPathNameByHandleW(handle: win.HANDLE, buf: [*]u16, size: u32, flags: u32) callconv(.winapi) u32;
+    };
+    var dir = try std.fs.cwd().openDir(path, .{});
+    defer dir.close();
+    var buf: [win.PATH_MAX_WIDE]u16 = undefined;
+    const n = api.GetFinalPathNameByHandleW(dir.fd, &buf, buf.len, 0);
+    if (n == 0) return error.Unexpected;
+    if (n >= buf.len) return error.NameTooLong;
+    return windowsDosPath(a, buf[0..n]);
+}
+
+fn windowsDosPath(a: Allocator, buf: []u16) !Text {
+    const prefix = std.unicode.utf8ToUtf16LeStringLiteral("\\\\?\\");
+    if (!std.mem.startsWith(u16, buf, prefix)) return error.Unexpected;
+    var name = buf[prefix.len..];
+    if (std.mem.startsWith(u16, name, std.unicode.utf8ToUtf16LeStringLiteral("UNC\\"))) {
+        name = name[2..];
+        name[0] = '\\';
+    }
+    if (!std.fs.path.isAbsoluteWindowsWTF16(name)) return error.Unexpected;
+    return std.unicode.wtf16LeToWtf8Alloc(a, name);
+}
+
+test "resolved Windows paths retain the drive or both UNC slashes" {
+    const a = std.testing.allocator;
+    for ([_][2]Text{
+        .{ "\\\\?\\C:\\", "C:\\" },
+        .{ "\\\\?\\D:\\近畿\\大阪 🌊", "D:\\近畿\\大阪 🌊" },
+        .{ "\\\\?\\UNC\\host\\share\\資料", "\\\\host\\share\\資料" },
+    }) |pair| {
+        const path = try std.unicode.utf8ToUtf16LeAlloc(a, pair[0]);
+        defer a.free(path);
+        const absolute = try windowsDosPath(a, path);
+        defer a.free(absolute);
+        try std.testing.expectEqualStrings(pair[1], absolute);
+    }
+    const relative = try std.unicode.utf8ToUtf16LeAlloc(a, "\\\\?\\local\\file");
+    defer a.free(relative);
+    try std.testing.expectError(error.Unexpected, windowsDosPath(a, relative));
+}
+
 pub const Directory = struct {
     arena: Arena,
     path: Text,
@@ -113,7 +159,10 @@ pub const Directory = struct {
     truncated: bool,
 
     pub fn open(a: Allocator, path: Text) !Directory {
-        const absolute = try std.fs.cwd().realpathAlloc(a, path);
+        const absolute = std.fs.cwd().realpathAlloc(a, path) catch |err| switch (err) {
+            error.Unexpected => if (windows) try windowsRealpath(a, path) else return err,
+            else => return err,
+        };
         defer a.free(absolute);
         return openAbsolute(a, absolute);
     }

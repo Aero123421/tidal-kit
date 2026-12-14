@@ -529,12 +529,23 @@ def windows_worker(exe, queue_preview=False):
         # Files reads the console with both standard streams redirected.
         # CP437 cannot represent this filename, including its surrogate pair.
         with TemporaryDirectory(prefix="tidal files ") as folder:
-            picked = Path(folder, "東京 🌊.txt")
+            picked = Path(folder, "大阪 🌊.txt")
             picked.write_bytes(b"preview")
             files = str(exe.with_name("files.exe"))
             expected = str(picked.resolve()).encode("utf-8")
-            for flags, end in (([], b"\n"), (["--print0"], b"\0")):
-                check_pipeline([files, *flags, folder], None, key(13, vk=13), expected + end, mouse=True)
+            snapshot = [files, "--snapshot", "40", "6", folder]
+            raw = subprocess.check_output(snapshot, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+            require(raw.split(b"\n")[1:] == [
+                " 大阪 🌊.txt                        7 B".encode(), b"", b"", b"",
+                b" Enter Choose  / Filter       ?  q Quit", b"",
+            ], "Files changed UTF-8, indentation, blank lines or trailing LF")
+            before = state()
+            subprocess.run(snapshot, stdin=subprocess.DEVNULL, stdout=handles[1],
+                           check=True, timeout=TIMEOUT)
+            require(state() == before, "Files snapshot changed console settings")
+            check_visible("大阪", 6)
+            for options, end in (([], b"\n"), (["--print0"], b"\0")):
+                check_pipeline([files, *options, folder], None, key(13, vk=13), expected + end, mouse=True)
             check_pipeline([files, folder], None, key(27, vk=27, scan=1), b"", mouse=True)
         jobs = [str(exe.with_name("jobs.exe")), "--tsv"]
         check_pipeline(jobs, b"api/17\tAPI\trunning\ndocs/18\tDocs\tqueued\n", select_second, b"docs/18\n")

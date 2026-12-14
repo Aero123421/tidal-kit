@@ -532,6 +532,18 @@ fn run(a: std.mem.Allocator, opts: cli.Options) !void {
         var screen = try ui.testing.init(a, &model, size.w, size.h, .{});
         defer screen.deinit();
         _ = screen.step(0);
+        if (@import("builtin").os.tag == .windows and stdout.isTty()) {
+            // writeLines emits complete UTF-8 chunks. Keep its trimming and
+            // final LF while bypassing the console's legacy code page.
+            const Console = struct {
+                file: std.fs.File,
+
+                pub fn writeAll(self: @This(), bytes: Text) !void {
+                    return ui.terminal.writeUtf8(self.file, bytes);
+                }
+            };
+            return ui.snapshot.writeLines(&screen.renderer.grid, Console{ .file = stdout });
+        }
         var writer = std.io.bufferedWriter(stdout.writer());
         try ui.snapshot.writeLines(&screen.renderer.grid, writer.writer());
         return writer.flush();
