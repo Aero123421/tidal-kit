@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
@@ -280,26 +281,47 @@ func writePNG(p *tidal.PixelSurface, w io.Writer) error {
 	return png.Encode(w, img)
 }
 
-func parseImageProtocol(name string) (tidal.ImageProtocol, error) {
+// Only implement SixelCell for an explicit override. Plain --images=sixel
+// leaves measurement to the terminal backend.
+type sizedChart struct {
+	*chart
+	cellWidth, cellHeight int
+}
+
+func (c sizedChart) SixelCell() (int, int) { return c.cellWidth, c.cellHeight }
+
+func (c *chart) configureImages(name string) (tidal.App, error) {
 	switch name {
 	case "auto":
-		return tidal.ImagesAuto, nil
+		c.images = tidal.ImagesAuto
 	case "cells":
-		return tidal.ImagesCells, nil
+		c.images = tidal.ImagesCells
 	case "kitty":
-		return tidal.ImagesKitty, nil
+		c.images = tidal.ImagesKitty
 	case "sixel":
-		return tidal.ImagesSixel, nil
+		c.images = tidal.ImagesSixel
 	default:
-		return tidal.ImagesCells, fmt.Errorf("--images must be auto, cells, kitty or sixel")
+		size, ok := strings.CutPrefix(name, "sixel:")
+		if !ok {
+			return nil, fmt.Errorf("--images must be auto, cells, kitty, sixel or sixel:WxH")
+		}
+		width, height, _ := strings.Cut(size, "x")
+		w, errW := strconv.ParseUint(width, 10, 16)
+		h, errH := strconv.ParseUint(height, 10, 16)
+		if errW != nil || errH != nil || w < 1 || h < 1 || w > 256 || h > 256 {
+			return nil, fmt.Errorf("expected --images=sixel:WxH with cell dimensions in 1..256 pixels")
+		}
+		c.images = tidal.ImagesSixel
+		return sizedChart{c, int(w), int(h)}, nil
 	}
+	return c, nil
 }
 
 func run() error {
 	snapshot := flag.Bool("snapshot", false, "print a plain-text preview")
 	path := flag.String("png", "", "save a new PNG file")
 	kitty := flag.Bool("kitty", false, "emit a Kitty image at the cursor (compatible terminals only)")
-	images := flag.String("images", "auto", "interactive protocol: auto, cells, kitty or sixel (compatible terminals only)")
+	images := flag.String("images", "auto", "interactive protocol: auto, cells, kitty, sixel or sixel:WxH (known cell size in pixels)")
 	mono := flag.Bool("mono", false, "use monochrome terminal cells")
 	flag.Parse()
 	if flag.NArg() != 0 || (*snapshot && (*path != "" || *kitty)) || (*kitty && *path != "") {
@@ -308,17 +330,17 @@ func run() error {
 	if (*images != "auto" || *mono) && (*path != "" || *kitty || *snapshot) {
 		return fmt.Errorf("--images and --mono apply only to the interactive chart")
 	}
-	protocol, err := parseImageProtocol(*images)
+	c := chart{hour: 9, mono: *mono}
+	defer c.close()
+	app, err := c.configureImages(*images)
 	if err != nil {
 		return err
 	}
-	c := chart{hour: 9, images: protocol, mono: *mono}
-	defer c.close()
 	if *snapshot {
 		return c.snapshot(os.Stdout)
 	}
 	if *path == "" && !*kitty {
-		return tidal.RunCLI(&c, tidal.Options{})
+		return tidal.RunCLI(app, tidal.Options{})
 	}
 
 	if err := c.paintExport(); err != nil {

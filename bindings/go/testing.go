@@ -34,7 +34,7 @@ type testSession struct {
 
 // NewTestScreen uses physical terminal dimensions. InlineRows caps the grid
 // height and requires Mouse to be false, as in Run. No terminal is opened.
-// ImageProtocol is validated as in Run, but images always use cells.
+// ImageProtocol and SixelCell are validated as in Run. Images always use cells.
 // ControllingTTY only affects validation. Defer Close on success.
 func NewTestScreen(app App, width, height int, options Options) (*TestScreen, error) {
 	rows := options.Terminal.InlineRows
@@ -42,7 +42,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := options.Terminal.imageProtocol(app); err != nil {
+	if _, err := options.Terminal.imageSettings(app); err != nil {
 		return nil, err
 	}
 	mouse, err := options.mouseInput(app)

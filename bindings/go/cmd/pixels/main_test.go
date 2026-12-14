@@ -11,17 +11,29 @@ import (
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
-func TestParseImageProtocol(t *testing.T) {
+func TestChartImageProtocol(t *testing.T) {
+	var c chart
 	for name, want := range map[string]tidal.ImageProtocol{
 		"auto": tidal.ImagesAuto, "cells": tidal.ImagesCells,
 		"kitty": tidal.ImagesKitty, "sixel": tidal.ImagesSixel,
 	} {
-		if got, err := parseImageProtocol(name); err != nil || got != want {
-			t.Fatalf("--images=%s: got %d, %v, want %d", name, got, err, want)
+		if app, err := c.configureImages(name); err != nil || app != &c || c.ImageProtocol() != want {
+			t.Fatalf("--images=%s: got %d, %v, want %d", name, c.ImageProtocol(), err, want)
 		}
 	}
-	if _, err := parseImageProtocol("unknown"); err == nil {
-		t.Fatal("unknown protocol accepted")
+	app, err := c.configureImages("sixel:12x24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, h := app.(interface{ SixelCell() (int, int) }).SixelCell()
+	if w != 12 || h != 24 || c.ImageProtocol() != tidal.ImagesSixel {
+		t.Fatal(w, h, c.ImageProtocol())
+	}
+	for _, name := range []string{"unknown", "kitty:12x24", "sixel:", "sixel:0x2", "sixel:-1x2",
+		"sixel:257x1", "sixel:1x257", "sixel:12", "sixel:12x24x1", "sixel:12x24!"} {
+		if _, err := c.configureImages(name); err == nil {
+			t.Fatalf("accepted --images=%s", name)
+		}
 	}
 }
 

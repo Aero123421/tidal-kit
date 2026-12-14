@@ -58,6 +58,8 @@ const (
 // or pixel reporting. If implemented, MouseEvent(Event, MousePixels) Action
 // receives mouse events in place of Event, even on cell-only terminals.
 // Implement ImageProtocol() ImageProtocol to opt into embedded image panes.
+// With ImagesSixel, optionally implement SixelCell() (width, height int)
+// to supply a known terminal cell size in pixels.
 //
 // By default Ctrl+C quits before Event. Implement QuitOnCtrlC() bool and
 // return false to receive it as a key. Provide another way to quit. Run,
@@ -72,13 +74,20 @@ type App interface {
 // protocol once at startup. The default is ImagesCells. ImagesKitty and
 // ImagesSixel require full-screen standard input and output. Use them
 // only when the terminal supports the chosen protocol.
+//
+// ImagesSixel uses the measured grid on Linux and macOS. To override missing
+// or inaccurate measurements, implement SixelCell() (width, height int).
+// This method is read once at startup. Both dimensions must be 1..256 pixels,
+// and ImageProtocol must return ImagesSixel, or Run returns ErrRange. An
+// explicit size also works on compatible Windows consoles. Restart with
+// updated dimensions after changing the font or zoom.
 type ImageProtocol uint32
 
 const (
 	ImagesCells ImageProtocol = C.TIDAL_IMAGES_CELLS // Always use terminal cells.
 	ImagesAuto  ImageProtocol = C.TIDAL_IMAGES_AUTO  // Allow graphics on a local Kitty or Ghostty terminal.
 	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Request Kitty graphics explicitly.
-	ImagesSixel ImageProtocol = C.TIDAL_IMAGES_SIXEL // Request SIXEL on an exact Linux or macOS pixel grid.
+	ImagesSixel ImageProtocol = C.TIDAL_IMAGES_SIXEL // Request SIXEL with measured or explicit cell dimensions.
 )
 
 // MousePixelMode controls optional subcell input. All modes preserve
@@ -182,17 +191,31 @@ func (o TerminalOptions) flags() C.uint32_t {
 	return 0
 }
 
-func (o TerminalOptions) imageProtocol(app App) (ImageProtocol, error) {
-	source, ok := app.(interface{ ImageProtocol() ImageProtocol })
-	if !ok {
-		return ImagesCells, nil
+type imageSettings struct {
+	protocol              ImageProtocol
+	cellWidth, cellHeight int
+}
+
+func (o TerminalOptions) imageSettings(app App) (imageSettings, error) {
+	var images imageSettings
+	if source, ok := app.(interface{ ImageProtocol() ImageProtocol }); ok {
+		images.protocol = source.ImageProtocol()
 	}
-	protocol := source.ImageProtocol()
-	forced := protocol == ImagesKitty || protocol == ImagesSixel
-	if protocol > ImagesSixel || forced && (o.InlineRows != 0 || o.ControllingTTY) {
-		return ImagesCells, ErrRange
+	forced := images.protocol == ImagesKitty || images.protocol == ImagesSixel
+	if images.protocol > ImagesSixel || forced && (o.InlineRows != 0 || o.ControllingTTY) {
+		return imageSettings{}, ErrRange
 	}
-	return protocol, nil
+	if source, ok := app.(interface{ SixelCell() (int, int) }); ok {
+		if images.protocol != ImagesSixel {
+			return imageSettings{}, ErrRange
+		}
+		w, h := source.SixelCell()
+		if w < 1 || w > 256 || h < 1 || h > 256 {
+			return imageSettings{}, ErrRange
+		}
+		images.cellWidth, images.cellHeight = w, h
+	}
+	return images, nil
 }
 
 // Options defaults to an event-driven app with no mouse reporting.
@@ -336,7 +359,7 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if err != nil {
 		return err
 	}
-	images, err := term.imageProtocol(app)
+	images, err := term.imageSettings(app)
 	if err != nil {
 		return err
 	}
@@ -448,13 +471,19 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	}
 }
 
-func (s *Surface) prepareFrame(session *C.tidal_app, protocol ImageProtocol) error {
+func (s *Surface) prepareFrame(session *C.tidal_app, images imageSettings) error {
 	st, err := s.acquire()
 	if err != nil {
 		return err
 	}
 	defer st.mu.Unlock()
-	if C.tidal_app_prepare_frame(session, st.ptr, C.uint32_t(protocol)) != 1 {
+	var ok C.uint32_t
+	if images.cellWidth != 0 {
+		ok = C.tidal_app_prepare_sixel_frame(session, st.ptr, C.uint32_t(images.cellWidth), C.uint32_t(images.cellHeight))
+	} else {
+		ok = C.tidal_app_prepare_frame(session, st.ptr, C.uint32_t(images.protocol))
+	}
+	if ok != 1 {
 		return ErrTerminalIO
 	}
 	return nil

@@ -159,26 +159,39 @@ func (p *imageSession) Draw(s *Surface) error {
 	return err
 }
 
+type sizedImageSession struct {
+	*imageSession
+	w, h int
+}
+
+func (p sizedImageSession) SixelCell() (int, int) { return p.w, p.h }
+
 func TestImageProtocolPTY(t *testing.T) {
 	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--images-pty" {
 		p := &imageSession{mode: os.Args[len(os.Args)-1]}
 		p.protocol = ImagesSixel
-		if p.mode == "auto" {
-			p.protocol = ImagesAuto
-		}
-		check(t, Run(p, Options{}))
+		var app App = p
 		want := ImageMetrics{40, 48, 40, 48, PaneMeasured}
-		if p.mode == "mono" || p.mode == "bottom" {
+		switch p.mode {
+		case "auto":
+			p.protocol = ImagesAuto
+		case "mono", "bottom", "border":
+			want = ImageMetrics{40, 48, 20, 24, PaneCells}
+		case "override":
+			app = sizedImageSession{p, 12, 24}
+			want = ImageMetrics{60, 72, 60, 72, PaneMeasured}
+		case "oversize":
+			app = sizedImageSession{p, 256, 16}
 			want = ImageMetrics{40, 48, 20, 24, PaneCells}
 		}
+		check(t, Run(app, Options{}))
 		if p.calls != 1 || p.metrics != want {
 			t.Fatal(p.calls, p.metrics)
 		}
 		return
 	}
-	// The PTY advertises Kitty and reports 8×16 pixels per cell. Explicit
-	// SIXEL must override auto detection. Leave space below the pane.
-	for _, mode := range []string{"sixel", "auto", "mono", "bottom"} {
+	// The PTY advertises Kitty. Explicit SIXEL must override auto detection.
+	for _, mode := range []string{"sixel", "auto", "mono", "bottom", "border", "override", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			sent := false
 			out := runPTY(t, "TestImageProtocolPTY", "--images-pty", mode, func(_ *os.Process, out string) string {
@@ -188,9 +201,11 @@ func TestImageProtocolPTY(t *testing.T) {
 				}
 				return ""
 			})
-			sixel := strings.Contains(out, "\x1bP") && strings.Contains(out, "q\"1;1;40;48")
+			sixel := strings.Contains(out, "\x1bP")
 			kitty := strings.Contains(out, "\x1b_G")
-			if !sent || sixel != (mode == "sixel") || kitty != (mode == "auto") {
+			if !sent || sixel != (mode == "sixel" || mode == "override") || kitty != (mode == "auto") ||
+				mode == "sixel" && !strings.Contains(out, "q\"1;1;40;48") ||
+				mode == "override" && !strings.Contains(out, "q\"1;1;60;72") {
 				t.Fatalf("unexpected graphics protocol: %q", out)
 			}
 		})
@@ -213,7 +228,18 @@ func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, stri
 	var unlock, number uint32
 	ioctl(syscall.TIOCSPTLCK, unsafe.Pointer(&unlock))
 	ioctl(syscall.TIOCGPTN, unsafe.Pointer(&number))
-	ioctl(syscall.TIOCSWINSZ, unsafe.Pointer(&[4]uint16{10, 20, 160, 160}))
+	size := [4]uint16{10, 20, 160, 160}
+	if tag == "--images-pty" {
+		switch mode {
+		case "border", "override":
+			// 12×24 cells plus a two-pixel border on each side.
+			size = [4]uint16{10, 20, 244, 244}
+		case "oversize":
+			// 256 columns at 256 pixels each exceed the grid limit.
+			size = [4]uint16{10, 256, 0, 0}
+		}
+	}
+	ioctl(syscall.TIOCSWINSZ, unsafe.Pointer(&size))
 	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|syscall.O_NOCTTY, 0)
 	check(t, err)
 	defer slave.Close()

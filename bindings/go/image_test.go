@@ -95,7 +95,7 @@ func (a *imageApp) Draw(s *Surface) error {
 }
 
 func TestImageProtocol(t *testing.T) {
-	if got, err := (TerminalOptions{}).imageProtocol(noopApp{}); err != nil || got != ImagesCells {
+	if got, err := (TerminalOptions{}).imageSettings(noopApp{}); err != nil || got.protocol != ImagesCells {
 		t.Fatal("missing hook", got, err)
 	}
 	for _, protocol := range []ImageProtocol{ImagesCells, ImagesAuto, ImagesKitty, ImagesSixel} {
@@ -142,6 +142,55 @@ func TestImageProtocolValidation(t *testing.T) {
 		s, err := NewTestScreen(&imageApp{protocol: ImagesAuto}, 4, 2, Options{Terminal: term})
 		check(t, err)
 		check(t, s.Close())
+	}
+}
+
+type sizedImageApp struct {
+	imageApp
+	w, h, cellCalls int
+}
+
+func (a *sizedImageApp) SixelCell() (int, int) {
+	a.cellCalls++
+	return a.w, a.h
+}
+
+func TestSixelCell(t *testing.T) {
+	for _, size := range [][2]int{{1, 256}, {256, 1}, {12, 24}} {
+		app := &sizedImageApp{imageApp: imageApp{protocol: ImagesSixel}, w: size[0], h: size[1]}
+		screen, err := NewTestScreen(app, 1, 1, Options{})
+		check(t, err)
+		for i := 0; i < 2; i++ {
+			_, err = screen.Dispatch(Event{Kind: Key, Code: Right})
+			check(t, err)
+			_, _, err = screen.Step(0)
+			check(t, err)
+		}
+		text, err := screen.Snapshot()
+		check(t, err)
+		check(t, screen.Close())
+		if text != "▀" || app.calls != 1 || app.cellCalls != 1 {
+			t.Fatal(text, app.calls, app.cellCalls)
+		}
+	}
+}
+
+func TestSixelCellValidation(t *testing.T) {
+	reject := func(protocol ImageProtocol, w, h int) {
+		t.Helper()
+		app := &sizedImageApp{imageApp: imageApp{protocol: protocol}, w: w, h: h}
+		if err := Run(app, Options{}); err != ErrRange {
+			t.Fatalf("Run with protocol %d, %dx%d: %v", protocol, w, h, err)
+		}
+		if _, err := NewTestScreen(app, 1, 1, Options{}); err != ErrRange {
+			t.Fatalf("NewTestScreen with protocol %d, %dx%d: %v", protocol, w, h, err)
+		}
+	}
+	for _, protocol := range []ImageProtocol{ImagesCells, ImagesAuto, ImagesKitty} {
+		reject(protocol, 12, 24)
+	}
+	for _, size := range [][2]int{{0, 0}, {0, 1}, {1, 0}, {-1, 16}, {257, 1}, {1, 257}, {8, math.MaxInt}} {
+		reject(ImagesSixel, size[0], size[1])
 	}
 }
 

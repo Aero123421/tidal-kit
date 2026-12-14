@@ -1215,7 +1215,16 @@ The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty gra
 
 To request a protocol explicitly, return `ImagesKitty` or `ImagesSixel` only on a known compatible terminal. Both require full-screen standard input and output. Using either with inline rows or `ControllingTTY` returns `ErrRange` before opening the terminal.
 
-**SIXEL is opt-in.** `ImagesAuto` never selects it. Use a terminal with private color registers, cursor-relative graphics and text erasure. On Linux and macOS, the runtime uses the pixel size from `TIOCGWINSZ`. If dimensions are missing or each cell does not span a whole number of pixels from 1 to 256 on both axes, it uses cells. Windows uses cells for this setting.
+**SIXEL is opt-in.** `ImagesAuto` never selects it. Use a terminal with private color registers, cursor-relative graphics and text erasure. On Linux and macOS, `ImagesSixel` uses the window dimensions from `TIOCGWINSZ`. Without an exact grid of 1 to 256 whole pixels per cell on each axis, the runtime uses cells. Windows also uses cells by default.
+
+Some terminals include a border in the reported window size. If you know the exact cell size **excluding borders**, supply it in pixels. This also works on a known SIXEL-compatible Windows console.
+
+```go
+func (*model) ImageProtocol() tidal.ImageProtocol { return tidal.ImagesSixel }
+func (*model) SixelCell() (width, height int)     { return 12, 24 }
+```
+
+The app loop reads `SixelCell` once. Restart with updated values after a font or zoom change. Omit the method to use measurement. Returning dimensions outside 1..256 or implementing the method with any protocol other than `ImagesSixel` returns `ErrRange`. A grid exceeding 65,535 pixels on either axis falls back to cells.
 
 Leave at least six pixels between the bottom of a SIXEL pane and the bottom of the terminal to avoid scrolling. A row of labels usually provides enough room. Panes too close to the bottom, larger than 4,096 pixels on either axis or over 1,048,576 pixels total use cells.
 
@@ -1229,7 +1238,7 @@ Let the app loop present the frame. Calling `Snapshot` or standalone `Render` re
 
 Call `size, ok, err := s.MeasureImage(area)` in `Draw` after choosing the color mode. This core method works without build tags. It measures the intersection with the current grid. Check the error, then skip the image when `ok` is false. Measuring leaves the frame unchanged.
 
-- `Width` and `Height` describe the target in pixels. `Kind` is `PaneMeasured` when the terminal reports pixel dimensions. `PaneEstimated` uses 8×16 pixels per cell. `PaneCells` uses the same nominal size for cell output, including headless screens and mono mode. Presentation can still fall back to cells.
+- `Width` and `Height` describe the target in pixels. `Kind` is `PaneMeasured` for terminal pixel dimensions or an explicit `SixelCell` size. `PaneEstimated` uses 8×16 pixels per cell. `PaneCells` uses the same nominal size for cell output, including headless screens and mono mode. Presentation can still fall back to cells.
 - Allocate **`RasterWidth` by `RasterHeight`** for generated artwork. Pixel targets start at the target size, cell targets at four samples across and eight down per cell. Both scale down proportionally to at most 4,096 per axis and 1,048,576 pixels total.
 
 With `tidal_pixels`, keep one `PixelSurface` on the model and resize it only when the raster changes. This example draws a circular marker centered in the visible pane.
@@ -1276,7 +1285,8 @@ go test -tags tidal_static,tidal_pixels ./...
 
 The snapshot is plain text. The PNG command creates a new file and refuses to overwrite an existing one. In the interactive app, use ← and → to change the selected hour and Esc to quit.
 
-- The interactive chart defaults to `--images=auto`. Use `--images=cells` for a portable color preview or `--mono` for a luminance plot. On a compatible terminal, try `--images=kitty` or `--images=sixel`. The chart’s bottom axis leaves room for SIXEL. When the axis disappears on a small screen, the chart extends to the bottom and falls back to cells in SIXEL mode.
+- The interactive chart defaults to `--images=auto`. Use `--images=cells` for a portable color preview or `--mono` for a luminance plot. On a compatible terminal, try `--images=kitty` or `--images=sixel`.
+- If the terminal supports SIXEL and you know its cells are 12×24 pixels, use `--images=sixel:12x24`. The chart’s bottom axis leaves room for SIXEL. When the axis disappears on a small screen, the chart extends to the bottom and falls back to cells in SIXEL mode.
 - For a single image at the cursor outside the app loop, use `--kitty` on a compatible terminal with space for 80 columns and 16 rows.
 
 For a standalone or generated Go dependency, use `go build -tags tidal_pixels ./...` in your app. It already links statically. For shared builds in a checkout, run `zig build native pixels -Doptimize=ReleaseSafe` at the root and make both shared libraries available at runtime. Use `-tags tidal_pixels` without `tidal_static`.

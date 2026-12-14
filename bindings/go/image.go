@@ -52,11 +52,11 @@ type PaneKind uint32
 const (
 	PaneCells     PaneKind = C.TIDAL_PANE_CELLS     // Terminal cells, including mono and headless output.
 	PaneEstimated PaneKind = C.TIDAL_PANE_ESTIMATED // Pixel target estimated from the grid.
-	PaneMeasured  PaneKind = C.TIDAL_PANE_MEASURED  // Pixel target based on measured window dimensions.
+	PaneMeasured  PaneKind = C.TIDAL_PANE_MEASURED  // Pixel target based on measured dimensions or SixelCell.
 )
 
 // ImageMetrics describes the visible portion of a pane. Width and Height
-// are target pixels, using nominal 8×16 cells unless measured. For a
+// are target pixels, using nominal 8×16 cells unless the size is known. For a
 // generated image allocate RasterWidth by RasterHeight instead. This size
 // preserves the aspect ratio within rounding, samples cells at 4×8 and is
 // capped at 4096 per axis and 1,048,576 pixels in total.
@@ -71,8 +71,8 @@ type ImageMetrics struct {
 // empty or fully clipped area returns ok=false and no error. Measuring
 // changes no pixels or placements. A complex overlay or presentation limit
 // can still cause a pixel target to fall back to cells. ImagesSixel needs
-// measured, whole pixels per cell and at least six pixels below the pane
-// to avoid scrolling. It never uses an estimated pixel target.
+// an exact pixel grid and at least six pixels below the pane to avoid
+// scrolling. It never uses an estimated pixel target.
 func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err error) {
 	if !area.valid() {
 		return ImageMetrics{}, false, ErrRange
