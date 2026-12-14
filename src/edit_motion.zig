@@ -31,16 +31,21 @@ fn regional(bytes: *const [4]u8) bool {
     return std.mem.eql(u8, bytes[0..3], "\xf0\x9f\x87") and bytes[3] >= 0xa6 and bytes[3] <= 0xbf;
 }
 
+// Given a known display or grapheme boundary inside a run of regional
+// indicators, the prefix has even length. Require a third preceding
+// indicator so the first pair still picks up any Prepend characters.
+fn afterFlag(s: []const u8, at: usize) bool {
+    return at >= 12 and s.len - at >= 4 and regional(s[at..][0..4]) and
+        regional(s[at - 4 ..][0..4]) and regional(s[at - 8 ..][0..4]) and regional(s[at - 12 ..][0..4]);
+}
+
+/// Scroll back one whole display glyph from a known glyph boundary.
+pub fn previousGlyph(s: []const u8, at: usize) usize {
+    return if (afterFlag(s, at)) at - 8 else uni.previous(s[0..at]);
+}
+
 fn preceding(s: []const u8, at: usize) usize {
-    // A known boundary *inside* a regional-indicator run implies an
-    // even prefix. Step over a pair without recounting the entire run.
-    // Require a third indicator before the cursor so the first pair
-    // still picks up any Prepend characters. At the end (possibly odd)
-    // or after a suffix, previous() resolves the full context once.
-    if (at >= 12 and s.len - at >= 4 and regional(s[at..][0..4]) and
-        regional(s[at - 4 ..][0..4]) and regional(s[at - 8 ..][0..4]) and regional(s[at - 12 ..][0..4]))
-        return at - 8;
-    return grapheme.previous(s[0..at]);
+    return if (afterFlag(s, at)) at - 8 else grapheme.previous(s[0..at]);
 }
 
 fn following(s: []const u8, at: usize) usize {

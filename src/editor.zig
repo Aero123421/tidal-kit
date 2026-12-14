@@ -778,7 +778,31 @@ pub const Editor = struct {
         const need = @min(width, n);
         if (resized) v.left = 0;
         if (p.column < v.left) v.left = if (p.column < width) 0 else p.column;
-        if (p.column + need > v.left + width) v.left = p.column + need - width;
+        const min_left = (p.column + need) -| width;
+        if (v.left < min_left) v.left = min_left;
+        if (!v.follow or v.drag_at != null or v.left == min_left) return;
+
+        // Reclaim space after the end of a shortened line. Inspect at
+        // most the visible suffix, including tabs at their logical stops.
+        const end = e.lineEnd(p.row);
+        var i = at;
+        var right = p.column;
+        while (i < end and right < v.left + width) {
+            const s = step(e.data.items[i..end], right, e.options.tab_width);
+            i += s.len;
+            right += s.width;
+        }
+        v.left = @min(v.left, @max(min_left, right -| width));
+        // A forward match can start just outside the viewport even
+        // when the caret already fits. Avoid scanning a long selection.
+        const anchor = e.current.anchor;
+        if (anchor < at and v.left > min_left) {
+            const start = if (anchor < e.starts.items[p.row] or at - anchor > width * uni.max_glyph_bytes)
+                0
+            else
+                e.column(p.row, anchor);
+            v.left = std.math.clamp(start, min_left, v.left);
+        }
     }
     fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View, segment: ?soft.Row, tokens: *PaintTokens) void {
         const theme = view.theme;
@@ -1409,4 +1433,33 @@ test "a conjunct occupies several cells but is one editing unit even after verti
     e.moveTo(.{ .row = 1, .column = 1 }, false);
     _ = try e.key(.{ .code = .delete });
     try eq("ABCD\nZ", e.text());
+}
+
+test "editor scroll reveals the retained prefix and forward search hit" {
+    var g = try core.Grid.init(testing.allocator, 5, 1);
+    defer g.deinit();
+    const c = g.canvas();
+    var e = try Editor.init(testing.allocator, "", .{});
+    defer e.deinit();
+    for ([_]Bytes{ "海空", "e\u{301} 🧑‍💻", "a\t" }) |prefix| {
+        try e.reload(prefix);
+        e.moveTo(.{ .row = 0, .column = 4 }, false);
+        try e.insert("山川");
+        e.draw(c, .{});
+        for (0..2) |_| {
+            _ = try e.key(.{ .code = .backspace });
+            e.draw(c, .{});
+        }
+        try eq(prefix, e.text());
+        try expect(e.viewport.left == 0 and g.text_cursor.?.x == 4);
+        try expect(c.get(0, 0).cp == uni.next(prefix).?.cp);
+    }
+    const narrow = c.view(.{ .w = 4, .h = 1 });
+    try e.reload("123456789海空XY");
+    e.moveTo(.{ .row = 0, .column = 15 }, false);
+    e.draw(narrow, .{});
+    try expect(e.find("海"));
+    e.draw(narrow, .{});
+    try expect(narrow.get(0, 0).cp == '海' and narrow.get(0, 0).style.attrs.underline);
+    try expect(narrow.get(2, 0).cp == '空' and g.text_cursor.?.x == 2);
 }

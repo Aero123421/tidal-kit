@@ -702,7 +702,8 @@ pub const Editor = struct {
         self.cursor = start;
         self.anchor = null;
         self.revision +%= 1;
-        self.snap();
+        // Removing a suffix cannot join glyphs across the edit.
+        if (start == self.len) self.first = @min(self.first, start) else self.snap();
     }
 
     /// Return true for a handled key. Other shortcuts remain with the app.
@@ -783,6 +784,24 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
         const g = uni.next(str[editor.first..]).?;
         editor.first += g.len;
         x -= g.width;
+    }
+    // A deletion can leave the entire value scrolled off the left edge.
+    // Reclaim spare cells without moving the caret offscreen. Give a
+    // forward selection priority over unselected text past the caret.
+    if (editor.first != 0 and x + needed < c.w) {
+        const suffix = str[editor.cursor..];
+        const tail = uni.fitPrefix(suffix, c.w - x, false);
+        const limit = if (tail.bytes == suffix.len) c.w - @max(1, tail.cells) else x;
+        const anchor = editor.anchor orelse editor.cursor;
+        while (editor.first != 0) {
+            const target = if (anchor < editor.first) c.w - needed else limit;
+            if (x >= target) break;
+            const before = motion.previousGlyph(str, editor.first);
+            const width = uni.next(str[before..]).?.width;
+            if (x + width > target) break;
+            editor.first = before;
+            x += width;
+        }
     }
     _ = c.text(0, 0, str[editor.first..], style);
     if (editor.anchor != null) {
@@ -1156,4 +1175,30 @@ test "single-line highlight clips to whole visible glyphs and preserves the care
     field(c, &e, "", true, .{});
     try expect(c.get(0, 0).cp == 'a' and !c.get(2, 0).style.attrs.underline);
     try expect(c.get(3, 0).style.attrs.underline and c.get(6, 0).style.attrs.underline);
+}
+
+test "single-line scroll reveals the retained prefix and forward selection" {
+    var g = try core.Grid.init(std.testing.allocator, 5, 1);
+    defer g.deinit();
+    var storage: [64]u8 = undefined;
+    var e = Editor.init(&storage);
+    const c = g.canvas();
+    for ([_]Text{ "海空", "e\u{301} 🧑‍💻", "abc ", "🇯🇵🇨🇦" }) |kept| {
+        try expect(e.set(kept) and e.insert("山川"));
+        field(c, &e, "", true, .{});
+        for (0..2) |_| {
+            try expect(e.handle(.{ .code = .backspace }));
+            field(c, &e, "", true, .{});
+        }
+        try std.testing.expectEqualStrings(kept, e.text());
+        try expect(e.first == 0 and g.text_cursor.?.x == 4);
+        try expect(c.get(0, 0).cp == uni.next(kept).?.cp);
+    }
+    const narrow = c.view(.{ .w = 4, .h = 1 });
+    try expect(e.set("123456789海空XY"));
+    field(narrow, &e, "", true, .{});
+    try e.selectBytes(9, 12);
+    field(narrow, &e, "", true, .{});
+    try expect(narrow.get(0, 0).cp == '海' and narrow.get(0, 0).style.attrs.underline);
+    try expect(narrow.get(2, 0).cp == '空' and g.text_cursor.?.x == 2);
 }
