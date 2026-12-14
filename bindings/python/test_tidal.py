@@ -2171,7 +2171,8 @@ class TestCellImages(unittest.TestCase):
                             "tidal_split_layout", "tidal_slider_init", "tidal_pane_project",
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
-                            "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
+                            "tidal_field_can_submit", "tidal_field_revision",
+                            "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture",
@@ -2276,6 +2277,8 @@ class TestCellImages(unittest.TestCase):
                     Field()
                 Legacy.has_field = True
                 with Field("old") as field:
+                    with self.assertRaisesRegex(NotImplementedError, "field.revision"):
+                        _ = field.revision
                     with self.assertRaises(NotImplementedError):
                         field.submission()
                     with self.assertRaises(NotImplementedError):
@@ -3685,6 +3688,58 @@ class TestSearch(unittest.TestCase):
 
 
 class TestField(unittest.TestCase):
+    def test_revision_tracks_edits_not_selection_or_rejections(self):
+        with Field("東京", max_bytes=6) as field:
+            initial = field.revision
+            field.handle(KeyEvent("left"))
+            field.select_bytes(0, 6)
+            self.assertEqual(field.revision, initial)
+            self.assertEqual(field.insert("大阪"), FieldResult.EDITED)
+            replaced = field.revision
+            self.assertNotEqual(replaced, initial)
+            field.text = "東京"
+            restored = field.revision
+            self.assertNotIn(restored, (initial, replaced))
+            field.text = field.text
+            self.assertNotEqual(field.revision, restored)
+            before = field.revision
+            self.assertEqual(field.insert("!"), FieldResult.REJECTED)
+            self.assertEqual(field.insert(""), FieldResult.IGNORED)
+            with self.assertRaises(ValueError):
+                field.text = b"\xff"
+            self.assertEqual(field.revision, before)
+            self.assertFalse(field.can_submit)
+        with self.assertRaises(RuntimeError):
+            _ = field.revision
+
+    def test_delayed_field_validation(self):
+        import asyncio
+
+        async def check():
+            with Field("dev", max_bytes=3) as field:
+                async def validate():
+                    token, text = field.revision, field.submission()
+                    if text is None:
+                        return None
+                    valid = await asyncio.to_thread(str.isalpha, text)
+                    if field.revision == token and field.can_submit:
+                        return valid
+                    return None
+
+                def replace_and_restore():
+                    field.text = "ops"
+                    field.text = "dev"
+
+                loop = asyncio.get_running_loop()
+                loop.call_soon(replace_and_restore)
+                self.assertIsNone(await validate())
+                self.assertTrue(await validate())
+                loop.call_soon(field.insert, "!")
+                self.assertIsNone(await validate())
+                self.assertFalse(field.can_submit)
+
+        asyncio.run(check())
+
     def test_persian_non_joiner_round_trip(self):
         word = "می\u200cخواهم"
         for packet in (word.encode(), b"\x1b[200~" + word.encode() + b"\x1b[201~"):

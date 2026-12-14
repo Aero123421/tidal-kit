@@ -2989,10 +2989,10 @@ def _widget_api(lib, kind):
         bind("select", u, p, u, u, optional=True)
         bind("selected", u, p, p, u, optional=True)
         bind("cancel_paste", None, p, optional=True)
+        bind("revision", C.c_uint64, p, optional=True)
         if kind == "field":
             bind("can_submit", u, p, optional=True)
         else:
-            bind("revision", C.c_uint64, p, optional=True)
             bind("modified", u, p, optional=True)
             bind("mark_saved", u, p, C.c_uint64, optional=True)
             bind("find", u, p, b, u, u, optional=True)
@@ -4112,6 +4112,11 @@ class Field(_Editable):
         if not self._api.state(self._ctx, words):
             raise RuntimeError("Cannot read field state")
         return FieldState(words[0], words[1], words[2], bool(words[3]))
+
+    @property
+    def revision(self) -> int:
+        """Compare edit tokens within this field. Check can_submit before using delayed results."""
+        return self._api.revision(self._ctx)
 
     @property
     def can_submit(self) -> bool:

@@ -613,6 +613,32 @@ with Field() as query, Focus() as focus:
 
 For large log records, pass the original `str` or UTF-8 `bytes` to the list. `VirtualList.draw` requests only visible rows and previews each on one line. It reads a bounded prefix based on the available columns, even when a row exceeds the 1 MiB limit of a direct `ui.text` call. Invalid bytes and control characters display as replacement characters. `FilterIndex` still searches the entire label, so a match can be beyond the preview. Open the original record for details.
 
+### Ignore stale field validation
+
+Compare `field.revision` only within one live field. Every successful edit or assignment advances the token, even if the value returns to the original text. Selection, cursor movement and rejected edits leave it unchanged. Check `can_submit` too, since an invalid edit can block submission while validation is running.
+
+If the asyncio thread owns the field, await one check at a time and send only the copied string to the worker. Here `None` means to discard the result.
+
+```python
+import asyncio
+from tidal import Field
+
+async def validate(field, check):
+    token, value = field.revision, field.submission()
+    if value is None:
+        return None
+    valid = await asyncio.to_thread(check, value)
+    if field.revision == token and field.can_submit:
+        return valid
+    return None
+
+with Field("project_name") as field:
+    valid = asyncio.run(validate(field, str.isidentifier))
+    assert valid is True
+```
+
+With `run_async`, the UI thread owns the field. Capture the token and string there, and check the returned token and `can_submit` in the synchronous `on_update` callback.
+
 ### Filter only new rows in a stream
 
 When the query stays the same, save the row count before each batch and extend the previous hits. `first` includes that row and skips earlier labels and offsets. Use `first=len(index)` for an empty suffix. After changing the query or rebuilding the index, replace the hits with a full `index.filter(term)` search.
