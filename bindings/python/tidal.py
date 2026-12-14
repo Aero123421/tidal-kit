@@ -28,6 +28,7 @@ __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
+           "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
@@ -132,6 +133,8 @@ def _load(path):
         bind("markdown", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_hints"):
         bind("hints", u, p, p, p, u, p, p)
+    if hasattr(lib, "tidal_form_row"):
+        bind("form_row", u, p, p, b, u, b, u, p, p, p)
     if hasattr(lib, "tidal_draw_rgb"):
         bind("draw_rgb", u, p, u, u, u, u, p, u, u, u, u, u, u)
     if hasattr(lib, "tidal_batch"):
@@ -557,6 +560,50 @@ def measure_hints(items: Iterable[Hint], width: int, *, gap: int = 2,
     return _hint_layout(_library(library), None, rect, _hint_items(items), gap, align)
 
 
+_FormStatus = Literal["normal", "pending", "valid", "invalid"]
+_FORM_STATUSES = ("normal", "pending", "valid", "invalid")
+
+
+class FormLayout(NamedTuple):
+    """Row-local (x, y, width, height) rectangles and desired height before vertical clipping."""
+    label: tuple[int, int, int, int]
+    input: tuple[int, int, int, int]
+    message: tuple[int, int, int, int]
+    marker: tuple[int, int, int, int]
+    height: int
+    stacked: bool
+    label_clipped: bool
+    message_clipped: bool
+
+
+def _form_row(lib, ui, rect, label, message, status, label_width, min_input, reserve_message, colors):
+    if not hasattr(lib, "tidal_form_row"):
+        raise NotImplementedError("Rebuild Tidal for form rows")
+    if type(status) is not str or status not in _FORM_STATUSES:
+        raise ValueError("Expected 'normal', 'pending', 'valid' or 'invalid'")
+    caption, note = _encode(label), _encode(message)
+    if len(caption) + len(note) > _MAX:
+        raise ValueError("Combined label and message exceed 1 MiB")
+    options = (C.c_uint32 * 4)(_uint(label_width, 0xFFFFFFFF), _uint(min_input, 0xFFFFFFFF),
+                               _FORM_STATUSES.index(status), _flag(reserve_message))
+    out = (C.c_uint32 * 20)()
+    if not lib.tidal_form_row(None if ui is None else ui._ctx, rect, caption, len(caption),
+                              note, len(note), options, colors, out):
+        raise ValueError("Expected valid UTF-8 form label and message")
+    return FormLayout((out[0], out[1], out[2], out[3]), (out[4], out[5], out[6], out[7]),
+                      (out[8], out[9], out[10], out[11]), (out[12], out[13], out[14], out[15]),
+                      out[16], bool(out[17]), bool(out[18]), bool(out[19]))
+
+
+def measure_form_row(label: _Text, width: int, height: int, *, message: _Text = "",
+                     status: _FormStatus = "normal", label_width: int = 0, min_input: int = 0,
+                     reserve_message: bool = False, library: _Library = None) -> FormLayout:
+    """Measure a labelled input without a screen. Pass height=0 to query desired height."""
+    rect = (C.c_uint32 * 4)(0, 0, _uint(width, 8192), _uint(height, 8192))
+    return _form_row(_library(library), None, rect, label, message, status, label_width, min_input,
+                     reserve_message, None)
+
+
 class FrameInfo(NamedTuple):
     """Monotonic time and preferences for one draw."""
     seconds: float
@@ -648,6 +695,15 @@ class _Controls:
         if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
                                            _rgb(fg), _rgb(bg), _attrs(attrs)):
             raise ValueError("Tidal rejected label")
+
+    def form_row(self, x: int, y: int, width: int, height: int, label: _Text, *, message: _Text = "",
+                 status: _FormStatus = "normal", label_width: int = 0, min_input: int = 0,
+                 reserve_message: bool = False, theme: Optional["Theme"] = None) -> FormLayout:
+        """Draw a label, status and message. Paint your control in the returned local input area."""
+        colors = _colors(theme)
+        rect = self._rect(x, y, width, height)
+        return _form_row(self._lib, self, rect, label, message, status, label_width, min_input,
+                         reserve_message, colors)
 
     def hints(self, x: int, y: int, width: int, items: Iterable[Hint], *, gap: int = 2,
               align: Literal["left", "center", "right"] = "left", pressed: Optional[int] = None,

@@ -742,6 +742,31 @@ with Tidal(24, 3) as ui, Field("東京") as city:
 
 Buttons and checkboxes only paint. Set `disabled` on the matching `Region` too. Disabled takes priority over `pressed`, then `focused`. Pressed adds an underline even in mono. Keep the checkbox value in your model and toggle it when `focus.confirmed` matches its ID.
 
+### Align labelled inputs
+
+Use the same `label_width` across rows to align inputs. It sets a minimum column width. Longer labels can expand it. The label stacks above the input when fewer than `min_input` cells would remain (zero selects 12) and space permits.
+
+```python
+from tidal import Field, Focus, MouseEvent, Region, Tidal, measure_form_row
+
+with Tidal(26, 4) as ui, Focus() as focus, Field("東京") as city:
+    height = measure_form_row("City", 22, 0, label_width=6, reserve_message=True).height
+    row = ui.view(2, 1, 22, height)
+    parts = row.form_row(0, 0, row.width, row.height, "City", label_width=6,
+                         message="Found", status="valid", reserve_message=True)
+    area = row.view(*parts.input).bounds
+    focus.sync(ui, [Region(1, *area, capture=True)])
+    city.draw(ui, *area, focused=focus.current == 1)
+    click = MouseEvent("left", "press", area[0], area[1])
+    if focus.route(click).target == 1:
+        city.handle(click)
+    assert city.state.cursor == 0
+```
+
+All four rectangles in `FormLayout` are local to the supplied row. Converting `parts.input` to absolute coordinates once gives the field and focus router the same target. Both `Tidal` and `Canvas` support `form_row`. It paints the surroundings and leaves the control to you. Pass the same `theme` to both.
+
+`height` reports the requested rows even with zero available height. Check `stacked`, `label_clipped` and `message_clipped` for the actual fit. Use `reserve_message=True` to keep geometry stable as validation changes. Status markers are `~` for `"pending"`, `+` for `"valid"` and `!` for `"invalid"` when space allows. The default `"normal"` has no marker. Label and message are single-line literals totalling at most 1 MiB of UTF-8.
+
 ### Resize a pair of panes
 
 Keep one `Split` per divider. Call `layout((x, y, width, height), ...)` on every draw. It returns a `SplitLayout` of three absolute rectangles you can unpack directly into drawing calls. In this example Shift+Right widens the job list by five cells. A narrow window shows just the log. Widen the window again to restore the split.

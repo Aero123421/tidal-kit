@@ -20,6 +20,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Bezier, Transition, TransitionSample, FrameInfo,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    Hint, HintSpan, HintLayout, measure_hints,
+                   FormLayout, measure_form_row,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
@@ -116,6 +117,75 @@ class TestLayer(unittest.TestCase):
                 ui.draw_layer(layer)
             with self.assertRaises(RuntimeError):
                 _ = layer.bounds
+
+
+class TestFormRow(unittest.TestCase):
+    def test_nested_layout_matches_measurement(self):
+        options = dict(message="検証中", status="pending", min_input=8)
+        stacked = FormLayout((2, 0, 4, 1), (0, 1, 14, 1), (8, 0, 6, 1), (0, 0, 1, 1),
+                             3, True, False, False)
+        inline = FormLayout((0, 0, 4, 1), (7, 0, 8, 1), (7, 1, 8, 1), (5, 0, 1, 1),
+                            2, False, False, False)
+        with Tidal(18, 4) as ui:
+            for width, layout, cursor in ((14, stacked, (6, 2)), (15, inline, (10, 1))):
+                ui.fill(0, 0, 18, 4, ".")
+                ui.set_text_cursor(*cursor)
+                view = ui.view(1, 1, width + 1, 2)
+                actual = view.form_row(1, 0, 50, 5, "名前", **options)
+                self.assertEqual(actual, layout)
+                self.assertEqual(measure_form_row("名前".encode(), width, 2, **options), layout)
+                self.assertEqual(measure_form_row("名前", width, 0, **options).height, layout.height)
+                self.assertEqual(ui.text_cursor, cursor)
+                self.assertEqual(ui.cell_at(*cursor).text, ".")
+                expected = (["..~ 名前  検証中..", "." * 18] if layout.stacked else
+                            ["..名前 ~ .........", "..       検証中  ."])
+                self.assertEqual(ui.snapshot().splitlines(), ["." * 18, *expected, "." * 18])
+            ui.resize(4, 2)
+            with self.assertRaises(RuntimeError):
+                view.form_row(0, 0, 4, 1, "old")
+
+    def test_alignment_and_reserved_message(self):
+        theme = Theme.HIGH_CONTRAST_LIGHT
+        with Tidal(24, 2, mode="mono") as ui:
+            fixed = dict(label_width=6, reserve_message=True, theme=theme)
+            for status, mark in (("invalid", "!"), ("valid", "+"), ("pending", "~"), ("normal", "")):
+                row = ui.form_row(0, 0, 24, 2, "ID", message="Check" if mark else "", status=status, **fixed)
+                self.assertEqual(row.height, 2)
+                self.assertEqual(row.input, (9, 0, 15, 1))
+                self.assertEqual(row.message, (9, 1, 15, 1))
+                self.assertEqual(ui.cell_at(7, 0).text, mark or " ")
+                if mark:
+                    self.assertEqual(row.marker, (7, 0, 1, 1))
+                    self.assertEqual(ui.cell_at(7, 0).fg, theme.accent)
+                    self.assertEqual(bool(ui.cell_at(7, 0).attrs & Attr.REVERSE), status == "invalid")
+                else:
+                    self.assertEqual(row.marker, (0, 0, 0, 0))
+                    self.assertNotIn("Check", ui.snapshot())
+            self.assertEqual(ui.form_row(0, 0, 24, 2, "Name", **fixed).input, row.input)
+            self.assertTrue(measure_form_row("Name", 18, 2).stacked)
+            self.assertFalse(measure_form_row("Name", 19, 2).stacked)
+
+    def test_small_and_invalid_rows(self):
+        with Tidal(8, 2) as ui:
+            row = ui.form_row(0, 0, 2, 1, "ID", message="Error", status="invalid")
+            self.assertEqual(row.input, (0, 0, 2, 1))
+            self.assertTrue(row.label_clipped and row.message_clipped)
+            self.assertEqual(row.marker[2], 0)
+            self.assertEqual(measure_form_row("x", 0, 2).height, 0)
+            ui.text(0, 0, "original")
+            ui.render()
+            for options in (dict(status="ok"), dict(status=1), dict(reserve_message=1), dict(min_input=True),
+                            dict(label_width=-1), dict(min_input=2**32), dict(message=b"\xff"),
+                            dict(message="x" * (1 << 20))):
+                with self.assertRaises((ValueError, TypeError)):
+                    ui.form_row(0, 0, 8, 2, "a", **options)
+            self.assertEqual(ui.render(), b"")
+            with self.assertRaises(ValueError):
+                measure_form_row(b"\xff", 10, 2)
+            with self.assertRaises(ValueError):
+                measure_form_row("x", 8193, 1)
+            with self.assertRaises(ValueError):
+                measure_form_row("x", 1, 8193)
 
 
 class TestHints(unittest.TestCase):
@@ -2175,7 +2245,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
-                            "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture",
+                            "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
@@ -2193,6 +2263,10 @@ class TestCellImages(unittest.TestCase):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)
             with DiffView("") as diff, Tidal(16, 1) as ui:
+                with self.assertRaisesRegex(NotImplementedError, "form rows"):
+                    ui.form_row(0, 0, 16, 1, "old")
+                with self.assertRaisesRegex(NotImplementedError, "form rows"):
+                    measure_form_row("old", 16, 1)
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for layer"):
                     ui.capture_layer()
                 with self.assertRaisesRegex(NotImplementedError, "shortcut hints"):
