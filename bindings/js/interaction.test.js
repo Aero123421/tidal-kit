@@ -276,3 +276,17 @@ test("gesture rejects invalid input without weakening lifetime checks", async t 
   assert.deepEqual([g.held, g.dragging, g.clicks], [false, false, 0]);
   assert.throws(() => g.sync(ui), /closed/);
 });
+
+test("paste and Alt shortcuts roll back a held slider before bubbling", async t => {
+  const ui = await screen(t), slider = ui.slider(10, 3), focus = new Focus();
+  ui.draw(view(slider, { id: "volume" }), { focus });
+  for (const event of [{ type: "paste", text: "volume" }, { ...key("char"), text: "s", alt: true }]) {
+    assert.ok(focus.dispatch(mouse("press", 31, 0)));
+    assert.equal(slider.value, 10);
+    assert.equal(focus.dispatch(event), false);
+    assert.equal(slider.value, 3);
+    assert.equal(focus.capturedId, undefined);
+    assert.ok(focus.dispatch(mouse("release", 31, 0)));
+    assert.equal(slider.value, 3);
+  }
+});

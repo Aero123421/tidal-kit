@@ -901,3 +901,31 @@ test("React system changes preserve the editor and semantic gradient attributes"
   assert.deepEqual(root.focus.bounds(), bounds);
   assert.equal(line.value, "Ada!");
 });
+
+test("a borrowed screen that resizes away and back restores hits before the next key", async t => {
+  const { ui, root } = await harness(t);
+  let saves = 0;
+  root.render(h(Button, { id: "save", onActivate() { saves++; } }, "Save"));
+  ui.resize(39, 10);
+  ui.resize(40, 10);
+  assert.equal(root.focus.hit(0, 0), undefined);
+  root.draw();
+  assert.equal(root.focus.hit(0, 0), "save");
+  assert.equal(ui.cellAt(18, 5).text, "S");
+  root.dispatch(key("enter"));
+  assert.equal(saves, 1);
+});
+
+test("an unhandled shortcut schedules a repaint when it cancels a slider preview", async t => {
+  let paints = 0;
+  const { ui, root } = await harness(t, { redraw() { paints++; } });
+  const slider = ui.slider(10, 3);
+  root.render(h(View, { id: "volume", painter: slider }));
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 39, y: 0 });
+  root.draw();
+  assert.equal(slider.value, 10);
+  const before = paints;
+  assert.equal(root.focus.dispatch({ ...key("char"), alt: true, text: "s" }), false);
+  assert.equal(slider.value, 3);
+  assert.ok(paints > before);
+});

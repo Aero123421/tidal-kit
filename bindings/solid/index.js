@@ -47,6 +47,9 @@ function bindControls(focus, route) {
 
 function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   const focus = new Focus();
+  // A borrowed screen can resize away and back between frames, clearing
+  // the cells and retiring every hit even when width and height match.
+  let sizeRevision = ui.sizeRevision;
   let paintedId, paintedPress;
   const listeners = new Set();
   let dirty = true, painting = false, closed = false, dispose, controls;
@@ -87,7 +90,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       const [frame, tick] = createSignal(first.value);
       // Preserve the actual Focus for browser ownership checks. Route its
       // events through the same signal batch as root.dispatch.
-      const sameSize = () => ui.width === size().width && ui.height === size().height;
+      const sameSize = () => ui.sizeRevision === sizeRevision && ui.width === size().width && ui.height === size().height;
       controls = bindControls(focus, dispatch);
       const view = sync(setup({ ui, size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
@@ -111,6 +114,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           batch(() => {
             const { width, height } = ui;
             if (!sameSize()) {
+              sizeRevision = ui.sizeRevision;
               resize({ width, height });
               if (!next && frame().cellPixels) {
                 const { cellPixels, ...rest } = frame();
@@ -139,14 +143,14 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       }
       function dispatch(event, bubble = true) {
         check();
-        const pressed = focus.pressedId;
+        const pressed = focus.pressedId, captured = focus.capturedId;
         // Painting here would route events to unshown controls and could race
         // an in-flight overlay write.
         if (publishingClock || !sameSize()) focus.invalidate();
         let handled;
         batch(() => {
           handled = controls.handle(event);
-          if (handled || pressed !== focus.pressedId) invalidate();
+          if (handled || pressed !== focus.pressedId || captured !== focus.capturedId) invalidate();
           if (handled || !bubble) return;
           for (const fn of [...listeners]) {
             if (listeners.has(fn)) sync(fn(event), "onInput callbacks");

@@ -2583,7 +2583,7 @@ function textSpan(ui, rec) {
 
 // Preserve the legacy empty-label target. A nonempty caption needs a
 // complete non-space glyph, even if padding or half a wide glyph survives.
-function buttonVisible(ui, rec, exposed) {
+function labelVisible(ui, rec, exposed) {
   const value = rec.node.value;
   if (value === "") return true;
   const { x, y, w } = textSpan(ui, rec);
@@ -2661,7 +2661,7 @@ function popupAnchor(ctx, id, bounds) {
     }
   }
   if (covered && !covered.includes(0)) return;
-  if (target.node.kind === "button" && !buttonVisible(ctx.ui, target, (col, row) =>
+  if (target.node.kind === "button" && !labelVisible(ctx.ui, target, (col, row) =>
     col >= x && col < x + w && row >= y && row < y + h && !covered?.[(row - y) * w + col - x])) return;
   return { x, y, width: w, height: h };
 }
@@ -3267,6 +3267,10 @@ export class Focus {
       origin.stale = true;
       return true;
     }
+    // Paste and app shortcuts interrupt a slider preview before their
+    // handlers run. A delayed mouse-up must not commit the old preview.
+    if ((event.type === "paste" || (event.type === "key" && event.alt)) &&
+        this.#capture?.target.node.painter instanceof Slider) this.#cancelPointer();
     if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
     const mouse = event.type === "mouse";
     const clicked = mouse && event.kind === "press" && event.button === "left";
@@ -3336,7 +3340,10 @@ export class Focus {
       const o = current.node.options;
       // A narrow button may still show focus on its background. Keep the
       // focus order, but never invoke its actions or scoped shortcuts blind.
-      if (current.unreadable) {
+      // A row button also loses its keyboard identity when its page or
+      // data changes. Pointer reports keep using the painted row map.
+      if (current.unreadable ||
+          (event.type === "key" && current.node.kind === "button" && !currentRow(current))) {
         if (clicked) {
           if (!current.pointerFrame) this.#select(current);
           this.#cancelled = true;
@@ -3444,7 +3451,8 @@ export class Focus {
       const commit = released && owner?.release && current.armed && eligible && liveButton(current);
       const activate = clicked || commit || (event.type === "key" && noMods(event) && !event.shift
         && (event.code === "enter" || (event.code === "char" && event.text === " ")));
-      if (activate && list && !list.view.count) return true;
+      if (activate && current.node.kind === "virtual" &&
+          (current.viewport ? current.viewport.activationIndex === null : !current.rows)) return true;
       if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
         syncResult(o.onActivate(), "onActivate");
         return true;
@@ -3542,8 +3550,27 @@ export class Focus {
         if (target.visible) continue;
         target.visible = true;
         if (target.node.kind === "button")
-          target.unreadable = !buttonVisible(ui, target, (x, y) => this.#over(target, x, y));
+          target.unreadable = !labelVisible(ui, target, (x, y) => this.#over(target, x, y));
         if (target.rowList) target.rowList.visible = true;
+      }
+    }
+    // A sibling can cover just the selected row or split its only wide
+    // glyph. Check the final map without replaying row factories. Composite
+    // rows own their own semantics and need at least one exposed list cell.
+    for (const rec of targets) {
+      const list = rec.list;
+      if (!list || !list.visible) continue;
+      list.exposed = new Uint8Array(list.rows);
+      const exposed = (x, y) => targets[this.#cell(x, y) - 1]?.rowList === list;
+      for (let i = 0; i < list.rows; i++) {
+        const label = rec.rowLabels && records[rec.rowLabels[i]];
+        if (label && label.node.value !== "") {
+          if (labelVisible(ui, label, exposed)) list.exposed[i] = 1;
+        } else {
+          for (let x = list.x; x < list.x + list.w; x++) {
+            if (exposed(x, list.y + i)) { list.exposed[i] = 1; break; }
+          }
+        }
       }
     }
     this.#nodes = targets.filter(rec => rec.visible && !rec.pointerFrame && (!rec.list || rec.node.options.focusable));
@@ -3593,6 +3620,10 @@ export class Viewport {
     const list = listBindings.get(this);
     if (!this.count || !this.rows || !list?.frame.painted || !listLive(list) || list.blocked) return null;
     if (list.pointer && !list.visible) return null;
+    // Keyboard navigation may jump beyond the painted page or follow a
+    // filter change. Only judge rows belonging to this painted data.
+    const row = this.selected - list.first;
+    if (list.exposed && !list.stale && list.exposed[row] === 0) return null;
     return this.selected;
   }
 
@@ -3899,6 +3930,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   if (ctx.recording) recordNode(ctx, node, depth, disabled, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {
+    if (node.kind === "text" && parent.list) (parent.rowLabels ??= [])[y - parent.list.y] = records.length;
     const control = interactiveNode(node) || (node.kind === "virtual" && o.pointer);
     rec.owner = control || rec.disabled || node.kind === "modal" ? records.length : parent.owner;
     records.push(rec);
@@ -3965,6 +3997,10 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     case "virtual": {
       const count = uint(o.count, "count"), rows = Math.min(count, h);
       const view = o.viewport;
+      if (ctx.records) {
+        rec.viewport = view;
+        rec.rows = rows;
+      }
       if (o.pointer !== undefined && typeof o.pointer !== "boolean") throw new TypeError("pointer must be a boolean");
       if (o.pointer && !view) throw new TypeError("A pointer list needs a viewport");
       if (view && !(view instanceof Viewport)) throw new TypeError("Expected a Viewport");

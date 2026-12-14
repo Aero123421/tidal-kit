@@ -809,3 +809,33 @@ test("Solid signals replace a scoped system without replacing the editor", async
   assert.deepEqual(root.focus.bounds(), bounds);
   assert.equal(line.value, "Ada!");
 });
+
+test("a borrowed screen that resizes away and back restores hits before the next key", async t => {
+  const { ui, attach } = await surface(t);
+  let saves = 0;
+  const root = attach(() => () => button("Save", { id: "save", onActivate() { saves++; } }));
+  root.draw();
+  ui.resize(47, 9);
+  ui.resize(48, 9);
+  assert.equal(root.focus.hit(0, 0), undefined);
+  root.draw();
+  assert.equal(root.focus.hit(0, 0), "save");
+  assert.equal(ui.cellAt(22, 4).text, "S");
+  root.dispatch(key("enter"));
+  assert.equal(saves, 1);
+});
+
+test("an unhandled shortcut schedules a repaint when it cancels a slider preview", async t => {
+  let paints = 0;
+  const { ui, attach } = await surface(t);
+  const slider = ui.slider(10, 3);
+  const root = attach(() => () => view(slider, { id: "volume" }), { redraw() { paints++; } });
+  root.draw();
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 47, y: 0 });
+  root.draw();
+  assert.equal(slider.value, 10);
+  const before = paints;
+  assert.equal(root.focus.dispatch({ ...key("char"), alt: true, text: "s" }), false);
+  assert.equal(slider.value, 3);
+  assert.ok(paints > before);
+});

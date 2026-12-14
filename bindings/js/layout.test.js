@@ -579,3 +579,70 @@ test("tile snapshots validate inputs and survive reentry, scratch reuse and resi
   assert.throws(() => p.hit(3, 4), /closed/);
   assert.throws(() => p.step(2, "up"), /closed/);
 });
+
+test("a visible list cannot confirm a covered row or the remaining half of a wide label", async t => {
+  const ui = await screen(t, 8, 3), focus = new Focus(), viewport = new Viewport(), opened = [];
+  const items = virtualList({
+    id: "results", viewport, count: 3, focusable: true,
+    onEvent: e => viewport.handle(e), onActivate: () => opened.push(viewport.selected),
+  }, i => i === 2 ? row({}, text("Composite")) : text(i ? "B" : "東", { align: "right" }));
+  const draw = (...layers) => ui.draw(stack({}, items, ...layers), { focus });
+  draw(button("Overlay", { id: "overlay", height: 1 }));
+  assert.equal(focus.id, "results");
+  assert.equal(viewport.activationIndex, null);
+  assert.ok(focus.dispatch(key("enter")));
+  draw(text("X", { x: 7, height: 1 }));
+  assert.equal(viewport.activationIndex, null);
+  assert.ok(focus.dispatch(click(1, 0)));
+  assert.ok(focus.dispatch(key("enter")));
+  assert.deepEqual(opened, []);
+  focus.dispatch(key("down"));
+  assert.equal(viewport.activationIndex, 1);
+  focus.dispatch(key("enter"));
+  focus.dispatch(key("down"));
+  draw(button("Overlay", { id: "overlay", y: 2, height: 1 }));
+  assert.equal(viewport.activationIndex, null);
+  focus.dispatch(key("enter"));
+  draw();
+  assert.equal(viewport.activationIndex, 2);
+  focus.dispatch(key("enter"));
+  assert.deepEqual(opened, [1, 2]);
+  viewport.select(0);
+  ui.draw(items, { focus, width: 1 });
+  assert.equal(viewport.activationIndex, null);
+  focus.dispatch(key("enter"));
+  ui.draw(items, { focus, width: 2 });
+  focus.dispatch(key("enter"));
+  assert.deepEqual(opened, [1, 2, 0]);
+});
+
+test("a button can own an entire virtual row but cannot confirm stale data before repaint", async t => {
+  const ui = await screen(t, 12, 2), focus = new Focus(), viewport = new Viewport(), opened = [];
+  const draw = () => ui.draw(virtualList({ id: "rows", viewport, pointer: true, count: 20 }, i =>
+    button("Open", { id: "row-" + i, onActivate() { opened.push(i); } })), { focus });
+  draw();
+  assert.equal(viewport.activationIndex, 0);
+  assert.equal(focus.id, "row-0");
+  focus.dispatch(key("enter"));
+  for (const change of [() => viewport.fit(20, 2), () => viewport.select(19), () => viewport.handle(key("end"))]) {
+    change();
+    assert.equal(focus.buttonCaption("row-0"), "hidden");
+    assert.ok(focus.dispatch(key("enter")));
+    assert.ok(focus.dispatch(key("char", { text: " " })));
+    viewport.select(0);
+    draw();
+  }
+  focus.dispatch(key("enter"));
+  assert.deepEqual(opened, [0, 0]);
+});
+
+test("an empty keyboard-only virtual list ignores activation without intercepting navigation", async t => {
+  const ui = await screen(t), focus = new Focus(), viewport = new Viewport();
+  ui.draw(column({},
+    virtualList({ id: "empty", count: 0, viewport, focusable: true, pointer: false, onActivate: assert.fail }, assert.fail),
+    button("Continue", { id: "continue" })), { focus });
+  assert.equal(focus.id, "empty");
+  assert.ok(focus.dispatch(key("enter")));
+  assert.ok(focus.dispatch(key("tab")));
+  assert.equal(focus.id, "continue");
+});

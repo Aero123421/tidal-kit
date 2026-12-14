@@ -175,6 +175,9 @@ function attach(ui, { stop = noop, redraw = noop }) {
   let publishingClock = false;
   const listeners = new Set();
   const focus = new Focus();
+  // A borrowed screen can resize away and back between frames, clearing
+  // the cells and retiring every hit even when width and height match.
+  let sizeRevision = ui.sizeRevision;
   let paintedId, paintedPress;
   // Browser bridges need the real Focus (including ownership checks), but
   // control callbacks must commit through the reconciler, as in root.dispatch.
@@ -207,12 +210,15 @@ function attach(ui, { stop = noop, redraw = noop }) {
     root.dirty();
   });
 
-  const sameSize = () => ui.width === size.get().width && ui.height === size.get().height;
+  const sameSize = () => ui.sizeRevision === sizeRevision && ui.width === size.get().width && ui.height === size.get().height;
   function refresh(frame) {
     if (frame?.value.focused === false && focus.cancelPointer()) dirty = true;
     const { width, height } = ui;
     const resized = !sameSize();
-    if (resized) dirty = true;
+    if (resized) {
+      sizeRevision = ui.sizeRevision;
+      dirty = true;
+    }
     if (frame || resized) {
       host.sync(() => {
         if (resized) size.publish({ width, height });
@@ -236,14 +242,14 @@ function attach(ui, { stop = noop, redraw = noop }) {
   }
   function dispatch(event, bubble = true) {
     check();
-    const pressed = focus.pressedId;
+    const pressed = focus.pressedId, captured = focus.capturedId;
     // Input may arrive during an asynchronous overlay write. Never paint here.
     if (publishingClock || !sameSize()) focus.invalidate();
     let handled;
     host.sync(() => {
       handled = controls.handle(event);
       // An unrelated shortcut can disarm a held button and still belong to the app.
-      if (handled || pressed !== focus.pressedId) requestPaint();
+      if (handled || pressed !== focus.pressedId || captured !== focus.capturedId) requestPaint();
       if (handled || !bubble) return;
       for (const listener of [...listeners]) {
         if (!listeners.has(listener)) continue;
