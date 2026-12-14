@@ -72,7 +72,7 @@ test "the same link after reflow" {
 | [Python](../tests/document_parity.py) | `Document` | `find` | `set_spans` · `hit` | `with` |
 | [JS](../examples/reference.mjs) / [TS](../tests/document_parity/main.mts) | `ui.document` | `find` | `setSpans` · `hit` | `destroy` |
 
-位置の単位は **UTF-8 のバイト数** です。範囲は始点を含み、終点を含みません。両端には Unicode スカラー値の境界を指定します。例えば「か」に結合濁点を続けた文字列から「か」を探すと、濁点を含まない範囲が見つかります。コピーする際は `selection` で空でない範囲をグリフや CRLF の境界まで広げます。Python の `selected_text`、JS の `selectedText` でそのまま文字列に変換できます。行の `end` は折り返しで省いた空白や改行の手前を指し、`next` はその後ろを指します。
+位置の単位は **UTF-8 のバイト数** です。範囲は始点を含み、終点を含みません。両端には Unicode スカラー値の境界を指定します。例えば「か」に結合濁点を続けた文字列から「か」を探すと、濁点を含まない範囲が見つかります。コピーする際は `selection` で空でない範囲をCRLF を含む[拡張書記素クラスタ](UNICODE.md)の境界まで広げます。Python の `selected_text`、JS の `selectedText` でそのまま文字列に変換できます。行の `end` は折り返しで省いた空白や改行の手前を指し、`next` はその後ろを指します。
 
 検索は Unicode の単純ケースフォールディングを使ったリテラル検索で、正規化は行いません。検索語は最大 512 バイトです。空の検索語に一致する箇所はありません。Zig ではイテレーターを使います。他の言語では一度に最大 4,096 件、重ならない範囲を取得できます。最後の `end` から検索を再開し、取得件数が指定した件数を下回るまで繰り返します。既定の件数は Python で 256、Node で 4,096 です。
 

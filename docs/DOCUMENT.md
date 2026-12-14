@@ -72,7 +72,7 @@ test "the same link after reflow" {
 | [Python](../tests/document_parity.py) | `Document` | `find` | `set_spans` · `hit` | `with` |
 | [JS](../examples/reference.mjs) / [TS](../tests/document_parity/main.mts) | `ui.document` | `find` | `setSpans` · `hit` | `destroy` |
 
-Offsets count **UTF-8 bytes**. Ranges include the start and exclude the end. Use scalar boundaries for both. A search for `e` in a decomposed `e` followed by a combining accent can match the base alone. Use `selection` to expand a nonempty range to whole display glyphs and CRLF before copying. Python and JS expose `selected_text` and `selectedText` for that conversion. A row's `end` omits dropped whitespace and line breaks. Its `next` includes them.
+Offsets count **UTF-8 bytes**. Ranges include the start and exclude the end. Use scalar boundaries for both. A search for `e` in a decomposed `e` followed by a combining accent can match the base alone. Use `selection` to expand a nonempty range to whole [extended grapheme clusters](TEXT-WIDTH.md), including CRLF, before copying. Python and JS expose `selected_text` and `selectedText` for that conversion. A row's `end` omits dropped whitespace and line breaks. Its `next` includes them.
 
 Search is literal, uses Unicode simple case folding and accepts up to 512 query bytes. It does not normalize the source. An empty query has no matches. Zig iterates over matches. For the bindings, request a page of up to 4,096 non-overlapping matches and resume at the last `end` until the page is short. Python defaults to 256 results. Node defaults to 4,096.
 

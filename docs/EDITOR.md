@@ -58,7 +58,7 @@ zig build editor -- notes.txt
 
 ## Zig アプリへの組み込み
 
-[検索](TEXT-SEARCH.md#select-the-match)で得たバイト範囲は `try doc.selectBytes(hit.start, hit.end)` で選択できます。引数を逆にするとカーソルを選択範囲の先頭に置けます。結合文字や CRLF の一部だけが一致すると、選択範囲を表示単位の両端まで広げます。UTF-8 の符号位置の途中や本文の外を指す値は `error.InvalidOffset` になり、前の選択が残るため、検索に成功して選択できた場合だけ置換してください。各言語での呼び方は [TextArea の対応表](TEXTAREA.md#jump-to-a-search-result-or-a-diagnostic)にあります。
+[検索](TEXT-SEARCH.md#select-the-match)で得たバイト範囲は `try doc.selectBytes(hit.start, hit.end)` で選択できます。引数を逆にするとカーソルを選択範囲の先頭に置けます。結合文字や CRLF の一部だけが一致すると、選択範囲を[拡張書記素クラスタ](UNICODE.md)の両端まで広げます。UTF-8 の符号位置の途中や本文の外を指す値は `error.InvalidOffset` になり、前の選択が残るため、検索に成功して選択できた場合だけ置換してください。各言語での呼び方は [TextArea の対応表](TEXTAREA.md#jump-to-a-search-result-or-a-diagnostic)にあります。
 
 ```zig
 var doc = try ui.editor.Editor.init(allocator, "潮汐\nTidal", .{

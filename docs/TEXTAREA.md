@@ -55,7 +55,7 @@ Use the two byte offsets from [a search match](TEXT-SEARCH.md#select-the-match) 
 | JavaScript and TypeScript | `d.selectBytes(a, b)` | `d.selectedText` | `d.moveTo(r, c)` |
 | C | `tidal_textarea_select(d, a, b)` | `tidal_textarea_selected(d, out, capacity)` | `tidal_textarea_move_to(d, r, c, 0)` |
 
-Pass `b < a` to put the cursor at the beginning of a selection. A nonempty selection expands to whole [display glyphs](TEXT-WIDTH.md) and CRLF pairs. With `a == b`, a caret inside a glyph or CRLF moves to its left edge. An offset inside a UTF-8 code point or past the end fails without moving the previous selection. Check the result before replacing anything. Go returns an error and C returns zero for an invalid selection. In C, the selected-text call returns the required byte count, leaves a short buffer untouched and adds no terminator.
+Pass `b < a` to put the cursor at the beginning of a selection. A nonempty selection expands to whole [Unicode 17 extended grapheme clusters](TEXT-WIDTH.md), including CRLF. With `a == b`, a caret inside a cluster moves to its left edge. An offset inside a UTF-8 code point or past the end fails without moving the previous selection. Check the result before replacing anything. Go returns an error and C returns zero for an invalid selection. In C, the selected-text call returns the required byte count, leaves a short buffer untouched and adds no terminator.
 
 Cell movement clamps to the document. Inside a tab or a double-width glyph the cursor stops at its left edge. To extend a selection from its anchor, pass true as the final argument (`extend=True` in Python, `1` in C). A successful move or selection ends an active drag and cancels an unfinished paste. It leaves undo and redo history intact. Redraw to reveal the cursor. The [single-line field](COMPONENTS.md) also supports selecting and reading bytes in Zig, C, Rust, Go and Python.
 
@@ -63,7 +63,7 @@ Cell movement clamps to the document. Inside a tab or a double-width glyph the c
 
 Search starts after the selection and wraps once. A backward search starts before the selection and places the caret on the left side of a hit. Exact matching is the default. Enable [Unicode simple case folding](TEXT-SEARCH.md) to find `Kſ` with `ks`. Disable wrapping to stop at a boundary.
 
-Queries can contain up to 512 UTF-8 bytes. A hit selects whole display glyphs and CRLF pairs. It ends a pending drag or paste. An empty query, a miss or an error leaves the previous selection in place. Replace only after a successful match.
+Queries can contain up to 512 UTF-8 bytes. A hit selects whole grapheme clusters, including CRLF. It ends a pending drag or paste. An empty query, a miss or an error leaves the previous selection in place. Replace only after a successful match.
 
 | Host | Select the previous case-insensitive match |
 | --- | --- |
@@ -138,7 +138,7 @@ The [seven-language comparison](../tests/editor_parity.py) uses the same selecti
 
 - Set the byte limit from 1 through 1,048,576. It applies separately to the document and the pending paste. History keeps at most 256 edits with payloads totaling at most twice the limit. Allow additional memory for line indices, the local clipboard, history metadata and allocator overhead.
 - A new document or successful `set` starts with the cursor at the end and clears history. A nonempty `insert` replaces the selection. Zig `text()` borrows storage until the next edit. Rust and Go return copies.
-- Cell coordinates start at zero. A tab advances to the next multiple of four columns. Selection ranges are half-open UTF-8 byte offsets. Pass an event through the editor to move over a whole supported grapheme.
+- Cell coordinates start at zero. A tab advances to the next multiple of four columns. Selection ranges are half-open UTF-8 byte offsets. Pass an event through the editor to move over a whole grapheme cluster.
 - When the terminal reports modifiers, Ctrl or Alt with Left or Right moves by word. Add Shift to select. Ctrl or Alt with Backspace or Delete removes text to the same boundary. Word separators include Unicode spaces, tabs, line breaks and ASCII punctuation except `_`. For example, Ctrl+Backspace at the end of `東京　大阪` removes only `大阪`. Other non-ASCII characters stay together, including punctuation. The editor does no language-specific word segmentation.
 - Input accepts UTF-8 text, LF, CRLF and tabs. Paste translates isolated carriage returns to LF. The [zero-width non-joiner](TEXT-WIDTH.md#where-terminal-behavior-varies) in Persian `می‌خواهم` stays with the preceding letter. Malformed UTF-8, unsupported controls, an unattached U+200C or an oversized paste leave the text unchanged. Keep pasted bytes separate from key bindings. Terminal paste framing does not establish the identity of a sender.
 - Ctrl+A selects all. Shift extends movement. Ctrl+Z undoes an edit. Ctrl+Y or an explicitly reported Ctrl+Shift+Z redoes it. Ctrl+X and Ctrl+V use a private clipboard. Ctrl+C normally quits an app. It copies locally only when a host explicitly routes it to the editor. See the lower-level [editor](../src/editor.zig) for file views, line numbers and syntax coloring.
