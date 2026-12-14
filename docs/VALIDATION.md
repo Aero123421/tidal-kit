@@ -41,6 +41,18 @@ The [driver](../bench/interactive.py) measured two round trips together, from th
 
 This run used development revision `1d85ee9` on Linux x86-64 and Python 3.12.14. Its report identifies the exact binding, library and runner by hash. To try a minute on your build, run `python3 -I bench/interactive.py --prefix dist/linux-x64 --seconds 60 --rate 4`. Use `--seconds 43200` for the full workload.
 
+### Editing under faster input
+
+Each row links to the samples for a single run. One cycle includes an edit, a delayed save acknowledgement, an undo and a list choice. The driver waits for the app and never sends a burst to make up for lost time. Latencies cover the two round trips described above. The driver groups durations into 0.1 ms buckets and reports the upper edge for each percentile, capped at the measured maximum. It sampled RSS and open file descriptors after the first cycle, every five minutes and before exit.
+
+| Revision | Hours | Target/s | Actual/s | Cycles | Resizes | p50 ms | p95 ms | p99 ms | Max ms | RSS MiB | FDs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [1d85ee9](../reports/interactive-2.0.0.json) | 12 | 4 | 3.99 | 172,426 | 8,621 | 1.5 | 6.8 | 16.9 | 264.489 | 28.02–28.33 | 5 |
+| [5f70bf3](../reports/interactive-target25-2.0.0.json) | 2 | 25 | 23.19 | 166,958 | 8,347 | 1.4 | 7.9 | 25.1 | 410.221 | 34.73–35.04 | 6 |
+| [558d814](../reports/interactive-target50-2.0.0.json) | 2 | 50 | 45.85 | 330,107 | 16,505 | 1.2 | 6.2 | 21.6 | 368.961 | 34.73–35.10 | 6 |
+
+The last run used the Python binding and Linux shared library in this SDK. The two earlier runs used the same driver with earlier libraries. Builds and other tests ran on the same host, so these rows describe completed work under load. All three apps restored terminal settings. To repeat the last run, use `--seconds 7200 --rate 50 --progress`.
+
 ## What passed
 
 | Area | Evidence |

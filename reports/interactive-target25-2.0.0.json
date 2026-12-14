@@ -1,0 +1,217 @@
+{
+  "sha256": {
+    "tidal.py": "e47df3c09d6ac822026752120016fca7267ddc5571f10f78a8fbe1ccfd2617a7",
+    "libtidal.so": "38a67c3e30a46e00eb70f73c0287de3a322942eb2b21433b8cc4f0e2f12a456c",
+    "interactive.py": "9fb7442dc46c92a7e0c5a597911ec738a8a956e3ca8967ab0d32e9e43f93ac51"
+  },
+  "python": "3.12.14",
+  "arch": "x86_64",
+  "terminalRestored": true,
+  "requestedSeconds": 7200,
+  "targetCyclesPerSecond": 25,
+  "grids": [
+    [
+      96,
+      24
+    ],
+    [
+      32,
+      6
+    ],
+    [
+      144,
+      48
+    ],
+    [
+      57,
+      16
+    ]
+  ],
+  "elapsedSeconds": 7200.037,
+  "cycles": 166958,
+  "resizes": 8347,
+  "outputBytes": 198184384,
+  "twoRoundTripsMs": {
+    "p50": 1.4,
+    "p95": 7.9,
+    "p99": 25.1,
+    "maximum": 410.221
+  },
+  "samples": [
+    {
+      "seconds": 0.028,
+      "cycles": 1,
+      "rss": 36581376,
+      "fds": 6,
+      "cpuSeconds": 0.52
+    },
+    {
+      "seconds": 300.064,
+      "cycles": 7363,
+      "rss": 36585472,
+      "fds": 6,
+      "cpuSeconds": 13.73
+    },
+    {
+      "seconds": 600.076,
+      "cycles": 14764,
+      "rss": 36741120,
+      "fds": 6,
+      "cpuSeconds": 23.17
+    },
+    {
+      "seconds": 900.089,
+      "cycles": 21985,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 32.56
+    },
+    {
+      "seconds": 1200.12,
+      "cycles": 29039,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 42.53
+    },
+    {
+      "seconds": 1500.14,
+      "cycles": 36318,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 53.73
+    },
+    {
+      "seconds": 1800.156,
+      "cycles": 43675,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 63.36
+    },
+    {
+      "seconds": 2100.171,
+      "cycles": 50593,
+      "rss": 36421632,
+      "fds": 6,
+      "cpuSeconds": 73.66
+    },
+    {
+      "seconds": 2400.214,
+      "cycles": 57628,
+      "rss": 36421632,
+      "fds": 6,
+      "cpuSeconds": 85.41
+    },
+    {
+      "seconds": 2700.231,
+      "cycles": 64635,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 95.67
+    },
+    {
+      "seconds": 3000.245,
+      "cycles": 71003,
+      "rss": 36741120,
+      "fds": 6,
+      "cpuSeconds": 106.07
+    },
+    {
+      "seconds": 3300.27,
+      "cycles": 77189,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 117.33
+    },
+    {
+      "seconds": 3600.336,
+      "cycles": 83602,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 128.86
+    },
+    {
+      "seconds": 3900.379,
+      "cycles": 89797,
+      "rss": 36421632,
+      "fds": 6,
+      "cpuSeconds": 142.84
+    },
+    {
+      "seconds": 4200.433,
+      "cycles": 96167,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 158.24
+    },
+    {
+      "seconds": 4500.47,
+      "cycles": 102792,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 171.06
+    },
+    {
+      "seconds": 4800.534,
+      "cycles": 109479,
+      "rss": 36421632,
+      "fds": 6,
+      "cpuSeconds": 183.33
+    },
+    {
+      "seconds": 5100.556,
+      "cycles": 116714,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 195.91
+    },
+    {
+      "seconds": 5400.576,
+      "cycles": 123616,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 206.22
+    },
+    {
+      "seconds": 5700.585,
+      "cycles": 130642,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 216.62
+    },
+    {
+      "seconds": 6000.62,
+      "cycles": 138076,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 225.55
+    },
+    {
+      "seconds": 6300.64,
+      "cycles": 145535,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 232.8
+    },
+    {
+      "seconds": 6600.672,
+      "cycles": 152963,
+      "rss": 36519936,
+      "fds": 6,
+      "cpuSeconds": 242.18
+    },
+    {
+      "seconds": 6900.697,
+      "cycles": 159548,
+      "rss": 36421632,
+      "fds": 6,
+      "cpuSeconds": 252.92
+    },
+    {
+      "seconds": 7200.037,
+      "cycles": 166958,
+      "rss": 36454400,
+      "fds": 6,
+      "cpuSeconds": 261.92
+    }
+  ]
+}

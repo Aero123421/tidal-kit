@@ -219,6 +219,8 @@ def evidence(version):
     startup(json.loads((reports / f"launch-{version}.json").read_bytes()))
     # The twelve-hour run predates the packaged binding. Its driver is unchanged.
     editing(json.loads((reports / f"interactive-{version}.json").read_bytes()), 43200, 4, packaged=False)
+    editing(json.loads((reports / f"interactive-target25-{version}.json").read_bytes()), 7200, 25, packaged=False)
+    editing(json.loads((reports / f"interactive-target50-{version}.json").read_bytes()), 7200, 50, packaged=True)
     baseline = (ROOT / "tests/compat.c").read_text(encoding="utf-8")
     abi_symbols = len(re.findall(r"^(?:NATIVE_)?API\(tidal_\w+,", baseline, re.M))
     targets = {*POSIX_TARGETS, "windows-x64"}
