@@ -8,7 +8,10 @@ Find a function, try a guide or send one section to an editor. Use Node.js 20 or
 node tools/help.mjs python pick_many
 ```
 
-![Search results in English and Japanese next to a Python example. The reader has scrolled to the first call to pick_many.](manual.png)
+<picture>
+  <source media="(max-width: 700px)" srcset="manual-narrow.png">
+  <img src="manual.png" alt="The SDK manual highlights pick_many in a Python example. On wider screens, English and Japanese search results appear beside the code.">
+</picture>
 
 Type `/` to replace the query. For example, try `zig scatter`, `go TextArea` or `ja 折り返し`. All words must match. Language names narrow the search to guides and sections for that host. `en` and `ja` select the language of the documentation, inferred for files without a language suffix. The search ignores case and normalizes width. A heading, path or guide name can match even when the term is absent from the displayed paragraph.
 

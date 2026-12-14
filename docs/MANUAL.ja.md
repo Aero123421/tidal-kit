@@ -8,7 +8,10 @@
 node tools/help.mjs python pick_many
 ```
 
-![英語と日本語の検索結果を左に、Python のコードを右に表示。最初の pick_many が見える位置まで本文が移動している。](manual.png)
+<picture>
+  <source media="(max-width: 700px)" srcset="manual-narrow.png">
+  <img src="manual.png" alt="Python のコードで pick_many を強調表示しています。横幅があるときは英語と日本語の検索結果を左に並べます。">
+</picture>
 
 `/` を押して、`zig scatter`、`go TextArea`、`ja 折り返し` などを入力します。空白で区切った語がすべて一致する節を探します。プログラミング言語名でその言語のガイドや作例に絞り込めます。`ja` と `en` は文書の言語を指定します。ファイル名から分からない場合は本文から推定します。大文字と小文字、全角と半角を区別しません。本文に語がなくても、見出しやファイル名、ガイド名で一致することがあります。
 

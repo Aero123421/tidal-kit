@@ -24,7 +24,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
 | --- | --- | --- |
-| [SDK manual](MANUAL.md) | Check the [results and Python excerpt](manual.png). Press **n** to see the next match. | The article occupies both columns. The selected match stays visible. Restore the width, then press **q**. |
+| [SDK manual](MANUAL.md) | Check the [results and Python excerpt](manual.png). Press **n** to see the next match. | The [article fills the pane](manual-narrow.png). The selected match stays visible. Restore the width, then press **q**. |
 | [Quiet hours](QUIET-HOURS.md) | Compare [Kitty](quiet-hours.png), [`--images=cells`](quiet-hours-cells.png) and [`--images=sixel:12x24` in xterm](quiet-hours-sixel.png). Press **Tab**, then **Down**. | The [compact clock](quiet-hours-narrow.png) shows 06:15 the next day. Restore the width and check both times. |
 | [Label proof](LABELS.md) | The 760 px boundary clips 78 px of the first label in [Kitty](labels.png), [cells](labels-cells.png) and [xterm](labels-sixel.png). Press **f**. | All five labels [fit at 1,016 px](labels-narrow.png) and the selected row stays visible. |
 | [Plot](PLOT.md) | Compare [Kitty](plot.png), [`--images=cells`](plot-cells.png) and [`--images=sixel:12x24` in xterm](plot-sixel.png). Press **+** at 502 nm. | The [narrow window](plot-narrow.png) keeps the 502 nm reading and all three series. Returning to 96 × 24 restores the zoomed image exactly. |
