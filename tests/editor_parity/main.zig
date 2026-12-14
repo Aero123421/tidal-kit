@@ -93,6 +93,17 @@ pub fn main() !void {
     try frame(&area, &renderer, full);
     _ = try area.handle(.{ .key = .{ .code = .delete } });
     try frame(&area, &renderer, full);
+
+    const prose = t.Rect{ .x = 2, .y = 1, .w = 4, .h = 3 };
+    try area.setWrap(.prose);
+    try area.set("海か\u{3099}。明日");
+    try std.testing.expect(area.wrap() == .prose and area.heightForWidth(4, all) == 4);
+    try area.selectBytes(9, 9);
+    _ = try area.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = true } } });
+    try frame(&area, &renderer, prose);
+    _ = try area.handle(.{ .key = .{ .code = .delete } });
+    try frame(&area, &renderer, prose);
+
     const out = std.io.getStdOut().writer();
     var rest: []const u8 = text;
     while (t.grapheme.next(rest)) |len| {

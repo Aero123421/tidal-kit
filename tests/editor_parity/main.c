@@ -52,7 +52,7 @@ static void checkpoints(void) {
     CHECK(!tidal_textarea_set_wrap(NULL, TIDAL_WRAP_WORD) && tidal_textarea_wrap(NULL) == UINT32_MAX);
     CHECK(tidal_textarea_height(NULL, 1, 1) == UINT32_MAX && tidal_textarea_height(e, 8193, 1) == UINT32_MAX);
     CHECK(tidal_textarea_set_wrap(e, TIDAL_WRAP_WORD));
-    CHECK(!tidal_textarea_set_wrap(e, 3) && tidal_textarea_wrap(e) == TIDAL_WRAP_WORD);
+    CHECK(!tidal_textarea_set_wrap(e, UINT32_MAX) && tidal_textarea_wrap(e) == TIDAL_WRAP_WORD);
     CHECK(!tidal_textarea_find(e, NULL, 0, 0) && !tidal_textarea_find(e, long_query, 512, 0));
     CHECK(tidal_textarea_find(e, NULL, 1, 0) == UINT32_MAX);
     CHECK(tidal_textarea_find(e, long_query, 513, 0) == UINT32_MAX);
@@ -192,6 +192,18 @@ int main(void) {
     frame(editor, ui, &area);
     CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_DELETE, 0, 0, 0, 0) == TIDAL_EDIT_EDITED);
     frame(editor, ui, &area);
+
+    const tidal_rect prose = {2, 1, 4, 3};
+    const uint8_t kana[] = "海か\u3099。明日";
+    CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_PROSE));
+    CHECK(tidal_textarea_set(editor, kana, sizeof kana - 1));
+    CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_PROSE && tidal_textarea_height(editor, 4, UINT32_MAX) == 4);
+    CHECK(tidal_textarea_select(editor, 9, 9));
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_LEFT, 0, TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_MOVED);
+    frame(editor, ui, &prose);
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_DELETE, 0, 0, 0, 0) == TIDAL_EDIT_EDITED);
+    frame(editor, ui, &prose);
+
     uint32_t ends[4], start = 0;
     CHECK(tidal_grapheme_ends(text, sizeof text - 1, ends, 4) == 4);
     for (unsigned i = 0; i < 4; ++i) {

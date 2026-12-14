@@ -140,6 +140,19 @@ func main() {
 	frame()
 	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Delete}))
 	frame()
+
+	area.Width = 4
+	check(editor.SetWrap(ui.WrapProse))
+	check(editor.Set("海か\u3099。明日"))
+	if must(editor.Wrap()) != ui.WrapProse || height(4, ui.MaxText) != 4 {
+		panic("incorrect prose wrap height")
+	}
+	check(editor.SelectBytes(9, 9))
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Left, Mods: ui.Shift}))
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Delete}))
+	frame()
+
 	for _, cluster := range must(ui.Graphemes(text)) {
 		_, err := fmt.Printf("%s\x00", cluster)
 		check(err)

@@ -13,7 +13,8 @@ from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal,
 
 FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
           "previous match", "edit during save", "undo to saved", "word wrap", "visual up",
-          "glyph wrap", "visual down", "widen", "select cluster", "delete cluster")
+          "glyph wrap", "visual down", "widen", "select cluster", "delete cluster",
+          "prose selection", "prose reflow")
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
 RECORDS.extend(["ASCII", "CRLF", "Unicode 17 emoji", "Indic conjunct"])
 
@@ -126,6 +127,23 @@ def python_client(library):
         if editor.handle(KeyEvent("delete")) != Edit.EDITED:
             raise AssertionError("Delete failed")
         yield from frame((1, 2, 2, 7, 7, 4, 2), "".join(parts[:-1]))
+
+        # Keep the full stop with the decomposed kana. A full last row
+        # reserves another caret row, even when that row is off screen.
+        box = (2, 1, 4, 3)
+        editor.wrap = "prose"
+        editor.text = prose = "海か\u3099。明日"
+        assert editor.wrap == "prose" and editor.height_for_width(4) == 4
+        editor.select_bytes(9, 9)
+        editor.handle(KeyEvent("left", shift=True))
+        assert editor.selected_text == "か\u3099"
+        yield from frame((0, 2, 1, 3, 9, 2, 2), prose)
+        rows = [[screen.cell_at(x, y).text for x in (2, 4)] for y in (1, 2, 3)]
+        assert rows == [["海", " "], ["か\u3099", "。"], ["明", "日"]]
+        editor.handle(KeyEvent("delete"))
+        yield from frame((0, 2, 1, 3, 3, 4, 1), "海。明日")
+        assert editor.height_for_width(4) == 3
+        assert screen.cell_at(4, 1).text == "。" and screen.cell_at(2, 2).text == "明"
 
         clusters = graphemes(text, library=library)
         assert clusters == parts

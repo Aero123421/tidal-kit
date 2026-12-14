@@ -148,6 +148,21 @@ fn main() -> Result {
         })?;
         frame(&mut out, &mut ui, &mut draft, full)?;
     }
+
+    let prose = Rect::new(2, 1, 4, 3);
+    draft.set_wrap(Some(Wrap::Prose))?;
+    draft.set("海か\u{3099}。明日")?;
+    assert_eq!(draft.wrap()?, Some(Wrap::Prose));
+    assert_eq!(draft.height_for_width(4, None)?, 4);
+    draft.select_bytes(9, 9)?;
+    draft.handle(extend(Key::Left))?;
+    frame(&mut out, &mut ui, &mut draft, prose)?;
+    draft.handle(Event::Key {
+        key: Key::Delete,
+        mods: Modifiers::default(),
+    })?;
+    frame(&mut out, &mut ui, &mut draft, prose)?;
+
     for cluster in tidal_kit::graphemes(text)? {
         write!(out, "{cluster}\0")?;
     }

@@ -94,6 +94,18 @@ export async function run(wasm = new Uint8Array()) {
   result.push(...frame());
   editor.handle({ type: "key", code: "delete", text: "", ctrl: false, shift: false, alt: false });
   result.push(...frame());
+
+  box.width = 4;
+  editor.wrap = "prose";
+  editor.value = "海か\u3099。明日";
+  if (editor.wrap !== "prose" || editor.heightForWidth(4) !== 4)
+    throw new Error("Incorrect prose wrap height");
+  editor.selectBytes(9, 9);
+  editor.handle({ type: "key", code: "left", text: "", ctrl: false, shift: true, alt: false });
+  result.push(...frame());
+  editor.handle({ type: "key", code: "delete", text: "", ctrl: false, shift: false, alt: false });
+  result.push(...frame());
+
   result.push(...screen.graphemes(text));
   screen.destroy();
   return result;
