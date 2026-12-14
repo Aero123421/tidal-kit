@@ -1,8 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"log"
+	"os"
 
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
@@ -27,19 +28,64 @@ func (c *counter) Draw(ui *tidal.Surface) error {
 	if err := ui.Clear(style.BG); err != nil {
 		return err
 	}
-	if _, err := ui.Text(0, 0, fmt.Sprintf("カウント   %d", c.count), style); err != nil {
+	width, height := ui.Size()
+	label := fmt.Sprintf("カウント   %d", c.count)
+	if columns, err := tidal.Width(label); err != nil {
+		return err
+	} else if columns > width {
+		label = fmt.Sprint(c.count)
+	}
+	if _, err := ui.Text(0, 0, label, style); err != nil {
 		return err
 	}
-	if _, h := ui.Size(); h > 1 {
+	if height > 1 {
+		hint := "Enter / click  +1       Esc  quit"
+		if width < 12 {
+			hint = "Esc"
+		} else if width < 33 {
+			hint = "Enter +1 Esc"
+		}
 		style.FG = 0xf2f1fc
-		_, err := ui.Text(0, 1, "Enter / click  +1       Esc  quit", style)
+		_, err := ui.Text(0, 1, hint, style)
 		return err
 	}
 	return nil
 }
 
+func run(args []string) error {
+	const usage = "usage: counter [--snapshot]"
+	app := &counter{}
+	options := tidal.Options{Mouse: true}
+	switch {
+	case len(args) == 0:
+		return tidal.RunCLI(app, options)
+	case len(args) == 1 && args[0] == "--snapshot":
+		screen, err := tidal.NewTestScreen(app, 33, 2, options)
+		if err != nil {
+			return err
+		}
+		defer screen.Close()
+		if _, _, err := screen.Step(0); err != nil {
+			return err
+		}
+		frame, err := screen.Snapshot()
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Println(frame)
+		return err
+	case len(args) == 1 && (args[0] == "--help" || args[0] == "-h"):
+		_, err := fmt.Println(usage + "\nPress Enter or click to count. Esc quits.\n" +
+			"--snapshot  Print a plain preview without opening a terminal.")
+		return err
+	default:
+		return errors.New(usage)
+	}
+}
+
 func main() {
-	if err := tidal.RunCLI(&counter{}, tidal.Options{Mouse: true}); err != nil {
-		log.Fatal(err)
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

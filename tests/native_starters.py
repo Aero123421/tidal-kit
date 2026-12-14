@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / "dist/linux-x64"
 ARCHIVE = Path("lib/libtidal_static.a")
+COUNTER_FRAME = ("カウント   0" + " " * 21 + "\nEnter / click  +1       Esc  quit\n").encode()
 
 
 class NativeStarters(unittest.TestCase):
@@ -116,7 +117,10 @@ class NativeStarters(unittest.TestCase):
                 self.invoke(app, sys.executable, "-S", "-m", "unittest", f"test_{template}")
                 frame = self.invoke(app, sys.executable, "-S", f"{template}.py", "--snapshot")
                 self.assertNotIn(b"\x1b", frame)
-                self.assertIn("カウント".encode() if template == "counter" else b"Project update", frame)
+                if template == "counter":
+                    self.assertEqual(frame, COUNTER_FRAME)
+                else:
+                    self.assertIn(b"Project update", frame)
                 self.assertEqual(self.invoke(app, sys.executable, "-S", f"{template}.py"), frame)
 
     def test_c_and_python_dependencies(self):
@@ -186,16 +190,32 @@ class NativeStarters(unittest.TestCase):
         shutil.rmtree(app)
         env = self.env.copy()
         env.pop("LD_LIBRARY_PATH", None)
-        args = [] if template == "counter" else ["--snapshot"]
-        run = subprocess.run([exe, *args], cwd=self.work, env=env, stdin=subprocess.DEVNULL,
-                             capture_output=True, timeout=15)
+
+        def launch(*args):
+            return subprocess.run([exe, *args], cwd=self.work, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=15)
+
+        run = launch("--snapshot")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stderr, b"")
         if template == "counter":
+            self.assertEqual(run.stdout, COUNTER_FRAME)
+            for flag in ("--help", "-h"):
+                help_text = launch(flag)
+                self.assertEqual(help_text.returncode, 0)
+                self.assertIn(b"--snapshot", help_text.stdout)
+                self.assertEqual(help_text.stderr, b"")
+            for args in (("--typo",), ("--snapshot", "extra"), ("-h", "--snapshot")):
+                invalid = launch(*args)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertEqual(invalid.stdout, b"")
+                self.assertIn(b"usage:", invalid.stderr)
             # Redirected I/O must reach the app's TTY check, even without the SDK.
-            self.assertEqual(run.returncode, 1, run)
-            self.assertIn(b"terminal", run.stderr.lower())
-            self.assertEqual(run.stdout, b"")
+            interactive = launch()
+            self.assertEqual(interactive.returncode, 1, interactive)
+            self.assertIn(b"terminal", interactive.stderr.lower())
+            self.assertEqual(interactive.stdout, b"")
         else:
-            self.assertEqual(run.returncode, 0, run.stderr)
             heading = b"Job queue   1 / 100000" if template == "jobs" else template.title().encode()
             self.assertIn(heading, run.stdout)
             self.assertIn("日本語".encode(), run.stdout)

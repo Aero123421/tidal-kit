@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 try:
-    from doctor import (BINDING_FILES, TEMPLATES as SUPPORTED, archive_names, c_commands,
+    from doctor import (BINDING_FILES, SNAPSHOT_COMMANDS, TEMPLATES as SUPPORTED, archive_names, c_commands,
                         native_files, python_commands, require_file)
     from native_artifacts import TARGETS as LIBRARIES, python_libraries
     from verify import STATIC_TARGETS, host
@@ -351,8 +351,7 @@ tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
         entry = "src/main.rs"
         files[entry] = (binding / f"examples/{template}.rs").read_bytes()
         files[".gitignore"] = b"/target/\n"
-        commands = ("cargo test --offline", "cargo run --offline")
-        snapshot = " -- --snapshot"
+        commands = ("cargo test --offline", SNAPSHOT_COMMANDS[lang], "cargo run --offline")
         requires = "Rust 1.74 or later with Cargo and a native linker"
     else:
         module = read_version("bindings/go/go.mod", r"^module (\S+)$")
@@ -368,8 +367,7 @@ replace {module} => ./sdk/bindings/go
         for name in (entry, "main_test.go"):
             files[name] = (binding / "cmd" / template / name).read_bytes()
         files[".gitignore"] = b"/tidalapp\n/tidalapp.exe\n"
-        commands = ("go test ./...", "go run .")
-        snapshot = " --snapshot"
+        commands = ("go test ./...", SNAPSHOT_COMMANDS[lang], "go run .")
         requires = "Go 1.20 or later with cgo enabled and a C compiler"
     if target == "windows-x64":
         requires += " (MSVC x64 and Windows SDK)" if lang == "rust" else " (MinGW-w64 x64)"
@@ -385,20 +383,21 @@ Keep both archives and headers for `{target}` with these sources.
 The [pixel renderer](tidal_pixels.h) is optional. When you enable it,
 retain the [Inter font license](LICENSE-Inter.txt).
 """.encode()
-    preview = "" if template == "counter" else f"\nFor a plain-text preview run `{commands[1]}{snapshot}`.\n"
+    preview = ""
     if template == "jobs":
-        preview += (f"To preview your own UTF-8 rows (tab-separated ID, name and status, no header), "
-                    f"run `{commands[1]}{snapshot} --tsv < jobs.tsv`.\n")
+        preview = (f"\nTo preview your own UTF-8 rows (tab-separated ID, name and status, no header), "
+                   f"run `{commands[1]} --tsv < jobs.tsv`.\n")
     files["README.md"] = f"""# {template.title()}
 
 Use {requires} on `{target}`. Start in this directory. If you set\n`TIDAL_LIB_DIR` for another SDK, unset it before building.
+Run the tests and print a plain preview without opening a terminal.
 
 ```sh
 {commands[0]}
 {commands[1]}
 ```
 
-{TEMPLATES[template]}
+Run `{commands[2]}` in a terminal to interact. {TEMPLATES[template]}
 {preview}
 Edit [`{entry}`]({entry}) and its tests. Keep `sdk/` with the sources.
 It contains Tidal Kit {version}, a static library for `{target}` and the

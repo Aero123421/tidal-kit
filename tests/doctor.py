@@ -149,6 +149,15 @@ class Doctor(unittest.TestCase):
         self.write("examples/jobs.zig", b"fixture")
         self.assertIn("--template jobs", doctor.check("zig", "jobs")["commands"][0])
 
+    def test_native_previews(self):
+        self.sdk()
+        self.write("bindings/rust/examples/counter.rs", b"fixture")
+        for name in ("main.go", "main_test.go"):
+            self.write("bindings/go/cmd/counter/" + name, b"fixture")
+        for template in ("counter", "projects"):
+            self.assertEqual(doctor.check("rust", template)["commands"][-1], "cargo run --offline -- --snapshot")
+            self.assertEqual(doctor.check("go", template)["commands"][-1], "go run . --snapshot")
+
     def test_precedence(self):
         self.sdk()
         self.sdk("zig-out")

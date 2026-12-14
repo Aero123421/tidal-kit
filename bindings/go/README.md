@@ -32,7 +32,7 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 
 | Template | Try it | Headless preview |
 | --- | --- | --- |
-| `counter` (default) | Press Enter or click to count. | Run the generated test. |
+| `counter` (default) | Press Enter or click to count. Esc quits. | `--snapshot` (33 × 2) |
 | `projects` | Search and preview Markdown. Enter prints the selection. Tab to Review for confirmation. | `--snapshot` |
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |

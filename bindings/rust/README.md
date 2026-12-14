@@ -56,12 +56,12 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 
 | Template | Try it |
 | --- | --- |
-| [counter](examples/counter.rs) | Press Enter or click to count. This is the default template and runs interactively. |
+| [counter](examples/counter.rs) (default) | Press Enter or click to count. Esc quits. |
 | [projects](examples/projects.rs) | Filter a list, review a choice and print the selected label. |
 | [jobs](examples/jobs.rs) | Browse 100,000 rows or pipe three tab-separated fields per line with `--tsv`. |
 | [compose](examples/compose.rs) | Edit a multiline draft and press Ctrl+S to write it to stdout. |
 
-Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
+All four templates accept `--snapshot`. The counter prints a 33 × 2 preview without opening a terminal. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
 
 ## Drive the terminal from your own loop
 

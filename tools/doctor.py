@@ -23,6 +23,7 @@ TEMPLATES = {name: COMMON_TEMPLATES for name in ("zig", "rust", "go")}
 TEMPLATES.update(c=("counter", "queue"), python=("counter", "snippets"),
                  js=("dashboard", "pixels", "agent", "session", "embed"), ts=("palette",))
 DEFAULTS = {lang: "projects" if "projects" in options else options[0] for lang, options in TEMPLATES.items()}
+SNAPSHOT_COMMANDS = {"rust": "cargo run --offline -- --snapshot", "go": "go run . --snapshot"}
 TARGETS = {
     ("linux", "x86_64"): ("linux-x64", "linux/amd64", "x86_64-unknown-linux"),
     ("linux", "aarch64"): ("linux-arm64", "linux/arm64", "aarch64-unknown-linux"),
@@ -348,6 +349,8 @@ def check(language, template=None, prefix=None):
         else:
             commands.append({"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
                              "go": "go test -p 2 -tags tidal_static ./..."}[language])
+            if language in SNAPSHOT_COMMANDS:
+                commands.append(SNAPSHOT_COMMANDS[language])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         status, commands = "blocked", []
         details.append(str(exc))

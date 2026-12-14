@@ -47,12 +47,12 @@ cargo run --offline -- --snapshot
 
 | テンプレート | 試せる操作 |
 | --- | --- |
-| [counter](../bindings/rust/examples/counter.rs)（既定） | Enter またはクリックで加算。対話端末が必要です。 |
+| [counter](../bindings/rust/examples/counter.rs)（既定） | Enter またはクリックで加算し、Esc で終了。 |
 | [projects](../bindings/rust/examples/projects.rs) | 候補の絞り込みと確認画面でのフォーカス移動。 |
 | [jobs](../bindings/rust/examples/jobs.rs) | 10 万行の一覧から ID を選択。`--tsv` で [手元のデータ](JOBS.md) も使えます。 |
 | [compose](../bindings/rust/examples/compose.rs) | 複数行を編集し、Ctrl+S で標準出力に書き出し。 |
 
-`projects`、`jobs`、`compose` は `--snapshot` で端末を開かずに表示を確認できます。
+4 種類とも `--snapshot` で端末を開かずに表示を確認できます。
 
 ## 既存の CLI に追加する
 
