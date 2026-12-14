@@ -152,7 +152,7 @@ fn review() !void {
             output = .snapshot;
         } else if (std.mem.eql(u8, arg, "--svg") and output == .automatic) {
             output = .svg;
-        } else if (std.mem.eql(u8, arg, "--help")) {
+        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             return stdout.writeAll(usage);
         } else return error.Usage;
     }

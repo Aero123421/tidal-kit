@@ -177,7 +177,7 @@ fn run(bad_row: *usize) !void {
             preview = true;
         } else if (!tsv and std.mem.eql(u8, flag, "--tsv")) {
             tsv = true;
-        } else if (std.mem.eql(u8, flag, "--help")) {
+        } else if (std.mem.eql(u8, flag, "--help") or std.mem.eql(u8, flag, "-h")) {
             return out.writeAll(usage);
         } else return error.InvalidOption;
     }

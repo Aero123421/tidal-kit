@@ -246,7 +246,7 @@ pub fn main() !void {
     if (args.next()) |mode| {
         const out = std.io.getStdOut();
         const usage = "usage: projects [--snapshot | --svg] [columns rows]\n";
-        if (std.mem.eql(u8, mode, "--help")) return out.writeAll(usage);
+        if (std.mem.eql(u8, mode, "--help") or std.mem.eql(u8, mode, "-h")) return out.writeAll(usage);
         const svg = std.mem.eql(u8, mode, "--svg");
         if (!svg and !std.mem.eql(u8, mode, "--snapshot")) return error.InvalidOption;
         const cols = args.next();

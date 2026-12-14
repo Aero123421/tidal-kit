@@ -20,7 +20,7 @@ pub fn main() !void {
     var eco = false;
     var capture: ?ui.terminal.Size = null;
     while (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--help")) return std.io.getStdOut().writeAll(help);
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return std.io.getStdOut().writeAll(help);
         if (std.mem.eql(u8, arg, "--compress")) {
             options.compress = true;
             continue;

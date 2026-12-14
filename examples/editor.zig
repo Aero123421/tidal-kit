@@ -531,20 +531,36 @@ const App = struct {
     }
 };
 
-pub fn main() !void {
+const usage =
+    \\Usage: editor [--] [path]
+    \\
+    \\Open a UTF-8 text file or start a new draft. Use -- before a path
+    \\that looks like an option, for example editor -- --help.
+    \\Ctrl+S save   F2 save as   Ctrl+F find   F5 wrap   F1 help   Ctrl+Q quit
+    \\
+;
+
+pub fn main() !u8 {
     const alloc = std.heap.smp_allocator;
     const args = try std.process.argsAlloc(alloc);
     defer std.process.argsFree(alloc, args);
-    if (args.len > 2 or (args.len == 2 and std.mem.eql(u8, args[1], "--help"))) {
-        try std.io.getStdOut().writeAll("tidal-editor [path]\nCtrl+S save   F2 save as   Ctrl+F find   F5 wrap   F1 help   Ctrl+Q quit\n");
-        return;
+    if (args.len == 2 and (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))) {
+        try std.io.getStdOut().writeAll(usage);
+        return 0;
     }
-    var doc = try Document.open(alloc, std.fs.cwd(), if (args.len == 2) args[1] else null);
+    const escaped = args.len > 1 and std.mem.eql(u8, args[1], "--");
+    const paths = if (escaped) args[2..] else args[1..];
+    if (paths.len > 1 or (!escaped and paths.len == 1 and std.mem.startsWith(u8, paths[0], "-"))) {
+        try std.io.getStdErr().writeAll(usage);
+        return 2;
+    }
+    var doc = try Document.open(alloc, std.fs.cwd(), if (paths.len == 1) paths[0] else null);
     defer doc.deinit();
     var query: [cap * 2]u8 = undefined;
     var paste: [64 * 1024]u8 = undefined;
     var app = App{ .doc = &doc, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     try ui.run(alloc, &app, .{ .quit_on_ctrl_c = false, .terminal = .{ .standalone = true, .mouse = true, .focus = true } });
+    return 0;
 }
 
 test "new paths are exclusive and a conflicting edit remains unsaved" {

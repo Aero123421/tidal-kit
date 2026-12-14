@@ -153,7 +153,7 @@ fn runViewer() !void {
             once = true;
         } else if (std.mem.eql(u8, arg, "--sample")) {
             use_sample = true;
-        } else if (std.mem.eql(u8, arg, "--help")) {
+        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             return stdout.writeAll(
                 \\stream [--sample] [--once]
                 \\Interactive viewer for a Linux or macOS pipe. A terminal on stdin selects the sample.

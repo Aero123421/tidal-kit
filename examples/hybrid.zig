@@ -254,14 +254,35 @@ test "buttonless motion restores hover without seeking or clicking" {
     try t.expect(m.paused and m.group.held == null);
 }
 
-pub fn main() !void {
+const usage =
+    \\Usage: hybrid [--cells | --kitty]
+    \\
+    \\Sail a paper boat. Choose cells or force graphics on a Kitty-compatible
+    \\terminal. The default uses graphics on supported local terminals.
+    \\Left/Right adjust wind. Space pauses or steps in reduced motion.
+    \\With graphics enabled, m switches views. Press q to quit.
+    \\
+;
+
+pub fn main() !u8 {
     const alloc = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(alloc);
     defer args.deinit();
     _ = args.next();
     var pixels = ui.presenter.autoKitty();
     if (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--cells")) pixels = false else if (std.mem.eql(u8, arg, "--kitty")) pixels = true else return error.ExpectedCellsOrKitty;
+        const cells = std.mem.eql(u8, arg, "--cells");
+        const kitty = std.mem.eql(u8, arg, "--kitty");
+        const help = std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h");
+        if (args.next() != null or (!cells and !kitty and !help)) {
+            try std.io.getStdErr().writeAll(usage);
+            return 2;
+        }
+        if (help) {
+            try std.io.getStdOut().writeAll(usage);
+            return 0;
+        }
+        pixels = kitty;
     }
     var m = Tide{ .can_switch = pixels };
     try ui.hybrid.run(alloc, &m, .{
@@ -271,4 +292,5 @@ pub fn main() !void {
         .max_pixel_fps = 15,
         .limit = .{ .w = 768, .h = 480 },
     });
+    return 0;
 }

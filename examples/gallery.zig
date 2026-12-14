@@ -567,13 +567,35 @@ const Gallery = struct {
         if (self.help) self.overlay(screen, p);
     }
 };
-pub fn main() !void {
+const usage =
+    \\Usage: gallery
+    \\
+    \\Explore five interactive views. Resize to at least 52 columns and 16 rows.
+    \\1 Lake    2 Rosette    3 Settings    4 Rich text    5 Virtual log
+    \\Tab changes view, t switches colors, ? opens help and Ctrl+C exits.
+    \\
+;
+
+pub fn main() !u8 {
+    var args = try std.process.argsWithAllocator(std.heap.page_allocator);
+    defer args.deinit();
+    _ = args.skip();
+    if (args.next()) |arg| {
+        const help = std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h");
+        if (help and args.next() == null) {
+            try std.io.getStdOut().writeAll(usage);
+            return 0;
+        }
+        try std.io.getStdErr().writeAll(usage);
+        return 2;
+    }
     var data: [240]u8 = undefined;
     var paste: [240]u8 = undefined;
     const hints = ui.app.Capabilities.detect();
     var lab = Gallery{ .editor = widget.Editor.init(&data), .paste = .{ .storage = &paste }, .mono = hints.mode == .mono };
     _ = lab.editor.insert("Moonrise");
     try ui.run(std.heap.page_allocator, &lab, .{ .fps = 24, .terminal = .{ .standalone = true, .focus = true, .mouse = true } });
+    return 0;
 }
 
 test "all scenes, reduced motion, tiny screens, navigation and help" {

@@ -73,7 +73,7 @@ pub fn main() !void {
     _ = args.skip();
     if (args.next()) |arg| {
         if (args.next() != null) return error.InvalidOption;
-        if (std.mem.eql(u8, arg, "--help")) return std.io.getStdOut().writeAll("usage: commands [--snapshot]\nCtrl+P opens commands. Esc closes the palette or quits.\n");
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return std.io.getStdOut().writeAll("usage: commands [--snapshot]\nCtrl+P opens commands. Esc closes the palette or quits.\n");
         if (!std.mem.eql(u8, arg, "--snapshot")) return error.InvalidOption;
         var screen = try ui.testing.init(allocator, &app, 60, 12, .{});
         defer screen.deinit();

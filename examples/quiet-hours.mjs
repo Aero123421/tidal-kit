@@ -21,7 +21,7 @@ async function main(args) {
   let snapshot, format;
   while (args.length) {
     const arg = args.shift();
-    if (arg === "--help") return console.log(help);
+    if (arg === "--help" || arg === "-h") return console.log(help);
     if (arg === "--snapshot" || arg === "--svg") {
       if (format) throw Error(help);
       format = arg;

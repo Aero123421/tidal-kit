@@ -46,6 +46,7 @@ async function open(t, options, initial) {
 }
 
 test("strict HH:MM parsing and plain snapshots without a tty", () => {
+  assert.equal(cli("-h").stdout, cli("--help").stdout);
   for (const value of ["24:00", "3:00", "18:60", "-1:23", "09:15\n", undefined]) {
     assert.equal(parseClock(value), null);
   }

@@ -265,6 +265,21 @@ class ReleaseTests(TerminalTest):
         self.assertEqual(output, b"file=1 lines=2 error_lines=1 warn_lines=1 first_error=2\n"
                                  b"file=2 failure=FileNotFound\n")
 
+    def test_editor_option_like_path(self):
+        path = self.cwd / "--help"
+        path.write_bytes(b"LiteralFile")
+        for args in (["--unknown"], ["a", "b"], ["--", "a", "b"]):
+            result = subprocess.run([BIN / "editor", *args], cwd=self.cwd,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertIn(b"Usage: editor", result.stderr)
+        self.start("editor", path.name, "28 x 7", "--", path.name)
+        self.command(b"X\x13", "Saved")
+        self.finish(b"\x11")
+        self.assertEqual(path.read_bytes(), b"XLiteralFile")
+        self.assertEqual(list(self.cwd.iterdir()), [path])
+
     def test_editor_hidden_discard(self):
         self.start("editor", "UTF-8", "28 x 7")
         self.command(b"x\x11", "D  discard and exit")

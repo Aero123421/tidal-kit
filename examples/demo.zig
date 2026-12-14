@@ -297,7 +297,7 @@ pub fn main() !void {
     var option = args.next();
     var page: usize = 0;
     if (option) |arg| {
-        if (std.mem.eql(u8, arg, "--help")) return std.io.getStdOut().writeAll(
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return std.io.getStdOut().writeAll(
             "usage: demo [--scene horizon|orbit|type] [--svg [columns rows]]\n" ++
                 "Start the selected scene or export its frame at 2.00 s (default 100 × 30).\n",
         );

@@ -87,13 +87,13 @@ fn run() !void {
     const stdout = std.io.getStdOut();
     if (args.len > 2) return error.Usage;
     const flag = if (args.len == 2) args[1] else "";
+    if (std.mem.eql(u8, flag, "--help") or std.mem.eql(u8, flag, "-h")) return stdout.writeAll(usage);
     const stdin = std.io.getStdIn();
     var waker = try ui.Waker.init();
     defer waker.deinit();
     var job = Job.initWithWaker(&waker);
     defer job.deinit();
     var model = Model{ .job = &job, .source = null };
-    if (std.mem.eql(u8, flag, "--help")) return stdout.writeAll(usage);
     if (std.mem.eql(u8, flag, "--snapshot")) {
         var screen = try ui.testing.init(allocator, &model, 60, 1, .{});
         defer screen.deinit();

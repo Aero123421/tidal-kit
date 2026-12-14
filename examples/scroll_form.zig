@@ -75,7 +75,7 @@ pub fn main() !void {
     var model = Preferences{};
     const out = std.io.getStdOut();
     if (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--help")) return out.writeAll("usage: scroll-form [--snapshot]\n");
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return out.writeAll("usage: scroll-form [--snapshot]\nTab moves between settings. Esc quits.\n");
         if (!std.mem.eql(u8, arg, "--snapshot") or args.next() != null) return error.InvalidOption;
         var screen = try ui.testing.init(allocator, &model, 44, 5, .{});
         defer screen.deinit();

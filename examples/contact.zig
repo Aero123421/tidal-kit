@@ -154,7 +154,7 @@ pub fn main() !u8 {
     const a = std.heap.page_allocator;
     const args = try std.process.argsAlloc(a);
     defer std.process.argsFree(a, args);
-    if (args.len == 2 and eq(u8, args[1], "--help")) {
+    if (args.len == 2 and (eq(u8, args[1], "--help") or eq(u8, args[1], "-h"))) {
         try ui.terminal.writeUtf8(std.io.getStdOut(), help);
         return 0;
     }
