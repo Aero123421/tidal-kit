@@ -865,6 +865,28 @@ and impossible combinations such as high contrast on `0x808080` return
 `tidal.ErrRange`. Use `tidal.HighContrastLight()` or `tidal.HighContrastDark()`
 for a ready-made fallback.
 
+### Preview a palette in indexed mode
+
+Use `OKLCHFromRGB` to adjust hue in degrees while keeping perceptual
+lightness. Compare the result with the standard xterm color that the
+`Indexed` renderer would request.
+
+```go
+swatch, err := tidal.OKLCHFromRGB(0x69e1e5)
+if err != nil { return err }
+swatch.H += 30
+rgb := swatch.RGB()
+index, mapped, err := tidal.IndexedColor(rgb)
+if err != nil { return err }
+label := fmt.Sprintf("#%06x → xterm %d (#%06x)", rgb, index, mapped)
+return s.Label(s.Area(), label, tidal.AlignLeft, tidal.DefaultTheme())
+```
+
+`swatch.InGamut()` tests the requested color before `RGB()` reduces
+chroma to fit sRGB. For a slider, use `tidal.MaxChroma(swatch.L, swatch.H)`
+as the end of the continuous range starting at gray. Some blues fit beyond
+that first boundary. Use `ContrastRatio` to check text against its background.
+
 ## Color a reading and scroll its details
 
 Build a palette once with `scale, err := tidal.ColorScale([]tidal.Color{0x183454, 0xffcd68}, 101)`.
