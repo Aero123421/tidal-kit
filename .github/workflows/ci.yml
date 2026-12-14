@@ -256,6 +256,8 @@ jobs:
           python tests/gesture_parity.py --prefix zig-out --static
           python tests/navigation_parity.py --prefix zig-out
           python tests/navigation_parity.py --prefix zig-out --static
+          python -I tests/arrange_parity.py --prefix zig-out
+          python -I tests/arrange_parity.py --prefix zig-out --static
           python tests/tiles_parity.py --prefix zig-out
           python tests/tiles_parity.py --prefix zig-out --static
           python tests/scale_parity.py --prefix zig-out
