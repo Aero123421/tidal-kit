@@ -910,10 +910,12 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
     assert route.focused == clear.id
     focus.route(MouseEvent("left", "press", 2, 7))
     assert focus.pressed == clear.id and focus.confirmed is None
-    ui.button(*clear.area, "Clear", focused=focus.current == clear.id,
+    label = "Clear"
+    ui.button(*clear.area, label, focused=focus.current == clear.id,
               pressed=focus.pressed == clear.id)
     focus.route(MouseEvent("left", "release", 2, 7))
     assert focus.confirmed == clear.id
+    assert focus.button_caption(clear.id, label) == "full"
 
     # Opening a dialog changes the targets. Retire the old layout now.
     focus.invalidate()
@@ -935,9 +937,11 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - When a handler changes the layout, call `focus.invalidate()` and return `Action.REDRAW`. Until the next sync, routes consume events without a target. This clears capture, confirmation and any paste in progress. It preserves the preferred focus and modal return target. Before the first valid sync or after a rejected sync, invalidation has no effect and routing still raises `RuntimeError`.
 - The guard ends at sync. It cannot discard bytes still buffered in the terminal or protect shortcuts that bypass the router. Guard those separately, as in [snippets.py](snippets.py). If the record behind a confirmation button changes, invalidate the old gesture and verify the record ID before acting.
 - Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope.
-- Keep the same router and stable IDs across frames. If focus moves, the control disappears or the modal scope changes during a bracketed paste, `focus.route(event)` returns `target=None, consumed=True` even if focus returns. The callback still receives the complete event. A manually created `PasteEvent` targets the currently focused control.
+- A size change or screen closure retires the old geometry. Until the next successful sync, captions are hidden and events are consumed without a target. A press cannot confirm on a resized or replacement screen, even at identical bounds.
+- A bracketed paste can survive a resize if you sync the same owner on the same screen before routing another event. Routing while stale, switching screens or modal scope, losing the control or moving focus discards the paste even if focus returns. The callback still receives the complete event, but `focus.route(event)` returns `target=None, consumed=True`. A manually created `PasteEvent` targets the live focused control.
 - Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.
 - For a button, set `capture=True` and call `focus.route(event)` once. Act only if `focus.confirmed == button.id` immediately afterwards, before another event, `sync()` or `set()`. Plain Enter or Space works even without capture. A left click confirms on release over the original topmost button. Editors can also return IDs, so always compare against a specific button.
+- For irreversible actions, also require `focus.button_caption(button.id, label) == "full"`. Pass the original centered label used by `ui.button` and register every overlay in paint order. The check uses geometry without reading the screen. Covered padding alone leaves the label full. `"partial"` means at least one whole non-space glyph survives. Padding or an ellipsis alone counts as `"hidden"`. Older libraries without the query raise `NotImplementedError`.
 - Redraw when `focus.pressed` changes. It reports the held ID while inside, `None` outside, and the ID again on dragging back. A blur, key, paste, lost capture, change of clipped bounds or overlay covering the press point cancels the click. The snippets app marks a held button with `*` and keyboard focus with `>`.
 - `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
 

@@ -2495,7 +2495,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
                             "tidal_tiles_layout", "tidal_scale_init",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
-                            "tidal_focus_invalidate", "tidal_focus_neighbor",
+                            "tidal_focus_invalidate", "tidal_focus_neighbor", "tidal_focus_button_caption",
                             "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_revision", "tidal_textarea_modified",
@@ -2561,6 +2561,8 @@ class TestCellImages(unittest.TestCase):
                     focus.invalidate()
                 with self.assertRaisesRegex(NotImplementedError, "focus.neighbor"):
                     focus.move_focus("right")
+                with self.assertRaisesRegex(NotImplementedError, "focus.button_caption"):
+                    focus.button_caption(1, "old")
                 with self.assertRaisesRegex(NotImplementedError, "tile layout"):
                     ui.tiles(ui.bounds, 2, min_width=4, min_height=1)
                 self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
@@ -3570,6 +3572,92 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_button_caption_tracks_complete_glyphs_not_padding(self):
+        button = Region(1, 0, 0, 12, 3, capture=True)
+        mask = Region(2, 0, 1, 4, 1, disabled=True)
+        with Focus() as focus, Tidal(13, 3) as ui:
+            self.assertEqual(focus.button_caption(1, "保存"), "hidden")
+            focus.sync(ui, [button, mask])
+            ui.button(*button.area, "保存", focused=True)
+            self.assertEqual(focus.button_caption(1, "保存".encode()), "full")
+            self.assertEqual(focus.button_caption(2, "x"), "hidden")
+            self.assertEqual(focus.button_caption(1, b"\xff"), "hidden")
+            self.assertEqual(focus.button_caption(1, "  "), "hidden")
+            with self.assertRaises(ValueError):
+                focus.button_caption(0, "保存")
+            with self.assertRaises(TypeError):
+                focus.button_caption(1, None)
+
+            # The first glyph loses one cell, then both glyphs are incomplete.
+            focus.sync(ui, [button, replace(mask, x=5, width=1)])
+            self.assertEqual(focus.button_caption(1, "保存"), "partial")
+            focus.sync(ui, [button, replace(mask, x=5, width=2)])
+            focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.confirmed, 1)
+            self.assertEqual(focus.hit(0, 1), 1)
+            self.assertEqual(focus.button_caption(1, "保存"), "hidden")
+            self.assertEqual(focus.confirmed, 1)  # Query has no side effects.
+            focus.sync(ui, [replace(button, x=12)])
+            self.assertEqual(focus.button_caption(1, "保存"), "hidden")  # Only an ellipsis.
+            self.assertEqual(focus.button_caption(1, "Save"), "partial")
+            self.assertEqual(focus.button_caption(1, "e\u0301"), "full")
+
+    def test_surface_lifetime_retires_caption_and_press(self):
+        regions = [Region(1, 0, 0, 8, 1, capture=True)]
+        press = MouseEvent("left", "press", 0, 0)
+        release = replace(press, kind="release")
+        with Focus() as focus, Tidal(8, 1) as first, Tidal(8, 1) as second:
+            focus.sync(first, regions)
+            focus.route(press)
+            first.resize(8, 1)
+            self.assertEqual(focus.pressed, 1)
+            first.resize(7, 1)
+            first.resize(8, 1)
+            self.assertIsNone(focus.current)
+            self.assertIsNone(focus.pressed)
+            self.assertEqual(focus.button_caption(1, "Save"), "hidden")
+            focus.sync(first, regions)
+            self.assertEqual(focus.button_caption(1, "Save"), "full")
+            self.assertIsNone(focus.route(release).target)
+            self.assertIsNone(focus.confirmed)
+            focus.route(press)
+            self.assertEqual(focus.pressed, 1)
+            focus.sync(second, regions)
+            late = focus.route(release)
+            self.assertTrue(late.consumed)
+            self.assertIsNone(late.target)
+            self.assertIsNone(focus.confirmed)
+            focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.confirmed, 1)
+            second.close()
+            self.assertIsNone(focus.confirmed)
+            self.assertEqual(focus.button_caption(1, "Save"), "hidden")
+            self.assertTrue(focus.route(KeyEvent("enter")).consumed)
+        with self.assertRaises(RuntimeError):
+            focus.button_caption(1, "Save")
+
+    def test_same_owner_paste_needs_live_geometry(self):
+        regions = [Region(1, 0, 0, 8, 1)]
+        with Focus() as focus, Tidal(8, 1) as ui, Tidal(8, 1) as other:
+            decoder = Decoder()
+            for change in ("resize", "stale", "switch", "replace"):
+                focus.sync(ui, regions)
+                decoder.feed(b"\x1b[200~pending")
+                ui.resize(7, 1)
+                if change == "stale":
+                    self.assertEqual(focus.route(PasteEvent(b"now")), Route(None, None, None, True, False, 0, 0))
+                elif change == "switch":
+                    focus.sync(other, regions)
+                elif change == "replace":
+                    ui.close()
+                    ui.__init__(8, 1)
+                ui.resize(8, 1)
+                self.assertEqual(focus.sync(ui, regions), 1)
+                event, = decoder.feed(b"\x1b[201~")
+                result = focus.route(event)
+                self.assertEqual(result.target, 1 if change == "resize" else None, change)
+                self.assertEqual(result.consumed, change != "resize", change)
+
     def test_neighbor_is_opt_in_and_uses_clipped_geometry(self):
         with Focus() as focus, Tidal(16, 5) as ui:
             self.assertIsNone(focus.neighbor("up"))

@@ -3227,6 +3227,7 @@ def _widget_api(lib, kind):
         bind("current", u, p)
         bind("pressed", u, p, optional=True)
         bind("confirmed", u, p, optional=True)
+        bind("button_caption", u, p, u, b, u, optional=True)
         bind("set", u, p, u)
         bind("neighbor", u, p, u, optional=True)
         bind("bounds", u, p, u, p)
@@ -4143,7 +4144,7 @@ class Focus(_Owned):
         if not _uint(capacity, 1024):
             raise ValueError("Focus needs at least one region slot")
         self._capacity = capacity
-        self._scope: Optional[tuple[weakref.ReferenceType[Tidal], bool]] = None
+        self._scope: Optional[tuple[weakref.finalize, bool]] = None
         self._active: Optional[int] = None
         self._changed = next(_input_order)
         self._lib = _library(library)
@@ -4169,6 +4170,17 @@ class Focus(_Owned):
         Compare with an explicit button ID. Editors can also receive these events.
         """
         return self._api.confirmed(self._ctx) or None
+
+    def button_caption(self, control_id: int, label: _Text) -> Literal["hidden", "partial", "full"]:
+        """Check a centered button's original label against the last synced regions.
+
+        Register overlays in paint order. This checks geometry without reading cells.
+        Require "full" together with confirmed for irreversible actions.
+        """
+        data = _encode(label)
+        target = _focus_id(control_id)
+        result = self._api.button_caption(self._ctx, target, data, len(data))
+        return ("hidden", "partial", "full")[result]
 
     def _remember(self, current, *, scope_changed=False):
         if scope_changed or self._active != current:
@@ -4210,7 +4222,9 @@ class Focus(_Owned):
             if any(row[5] & 8 for row in packed[:count]):
                 message += ". Pointer-only regions also require a matching native library"
             raise ValueError(message)
-        previous, self._scope = self._scope, (weakref.ref(ui), overlay)
+        # The finalizer identifies this native screen without keeping it alive.
+        # A resize can preserve a paste owner, a replacement screen cannot.
+        previous, self._scope = self._scope, (ui._cleanup, overlay)
         return self._remember(self.current, scope_changed=previous != self._scope)
 
     def invalidate(self) -> None:
