@@ -46,7 +46,8 @@ class Cases:
         self.assertFalse(any(row[1:-1].strip() for row in rows[3:10]))
 
     def test_wrapped_snapshot(self):
-        for flag, end, start in (("--wrap=word", "the", "terminal."), ("--wrap=glyph", "the term", "inal.")):
+        for flag, end, start in (("--wrap=word", "the", "terminal."), ("--wrap=glyph", "the term", "inal."),
+                                 ("--wrap=prose", "the", "terminal.")):
             with self.subTest(flag=flag):
                 rows = self.snapshot("--snapshot", flag)
                 self.assertEqual(rows, self.snapshot(flag, "--snapshot"))
@@ -60,7 +61,7 @@ class Cases:
             help_text = self.headless(flag)
             self.assertEqual(help_text.returncode, 0)
             self.assertEqual(help_text.stderr, b"")
-            for option in (b"--wrap=word", b"--wrap=glyph", b"--snapshot"):
+            for option in (b"--wrap=word", b"--wrap=glyph", b"--wrap=prose", b"--snapshot"):
                 self.assertIn(option, help_text.stdout)
         for args in (("--wrap",), ("--wrap=none",), ("--snapshot", "--snapshot"),
                      ("--wrap=word", "--wrap=word"), ("--wrap=glyph", "--wrap=word"),

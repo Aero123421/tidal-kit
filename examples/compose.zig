@@ -69,11 +69,12 @@ fn footerHint(width: usize, rejected: bool) []const u8 {
 }
 
 const usage =
-    \\usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+    \\usage: compose [--snapshot] [--wrap=word|glyph|prose]
     \\Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
     \\Long lines scroll horizontally by default. Wrapping adds no newlines.
     \\  --wrap=word   Prefer breaks after spaces and tabs.
     \\  --wrap=glyph  Break at grapheme boundaries.
+    \\  --wrap=prose  Prefer word and East Asian punctuation breaks.
     \\  --snapshot    Print a 60 x 12 sample without opening a terminal.
     \\
 ;
@@ -98,6 +99,8 @@ pub fn main() !void {
             wrap = .word;
         } else if (wrap == null and std.mem.eql(u8, arg, "--wrap=glyph")) {
             wrap = .glyph;
+        } else if (wrap == null and std.mem.eql(u8, arg, "--wrap=prose")) {
+            wrap = .prose;
         } else if (!snapshot and wrap == null and (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) and args.next() == null) {
             return out.writeAll(usage);
         } else {
