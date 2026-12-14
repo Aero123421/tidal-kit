@@ -46,6 +46,8 @@ Move periodic polling out of `draw`. The first enabled tick runs before drawing.
 
 ## Check Unicode and text input
 
+If you matched every `Wrap` variant in a previous candidate, include `.prose` in Zig and `Wrap::Prose` in Rust. [Prose wrapping](DOCUMENT.md#choose-a-line-break) is opt-in. The values of word, glyph and unwrapped editor modes are unchanged. Update the native library or Wasm file before selecting the new mode.
+
 Display widths and editing steps can change even when the source spelling stays intact. These measurements use `ui.width` on the full string.
 
 | Input | 1.2.0 columns | 2.0 columns |

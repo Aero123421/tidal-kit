@@ -4,6 +4,17 @@
 
 A help viewer needs to answer two questions quickly. Which lines fit on this page? What did the reader click? `Document` indexes immutable UTF-8 once at the pane width. Repaint the visible rows, map a click back to a source range and keep links active when the text wraps.
 
+## Choose a line break
+
+For mixed East Asian and Latin text, try `.prose` in Zig or `"prose"` in JS, TypeScript or Python. The other spellings are `Wrap::Prose` in Rust, `tidal.WrapProse` in Go and `TIDAL_WRAP_PROSE` in C. Use the same mode to measure, draw and reflow.
+
+| Input | Columns | Word or glyph | Prose |
+| --- | --- | --- | --- |
+| `海辺。明日` | 4 | `海辺` / `。明` / `日` | `海` / `辺。` / `明日` |
+| `海「空」へ` | 6 | `海「空` / `」へ` | `海` / `「空」` / `へ` |
+
+Prose mode retains the ASCII space policy of word wrapping. It adds breaks around ideographs, kana and Hangul and avoids separating common punctuation, small kana and opening brackets from their neighbors. [The pair rules](../src/prose.zig) are a limited set designed for terminal cells. There is no dictionary or full Unicode line-breaking algorithm. If a whole group cannot fit, the next row still advances by at least one glyph. [Editors](TEXTAREA.md#grow-a-draft-as-you-type) keep all source spaces and reserve space for the caret.
+
 ## Browse the C API offline
 
 The [reference browser](../examples/reference.mjs) reads the two C headers under `include/`. Node.js 20 or later and the Wasm file in this checkout are sufficient. No package installation or network access is required.

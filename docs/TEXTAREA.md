@@ -57,11 +57,11 @@ For a message box above a conversation, turn on wrapping once. During layout, me
 
 Check errors in Go. In C the setter returns 1 on success and measurement returns `UINT32_MAX` on error. Use widths from 0 through 8,192. A width or limit of zero yields zero rows.
 
-- **What wraps.** Word mode prefers a break after an ASCII space or tab and falls back to a grapheme boundary. Glyph mode uses grapheme boundaries throughout. Both keep indentation, trailing spaces and line endings. Tab stops restart at the left of each visual row. A cluster wider than the entire box appears as `…`. Selecting it still selects the original text.
+- **What wraps.** Word mode prefers a break after an ASCII space or tab. [Prose mode](DOCUMENT.md#choose-a-line-break) adds East Asian break opportunities and keeps common punctuation with its neighbors when possible. Glyph mode fits as many grapheme clusters as it can per row. All three keep indentation, trailing spaces and line endings. Tab stops restart at the left of each visual row. A cluster wider than the entire box appears as `…`. Selecting it still selects the original text.
 - **Where the caret goes.** At width three, `abcdef` needs three editable rows. The third holds the insertion point after `f`. A full row just before a newline also needs that cell. The [read-only document](DOCUMENT.md) has no caret to accommodate.
 - **What stays stable.** Wrapping leaves the saved revision, selection, paste and undo history intact. Redraw after changing the mode. Up, Down, Page Up and Page Down now use the visible rows. Home, End, the reported position and `moveTo` use the original lines. Selection offsets still count UTF-8 bytes.
 
-Try `zig-out/bin/compose --wrap=word --snapshot`. Compare `--wrap=glyph`, then remove `--snapshot` and resize while typing. Rust and Go accept the same options. Submitting never adds a newline at a visual break.
+Try `zig-out/bin/compose --wrap=word --snapshot`. Compare `--wrap=glyph` and `--wrap=prose`, then remove `--snapshot` and resize while typing. Rust and Go accept the same options. Submitting never adds a newline at a visual break.
 
 ## Jump to a search result or a diagnostic
 
