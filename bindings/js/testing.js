@@ -57,6 +57,10 @@ export class TestScreen {
     this.#check();
     return this.#ui.cellAt(x, y);
   }
+  snapshotSvg(options) {
+    this.#check();
+    return this.#ui.snapshotSvg(options);
+  }
   get textCursor() {
     this.#check();
     const cursor = this.#ui.textCursor;

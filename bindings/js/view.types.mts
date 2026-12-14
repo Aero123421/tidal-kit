@@ -1,12 +1,21 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
 import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
-import type { LiveAction, LiveOptions } from "tidal-kit";
+import type { LiveAction, LiveOptions, SnapshotSvgOptions } from "tidal-kit";
+import type { TestScreen } from "tidal-kit/testing";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
 
-declare const ui: Tidal;
+declare const ui: Tidal, screen: TestScreen;
+const svgOptions: SnapshotSvgOptions = { vectorDots: true };
+const svg: string = ui.supportsSnapshotSvg ? ui.snapshotSvg(svgOptions) : ui.snapshot();
+const screenSvg: string = screen.snapshotSvg();
+// @ts-expect-error Vector dots are a boolean option.
+ui.snapshotSvg({ vectorDots: 1 });
+// @ts-expect-error TestScreen uses the same SVG options as Tidal.
+screen.snapshotSvg({ mode: "mono" });
+
 const action: LiveAction = "log";
 const options: LiveOptions = { plain: true, text: "Ready" };
 const frame: Uint8Array = ui.supportsLive ? ui.renderLive(action, options) : ui.render();

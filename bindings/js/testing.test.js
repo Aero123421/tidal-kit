@@ -20,6 +20,151 @@ test("snapshot is independent of ANSI diff state", async t => {
   assert.throws(() => ui.snapshot());
 });
 
+test("SVG snapshots preserve text, optional Braille dots, output colors and the ANSI baseline", async t => {
+  const ui = await Tidal.create(9, 1);
+  t.after(() => ui.destroy());
+  assert.ok(ui.supportsSnapshotSvg);
+  ui.text(0, 0, "⠇<&>海e\u0301", { fg: 0x123456, bg: 0x987654, attrs: Attr.bold });
+  const plain = ui.snapshot(), svg = ui.snapshotSvg();
+  assert.match(svg, /^<svg .*viewBox="0 0 90 20"/);
+  assert.match(svg, /font-weight="bold"/);
+  assert.match(svg, /#123456/);
+  assert.match(svg, /#987654/);
+  assert.match(svg, /⠇&lt;&amp;&gt;/);
+  assert.match(svg, /海.*e\u0301/s);
+  const dots = ui.snapshotSvg({ vectorDots: true });
+  assert.doesNotMatch(dots, /⠇/);
+  assert.equal(dots.match(/<circle /g).length, 3);
+  assert.ok(ui.render().length);
+  assert.equal(ui.snapshotSvg({ vectorDots: false }), svg);
+  assert.equal(ui.snapshot(), plain);
+  assert.equal(ui.render().length, 0);
+  ui.setMode("indexed");
+  const projected = ui.indexedColor(0x123456).color.toString(16).padStart(6, "0");
+  assert.ok(ui.snapshotSvg().includes("#" + projected));
+  ui.setMode("mono");
+  const mono = ui.snapshotSvg();
+  assert.match(mono, /#ffffff/);
+  assert.doesNotMatch(mono, /#123456|#987654/);
+  for (const bad of [true, null, [], { vectorDots: 1 }, { vectorDots: "false" }])
+    assert.throws(() => ui.snapshotSvg(bad), TypeError);
+  ui.destroy();
+  assert.equal(ui.supportsSnapshotSvg, false);
+  assert.throws(() => ui.snapshotSvg(), /closed/);
+});
+
+test("SVG output checks lengths and releases temporary Wasm memory on success and failure", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let fault, allocations = 0, frees = 0;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: w } = await instantiate(...args);
+    return { exports: { ...w,
+      tidal_snapshot_svg(ctx, dots, out, capacity) {
+        if (fault === "limit") return (64 << 20) + 1;
+        if (fault === "error") return -1;
+        if (capacity > 1 << 20) {
+          if (fault === "copy") return -1;
+          if (fault === "short") return capacity - 1;
+          w.memory.grow(1); // Detach views borrowed before the final write.
+        }
+        return w.tidal_snapshot_svg(ctx, dots, out, capacity);
+      },
+      tidal_alloc(n) {
+        if (n > 1 << 20) {
+          if (fault === "alloc") return 0;
+          allocations++;
+        }
+        return w.tidal_alloc(n);
+      },
+      tidal_free(ptr, n) {
+        if (n > 1 << 20) frees++;
+        w.tidal_free(ptr, n);
+      },
+    } };
+  });
+  const ui = await Tidal.create(100, 40);
+  t.after(() => ui.destroy());
+  ui.fill(0, 0, 100, 40, "⣿");
+  const capture = () => ui.snapshotSvg({ vectorDots: true });
+  for (fault of ["limit", "error"]) assert.throws(capture, /SVG snapshot failed/);
+  fault = "alloc";
+  assert.throws(capture, /allocation failed/);
+  assert.equal(allocations, 0);
+  fault = "short";
+  assert.throws(capture, /size changed/);
+  assert.deepEqual([allocations, frees], [1, 1]);
+  fault = "copy";
+  assert.throws(capture, /SVG snapshot failed/);
+  assert.deepEqual([allocations, frees], [2, 2]);
+  fault = undefined;
+  const large = capture();
+  assert.ok(large.length > 1 << 20);
+  assert.ok(large.trimEnd().endsWith("</svg>"));
+  assert.deepEqual([allocations, frees], [3, 3]);
+  ui.resize(1, 1);
+  assert.match(ui.snapshotSvg(), /viewBox="0 0 10 20"/);
+});
+
+test("plain snapshots and rendering still work without the SVG export", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_snapshot_svg: undefined } };
+  });
+  const ui = await Tidal.create(2, 1);
+  t.after(() => ui.destroy());
+  ui.text(0, 0, "ok");
+  assert.equal(ui.supportsSnapshotSvg, false);
+  assert.throws(() => ui.snapshotSvg(), /matching tidal\.wasm.*tidal_snapshot_svg/);
+  assert.equal(ui.snapshot(), "ok");
+  assert.ok(ui.render().length);
+});
+
+test("TestScreen previews pending images as cells without consuming a placement or ANSI output", async t => {
+  const deck = await ImageDeck.create({ mode: "kitty" });
+  t.after(() => deck.destroy());
+  // A red band above green produces half-block cells in the preview.
+  const rgb = Uint8Array.from({ length: 96 * 48 * 3 }, (_, i) =>
+    i % 3 === (i < 96 * 8 * 3 ? 0 : 1) ? 255 : 0);
+  deck.putRGB("tile", 96, 48, rgb);
+  let plain, svg, reference;
+  for (const preview of [false, true]) {
+    const screen = await TestScreen.create({ width: 12, height: 3, overlay: deck,
+      draw(ui) {
+        ui.clear();
+        deck.draw(ui, "tile");
+        ui.text(1, 1, "海⠇");
+        if (preview) {
+          plain = ui.snapshot();
+          svg = ui.snapshotSvg();
+        }
+      },
+    });
+    try {
+      const pending = screen.render();
+      assert.throws(() => screen.snapshotSvg(), /busy/);
+      const frame = await pending;
+      assert.ok(frame.imageBytes > 0);
+      if (preview) {
+        assert.match(plain, /▀.*海/s);
+        assert.match(svg, /#ff0000/);
+        assert.match(svg, /#00ff00/);
+        assert.match(svg, /海/);
+        assert.deepEqual(frame.ansi, reference.ansi);
+        assert.equal(frame.text, reference.text);
+      } else reference = frame;
+      assert.match(screen.snapshotSvg({ vectorDots: true }), /<circle /);
+      assert.equal(screen.pending, false);
+      const next = await screen.render();
+      assert.equal(next.ansi.length, 0);
+      assert.equal(next.imageBytes, 0);
+    } finally {
+      await screen.close();
+    }
+    assert.throws(() => screen.snapshotSvg(), /stopped/);
+  }
+});
+
 test("manual clock, normalized input, focus and resize", async t => {
   const events = [];
   let request;

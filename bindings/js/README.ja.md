@@ -591,6 +591,30 @@ try {
 }
 ```
 
+### 画面を SVG に保存する
+
+`ui.snapshotSvg()` は Node とブラウザーのどちらでも、単独で開ける SVG の文字列を返します。1 セルを 10 × 20 単位とし、現在の色モード（RGB、インデックスカラー、モノクロ）を反映します。文字には閲覧環境のフォントを使います。グラフで `vectorDots: true` を指定すると、点字の各点を円で描けます。
+
+```js
+import { writeFile } from "node:fs/promises";
+import { Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(24, 5);
+try {
+  ui.clear();
+  ui.text(1, 0, "応答時間 (ms)");
+  ui.line(2, 17, 25, 5);
+  ui.line(25, 5, 45, 12);
+  await writeFile("latency.svg", ui.snapshotSvg({ vectorDots: true }));
+} finally {
+  ui.destroy();
+}
+```
+
+`draw` の最後で `ui.snapshotSvg()` または `ui.snapshot()` を呼ぶと、転送待ちの画像をセルで表し、その上に描いたラベルも残せます。画像の送信と次の ANSI 差分には影響しません。`TestScreen` では `await screen.render()` の後に `screen.snapshotSvg()` を呼ぶと、時刻を進めず再描画もせずに現在のセルを確認できます。別途送信済みの画像は含まれません。
+
+SVG は UTF-8 で最大 64 MiB です。上限を超える場合や Wasm が SVG 出力に非対応の場合は例外になります。以前のバイナリを使う場合は `ui.supportsSnapshotSvg` で確認できます。旧版の `ui.snapshot()` は転送待ちの画像をセルに変換し、画像の送信を取り消すことがあります。
+
 ## 配置と描画
 
 - `row({}, ...children)` は横、`column({}, ...children)` は縦に配置します。`box` は角丸の枠を持つ縦配置です。文字色 `fg`、背景色 `bg`、属性 `attrs` は子に引き継がれます。`border` は枠の色です。
@@ -1400,7 +1424,7 @@ const plot = view((ui, bounds) => {
 
 既定の `"cells"` は常に文字で表示します。`"auto"` でも SSH、端末マルチプレクサー、`NO_COLOR`、既存の `overlay`、旧版 Wasm では文字表示になります。`"kitty"` は対応を確認済みの端末用で、対応する Wasm が必要です。独自の `overlay` とは併用できません。
 
-Kitty Graphics で高解像度表示できるのは最大 8 枚で、1 枚につき 1,048,576 画素までです。対応端末では `measureCells: true` を指定するとタイルの境界を実測値に合わせられます。メニューやラベルは画像の後に描きます。転送した画像の縦横がセル数で割り切れ、見える部分が 16 個以内の矩形に収まる場合、ラベルを動かしても端末が保持する画素を再利用します。不透明な枠の中で文字だけを変更するときに画像の命令は出ません。切り抜きが複雑な画像、モノクロ画像、上限を超える枚数の画像はセル表示になります。`ui.snapshot()` もその時点の画像をセルに変換します。
+Kitty Graphics で高解像度表示できるのは最大 8 枚で、1 枚につき 1,048,576 画素までです。対応端末では `measureCells: true` を指定するとタイルの境界を実測値に合わせられます。メニューやラベルは画像の後に描きます。転送した画像の縦横がセル数で割り切れ、見える部分が 16 個以内の矩形に収まる場合、ラベルを動かしても端末が保持する画素を再利用します。不透明な枠の中で文字だけを変更するときに画像の命令は出ません。切り抜きが複雑な画像、モノクロ画像、上限を超える枚数の画像はセル表示になります。
 
 SIXEL 対応端末でセルの実寸が 10 × 20 画素なら `runApp({ images: "sixel", sixelCell: { width: 10, height: 20 }, draw })` とします。各辺 1～256 の整数で実寸を指定してください。指定値は `frame.cellPixels` で参照できます。SIXEL の自動判定は行いません。文字の上書きで画像が消える端末が必要です。寸法が違うと画像の重なりやスクロールが起こるため、フォントや倍率を変えたら設定を更新して再起動します。対応する Wasm が必要です。全画面で使用し、`overlay`、`measureCells`、`mousePixels`、`jobControl` は指定しません。
 

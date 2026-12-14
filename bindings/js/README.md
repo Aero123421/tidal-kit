@@ -1235,7 +1235,7 @@ For **SIXEL**, use `runApp({ images: "sixel", sixelCell: { width: 10, height: 20
 
 SIXEL sends up to eight opaque panes with up to 256 colors each. Leave at least six pixels below each pane before the bottom of the terminal. Panes use cells if they extend into that margin or exceed 4,096 pixels per axis or 1,048,576 pixels total. A partly covered pane can show up to 16 disjoint rectangles using one shared palette. More complex coverage uses cells. Moving a menu may repaint the screen and send new crops. Monochrome mode uses cells. A terminal exceeding 65,535 pixels on either axis uses cells throughout. Updating a label outside the pane usually sends only text. Moving or removing a pane restores the grid and repaints remaining images.
 
-`ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
+For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 
 ### Running your own loop
 
@@ -1254,6 +1254,30 @@ try {
 ```
 
 `snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. Use one stable symbol per destination with `render(symbol)` if you alternate between outputs. A switch forces a full frame. `runApp` requires Node.
+
+### Save a frame as SVG
+
+`ui.snapshotSvg()` returns a standalone SVG string in Node and browsers. The grid uses 10 × 20 units per cell and the current RGB, indexed or monochrome mode. The viewer supplies the fonts. Use `vectorDots: true` for charts to draw Braille patterns as circles instead of font glyphs.
+
+```js
+import { writeFile } from "node:fs/promises";
+import { Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(24, 5);
+try {
+  ui.clear();
+  ui.text(1, 0, "Latency (ms)");
+  ui.line(2, 17, 25, 5);
+  ui.line(25, 5, 45, 12);
+  await writeFile("latency.svg", ui.snapshotSvg({ vectorDots: true }));
+} finally {
+  ui.destroy();
+}
+```
+
+Call `ui.snapshotSvg()` or `ui.snapshot()` at the end of `draw` to preview queued images as cells with labels on top. Both leave the pending graphics and next ANSI diff intact. With `TestScreen`, use `screen.snapshotSvg()` after `await screen.render()` to inspect the current grid without advancing time or repainting. Graphics already sent separately are outside that grid.
+
+The SVG limit is 64 MiB of UTF-8. The method throws if the file would be larger or if your Wasm lacks the export. Check `ui.supportsSnapshotSvg` when loading an older binary. Older versions can consume queued images during a plain snapshot.
 
 ### Preview an app in a browser
 

@@ -425,6 +425,11 @@ export interface LiveOptions {
   text?: string;
 }
 
+export interface SnapshotSvgOptions {
+  /** Draw Braille patterns as vector dots. Defaults to font glyphs. */
+  vectorDots?: boolean;
+}
+
 export declare class Tidal {
   private constructor();
   /** Defaults to tidal.wasm next to the module. Each instance has separate memory. */
@@ -436,6 +441,8 @@ export declare class Tidal {
   readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
+  /** False for older Wasm builds without tidal_snapshot_svg. */
+  readonly supportsSnapshotSvg: boolean;
   /** False for older Wasm builds without live output. */
   readonly supportsLive: boolean;
   /** Paint a label, marker and message around an untouched input rectangle. */
@@ -586,6 +593,10 @@ export declare class Tidal {
   renderLive(action?: LiveAction, options?: LiveOptions): Uint8Array;
   /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
   snapshot(): string;
+  /** Standalone SVG in the current color mode. Uses viewer fonts and 10 × 20
+   * units per cell. Previews pending images as cells without consuming them
+   * or advancing the ANSI diff. Throws if unavailable or over 64 MiB. */
+  snapshotSvg(options?: SnapshotSvgOptions): string;
 }
 
 /** Borrowed drawing area. Primitive and nested region coordinates are local.

@@ -1,4 +1,4 @@
-import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, TextCursor } from "./index.js";
+import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, SnapshotSvgOptions, TextCursor } from "./index.js";
 
 export interface TestOptions extends Pick<AppOptions,
   "draw" | "onEvent" | "onDispose" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "inlineRows"> {
@@ -29,6 +29,9 @@ export declare class TestScreen {
   readonly pending: boolean;
   /** Inspect the current grid between frames without repainting. */
   cellAt(x: number, y: number): Cell | null;
+  /** Inspect the current grid without drawing. To preview queued images
+   * before overlay presentation, use ui.snapshotSvg() at the end of draw. */
+  snapshotSvg(options?: SnapshotSvgOptions): string;
   /** Inline prompts report cursor anchors on the first row only. */
   readonly textCursor: TextCursor | null;
   resize(width: number, height: number): void;

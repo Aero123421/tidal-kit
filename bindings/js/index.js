@@ -125,6 +125,7 @@ export class Tidal {
   get height() { return this.#height; }
   get sizeRevision() { return this.#ptr ? this.#revision : undefined; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
+  get supportsSnapshotSvg() { return typeof this.#wasm?.tidal_snapshot_svg === "function"; }
   get supportsLive() { return typeof this.#wasm?.tidal_render_live === "function"; }
   get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
   get supportsLayers() {
@@ -940,7 +941,7 @@ export class Tidal {
     this.#wasm.tidal_invalidate(this.#ptr);
   }
 
-  /** Exact cell content without styles or overlays. Does not commit a diff. */
+  /** Plain cell preview. Does not commit a diff. */
   snapshot() {
     this.#open();
     const w = this.#wasm;
@@ -949,8 +950,26 @@ export class Tidal {
     // space, the core can encode immediately without a separate length pass.
     const limit = this.#width * this.#height * 40 + this.#height - 1;
     if (limit <= MAX) this.#reserve(limit);
-    const n = w.tidal_snapshot(this.#ptr, this.#scratch, this.#capacity) >>> 0;
-    if (n > limit) throw new Error("Tidal snapshot failed");
+    return this.#readSnapshot((out, capacity) => w.tidal_snapshot(this.#ptr, out, capacity), limit);
+  }
+
+  /** Standalone SVG in the current output mode, with optional vector Braille. */
+  snapshotSvg(options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new TypeError("Expected SVG snapshot options");
+    const { vectorDots = false } = options;
+    if (typeof vectorDots !== "boolean") throw new TypeError("Expected boolean vectorDots");
+    this.#open();
+    if (!this.supportsSnapshotSvg) throw new Error("snapshotSvg requires a matching tidal.wasm with tidal_snapshot_svg");
+    const w = this.#wasm;
+    return this.#readSnapshot((out, capacity) => w.tidal_snapshot_svg(this.#ptr, Number(vectorDots), out, capacity),
+      64 * 1024 * 1024, "Tidal SVG snapshot failed (64 MiB maximum)");
+  }
+
+  #readSnapshot(copy, limit, failure = "Tidal snapshot failed") {
+    const w = this.#wasm;
+    const n = copy(this.#scratch, this.#capacity) >>> 0;
+    if (n > limit) throw new Error(failure);
     if (!n) return "";
     if (n <= this.#capacity)
       return snapshotDecoder.decode(new Uint8Array(w.memory.buffer, this.#scratch, n));
@@ -961,7 +980,9 @@ export class Tidal {
     const ptr = keep ? this.#scratch : w.tidal_alloc(n) >>> 0;
     if (!ptr) throw new Error("Tidal snapshot allocation failed");
     try {
-      if ((w.tidal_snapshot(this.#ptr, ptr, n) >>> 0) !== n) throw new Error("Tidal snapshot size changed");
+      const written = copy(ptr, n) >>> 0;
+      if (written > limit) throw new Error(failure);
+      if (written !== n) throw new Error("Tidal snapshot size changed");
       return snapshotDecoder.decode(new Uint8Array(w.memory.buffer, ptr, n));
     } finally {
       if (!keep) w.tidal_free(ptr, n);

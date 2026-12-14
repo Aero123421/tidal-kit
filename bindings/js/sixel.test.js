@@ -287,10 +287,24 @@ test("exact panes own fitted bytes, retire covered images and repair interrupted
   const repaired = await flush();
   assert.ok(repaired.startsWith("\x1b[?2026h\x1b7\x1b\\"));
   assert.equal(decode(repaired).length, 2);
-  draw({ overlay: () => ui.snapshot() });
+  // Previewing an unchanged frame keeps both images queued for SIXEL.
+  const preview = () => {
+    assert.equal(ui.snapshot().split("\n")[5][3], "▀");
+    assert.match(ui.snapshotSvg(), /#0000ff/);
+    assert.equal(ui.cellAt(3, 5), null);
+  };
+  assert.equal(draw({ overlay: preview }), "");
   assert.equal(await flush(), "");
-  assert.equal(ui.cellAt(3, 5).text, "▀");
-  await bridge.close(assert.fail);
+  rgb.set([0, 255, 0]);
+  draw({ overlay: preview });
+  const updated = decode(await flush());
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].x, 3);
+  assert.ok(updated[0].rgb.every((v, i) => v === (i % 3 === 1 ? 255 : 0)));
+  let cleanup = "";
+  await bridge.close(chunk => { cleanup += chunk.toString("ascii"); });
+  assert.ok(cleanup.includes("\x1b[6;4H\x1b[3X"));
+  assert.ok(cleanup.includes("\x1b[2;11H\x1b[2X"));
 });
 
 test("SIXEL cuts share the original palette and replay only when the cut moves", async t => {
