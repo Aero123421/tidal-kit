@@ -3,6 +3,16 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")" && pwd)
 name=${1:-demo}
 apps='projects commands jobs worker review changes compose stream choose logs editor gallery demo studio hybrid inspect scroll-form sheet timings plot easing palette contact-sheet meter'
+case "$name" in
+  help|-h|--help)
+    printf 'Usage: sh demo.sh [app] [arguments]\nApps: %s\n\n' "$apps"
+    printf '%s\n' '  sh demo.sh gallery              Explore five interactive views' \
+                  '  sh demo.sh inspect              Compare two maps' \
+                  '  sh demo.sh plot                 Explore a spectrum' \
+                  '  sh demo.sh projects --svg       Export the project list to stdout' \
+                  '  sh demo.sh <app> --help         Show options without starting an app'
+    exit 0 ;;
+esac
 found=false
 for app in $apps; do
   if [ "$name" = "$app" ]; then found=true; break; fi

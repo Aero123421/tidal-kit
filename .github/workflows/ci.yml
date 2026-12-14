@@ -97,9 +97,13 @@ jobs:
           python -I tests/changes.py zig-out/bin/changes
           sh demo.sh review --help
           python -I tests/git_review.py zig-out/bin/tidal-review
-      - name: Windows Git reviewer launcher
+      - name: Windows app discovery and Git reviewer launcher
         if: runner.os == 'Windows'
-        run: ./demo.ps1 review --help
+        run: |
+          $menu = ./demo.ps1 help
+          if ($LASTEXITCODE -ne 0 -or -not ($menu -match 'gallery')) { throw 'Missing demo menu' }
+          $review = ./demo.ps1 review --help
+          if ($LASTEXITCODE -ne 0 -or -not ($review -match 'tidal-review')) { throw 'Missing review help' }
       - name: Windows C clients with import libraries and DLLs
         if: runner.os == 'Windows'
         run: |

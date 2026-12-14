@@ -46,7 +46,7 @@ def launchers():
     powershell = re.search(r"\[ValidateSet\((.*?)\)\]", ps)
     if not shell or set(shell[1].split()) != expected:
         raise ValueError("demo.sh commands differ from the SDK apps")
-    if not powershell or set(json.loads("[" + powershell[1] + "]")) != expected:
+    if not powershell or set(json.loads("[" + powershell[1] + "]")) != expected | {"help"}:
         raise ValueError("demo.ps1 commands differ from the SDK apps")
     print(f"PASS both demo launchers list all {len(expected)} SDK apps")
 

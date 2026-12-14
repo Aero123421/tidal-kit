@@ -122,6 +122,17 @@ class TerminalTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64",
                      "requires the Linux x86-64 release")
 class ReleaseTests(TerminalTest):
+    def test_launcher_help_does_not_need_binaries(self):
+        script = self.cwd / "demo.sh"
+        script.write_bytes((ROOT / "demo.sh").read_bytes())
+        for flag in ("help", "--help", "-h"):
+            result = subprocess.run(["sh", script, flag], cwd=self.cwd, input=b"",
+                                    capture_output=True, timeout=TIMEOUT, check=True)
+            self.assertEqual(result.stderr, b"")
+            self.assertIn(b"Apps: projects", result.stdout)
+            self.assertIn(b"gallery", result.stdout)
+            self.assertIn(b"<app> --help", result.stdout)
+
     def test_missing_execute_permission(self):
         # Some ZIP extractors silently drop the execute bit. Run from a path
         # with spaces and make sure the user gets the correct remedy.
