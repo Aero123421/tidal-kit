@@ -166,6 +166,38 @@ func (c Canvas) TextN(x, y, maxColumns int, text string, style Style) (int, erro
 	return c.surface.TextN(r.X, r.Y, r.Width, text, style)
 }
 
+// ANSILine draws a styled line in local cells and returns the columns
+// painted. Use ANSIWidth with opts.TabStop to measure before scrolling.
+// For untrusted logs use ANSIPlain and a trusted base style.
+func (c Canvas) ANSILine(x, y, maxColumns int, text string, opts ANSIOptions) (int, error) {
+	r := c.row(x, y, maxColumns)
+	return c.surface.ANSILine(r.X, r.Y, r.Width, text, opts)
+}
+
+// Paragraph wraps plain text at the clipped local width and returns rows painted.
+func (c Canvas) Paragraph(area Rect, text string, theme Theme) (int, error) {
+	return c.surface.Paragraph(c.absolute(area), text, theme)
+}
+
+// WrappedText draws from a zero-based visual row and returns rows painted.
+// Use the clipped child view's Area().Width with WrappedHeight.
+func (c Canvas) WrappedText(area Rect, text string, firstRow int, wrap Wrap, style Style) (int, error) {
+	return c.surface.WrappedText(c.absolute(area), text, firstRow, wrap, style)
+}
+
+// Markdown clears the clipped local area and draws from a zero-based
+// visual row. It returns the number of rows painted.
+func (c Canvas) Markdown(area Rect, text string, firstRow int, theme Theme) (int, error) {
+	return c.surface.Markdown(c.absolute(area), text, firstRow, theme)
+}
+
+// DrawDocument clips Document.Draw to a local rectangle without reflow.
+// For Document.Hit, reflow to the clipped width before drawing. Use
+// pane-relative coordinates and add first to the row. Highlights keep span tags.
+func (c Canvas) DrawDocument(area Rect, doc *Document, first int, style Style, highlight *DocumentSpan) (int, error) {
+	return doc.Draw(&c.surface, c.absolute(area), first, style, highlight)
+}
+
 // Fill tiles a local rectangle. A wide rune leaves a space in an odd last column.
 func (c Canvas) Fill(x, y, width, height int, ch rune, style Style) error {
 	r := c.absolute(Rect{x, y, width, height})

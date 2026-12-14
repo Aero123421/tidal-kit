@@ -1216,6 +1216,33 @@ again before repeating a translucent patch. As with surface drawing,
 replacing one half of an existing wide glyph with new text clears its
 other half to a space, even across a view edge.
 
+### Draw text inside a custom pane
+
+`Paragraph`, `WrappedText` and `Markdown` wrap at the clipped width.
+For a subrectangle, create a child with `pane.View(area)` and pass
+`child.Area().Width` to `tidal.WrappedHeight`. For styled logs, use
+`pane.ANSILine` and measure with `tidal.ANSIWidth` using the same tab stop.
+
+`DrawDocument` keeps the existing row index. To keep a clickable link
+aligned after resizing, reflow at the clipped width before drawing.
+A temporary highlight preserves the link's tag.
+
+```go
+func drawPage(pane tidal.Canvas, doc *tidal.Document, first int, mark *tidal.DocumentSpan) error {
+    r := pane.Area()
+    if err := doc.Reflow(r.Width, tidal.WrapProse); err != nil { return err }
+    style := tidal.Style{FG: 0xe6edf3}
+    if err := pane.Fill(0, 0, r.Width, r.Height, ' ', style); err != nil { return err }
+    _, err := pane.DrawDocument(r, doc, first, style, mark)
+    return err
+}
+```
+
+Save `b := pane.Bounds()` and `first` from that frame. For a screen click
+`(x, y)` inside `b`, call `doc.Hit(x-b.X, first+(y-b.Y))`. Check `ok`
+before reading the tag. A click on either cell of a wide character
+returns the same byte range.
+
 ## Cache a pane as a layer
 
 For a short help page, draw once into an offscreen grid sized for the

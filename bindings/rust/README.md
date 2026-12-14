@@ -144,6 +144,38 @@ Use `row.area()` for the local rectangle starting at zero. `row.bounds()` gives 
 
 `restyle` preserves text, skips split glyphs and leaves the text cursor in place. Provide RGB colors, set `opacity` from 0 to 255 for color blending and use `remove` and `add` for attributes. Removal happens first. Repaint the base before repeating a translucent overlay. Overwriting half of an existing wide glyph clears the other half to a space in its original style, even across a pane boundary.
 
+### Draw text inside a custom pane
+
+`paragraph`, `wrapped_text` and `markdown` wrap at the clipped width. For a subrectangle, use `pane.view(area).area().w` with `wrapped_height`. For styled logs, use `pane.ansi_line` and measure with `ansi_width` using the same tab stop.
+
+`draw_document` keeps the existing row index. To keep clickable links aligned, reflow at the clipped width before drawing. Here the second cell of a highlighted link still identifies the same glyph and tag.
+
+```rust
+use tidal_kit::{Attrs, Document, DocumentSpan, Rect, Result, Style, Tidal, Wrap};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(12, 4)?;
+    let mut doc = Document::new("Help\n海", 12, Wrap::Prose)?;
+    let base = Style::new(0xe6edf3, 0);
+    let link = doc.find("海", 0, 1)?[0].range();
+    doc.set_spans(&[DocumentSpan::new(link.clone(), base.with(Attrs::UNDERLINE)).with_tag(7)])?;
+    let mark = DocumentSpan::new(link, base.with(Attrs::REVERSE));
+    let mut pane = ui.view(Rect::new(2, 1, 8, 2));
+    let b = pane.bounds();
+    let first = 1;
+    doc.reflow(b.w, Wrap::Prose)?;
+    pane.fill(pane.area(), ' ', base);
+    pane.draw_document(pane.area(), &doc, first, base, Some(mark))?;
+
+    // For a screen click inside b, subtract the pane origin and add the scroll offset.
+    let (x, y) = (3, 1);
+    let hit = doc.hit(x - b.x, first + (y - b.y))?.unwrap();
+    assert_eq!(hit.tag, 7);
+    assert_eq!(&doc.text()[hit.range()], "海");
+    Ok(())
+}
+```
+
 ## Align labelled inputs
 
 Give related rows the same `label_width` in cells, at least as wide as the longest label. A row stacks the label above the field when fewer than `min_input` cells would remain. Zero selects 12. Measure with height zero to plan the space, then draw with the available height. All returned rectangles are local to the row. Convert the input to screen coordinates once for both focus and painting.

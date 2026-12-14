@@ -1,7 +1,8 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
-    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, FormLayout, FormRow, Hint,
-    HintLayout, HintStyle, Layer, LayerOptions, Rect, Result, Style, Theme, Tidal,
+    ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, Document, DocumentSpan,
+    Error, FormLayout, FormRow, Hint, HintLayout, HintStyle, Layer, LayerOptions, Rect, Result,
+    Style, Theme, Tidal, Wrap,
 };
 
 impl Rect {
@@ -159,6 +160,16 @@ impl Canvas<'_> {
         Rect::new(self.bounds.x + r.x, self.bounds.y + r.y, r.w, r.h)
     }
 
+    // Single-line methods have no height argument. Pass zero width outside
+    // the view so they still validate their inputs without touching a sibling.
+    fn row(&self, x: u32, y: u32, columns: u32) -> Rect {
+        let mut r = self.absolute(Rect::new(x, y, columns, 1));
+        if r.h == 0 {
+            r.w = 0;
+        }
+        r
+    }
+
     /// Reborrow a local rectangle, clipping it to this view.
     pub fn view(&mut self, local: Rect) -> Canvas<'_> {
         let bounds = self.absolute(local);
@@ -221,10 +232,68 @@ impl Canvas<'_> {
         text: &str,
         style: Style,
     ) -> Result<u32> {
-        let r = self.absolute(Rect::new(x, y, columns, 1));
-        // Keep the same length validation as Tidal even on empty rows.
-        let width = if r.h == 0 { 0 } else { r.w };
-        self.ui.text_clipped(r.x, r.y, width, text, style)
+        let r = self.row(x, y, columns);
+        self.ui.text_clipped(r.x, r.y, r.w, text, style)
+    }
+
+    /// Like [Tidal::ansi_line], in local cells. Returns columns painted.
+    /// Measure before scrolling with [crate::ansi_width] and the same tab stop.
+    /// For untrusted logs use [crate::AnsiColors::Plain] and a trusted base style.
+    pub fn ansi_line(
+        &mut self,
+        x: u32,
+        y: u32,
+        max_cells: u32,
+        line: impl AsRef<[u8]>,
+        options: AnsiOptions,
+    ) -> Result<u32> {
+        let r = self.row(x, y, max_cells);
+        self.ui.ansi_line(r.x, r.y, r.w, line, options)
+    }
+
+    /// Like [Tidal::paragraph], wrapping at the clipped local width.
+    pub fn paragraph(&mut self, area: Rect, text: &str, theme: Theme) -> Result<u32> {
+        self.ui.paragraph(self.absolute(area), text, theme)
+    }
+
+    /// Like [Tidal::wrapped_text], returning visible rows from a zero-based
+    /// visual row. Use the clipped child view's `area().w` with [crate::wrapped_height].
+    pub fn wrapped_text(
+        &mut self,
+        area: Rect,
+        text: &str,
+        first_row: u32,
+        wrap: Wrap,
+        style: Style,
+    ) -> Result<u32> {
+        self.ui
+            .wrapped_text(self.absolute(area), text, first_row, wrap, style)
+    }
+
+    /// Like [Tidal::markdown], clearing only the clipped local area.
+    pub fn markdown(
+        &mut self,
+        area: Rect,
+        text: &str,
+        first_row: u32,
+        theme: Theme,
+    ) -> Result<u32> {
+        self.ui
+            .markdown(self.absolute(area), text, first_row, theme)
+    }
+
+    /// Clip [Document::draw] to a local rectangle without reflow. A highlight
+    /// preserves tags. For [Document::hit], reflow to the clipped width before
+    /// drawing, then use coordinates relative to the pane and add `first` to y.
+    pub fn draw_document(
+        &mut self,
+        area: Rect,
+        doc: &Document,
+        first: u32,
+        base: Style,
+        highlight: Option<DocumentSpan>,
+    ) -> Result<u32> {
+        doc.draw(self.ui, self.absolute(area), first, base, highlight)
     }
 
     /// Align and ellipsize within the visible part of a local rectangle.

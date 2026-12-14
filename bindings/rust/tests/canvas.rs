@@ -1,7 +1,8 @@
 use tidal_kit::{
-    Align, Attrs, ButtonState, Canvas, Error, Rect, Result, Style, StylePatch, Theme, Tidal,
+    ansi_width, wrapped_height, Align, AnsiOptions, Attrs, ButtonState, Canvas, Document,
+    DocumentSpan, Error, Rect, Result, Style, StylePatch, Theme, Tidal,
     Track::{Fixed, Flex},
-    VirtualList, MAX_TEXT_BYTES,
+    VirtualList, Wrap, MAX_TEXT_BYTES,
 };
 
 const BIG: u32 = u32::MAX;
@@ -82,6 +83,16 @@ fn empty_and_saturating_geometry_keeps_the_clip_and_validation() -> Result<()> {
         assert_eq!(child.cell_at(0, 0), None);
         assert_eq!(child.text(0, 0, "a", s)?, 0);
         assert_eq!(child.text(0, 0, &too_long, s), Err(Error::TextTooLong));
+        assert_eq!(
+            child.ansi_line(0, 0, BIG, &too_long, AnsiOptions::default()),
+            Err(Error::TextTooLong)
+        );
+        assert_eq!(
+            child.wrapped_text(ALL, &too_long, 0, Wrap::Word, s),
+            Err(Error::TextTooLong)
+        );
+        assert_eq!(child.paragraph(ALL, "!", Theme::default())?, 0);
+        assert_eq!(child.markdown(ALL, "!", 0, Theme::default())?, 0);
         child.progress(0, 0, BIG, 1., s);
         child.fill(ALL, '#', s);
         child.button(ALL, "hidden", true, Theme::default())?;
@@ -175,5 +186,91 @@ fn overlay_skips_split_glyphs_and_preserves_cursor_and_text() -> Result<()> {
     let cell = ui.cell_at(3, 0).unwrap();
     assert_eq!(cell.style.fg, 0xabcdef);
     assert!(cell.style.attrs.contains(Attrs::REVERSE));
+    Ok(())
+}
+
+#[test]
+fn nested_text_uses_the_measured_width_and_clips_each_row() -> Result<()> {
+    let mut ui = Tidal::new(10, 8)?;
+    let base = Style::default();
+    ui.fill(ALL, '#', base);
+    let mut parent = ui.view(Rect::new(1, 1, 7, 6));
+    let mut pane = parent.view(Rect::new(1, 0, BIG, BIG));
+    let text = "海「空」へ";
+    let theme = Theme::default();
+    assert_eq!(wrapped_height(text, pane.area().w, None, Wrap::Prose)?, 3);
+    assert_eq!(
+        pane.wrapped_text(Rect::new(0, 0, BIG, 2), text, 1, Wrap::Prose, base)?,
+        2
+    );
+    assert_eq!(
+        pane.paragraph(Rect::new(0, 2, BIG, 1), "ok\nhide", theme)?,
+        1
+    );
+    assert_eq!(
+        pane.markdown(Rect::new(0, 3, BIG, 2), "skip\nshow", 1, theme)?,
+        1
+    );
+
+    let line = "\x1b[1m海\tA海X";
+    let opts = AnsiOptions {
+        scroll: 1,
+        ..Default::default()
+    };
+    assert_eq!(ansi_width(line, opts.tab_stop)?, 8);
+    assert_eq!(pane.ansi_line(0, 5, BIG, line.as_bytes(), opts)?, 6);
+    assert!(pane
+        .cell_at(0, 5)
+        .unwrap()
+        .style
+        .attrs
+        .contains(Attrs::BOLD));
+    assert_eq!(pane.ansi_line(0, 6, BIG, line, opts)?, 0);
+    assert_eq!(ui.snapshot()?, "##########\n##「空」##\n##へ######\n##ok######\n##show  ##\n##      ##\n##   A海##\n##########");
+    Ok(())
+}
+
+#[test]
+fn document_clip_skips_a_split_link_and_reflow_keeps_its_tag() -> Result<()> {
+    let mut ui = Tidal::new(10, 4)?;
+    let base = Style::default();
+    ui.fill(ALL, '#', base);
+    let mut doc = Document::new("intro\nA海B空\nXYZ", 6, Wrap::Glyph)?;
+    let link = DocumentSpan::new(11..14, base.with(Attrs::UNDERLINE)).with_tag(7);
+    doc.set_spans(&[link])?;
+    let mark = Style::new(0xffffff, 0x123456);
+    let highlight = Some(DocumentSpan::new(11..14, mark));
+    let outer = Rect::new(1, 1, 6, 2);
+    let local = Rect::new(1, 0, BIG, BIG);
+    let first = 1;
+    assert_eq!(
+        ui.view(outer)
+            .draw_document(local, &doc, first, base, highlight)?,
+        2
+    );
+    assert_eq!(
+        ui.snapshot()?,
+        "##########\n##A海B####\n##XYZ#####\n##########"
+    );
+    let mut pane = ui.view(outer);
+    let bounds = pane.view(local).bounds();
+    pane.fill(local, '#', base);
+    doc.reflow(bounds.w, Wrap::Glyph)?;
+    assert_eq!(pane.draw_document(local, &doc, first, base, highlight)?, 2);
+    let bad = DocumentSpan::new(0..8, base);
+    assert_eq!(
+        pane.draw_document(local, &doc, first, base, Some(bad)),
+        Err(Error::InvalidDocument)
+    );
+    assert_eq!(
+        ui.snapshot()?,
+        "##########\n##A海B####\n##空######\n##########"
+    );
+    for (x, y) in [(2, 2), (3, 2)] {
+        assert_eq!(ui.cell_at(x, y).unwrap().style, mark);
+        let hit = doc.hit(x - bounds.x, first + (y - bounds.y))?.unwrap();
+        assert_eq!(hit.tag, 7);
+        assert_eq!(&doc.text()[hit.range()], "空");
+    }
     Ok(())
 }
