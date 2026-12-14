@@ -83,6 +83,100 @@ class NativeResize(TerminalTest):
         while select.select([self.master], [], [], 0)[0]:
             os.read(self.master, 65536)
 
+    def focus(self):
+        self.start()
+        p, u = c.c_void_p, c.c_uint32
+        for name, args, result in (
+            ("create", [u], p), ("destroy", [p], None), ("sync", [p, p, p, u, u], u),
+            ("event", [p, p, p], u), ("confirmed", [p], u), ("set", [p, u], u),
+            ("invalidate", [p], None),
+        ):
+            fn = getattr(self.lib, "tidal_focus_" + name)
+            fn.argtypes, fn.restype = args, result
+        self.router = self.lib.tidal_focus_create(2)
+        self.assertTrue(self.router)
+        self.addCleanup(self.lib.tidal_focus_destroy, self.router)
+        self.layout()
+
+    def layout(self, first=1, second=2):
+        regions = (c.c_uint32 * 12)(first, 0, 0, 8, 1, 2, second, 0, 1, 8, 1, 2)
+        self.assertEqual(self.lib.tidal_focus_sync(self.router, self.ctx, regions, 2, 0), 1)
+
+    def route(self, packet=b""):
+        kind, words = self.poll(packet, 100)
+        self.assertEqual(kind, EVENT)
+        out = (c.c_uint32 * 7)()
+        self.assertEqual(self.lib.tidal_focus_event(self.router, (c.c_uint32 * 6)(*words), out), 1)
+        return words[:3], out[0], self.lib.tidal_focus_confirmed(self.router)
+
+    def test_split_click_across_resize(self):
+        self.focus()
+        self.assertEqual(self.poll(b"\x1b[<0;1;1")[0], IDLE)
+        self.draw(40, 5)
+        self.layout(2, 1)
+        # Drop the interrupted press and its tail. A fresh click still works.
+        self.assertEqual(self.route(b"M\x1b[<32;1;1M\x1b[<0;1;1m!")[0], (1, 0, 33))
+        self.assertEqual(self.route(b"\x1b[<0;1;1M\x1b[<0;1;1m"), ((2, 0, 0), 2, 0))
+        self.assertEqual(self.route(), ((2, 0, 1), 2, 2))
+
+    def test_resize_observed_on_receiving_the_event(self):
+        self.focus()
+        # The previous present left the loop in its input phase. The size
+        # check may happen only after a full event was read, before routing.
+        self.draw(40, 5, b"\x1b[<0;1;1M\x1b[<0;1;1m!")
+        self.layout(2, 1)
+        self.assertEqual(self.route()[0], (1, 0, 33))
+        self.draw(80, 24, b"\x1b[200~OLD\x1b[201~!")
+        self.layout(3, 4)
+        self.assertEqual(self.route(), ((1, 0, 33), 3, 0))
+
+    def test_split_click_across_invalidation_or_stable_redraw(self):
+        self.focus()
+        for invalidated in (True, False):
+            self.assertEqual(self.poll(b"\x1b[<0;1;1")[0], IDLE)
+            if invalidated:
+                self.lib.tidal_focus_invalidate(self.router)
+            self.assertEqual(self.poll(redraw=1)[0], DRAW)
+            self.layout()
+            self.assertEqual(self.lib.tidal_app_present(self.app, self.ctx), 1)
+            click = b"M\x1b[<0;1;1m"
+            if invalidated:
+                self.assertEqual(self.route(click + b"!")[0], (1, 0, 33))
+            else:
+                self.assertEqual(self.route(click), ((2, 0, 0), 1, 0))
+                self.assertEqual(self.route(), ((2, 0, 1), 1, 1))
+
+    def test_split_paste_follows_only_the_original_owner(self):
+        self.focus()
+        self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)
+        self.draw(40, 5)
+        self.layout()
+        self.assertEqual(self.route(b"~Y\x1b[201~"), ((4, 0, 0), 1, 0))
+        self.assertEqual(self.route(), ((5, 0, ord("Y")), 1, 0))
+        self.assertEqual(self.route(), ((6, 0, 0), 1, 0))
+        self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)
+        self.draw(80, 24)
+        self.layout(2, 3)
+        self.assertEqual(self.route(b"~OLD\r\x03\x1b[20!\x1b[201~!"), ((1, 0, 33), 2, 0))
+        self.assertEqual(self.poll(b"\x1b[20")[0], IDLE)
+        for target in (3, 2):
+            self.assertEqual(self.lib.tidal_focus_set(self.router, target), 1)
+        self.assertEqual(self.route(b"0~OLD\x1b[201~\x1b[200~N\x1b[201~"), ((4, 0, 0), 2, 0))
+        self.assertEqual(self.route(), ((5, 0, ord("N")), 2, 0))
+        self.assertEqual(self.route(), ((6, 0, 0), 2, 0))
+
+    def test_retired_prefix_does_not_swallow_escape_keys_or_new_sequences(self):
+        self.focus()
+        for prefix, suffix, key in (
+            (b"\x1b", b"", (1, 3, 0)),
+            (b"\x1b[", b"A", (1, 5, 0)),
+            (b"\x1b[<0;1;", b"\x1b[<0;1;1M", (2, 0, 0)),
+        ):
+            self.assertEqual(self.poll(prefix)[0], IDLE)
+            self.lib.tidal_focus_invalidate(self.router)
+            self.layout()
+            self.assertEqual(self.route(suffix)[0], key)
+
     def test_page_then_enter(self):
         self.start()
         self.draw(40, 5, PGDN + b"\r")

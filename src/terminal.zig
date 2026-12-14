@@ -240,6 +240,7 @@ const PosixTerminal = struct {
     saved: posix.termios,
     clock: std.time.Timer,
     parser: input.Parser = .{},
+    boundary: @import("input_boundary.zig").Boundary = .{},
     tracking: pointer.Tracker = .{},
     bytes: [2048]u8 = undefined,
     input_generation: usize = 0,
@@ -611,6 +612,7 @@ const PosixTerminal = struct {
         while (self.cursor < self.used) {
             const byte = self.bytes[self.cursor];
             self.cursor += 1;
+            self.boundary.byte(byte);
             var answer: ?input.Report = null;
             const event = self.parser.feedReport(byte, if (self.tracking.listening()) &answer else null);
             if (answer) |report| switch (report) {
@@ -667,7 +669,10 @@ const PosixTerminal = struct {
                 // An outer host may have enabled mouse reporting. Inline
                 // prompts have no window-relative origin for those events.
                 if (e == .mouse and self.options.inline_rows != 0) continue;
-                if (!self.discarding_paste) return e;
+                if (!self.discarding_paste) {
+                    if (self.boundary.deliver(e)) return e;
+                    continue;
+                }
                 if (e == .paste_end) {
                     self.discarding_paste = false;
                     return error.PasteResumed;

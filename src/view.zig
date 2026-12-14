@@ -106,6 +106,7 @@ pub fn UI(comptime Id: type) type {
         scopes: [1]scene.Scope = undefined,
         depth: usize = 0,
         focus_id: ?scene.Id = null,
+        input_epoch: usize = 0,
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
@@ -628,6 +629,7 @@ pub fn UI(comptime Id: type) type {
 
         fn save(self: *Self, s: *const scene.Scene) void {
             self.len = s.len;
+            if (self.focus_id != s.focused_id or self.depth != s.depth) self.input_epoch +%= 1;
             self.depth = s.depth;
             self.focus_id = s.focused_id;
             self.suspended_id = s.suspended_id;
@@ -654,6 +656,7 @@ pub fn UI(comptime Id: type) type {
         /// Blocks control events until the next draw, retaining the preferred
         /// focus ID. Return its action from the app's event or tick handler.
         pub fn invalidate(self: *Self) Action {
+            self.input_epoch +%= 1;
             self.len = 0;
             self.dialog_frame = null;
             self.dismiss_outside = false;
@@ -810,6 +813,23 @@ pub fn UI(comptime Id: type) type {
                     self.dialog_frame = .{ .x = f.ox, .y = f.oy, .w = f.w, .h = f.h };
                 self.dismiss_outside = d.dismiss_outside;
                 try self.walk(model, &pass, overlay.body, &d.body, self.theme, false, 1);
+            }
+            // A split VT opener belongs to this view and keyboard owner.
+            // Geometry can change independently while the owner survives.
+            const targets = &c.grid.input_targets;
+            const kind = if (s.focused_id) |id| @intFromEnum(self.controls[@intCast(id)].kind) else 0;
+            const owner = [_]u64{ @intFromPtr(self), self.input_epoch, s.depth, s.focused_id orelse Index.count, kind };
+            targets.owner = std.hash.Wyhash.hash(targets.owner, std.mem.asBytes(&owner));
+            targets.pointer = std.hash.Wyhash.hash(targets.pointer, std.mem.asBytes(&owner));
+            for (s.regions[0..s.len]) |r| {
+                if (!r.pointer or r.hidden or r.scope != s.activeScope()) continue;
+                const ctrl = &self.controls[@intCast(r.id)];
+                const a = r.clip;
+                const region_key = [_]u64{
+                    r.id,                     a.x,                       a.y,                     a.w, a.h, @intFromEnum(ctrl.kind), ctrl.label_hash,
+                    @intFromBool(r.disabled), @intFromBool(r.focusable), @intFromBool(r.capture),
+                };
+                targets.pointer = std.hash.Wyhash.hash(targets.pointer, std.mem.asBytes(&region_key));
             }
         }
 
@@ -986,7 +1006,7 @@ pub fn UI(comptime Id: type) type {
                 .checkbox => |caption| caption.len == 0 or widgets.actionCaption(caption, c.w -| widgets.checkboxLabelStart(caption, c.w)) != null,
                 else => true,
             };
-            if (node.release) {
+            if (kind == .button or kind == .checkbox) {
                 const label = if (kind == .button) node.content.button else node.content.checkbox;
                 control.label_hash = std.hash.Wyhash.hash(0, label);
             }
@@ -3031,4 +3051,53 @@ test "pointer-only buttons and checkboxes preserve the caret and skip Tab" {
     try expect(v.handle(&m, release).activated == null);
     try expect(v.handle(&m, keyEvent(.enter)).activated == .cancel);
     try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.field(.query, "Input").pointerOnly(), null));
+}
+
+test "split VT reports track typed targets independently from repaint and resize" {
+    const t = std.testing;
+    const wire = @import("input_boundary.zig");
+    var tty = struct {
+        parser: input.Parser = .{},
+        boundary: wire.Boundary = .{},
+
+        fn read(self: *@This(), bytes: []const u8) ?input.Event {
+            for (bytes) |b| {
+                self.boundary.byte(b);
+                if (self.parser.feed(b)) |ev| {
+                    if (self.boundary.deliver(ev)) return ev;
+                }
+            }
+            return null;
+        }
+    }{};
+    var grid = try core.Grid.init(t.allocator, 38, 6);
+    defer grid.deinit();
+    var v = TestUI{};
+    var bytes: [32]u8 = undefined;
+    var model = struct { query: Field, done: bool = false }{ .query = Field.init(&bytes) };
+    const form = TestUI.column(.{}, &.{ TestUI.field(.query, "Search"), TestUI.checkbox(.done, "Done") });
+    v.draw(&model, grid.canvas(), form);
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("\x1b[<0;1;1") == null);
+    v.draw(&model, grid.canvas(), form);
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("M").? == .mouse);
+
+    try t.expect(tty.read("\x1b[200") == null);
+    v.draw(&model, grid.canvas().view(.{ .w = 21, .h = 4 }), form);
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("~").? == .paste_begin);
+    try t.expect(tty.read("\x1b[201~").? == .paste_end);
+
+    try t.expect(tty.read("\x1b[200") == null);
+    try t.expect(v.focus(.done));
+    v.draw(&model, grid.canvas(), form);
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("~OLD\x03\x1b[201~") == null);
+    try t.expect(tty.read("\x1b[<0;1;1") == null);
+    _ = v.invalidate();
+    v.draw(&model, grid.canvas(), form);
+    wire.painted(&tty, &grid);
+    try t.expect(tty.read("M\x1b[<0;1;1m") == null);
+    try t.expect(tty.read("\x1b[<0;1;1M").? == .mouse);
 }

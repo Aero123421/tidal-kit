@@ -21,6 +21,8 @@ pub const Session = struct {
     frame_start: u64 = 0,
     // A host can pass a surface already painted to a different terminal.
     repaint: bool = true,
+    // Keep only the last native surface's routing counters alive.
+    input_surface: ?*@import("ffi.zig").SurfaceLifetime = null,
     size: terminal.Size = .{ .w = 0, .h = 0 },
     phase: enum { update, ticks, paint, presenting, poll } = .update,
     events: runtime.InputBatch = .{},
@@ -84,6 +86,7 @@ pub const Session = struct {
                 const w = @max(1, area.size.w);
                 const h = @max(1, area.size.h);
                 if (area.invalidate or w != self.size.w or h != self.size.h) {
+                    @import("input_boundary.zig").retire(&self.tty, true, false);
                     self.invalidate();
                     self.loop.redraw = true;
                 }

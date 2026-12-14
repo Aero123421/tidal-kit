@@ -42,6 +42,7 @@ const Focus = struct {
     scopes: [1]scene.Scope = undefined,
     surface: ?*SurfaceLifetime = null,
     generation: usize = 0,
+    geometry: u64 = 0,
     paste_owner: ?scene.Id = null,
     // Keep the keyboard owner from the start of a grab, even when it
     // was null. The captured region may disappear during a layout pass.
@@ -54,7 +55,10 @@ const Focus = struct {
     }
 
     fn detach(self: *Focus) void {
-        if (self.surface) |surface| surface.release();
+        if (self.surface) |surface| {
+            surface.changed(true, true);
+            surface.release();
+        }
         self.surface = null;
     }
 
@@ -81,6 +85,8 @@ const Focus = struct {
         if (ctx == null or count > s.regions.len or modal > 1) return false;
         const regions: []const Region = if (count == 0) &.{} else (raw orelse return false)[0..count];
         const surface = &ctx.?.lifetime;
+        const previous = s.focused_id;
+        const scope_changed = self.surface != surface or modal != s.depth;
         // A press belongs to the painted surface, even when the replacement
         // has identical bounds and IDs or was resized back to the old size.
         if (self.surface != null and (self.surface != surface or !self.live())) {
@@ -113,6 +119,12 @@ const Focus = struct {
         s.endFrame();
         self.reconcile();
         self.press.sync(s);
+        // Region is six u32 words with no padding. Ignore cell content,
+        // including animation, when detecting a new hit map.
+        const geometry = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(regions));
+        const owner_changed = scope_changed or s.focused_id != previous;
+        surface.changed(owner_changed or self.geometry != geometry, owner_changed);
+        self.geometry = geometry;
         if (self.surface != surface) {
             self.detach();
             surface.retain();
@@ -143,7 +155,7 @@ export fn tidal_focus_destroy(handle: ?*Focus) void {
 
 export fn tidal_focus_invalidate(handle: ?*Focus) void {
     const self = handle orelse return;
-    if (self.surface == null) return;
+    (self.surface orelse return).changed(true, true);
     self.retire(false);
 }
 
@@ -203,7 +215,9 @@ export fn tidal_focus_neighbor(handle: ?*const Focus, code: u32) u32 {
 
 export fn tidal_focus_set(handle: ?*Focus, id: u32) u32 {
     const self = handle orelse return 0;
+    const previous = self.router.focused_id;
     if (!self.live() or !self.router.focus(id)) return 0;
+    if (previous != self.router.focused_id) self.surface.?.changed(true, true);
     self.reconcile();
     self.press.sync(&self.router);
     return 1;
@@ -229,6 +243,7 @@ export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Resul
     const dest = out orelse return 0;
     if (!self.live()) tidal_focus_invalidate(self);
     const s = &self.router;
+    const previous = s.focused_id;
     if (event == .paste_begin) self.paste_owner = s.focused_id;
     var result = Result{};
     // Discard orphaned tails even if focus later returns to the original ID.
@@ -255,6 +270,7 @@ export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Resul
         if (m.kind == .release and (m.button == .left or m.button == .none)) self.grab = null;
     }
     self.reconcile();
+    if (previous != s.focused_id) self.surface.?.changed(true, true);
     self.press.update(s, event, if (result.target == 0) null else result.target);
     result.focused = @intCast(s.focused_id orelse 0);
     result.captured = @intCast(s.captured_id orelse 0);

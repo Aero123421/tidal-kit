@@ -3,6 +3,7 @@ const std = @import("std");
 const app = @import("app.zig");
 const input = @import("input.zig");
 const terminal = @import("terminal.zig");
+const boundary = @import("input_boundary.zig");
 const Waker = @import("waker.zig");
 const render = @import("renderer.zig");
 const Frame = app.Frame;
@@ -38,12 +39,12 @@ pub const InputBatch = struct {
     }
 
     // A resize can happen while waiting for input, even without SIGWINCH.
-    // Hold one complete event across a layout refresh and deliver it once,
-    // even during continuous resizing. Do not reset the parser or the paste.
+    // Hold one event across the layout refresh. A click cannot start in
+    // the old geometry and a paste must retain its original owner.
     fn read(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker) !?input.Event {
         if (self.held) |event| {
             self.held = null;
-            return event;
+            return if (boundary.resumeHeld(tty, event)) event else null;
         }
         const generation = tty.input_generation;
         const event = (try tty.nextWithWaker(wait, waker)) orelse return null;
@@ -52,7 +53,7 @@ pub const InputBatch = struct {
         if (self.count == 0 or generation != tty.input_generation) {
             const size = try tty.size();
             if (@max(1, size.w) != @max(1, painted.w) or @max(1, size.h) != @max(1, painted.h)) {
-                self.held = event;
+                if (boundary.hold(tty, event)) self.held = event;
                 return null;
             }
         }
@@ -224,6 +225,7 @@ pub const CellBackend = struct {
     }
     pub fn draw(self: CellBackend, model: anytype, frame: Frame, tty: *terminal.Terminal) !render.Stats {
         model.draw(self.r.canvas(), frame);
+        boundary.painted(tty, &self.r.grid);
         return terminal.present(tty, self.r);
     }
     pub fn invalidate(self: CellBackend) void {

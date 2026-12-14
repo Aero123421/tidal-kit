@@ -156,6 +156,7 @@ const PixelBackend = struct {
         }
         if (self.cells) |*r| {
             model.draw(r.canvas(), frame);
+            @import("input_boundary.zig").painted(tty, &r.grid);
             return r.present(terminal.frameWriter(tty));
         }
         const surface = self.buffers.surface();

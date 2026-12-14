@@ -117,6 +117,8 @@ pub const Grid = struct {
     // Zero for explicit input positions. Track both cells of a painted
     // editor caret so even a write to its continuation releases the anchor.
     editor_cursor_width: u2 = 0,
+    // Frame-local routing identity, independent of cell content and style.
+    input_targets: @import("input_boundary.zig").Targets = .{},
 
     pub const TextCursor = struct { x: u16, y: u16 };
 

@@ -25,6 +25,20 @@ const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u3
 pub const SurfaceLifetime = struct {
     references: std.atomic.Value(usize) = .init(1),
     epoch: std.atomic.Value(usize) = .init(0),
+    pointer_epoch: std.atomic.Value(usize) = .init(0),
+    owner_epoch: std.atomic.Value(usize) = .init(0),
+
+    pub fn changed(life: *SurfaceLifetime, pointer: bool, owner: bool) void {
+        if (pointer) _ = life.pointer_epoch.fetchAdd(1, .release);
+        if (owner) _ = life.owner_epoch.fetchAdd(1, .release);
+    }
+
+    fn observe(life: *const SurfaceLifetime, session: *Session) void {
+        @import("input_boundary.zig").observe(&session.tty, .{
+            .pointer = life.pointer_epoch.load(.acquire),
+            .owner = life.owner_epoch.load(.acquire),
+        });
+    }
 
     pub fn retain(life: *SurfaceLifetime) void {
         _ = life.references.fetchAdd(1, .monotonic);
@@ -144,7 +158,10 @@ export fn tidal_create(w: u32, h: u32) ?*Context {
 
 export fn tidal_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
-    if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.invalidate();
+    if (!builtin.target.cpu.arch.isWasm()) {
+        ctx.lifetime.invalidate();
+        ctx.lifetime.changed(true, true);
+    }
     if (ctx.pictures) |q| {
         q.deinit();
         allocator.destroy(q);
@@ -1002,6 +1019,8 @@ fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, ti
     session.mouse_pixel = null;
     const dst = out orelse return failed;
     if (redraw > 1) return failed;
+    // A host can change keyboard focus between polls without painting.
+    if (session.input_surface) |life| life.observe(session);
     const step = (session.poll(redraw == 1, waker, timeout_ms) catch |err|
         return sessionFailure(session, err)) orelse return 5;
     const words: [6]u32 = switch (step) {
@@ -1106,6 +1125,15 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
         if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
     }
     session.loop.requested_fps = if (frameActive(ctx)) ctx.requested_fps else 0;
+    if (session.input_surface != &ctx.lifetime) {
+        if (session.input_surface) |old| {
+            @import("input_boundary.zig").retire(&session.tty, true, true);
+            old.release();
+        }
+        ctx.lifetime.retain();
+        session.input_surface = &ctx.lifetime;
+    }
+    ctx.lifetime.observe(session);
     session.presentWithImages(&ctx.renderer, ctx.pictures) catch |err| {
         session.invalidate();
         ctx.renderer.invalidate();
@@ -1135,6 +1163,7 @@ fn closeApp(handle: ?*Session) callconv(.c) u32 {
     defer active_session.store(false, .release);
     advanceDraw();
     defer allocator.destroy(session);
+    defer if (session.input_surface) |life| life.release();
     var ok: u32 = 1;
     if (session.pictures) |out| {
         // A suspended job has already handed the terminal to its shell.

@@ -427,6 +427,8 @@ const Wheel = struct {
 /// A forwarded Escape uses the same short deadline as the POSIX backend.
 const Decoder = struct {
     parser: input.Parser = .{},
+    boundary: @import("input_boundary.zig").Boundary = .{},
+    wire_mouse: bool = false,
     paste: bool = false,
     discarding: bool = false,
     high: ?u16 = null,
@@ -453,7 +455,13 @@ const Decoder = struct {
     }
 
     fn deliver(self: *Decoder, ev: Event) error{PasteResumed}!bool {
-        if (!self.discarding) return true;
+        // Complete Win32 mouse records are independent of any partial VT
+        // packet still in the parser. Only forwarded SGR uses that prefix.
+        defer self.wire_mouse = false;
+        if (!self.discarding) {
+            if (ev == .mouse and !self.wire_mouse) return self.boundary.pointer(ev.mouse, false);
+            return self.boundary.deliver(ev);
+        }
         if (ev == .paste_end) {
             self.discarding = false;
             return error.PasteResumed;
@@ -463,6 +471,7 @@ const Decoder = struct {
 
     fn track(self: *Decoder, event: Event) Event {
         switch (event) {
+            .mouse => self.wire_mouse = true,
             .paste_begin => self.paste = true,
             .paste_end => self.paste = false,
             else => {},
@@ -480,6 +489,7 @@ const Decoder = struct {
             if (self.pos == self.len) break;
             const b = self.utf8_buf[self.pos];
             self.pos += 1;
+            self.boundary.byte(b);
             if (self.parser.feed(b)) |e| return self.track(e);
         }
         if (self.retry) |k| {
