@@ -59,6 +59,15 @@ class Snapshots(unittest.TestCase):
         self.assertNotIn(".private", frame)
         self.assertIn(".private", self.cli("--snapshot", "80", "12", "--hidden"))
 
+    def test_partial_folder_preview(self):
+        folder = self.cwd / "zebra"
+        for index in range(129):
+            (folder / f".hidden{index}").touch()
+        frame = self.cli("--snapshot", "96", "6")
+        self.assertIn("Partial", frame)
+        self.assertIn("No visible entries in sample", frame)
+        self.assertNotIn("Empty directory", frame)
+
     def test_filter_selects_preview(self):
         for theme in ("harbor", "paper", "dark", "light"):
             with self.subTest(theme=theme):
@@ -79,6 +88,15 @@ class Snapshots(unittest.TestCase):
                 self.assertNotIn("alpha.txt", frame)
                 if width >= 40:
                     self.assertIn("東京.txt", frame)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX filenames")
+    def test_blank_and_escaped_labels(self):
+        folder = self.cwd / "zebra"
+        for name in ("   ", "ab\ncd", "ab?cd", r"ab\ncd"):
+            (folder / name).touch()
+        frame = self.cli("--snapshot", "80", "8", folder)
+        for label in (r"\x20 \x20", r"ab\ncd", "ab?cd", r"ab\\ncd"):
+            self.assertIn(label, frame)
 
     @unittest.skipUnless(os.name == "posix", "POSIX filenames")
     def test_control_bytes_in_names_and_content(self):
@@ -157,6 +175,37 @@ class Selection(Pipeline):
         self.assertNotIn(b"Next preview", self.output)
         self.command(b"\t\x1b[B", "Next preview")
         self.select_path(b"q")
+
+    def test_deleted_or_changed_entry_needs_reload(self):
+        picked = self.cwd / "changed"
+        picked.write_text("before")
+        self.launch()
+        self.expect("before")
+        picked.unlink()
+        self.command(b"\r", "Entry gone")
+        picked.mkdir()
+        self.command(b"\r", "Entry changed")
+        self.command(b"\x12", "changed/")
+        self.select_path(b"q")
+
+    def test_exact_path_from_filter_and_ambiguous_labels(self):
+        (self.cwd / "ab?cd").touch()
+        picked = self.cwd / "ab\ncd"
+        picked.touch()
+        self.launch("--filter", "ab", "--print0")
+        self.expect("ab\\ncd")
+        self.expect("?cd")  # The filter highlight ends after ab.
+        self.command(b"\x1bOQ", 'ab\\ncd"')
+        self.select_path(b"\r", picked, delimiter=b"\0")
+
+    def test_rejected_paste_cannot_accept_previous_match(self):
+        (self.cwd / "a.txt").touch()
+        picked = self.cwd / "b.txt"
+        picked.touch()
+        self.launch()
+        self.expect("a.txt")
+        self.command(b"/" + paste("b\r") + b"\r", "Check filter")
+        self.select_path(b"b\r", picked)
 
     def test_raw_name_stays_off_terminal(self):
         picked = self.cwd / os.fsdecode(b"file\n\xff\x1b]9;unsafe\x07")

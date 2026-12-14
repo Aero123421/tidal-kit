@@ -10,7 +10,7 @@ const Text = []const u8;
 const Action = ui.app.Action;
 const path = std.fs.path;
 
-pub const Command = enum { accept, parent, hidden, filter, back, tab, help, quit, refresh };
+pub const Command = enum { accept, parent, hidden, filter, back, tab, inspect, help, quit, refresh };
 pub const Footer = ui.hints.Controller(Command);
 
 const Detail = struct {
@@ -40,6 +40,37 @@ fn inside(r: ui.Rect, m: ui.input.Mouse) bool {
     return m.x >= r.x and m.x - r.x < r.w and m.y >= r.y and m.y - r.y < r.h;
 }
 
+/// The inspected string belongs to this selection. Both offsets are UTF-8
+/// byte indices at grapheme boundaries.
+const Inspection = struct {
+    text: Text,
+    cells: usize,
+    basename: usize,
+    start: usize,
+
+    fn init(a: std.mem.Allocator, dest: Text, entry: src.Entry) !Inspection {
+        const parent = try src.label(a, dest[0 .. dest.len - entry.name.len]);
+        defer a.free(parent);
+        const text = try std.fmt.allocPrint(a, "\"{s}{s}\"", .{ parent, entry.display });
+        return .{ .text = text, .cells = ui.width(text), .basename = parent.len + 1, .start = parent.len + 1 };
+    }
+
+    fn pan(self: *Inspection, forward: bool, step: usize) void {
+        var moved: usize = 0;
+        while (moved < step) {
+            const before = self.start;
+            if (forward) {
+                self.start += ui.grapheme.next(self.text[before..]) orelse break;
+                moved += ui.width(self.text[before..self.start]);
+            } else {
+                if (before == 0) break;
+                self.start = ui.grapheme.previous(self.text[0..before]);
+                moved += ui.width(self.text[self.start..before]);
+            }
+        }
+    }
+};
+
 pub const Model = struct {
     a: std.mem.Allocator,
     dir: src.Directory,
@@ -62,6 +93,10 @@ pub const Model = struct {
     help_first: usize = 0,
     focus: bool = true,
     height: usize = 0,
+    width: usize = 0,
+    inspection: ?Inspection = null,
+    path_hint: bool = false,
+    rejected: bool = false,
     hover: ?usize = null,
     pressed: ?usize = null,
     notice: Text = "",
@@ -87,11 +122,24 @@ pub const Model = struct {
         return self;
     }
 
+    fn closePath(self: *Model) void {
+        if (self.inspection) |i| self.a.free(i.text);
+        self.inspection = null;
+    }
+
     fn deinit(self: *Model) void {
+        self.closePath();
         self.detail.reset();
         self.dir.deinit();
         self.a.free(self.display);
         if (self.chosen) |p| self.a.free(p);
+    }
+
+    pub fn parent(self: *const Model) ?Text {
+        const up = path.dirname(self.dir.path) orelse return null;
+        // A UNC share root with a trailing separator has no browsable parent.
+        if (up.len < path.diskDesignator(self.dir.path).len) return null;
+        return up;
     }
 
     pub fn selected(self: *const Model) ?src.Entry {
@@ -99,6 +147,8 @@ pub const Model = struct {
     }
 
     fn rebuild(self: *Model, keep: ?Text) void {
+        self.closePath();
+        self.rejected = false;
         self.detail.reset();
         self.selection = .{};
         self.count = 0;
@@ -121,7 +171,7 @@ pub const Model = struct {
     // Keep both the old listing and the original name alive until the new
     // directory has opened successfully and selection has been restored.
     fn change(self: *Model, dest: Text, keep: ?Text, refresh: bool) !void {
-        var next = try src.Directory.open(self.a, dest);
+        var next = try src.Directory.openAbsolute(self.a, dest);
         errdefer next.deinit();
         const display = try src.sanitize(self.a, next.path);
         var previous = self.dir;
@@ -162,22 +212,35 @@ pub const Model = struct {
             return;
         };
         for (d.lines()) |line| d.width = @max(d.width, ui.width(line));
-        if (d.lines().len == 0) d.message = if (entry.kind == .directory)
-            (if (self.hidden) "Empty directory" else "No visible entries")
+        if (d.lines().len == 0) d.message = if (entry.kind != .directory)
+            "Empty file"
+        else if (d.data.?.truncated)
+            "No visible entries in sample"
+        else if (self.hidden)
+            "Empty directory"
         else
-            "Empty file";
+            "No visible entries";
     }
 
     fn accept(self: *Model) !Action {
-        if (self.editing and !self.reading and self.height < 2) {
-            self.notice = "Resize to choose";
+        const e = self.selected() orelse return .redraw;
+        if (self.rejected) {
+            self.notice = "Check filter · Esc clears";
             return .redraw;
         }
-        const e = self.selected() orelse return .redraw;
+        if (!view.canIdentify(self, e.display)) {
+            self.notice = if (self.inspection != null) "End to see name" else "Resize or F2 for path";
+            return .redraw;
+        }
         const dest = try path.join(self.a, &.{ self.dir.path, e.name });
+        errdefer self.a.free(dest);
+        src.checkKind(dest, e.kind) catch |err| {
+            self.detail.reset();
+            return err;
+        };
         if (e.kind == .directory) {
-            defer self.a.free(dest);
             try self.change(dest, null, false);
+            self.a.free(dest);
             return .redraw;
         }
         if (!self.print0 and !cli.safeText(dest)) {
@@ -196,7 +259,7 @@ pub const Model = struct {
         const current = if (self.selected()) |e| e.name else null;
         switch (cmd) {
             .accept => return self.accept(),
-            .parent => if (path.dirname(self.dir.path)) |up| {
+            .parent => if (self.parent()) |up| {
                 try self.change(up, path.basename(self.dir.path), false);
             },
             .refresh => try self.change(self.dir.path, current, true),
@@ -208,11 +271,18 @@ pub const Model = struct {
             .tab => if (self.count > 0) {
                 self.reading = !self.reading;
             },
+            .inspect => if (self.selected()) |e| {
+                const dest = try path.join(self.a, &.{ self.dir.path, e.name });
+                defer self.a.free(dest);
+                self.inspection = try Inspection.init(self.a, dest, e);
+            },
             .help => {
                 self.help = true;
                 self.help_first = 0;
             },
-            .back => if (self.help) {
+            .back => if (self.inspection != null) {
+                self.closePath();
+            } else if (self.help) {
                 self.help = false;
             } else if (self.reading) {
                 self.reading = false;
@@ -232,6 +302,7 @@ pub const Model = struct {
             self.notice = switch (err) {
                 error.AccessDenied => "Permission denied",
                 error.FileNotFound => "Entry gone · Ctrl+R reloads",
+                error.EntryChanged, error.NotDir => "Entry changed · Ctrl+R reloads",
                 else => "Cannot open directory",
             };
             return .redraw;
@@ -259,6 +330,19 @@ pub const Model = struct {
         self.notice = "";
         self.pressed = null;
         if (k.code == .escape) return self.command(.back);
+        if (self.inspection) |*i| {
+            const content = self.width -| (2 * self.system.inset(self.width) + 2);
+            const step = @min(8, @max(1, content / 2));
+            switch (k.code) {
+                .f2 => return self.command(.back),
+                .enter => return self.command(.accept),
+                .left, .right => i.pan(k.code == .right, step),
+                .home => i.start = 0,
+                .end => i.start = i.text.len,
+                else => if (k.isCtrl('r')) return self.command(.refresh),
+            }
+            return .redraw;
+        }
         const reading = self.help or self.reading;
         const rows: isize = @intCast(@max(1, if (reading) self.pane.h else self.list.h));
         const delta: isize = switch (k.code) {
@@ -279,13 +363,19 @@ pub const Model = struct {
             if (k.cp == '?') return self.command(.back);
             return .redraw;
         }
+        if (k.code == .f2) return self.command(.inspect);
         if (k.code == .tab) return self.command(.tab);
         if (k.code == .enter) return self.command(.accept);
         if (k.isCtrl('r')) return self.command(.refresh);
         if (self.editing and !self.reading) {
             const revision = self.query.revision;
             _ = self.query.handle(k);
-            if (revision != self.query.revision) self.rebuild(null);
+            if (revision != self.query.revision) {
+                self.rebuild(null);
+            } else if (k.code == .char and !k.mods.ctrl and !k.mods.alt) {
+                self.rejected = true;
+                self.notice = "Filter input rejected";
+            }
             return .redraw;
         }
         switch (k.code) {
@@ -309,6 +399,7 @@ pub const Model = struct {
     }
 
     fn mouse(self: *Model, m: ui.input.Mouse) Action {
+        if (self.inspection != null) return .ignore;
         const in_list = !self.help and inside(self.list, m);
         const in_detail = inside(self.pane, m);
         const target = if (in_list) self.selection.first + m.y - self.list.y else self.count;
@@ -360,9 +451,10 @@ pub const Model = struct {
                 if (self.bytes < self.paste.len) self.paste[self.bytes] = b;
                 self.bytes +|= 1;
             },
-            .paste_end => if (self.editing and !self.reading and !self.help) {
+            .paste_end => if (self.bytes != 0 and self.editing and !self.reading and !self.help and self.inspection == null) {
                 if (self.bytes > self.paste.len or !self.query.insert(self.paste[0..self.bytes])) {
                     self.notice = "Paste rejected";
+                    self.rejected = true;
                 } else {
                     self.notice = "";
                     self.rebuild(null);
@@ -377,6 +469,7 @@ pub const Model = struct {
     pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
         if (self.height == 1 and c.h > 1) self.notice = "";
         self.height = c.h;
+        self.width = c.w;
         view.draw(self, c, frame.focused);
     }
 };
@@ -542,4 +635,88 @@ test "Files never confirms an invisible filtered result in a single row" {
     try t.expect(!c.get(4, 1).style.attrs.reverse);
     s.feed("\r");
     try t.expect(std.mem.endsWith(u8, m.chosen.?, "cat.txt"));
+}
+
+test "F2 scrolls an escaped path from a filter and restores its selection" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const name = "foo-" ++ "海" ** 16 ++ "👩🏽‍💻.txt";
+    try tmp.dir.writeFile(.{ .sub_path = "foo-a", .data = "" });
+    try tmp.dir.writeFile(.{ .sub_path = name, .data = "text" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .filter = "foo" }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 16, 5, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("\x1b[B\x1b[200~\x1b[201~\x1bOQ");
+    _ = s.step(0);
+    try t.expectEqualStrings(name, m.selected().?.name);
+    try t.expect(std.mem.endsWith(u8, m.inspection.?.text, name ++ "\""));
+    const start = m.inspection.?.start;
+    s.feed("\x1b[C");
+    _ = s.step(0);
+    try t.expect(m.inspection.?.start > start);
+    try t.expect(std.unicode.utf8ValidateSlice(m.inspection.?.text[m.inspection.?.start..]));
+    s.feed("\x1b[H\r");
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.inspection.?.start == 0);
+    s.feed("\x1b[F");
+    _ = s.step(0);
+    try t.expect(m.inspection.?.start > start);
+    for ([_]usize{ 1, 2, 3, 4, 5, 7, 8, 10, 16, 35, 36, 56, 61, 80, 96 }) |w| {
+        for ([_]usize{ 1, 2, 3, 5 }) |h| {
+            try s.resize(w, h);
+            _ = s.step(0);
+            s.feed("\x1b[D\x1b[C");
+            _ = s.step(0);
+            try t.expect(std.unicode.utf8ValidateSlice(m.inspection.?.text[m.inspection.?.start..]));
+        }
+    }
+    s.feed("\x1bOQ");
+    _ = s.step(0);
+    try t.expect(m.inspection == null and m.editing);
+    try t.expectEqualStrings("foo", m.query.text());
+    try t.expectEqualStrings(name, m.selected().?.name);
+    s.feed("\x1b[200~a\r\x1b[201~\r");
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.rejected);
+}
+
+test "a one-row preview, a clipping mark or a stale entry cannot confirm a choice" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "cat.txt", .data = "hello" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .filter = "cat" }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 36, 1, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("\t\r");
+    _ = s.step(0);
+    try t.expect(m.reading and m.chosen == null);
+    try s.resize(3, 5);
+    _ = s.step(0);
+    s.feed("\t\r");
+    _ = s.step(0);
+    try t.expect(!m.reading and m.chosen == null);
+    try s.resize(96, 6);
+    _ = s.step(0);
+    try tmp.dir.deleteFile("cat.txt");
+    s.feed("\r");
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.detail.lines().len == 0);
+    try tmp.dir.makeDir("cat.txt");
+    s.feed("\r");
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.notice.len != 0);
+    try t.expectEqualStrings(base, m.dir.path);
+    s.feed("\x12\r");
+    _ = s.step(0);
+    try t.expectEqualStrings("cat.txt", path.basename(m.dir.path));
 }

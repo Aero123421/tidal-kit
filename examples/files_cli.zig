@@ -9,7 +9,7 @@ pub const usage =
     \\
     \\Browse the current directory or DIRECTORY. Use arrows to move, Enter to
     \\open a directory or print an absolute file path, and Backspace to go up.
-    \\Press / to filter, . to toggle hidden entries, Tab to toggle the preview,
+    \\Press / to filter, . to toggle hidden entries, Tab for preview, F2 for path,
     \\? for help or q to cancel.
     \\
     \\  --theme NAME            harbor (default), paper, dark or light
@@ -92,7 +92,9 @@ pub fn parse(args: []const Text) !Options {
         } else if (eq(u8, arg, "--filter") and i + 1 < args.len) {
             i += 1;
             opts.filter = args[i];
-            if (opts.filter.len > max_filter or !safeText(opts.filter)) return error.Usage;
+            var buffer: [max_filter]u8 = undefined;
+            var editor = ui.widgets.Editor.init(&buffer);
+            if (!editor.set(opts.filter)) return error.Usage;
         } else return error.Usage;
     }
     if (opts.snapshot != null and opts.print0) return error.Usage;
@@ -128,7 +130,7 @@ test "Files appearance and snapshot limits" {
 test "Files rejects unsafe filters, malformed dimensions and conflicting outputs" {
     const t = std.testing;
     _ = try parse(&.{ "--filter", "é" ** 128 });
-    for ([_]Text{ "é" ** 129, "a\nb", "\x1b", "\xff", "\u{9b}", "\u{202e}" }) |bad| {
+    for ([_]Text{ "é" ** 129, "a\nb", "\x1b", "\xff", "\u{9b}", "\u{202e}", "\u{200b}", "\u{feff}" }) |bad| {
         try t.expectError(error.Usage, parse(&.{ "--filter", bad }));
     }
     for ([_][]const Text{

@@ -24,14 +24,20 @@ fn capacity(buf: []u8, bytes: u64) Text {
 }
 
 fn listHeading(m: *Model, c: Canvas) void {
-    const name = std.fs.path.basename(m.display);
+    const name = if (m.parent() != null) std.fs.path.basename(m.display) else "";
     var pos: [32]u8 = undefined;
-    const meta = fmt(&pos, "{d}/{d}{s}", .{ @min(m.selection.index + 1, m.count), m.count, if (m.dir.truncated) "+" else "" }) catch unreachable;
+    const meta = fmt(&pos, "{d}/{d}{s}", .{ @min(m.selection.index + 1, m.count), m.count, if (m.dir.truncated) " Partial" else "" }) catch unreachable;
     var buf: [2048]u8 = undefined;
     const title = if (name.len == 0) m.display else fmt(&buf, "{s}/", .{name}) catch name;
+    const room = c.w - 2 * m.system.inset(c.w);
+    const partial = m.dir.truncated and room < meta.len + m.system.gap(c.w) + @min(12, ui.width(title));
+    if (partial and room < 19 + m.system.gap(c.w)) {
+        _ = c.text(m.system.inset(c.w), 0, "Partial", m.system.style(.secondary, .{}));
+        return;
+    }
     ui.workspace.heading(c, m.system, .{
         .title = title,
-        .meta = meta,
+        .meta = if (partial) "Partial" else meta,
         .context = if (name.len == 0) "" else m.display[0 .. m.display.len - name.len],
     });
 }
@@ -41,7 +47,9 @@ fn drawList(m: *Model, c: Canvas) void {
     const sys = m.system;
     m.selection.fit(m.count, c.h);
     if (m.count == 0) {
-        const reason: Text = if (m.dir.entries.len == 0) "Empty directory" else if (m.query.text().len != 0) "No matches" else "No visible entries";
+        const reason: Text = if (m.dir.truncated)
+            (if (m.query.text().len != 0) "No matches in sample" else "No visible entries in sample")
+        else if (m.dir.entries.len == 0) "Empty directory" else if (m.query.text().len != 0) "No matches" else "No visible entries";
         _ = c.text(sys.inset(c.w), 0, reason, sys.style(.secondary, .{}));
         return;
     }
@@ -54,13 +62,14 @@ fn drawList(m: *Model, c: Canvas) void {
         var size: [32]u8 = undefined;
         const label = if (dir) fmt(&name, "{s}/", .{e.display}) catch e.display else e.display;
         const selected = i == m.selection.index;
-        _ = ui.workspace.row(rows(c, y, 1), sys, .{
+        const measured = ui.workspace.paintRow(rows(c, y, 1), sys, .{
             .label = label,
             .strong = dir,
             .meta = if (c.w >= 36 and e.size != null) capacity(&size, e.size.?) else "",
-            .match = if (m.query.text().len == 0) null else query.find(e.display),
-            .state = .{ .selected = selected, .focused = selected and m.focus and !m.reading and !m.editing, .hovered = m.hover == i, .pressed = m.pressed == i },
+            .match = if (std.mem.trim(u8, m.query.text(), " ").len == 0) null else query.find(e.display),
+            .state = .{ .selected = selected, .focused = selected and m.focus and !m.reading and !m.editing and m.inspection == null, .hovered = m.hover == i, .pressed = m.pressed == i },
         });
+        if (selected) m.path_hint = measured.clipped or !std.mem.eql(u8, e.name, e.display);
     }
 }
 
@@ -101,6 +110,7 @@ const guide = [_][2]Text{
     .{ "/", "Filter by name" },
     .{ "Esc", "Clear filter or go back" },
     .{ "Tab", "Switch list and preview" },
+    .{ "F2", "Inspect escaped path" },
     .{ "← →", "Scroll text in preview" },
     .{ "Wheel", "Scroll under pointer" },
     .{ "q", "Quit without choosing" },
@@ -121,11 +131,23 @@ fn help(m: *Model, c: Canvas) void {
 }
 
 fn legend(m: *Model, c: Canvas) void {
-    var actions: [9]Action = undefined;
+    var actions: [10]Action = undefined;
     var n: usize = 0;
     const editing = m.editing and !m.reading and !m.help;
     const current = m.selected();
-    if (m.help or m.reading) {
+    if (m.inspection != null) {
+        const e = current.?;
+        if (canIdentify(m, e.display) and !m.rejected) {
+            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = "", .priority = 10 };
+            n += 1;
+        }
+        if (pathWindow(m).clipped) {
+            actions[n] = .{ .key = "←→", .label = "Scroll", .priority = 6 };
+            actions[n + 1] = .{ .key = "Home", .label = "Start" };
+            actions[n + 2] = .{ .key = "End", .label = "Tail", .priority = 5 };
+            n += 3;
+        }
+    } else if (m.help or m.reading) {
         actions[n] = .{ .id = .back, .key = "Esc", .label = if (m.help) "Close" else "List", .compact = "", .priority = 10 };
         n += 1;
         if ((if (m.help) guide.len else m.detail.lines().len) > m.pane.h) {
@@ -137,10 +159,10 @@ fn legend(m: *Model, c: Canvas) void {
             n += 1;
         }
     } else {
-        if (current) |e| {
+        if (current) |e| if (canIdentify(m, e.display) and !m.rejected) {
             actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = "", .priority = 10 };
             n += 1;
-        }
+        };
         if (m.count > 1 and c.w >= 64) {
             actions[n] = .{ .key = "↑↓", .label = "Move" };
             n += 1;
@@ -150,7 +172,7 @@ fn legend(m: *Model, c: Canvas) void {
                 actions[n] = .{ .id = .filter, .key = "/", .label = "Filter", .priority = 5 };
                 n += 1;
             }
-            if (std.fs.path.dirname(m.dir.path) != null and (c.w >= 66 or current == null)) {
+            if (m.parent() != null and (c.w >= 66 or current == null)) {
                 actions[n] = .{ .id = .parent, .key = "←", .label = "Parent", .priority = if (current == null) 9 else 2 };
                 n += 1;
             }
@@ -159,13 +181,20 @@ fn legend(m: *Model, c: Canvas) void {
             actions[n] = .{ .id = .tab, .key = "Tab", .label = "Preview", .priority = 3 };
             n += 1;
         }
-        if (!editing and (c.w >= 80 or current == null)) {
+        if (m.path_hint) {
+            actions[n] = .{ .id = .inspect, .key = "F2", .label = "Path", .priority = 2 };
+            n += 1;
+        }
+        if (!editing and (!m.path_hint or c.w >= 110) and (c.w >= 80 or current == null)) {
             actions[n] = .{ .id = .hidden, .key = ".", .label = if (m.hidden) "Hide dotfiles" else "Hidden", .priority = 1 };
             n += 1;
         }
     }
     const trailing = n;
-    if (editing) {
+    if (m.inspection != null) {
+        actions[n] = .{ .id = .back, .key = "Esc", .label = "Back", .compact = "", .priority = 10 };
+        n += 1;
+    } else if (editing) {
         actions[n] = .{ .id = .back, .key = "Esc", .label = "Clear", .compact = "", .priority = 9 };
         n += 1;
     } else {
@@ -190,15 +219,83 @@ fn legend(m: *Model, c: Canvas) void {
     c.restyle(m.system.styles.footer);
 }
 
+const PathWindow = struct {
+    start: usize,
+    end: usize,
+    clipped: bool,
+};
+
+fn pathWindow(m: *const Model) PathWindow {
+    const p = m.inspection.?;
+    const width = m.width - 2 * m.system.inset(m.width);
+    if (p.cells <= width) return .{ .start = 0, .end = p.text.len, .clipped = false };
+    // Find the last page in one pass. Repeated backwards stepping can
+    // rescan a whole sequence of regional indicators for each flag.
+    var tail: usize = 0;
+    var skip = p.cells -| (width -| 1);
+    while (tail < p.start and skip != 0) {
+        const len = ui.grapheme.next(p.text[tail..]) orelse break;
+        skip -|= ui.width(p.text[tail..][0..len]);
+        tail += len;
+    }
+    const start = @min(p.start, tail);
+    var room = width -| @as(usize, @intFromBool(start != 0));
+    var end = start;
+    while (ui.grapheme.next(p.text[end..])) |n| {
+        const cells = ui.width(p.text[end..][0..n]);
+        if (cells > room or (cells == room and end + n < p.text.len)) break;
+        end += n;
+        room -= cells;
+    }
+    return .{ .start = start, .end = end, .clipped = true };
+}
+
+fn pathHeading(m: *Model, c: Canvas) void {
+    const window = pathWindow(m);
+    const p = &m.inspection.?;
+    p.start = window.start;
+    const muted = m.system.style(.secondary, .{});
+    var x = m.system.inset(c.w);
+    if (window.start != 0) x += c.text(x, 0, "…", muted);
+    const split = std.math.clamp(p.basename, window.start, window.end);
+    x += c.text(x, 0, p.text[window.start..split], muted);
+    x += c.text(x, 0, p.text[split..window.end], m.system.style(.title, .{}));
+    if (window.end < p.text.len) _ = c.text(x, 0, "…", muted);
+}
+
+/// Re-evaluate after each key, including a Tab or filter change in the same
+/// input batch. A data row or heading must show more than a clipping mark.
+pub fn canIdentify(m: *const Model, label: Text) bool {
+    if (m.inspection) |p| {
+        const window = pathWindow(m);
+        const start = @max(window.start, p.basename);
+        const end = @min(window.end, p.text.len - 1);
+        return end > start and std.mem.trim(u8, p.text[start..end], " ").len != 0;
+    }
+    if (m.height == 0 or (m.editing and !m.reading and m.height == 1)) return false;
+    if (m.width >= 80) return true;
+    if (m.reading and m.height < 3) return false;
+    const inset = if (m.reading) preview.gutter(m.detail.lines().len, m.width) else m.system.inset(m.width);
+    const room = m.width -| (2 * inset);
+    const suffix: usize = @intFromBool(!m.reading and m.selected().?.kind == .directory);
+    // Four cells leave room for a complete wide glyph and clipping marks,
+    // even when matching a substring rather than showing the name's prefix.
+    return room >= 4 or ui.width(label) + suffix <= room;
+}
+
 pub fn draw(m: *Model, c: Canvas, focused: bool) void {
     m.focus = focused;
+    m.path_hint = false;
     m.list = .{};
     m.pane = .{};
     c.clear(m.system.style(.body, .{}));
-    const two_rows = m.editing and !m.reading and !m.help;
+    const two_rows = (m.editing and !m.reading and !m.help) or m.inspection != null;
     const footer: usize = @intFromBool(c.h >= 2 and (!two_rows or c.h > 2));
     const main = rows(c, 0, c.h -| footer);
-    if (m.help) {
+    if (m.inspection != null) {
+        pathHeading(m, main);
+        if (main.h > 1) drawList(m, rows(main, 1, main.h - 1));
+    } else if (m.help) {
         help(m, main);
     } else {
         const editing = m.editing and !m.reading;

@@ -70,6 +70,7 @@ fn statEntry(dir: std.fs.Dir, name: Text) !File.Stat {
         const file = File{ .handle = try w.OpenFile(path.span(), .{
             .dir = dir.fd,
             .access_mask = w.FILE_READ_ATTRIBUTES,
+            .filter = .any,
             .creation = w.FILE_OPEN,
             .follow_symlinks = false,
         }) };
@@ -79,6 +80,32 @@ fn statEntry(dir: std.fs.Dir, name: Text) !File.Stat {
     return File.Stat.fromPosix(try std.posix.fstatat(dir.fd, name, std.posix.AT.SYMLINK_NOFOLLOW));
 }
 
+/// Escape what cannot be painted faithfully, but keep visible graphemes
+/// together, including composed emoji and combining accents.
+pub fn label(a: Allocator, name: Text) !Text {
+    var out = try std.ArrayList(u8).initCapacity(a, name.len);
+    errdefer out.deinit();
+    var rest = name;
+    while (ui.unicode.next(rest)) |g| {
+        const glyph = rest[0..g.len];
+        if (g.cp == ' ' and (rest.len == name.len or rest.len == g.len)) {
+            try out.appendSlice("\\x20");
+            try out.appendSlice(glyph[1..]);
+        } else if (g.cp == 0xfffd or g.cp == '\\' or g.cp == '"' or
+            (g.cp != ' ' and ui.unicode.spaceSeparator(g.cp)) or g.cp == 0x2800 or g.cp == 0x3164 or g.cp == 0xffa0)
+        {
+            try out.writer().print("{}", .{std.zig.fmtEscapes(glyph)});
+        } else try out.appendSlice(glyph);
+        rest = rest[g.len..];
+    }
+    return out.toOwnedSlice();
+}
+
+pub fn checkKind(path: Text, expected: File.Kind) !void {
+    const now = try statEntry(std.fs.cwd(), path);
+    if (now.kind != expected) return error.EntryChanged;
+}
+
 pub const Directory = struct {
     arena: Arena,
     path: Text,
@@ -86,12 +113,21 @@ pub const Directory = struct {
     truncated: bool,
 
     pub fn open(a: Allocator, path: Text) !Directory {
+        const absolute = try std.fs.cwd().realpathAlloc(a, path);
+        defer a.free(absolute);
+        return openAbsolute(a, absolute);
+    }
+
+    /// Navigation already has a canonical parent and an exact child name.
+    /// Do not resolve a replacement symlink between selection and opening.
+    pub fn openAbsolute(a: Allocator, path: Text) !Directory {
         var arena = Arena.init(a);
         errdefer arena.deinit();
         const alloc = arena.allocator();
-        const absolute = try std.fs.cwd().realpathAlloc(alloc, path);
-        var dir = try std.fs.openDirAbsolute(absolute, .{ .iterate = true });
+        const absolute = try alloc.dupe(u8, path);
+        var dir = try std.fs.openDirAbsolute(absolute, .{ .iterate = true, .no_follow = true });
         defer dir.close();
+        if (windows and (try dir.stat()).kind != .directory) return error.NotDir;
         var entries = std.ArrayList(Entry).init(alloc);
         var it = dir.iterate();
         var truncated = false;
@@ -110,7 +146,7 @@ pub const Directory = struct {
             }
             try entries.append(.{
                 .name = try alloc.dupe(u8, item.name),
-                .display = try sanitize(alloc, item.name),
+                .display = try label(alloc, item.name),
                 .kind = kind,
                 .size = size,
             });
@@ -226,7 +262,7 @@ pub fn sample(a: Allocator, path: Text, hidden: bool) !Preview {
             if (statEntry(dir, item.name)) |stat| kind = stat.kind else |_| {}
         }
         const name = try alloc.dupe(u8, item.name);
-        const display = try sanitize(alloc, name);
+        const display = try label(alloc, name);
         entries[count] = .{ .name = name, .display = display, .kind = kind, .size = null };
         count += 1;
     }
@@ -353,7 +389,7 @@ test "directory sample sanitizes names and does not descend through links" {
     try tmp.dir.writeFile(.{ .sub_path = "a\nb", .data = "" });
     var result = try sample(ta, path, true);
     defer result.deinit();
-    try testing.expectEqualStrings("a?b", result.lines[0]);
+    try testing.expectEqualStrings("a\\nb", result.lines[0]);
     try testing.expectEqualStrings("link", result.lines[1]);
     const link = try std.fs.path.join(ta, &.{ path, "link" });
     defer ta.free(link);
@@ -362,4 +398,18 @@ test "directory sample sanitizes names and does not descend through links" {
         defer p.deinit();
         return error.UnexpectedSymlinkTraversal;
     } else |_| {}
+}
+
+test "filename escapes are distinct and preserve visible Unicode" {
+    for ([_][2]Text{
+        .{ "東京👩🏽‍💻e\u{301}", "東京👩🏽‍💻e\u{301}" },
+        .{ "\n\\n\xff\x1b\"\t", "\\n\\\\n\\xff\\x1b\\\"\\t" },
+        .{ "  ", "\\x20\\x20" },
+        .{ "\u{3000}", "\\xe3\\x80\\x80" },
+        .{ "\u{202e}", "\\xe2\\x80\\xae" },
+    }) |pair| {
+        const encoded = try label(ta, pair[0]);
+        defer ta.free(encoded);
+        try testing.expectEqualStrings(pair[1], encoded);
+    }
 }
