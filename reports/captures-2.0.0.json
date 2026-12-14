@@ -2,12 +2,12 @@
   "version": "2.0.0",
   "sha256": {
     "bench/captures.mjs": "0c5a7fdbf0922df93b24388e846a43b5e23cfdcaa38596fbc7213d35233aabfb",
-    "bindings/js/attachments.js": "5862db72ebb38e10acbe44a1851eacd7bed63e590d45cdf120b0948f1674ec39",
+    "bindings/js/attachments.js": "f6642fd9876b0794fb52327d1f9862d0f3deef3575333b240aae46e171f0b18a",
     "bindings/js/captures.js": "04797f248ddf5f819cb1ff95fc629f59844d4fe5a323566270c1a97396cf26b3",
     "bindings/js/image-worker.js": "e696adfecc3e9be59972a2eb98d7543cf2abab67f4552d643710da443e00fdab",
-    "bindings/js/index.js": "4a7342d708d5a3dc34302dc0e8d0bba877c7271147735af17187b232c18d7ee9",
-    "bindings/js/tidal.wasm": "6d67ca4d6f480ef703bd072c69a5f855db5d65cd897d0940d71450e6c6b4ced2",
-    "bindings/js/pixel.wasm": "d7637012fe8115d39c147a995daf5dc835b01662cf9a8a47e599662021a5263a"
+    "bindings/js/index.js": "5c2a83d2ec80a59329bfce6541dae3560e7b1520c8f9a34579c65203781520b3",
+    "bindings/js/tidal.wasm": "35ae0591563aa6dedbb8a4e0580654388cd27a1eb4afe2b18eea358aa0e5eeef",
+    "bindings/js/pixel.wasm": "935fefb30f8c0e0588766b7ffe7bfd0dbfe5be7f923b9e0b338cd41329aef384"
   },
   "node": "v24.22.3",
   "platform": "linux",
@@ -41,8 +41,8 @@
     "evictions": 59,
     "entries": 3,
     "cachedBytes": 506880,
-    "medianMs": 18.7926,
-    "p95Ms": 51.0343
+    "medianMs": 31.5013,
+    "p95Ms": 40.2874
   },
   "pinned": {
     "decoded": 2,
@@ -50,7 +50,7 @@
     "evictions": 59,
     "entries": 3,
     "cachedBytes": 506880,
-    "medianMs": 0.9359,
-    "p95Ms": 1.8005
+    "medianMs": 0.8963,
+    "p95Ms": 1.7066
   }
 }

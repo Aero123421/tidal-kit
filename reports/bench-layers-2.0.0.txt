@@ -1,4 +1,4 @@
 RGB 2048x2048, pane 150x47, layer 169200 bytes, identical first frame 19080 bytes, idle 0 bytes
-       sample + diff  n=  21  median= 23077583 ns  p90= 33982696 ns
-        capture only  n=  21  median=    75137 ns  p90=   109850 ns
-       replay + diff  n=1071  median=    28410 ns  p90=    45646 ns
+       sample + diff  n=  21  median= 19821688 ns  p90= 21410770 ns
+        capture only  n=  21  median=    69951 ns  p90=    85840 ns
+       replay + diff  n=1071  median=    24636 ns  p90=    28484 ns

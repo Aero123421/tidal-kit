@@ -1,4 +1,8 @@
 ReleaseSafe | 100000 jobs | 100x31 | 1000 frames | canvas only
-table    13991 ns/frame  30 fetches/frame  30000 total
-tree     12693 ns/frame  31 fetches/frame  31000 total (includes root close/open)
-tree setup 14544831 ns
+table    13278 ns/frame  30 fetches/frame  30000 total
+tree     14724 ns/frame  31 fetches/frame  31000 total (includes root close/open)
+tree setup 4587869 ns
+patch search  17232688 ns median of 5 misses  2097152 source bytes  499 query bytes
+editor  97930 ns/frame median of 7 batches x 100 warm draws  32 lines x 25000 ASCII  120x36  0 output bytes
+wrapped 117707 ns/frame median of 7 batches x 50 warm draws  1 MiB JSON  60x40  0 output bytes
+prose   1044418 bytes mixed Japanese and ASCII  median of 13  11765659 ns/reflow 80/81 columns  440670 ns/append and draw 80x24

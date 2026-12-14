@@ -39,15 +39,15 @@ These times include process scheduling and the Python observer. They exclude app
 
 ## Recorded latency
 
-The packaged Zig app and the statically linked Rust and Go examples ran on Linux x86-64. Each entry is **p50 / p95 in microseconds**, from sending one character to observing its UTF-8 bytes on the PTY. There were 6,912 measured inputs across the nine combinations.
+The packaged Zig app and the statically linked Rust 1.74.0 and Go 1.24.4 examples ran on Linux x86-64. Each entry is **p50 / p95 in microseconds**, from sending one character to observing its UTF-8 bytes on the PTY. There were 6,912 measured inputs across the nine combinations. The examples used clean build caches and the `dist/linux-x64` archive. Low-rate endurance checks were running during measurement.
 
 | Compose | Short | 960 lines | 60 KiB on one line |
 | --- | ---: | ---: | ---: |
-| Zig | 70.29 / 171.09 | 82.77 / 149.15 | 66.78 / 133.81 |
-| Rust | 61.98 / 151.40 | 81.82 / 180.40 | 62.68 / 165.92 |
-| Go | 73.55 / 268.73 | 86.50 / 189.15 | 66.08 / 166.93 |
+| Zig | 52.98 / 136.06 | 65.75 / 150.20 | 53.73 / 133.35 |
+| Rust | 66.87 / 165.35 | 59.97 / 207.24 | 56.23 / 160.16 |
+| Go | 56.11 / 173.06 | 68.87 / 168.98 | 59.88 / 212.32 |
 
-Individual samples reached 1.46 ms on this host. The [complete report](../reports/typing-2.0.0.json) includes the p99 and maximum for each case. For actual text conversion and caret placement, see the separate [IME checks](IME.md).
+On the long single line, Go's p99 rose to 1.72 ms. The slowest sample across the nine cases took 4.78 ms. The [complete report](../reports/typing-2.0.0.json) includes the p99 and maximum for each case. For actual text conversion and caret placement, see the separate [IME checks](IME.md).
 
 ## How the editor handles long lines
 

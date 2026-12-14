@@ -39,9 +39,9 @@ In a [Linux x86-64 measurement](../reports/session-typing-2.0.0.json) with Node 
 
 | Preview limit | Redraw limit | Median key delay | p95 key delay | Bytes on the PTY |
 | --- | ---: | ---: | ---: | ---: |
-| Default | 30 fps | 33.82 ms | 143.32 ms | 8,094,603 |
-| 480×360 | 30 fps | 33.88 ms | 35.21 ms | 1,404,910 |
-| 480×360 | 120 fps | 8.85 ms | 10.23 ms | 1,405,289 |
+| Default | 30 fps | 33.90 ms | 135.67 ms | 8,095,617 |
+| 480×360 | 30 fps | 33.88 ms | 35.71 ms | 1,405,970 |
+| 480×360 | 120 fps | 8.89 ms | 13.82 ms | 1,406,234 |
 
 The timer starts as each character is sent and stops when its bytes return. The test requests an image update before each group of eight characters. In a fast trial, all eight can return before the upload starts. The wait for any remaining image data is separate and does not count toward key delay. These numbers describe this interaction pattern. A redraw limit cannot guarantee the same latency during an active transfer.
 
@@ -53,8 +53,8 @@ Run `node bench/captures.mjs` from the SDK or repository root to repeat this [lo
 
 | History mode | PNG decodes | Reuses | Median | p95 |
 | --- | ---: | ---: | ---: | ---: |
-| Without a digest | 62 | 0 | 18.79 ms | 51.03 ms |
-| With a verified digest | 2 | 60 | 0.94 ms | 1.80 ms |
+| Without a digest | 62 | 0 | 31.50 ms | 40.29 ms |
+| With a verified digest | 2 | 60 | 0.90 ms | 1.71 ms |
 
 Both runs produced the same ANSI frames, evicted 59 entries and retained 506,880 RGB bytes. This measures repeated PNGs already in memory. It excludes file reads, drawing and terminal I/O. A stream of unique screenshots cannot benefit from this reuse.
 

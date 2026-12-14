@@ -8,14 +8,14 @@
   "sha256": {
     "bench/session_typing.py": "2701c88707c4d4f32a5a6a905f61a1e43a9f8f63d63b9831a4c37bebea59e4f3",
     "tests/session_view.py": "5a82476b2fe91cd568e14b7f02c35402a5b4402eec4a607025a8199088680244",
-    "bindings/js/cli.js": "4124f43bc3fb90339160b0dfade78fc22c038a02c581a4e71c47c464f1a5a3aa",
-    "bindings/js/session-starter.js": "1d83e1b564e27c7f4876cfea42419d015a9301cfbc249620a7699f2393d031e6",
-    "bindings/js/app.js": "3403aa0fb17777e16909eea1d0c39ce09dfe055f616ac1b49a38c51368a17486",
-    "bindings/js/tty-output.js": "7901456aca0f84d4b4319b1c355c27b359672a84561bcfbac31da96468d45437",
-    "bindings/js/attachments.js": "5862db72ebb38e10acbe44a1851eacd7bed63e590d45cdf120b0948f1674ec39",
-    "bindings/js/session.js": "af7eaed33d0e3048a07416e1644792bc057eb1ec7f80e3801780b91ff55b57b5",
-    "bindings/js/tidal.wasm": "6d67ca4d6f480ef703bd072c69a5f855db5d65cd897d0940d71450e6c6b4ced2",
-    "bindings/js/pixel.wasm": "d7637012fe8115d39c147a995daf5dc835b01662cf9a8a47e599662021a5263a",
+    "bindings/js/cli.js": "c0b7625c955003f2a766b777894793c1f529752078bce862466c5c562f0df0d6",
+    "bindings/js/session-starter.js": "d6670d36727a1b52d7d6c7f035834c06b7c3fd36cff5c2867435613f0b71cf63",
+    "bindings/js/app.js": "5b8d6f02cb93113a21198db3c620c96442c1d41b32b0413fef596d31281d1b5d",
+    "bindings/js/tty-output.js": "eb5fb7e0ada87798e6477a7f1caa7287c1516bbc08d6d7a88218c9ffe07a8f3e",
+    "bindings/js/attachments.js": "f6642fd9876b0794fb52327d1f9862d0f3deef3575333b240aae46e171f0b18a",
+    "bindings/js/session.js": "ce62656b341e97b8f1cf5a86c1f78ae49b42da72625c2deb11f24497ca347f78",
+    "bindings/js/tidal.wasm": "35ae0591563aa6dedbb8a4e0580654388cd27a1eb4afe2b18eea358aa0e5eeef",
+    "bindings/js/pixel.wasm": "935fefb30f8c0e0588766b7ffe7bfd0dbfe5be7f923b9e0b338cd41329aef384",
     "examples/review/desktop.png": "d2c543222a16af4c8132ce573e60dfe24b441dff91e53c2f63087913f03572aa",
     "examples/review/mobile.png": "cc9af04a25a7f9bb9e3ab470b3b8006aa2d064a6be79c2927454fcd640514cf7"
   },
@@ -26,10 +26,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.75,
-      "p95ms": 146.79,
-      "maxms": 155.61,
-      "ptyBytes": 8094511
+      "p50ms": 33.88,
+      "p95ms": 143.56,
+      "maxms": 180.74,
+      "ptyBytes": 8095551
     },
     {
       "round": 1,
@@ -38,9 +38,9 @@
       "keys": 96,
       "replacements": 12,
       "p50ms": 33.88,
-      "p95ms": 34.93,
-      "maxms": 45.06,
-      "ptyBytes": 1404864
+      "p95ms": 35.71,
+      "maxms": 46.66,
+      "ptyBytes": 1405970
     },
     {
       "round": 1,
@@ -48,76 +48,76 @@
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 8.87,
-      "p95ms": 10.23,
-      "maxms": 53.02,
-      "ptyBytes": 1405289
+      "p50ms": 8.73,
+      "p95ms": 14.02,
+      "maxms": 27.59,
+      "ptyBytes": 1406234
     },
     {
       "round": 2,
-      "previewMax": "480x360",
-      "maxFps": 30,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 33.89,
-      "p95ms": 35.76,
-      "maxms": 58.44,
-      "ptyBytes": 1404910
-    },
-    {
-      "round": 2,
-      "previewMax": "480x360",
-      "maxFps": 120,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 8.85,
-      "p95ms": 12.12,
-      "maxms": 28.78,
-      "ptyBytes": 1405250
-    },
-    {
-      "round": 2,
-      "previewMax": "default",
-      "maxFps": 30,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 33.85,
-      "p95ms": 143.32,
-      "maxms": 159.31,
-      "ptyBytes": 8094649
-    },
-    {
-      "round": 3,
-      "previewMax": "480x360",
-      "maxFps": 120,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 8.81,
-      "p95ms": 9.71,
-      "maxms": 11.57,
-      "ptyBytes": 1405289
-    },
-    {
-      "round": 3,
-      "previewMax": "default",
-      "maxFps": 30,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 33.82,
-      "p95ms": 142.99,
-      "maxms": 154.24,
-      "ptyBytes": 8094603
-    },
-    {
-      "round": 3,
       "previewMax": "480x360",
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
       "p50ms": 33.81,
-      "p95ms": 35.21,
-      "maxms": 54.73,
-      "ptyBytes": 1404910
+      "p95ms": 35.08,
+      "maxms": 40.72,
+      "ptyBytes": 1405970
+    },
+    {
+      "round": 2,
+      "previewMax": "480x360",
+      "maxFps": 120,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 8.89,
+      "p95ms": 11.73,
+      "maxms": 17.92,
+      "ptyBytes": 1406330
+    },
+    {
+      "round": 2,
+      "previewMax": "default",
+      "maxFps": 30,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 33.9,
+      "p95ms": 132.26,
+      "maxms": 179.6,
+      "ptyBytes": 8095617
+    },
+    {
+      "round": 3,
+      "previewMax": "480x360",
+      "maxFps": 120,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 8.96,
+      "p95ms": 13.82,
+      "maxms": 25.81,
+      "ptyBytes": 1406234
+    },
+    {
+      "round": 3,
+      "previewMax": "default",
+      "maxFps": 30,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 33.93,
+      "p95ms": 135.67,
+      "maxms": 148.9,
+      "ptyBytes": 8095683
+    },
+    {
+      "round": 3,
+      "previewMax": "480x360",
+      "maxFps": 30,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 33.89,
+      "p95ms": 36.4,
+      "maxms": 39.17,
+      "ptyBytes": 1406036
     }
   ]
 }

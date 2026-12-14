@@ -17,8 +17,8 @@
     "opentui": "0.9.17"
   },
   "sha256": {
-    "wasm": "6d67ca4d6f480ef703bd072c69a5f855db5d65cd897d0940d71450e6c6b4ced2",
-    "js": "4a7342d708d5a3dc34302dc0e8d0bba877c7271147735af17187b232c18d7ee9",
+    "wasm": "35ae0591563aa6dedbb8a4e0580654388cd27a1eb4afe2b18eea358aa0e5eeef",
+    "js": "5c2a83d2ec80a59329bfce6541dae3560e7b1520c8f9a34579c65203781520b3",
     "lock": "138c1a28619e3f26fc2e78fbfac4c7bf4ce8e52f547e7a13a638c38f2ec237bb",
     "runner": "4a01485b8946ff3bae75951102d6afc952d3f839509a211e3e7058f78db95edc",
     "trial": "c1c1e8905d2e834eb5ca6ead5219caab4d969e8f532b49d6571fb77298eb19c2",
@@ -40,104 +40,104 @@
     "scroll/paint": {
       "tidal": {
         "wallUs": {
-          "min": 28.3785,
-          "median": 30.7174,
-          "max": 45.5431
+          "min": 27.9655,
+          "median": 32.0293,
+          "max": 49.4319
         },
         "cpuUs": {
-          "min": 31.2747,
-          "median": 46.2819,
-          "max": 51.8151
+          "min": 28.0169,
+          "median": 49.9115,
+          "max": 67.6484
         }
       },
       "opentui": {
         "wallUs": {
-          "min": 107.225,
-          "median": 116.5071,
-          "max": 130.7347
+          "min": 98.0549,
+          "median": 107.6267,
+          "max": 146.1407
         },
         "cpuUs": {
-          "min": 125.2943,
-          "median": 146.7981,
-          "max": 166.6042
+          "min": 104.6719,
+          "median": 148.0885,
+          "max": 172.8411
         }
       }
     },
     "scroll/capture": {
       "tidal": {
         "wallUs": {
-          "min": 38.2685,
-          "median": 42.2244,
-          "max": 79.0545
+          "min": 39.8071,
+          "median": 46.6034,
+          "max": 68.8293
         },
         "cpuUs": {
-          "min": 38.9427,
-          "median": 46.5234,
-          "max": 104.1263
+          "min": 40.7917,
+          "median": 54.6693,
+          "max": 72.4727
         }
       },
       "opentui": {
         "wallUs": {
-          "min": 145.4819,
-          "median": 165.6814,
-          "max": 243.3509
+          "min": 138.4826,
+          "median": 155.4352,
+          "max": 220.367
         },
         "cpuUs": {
-          "min": 154.0547,
-          "median": 202.0638,
-          "max": 247.8034
+          "min": 146.7786,
+          "median": 173.5748,
+          "max": 225.1615
         }
       }
     },
     "update/paint": {
       "tidal": {
         "wallUs": {
-          "min": 0.674,
-          "median": 0.8019,
-          "max": 4.2686
+          "min": 0.7001,
+          "median": 0.9771,
+          "max": 3.2553
         },
         "cpuUs": {
-          "min": 0.6966,
-          "median": 1.0013,
-          "max": 4.5352
+          "min": 0.7188,
+          "median": 1.347,
+          "max": 9.6185
         }
       },
       "opentui": {
         "wallUs": {
-          "min": 3.7457,
-          "median": 4.1705,
-          "max": 5.9449
+          "min": 3.595,
+          "median": 4.1975,
+          "max": 5.0151
         },
         "cpuUs": {
-          "min": 3.7747,
-          "median": 4.5755,
-          "max": 10.7266
+          "min": 3.707,
+          "median": 4.5404,
+          "max": 6.6979
         }
       }
     },
     "update/capture": {
       "tidal": {
         "wallUs": {
-          "min": 10.6907,
-          "median": 13.0755,
-          "max": 14.9362
+          "min": 10.403,
+          "median": 12.0571,
+          "max": 15.2892
         },
         "cpuUs": {
-          "min": 11.4349,
-          "median": 15.9264,
-          "max": 21.7409
+          "min": 11.3659,
+          "median": 14.3691,
+          "max": 25.6536
         }
       },
       "opentui": {
         "wallUs": {
-          "min": 44.2035,
-          "median": 49.4393,
-          "max": 199.8308
+          "min": 40.5004,
+          "median": 50.1115,
+          "max": 94.5574
         },
         "cpuUs": {
-          "min": 48.9401,
-          "median": 60.7969,
-          "max": 221.7786
+          "min": 45.25,
+          "median": 58.8588,
+          "max": 117.9701
         }
       }
     }
@@ -145,353 +145,353 @@
   "trials": [
     {
       "engine": "tidal",
-      "peakRssKiB": 74512,
+      "peakRssKiB": 75924,
       "results": {
         "scroll/paint": {
-          "wallUs": 28.9836,
-          "cpuUs": 46.1289
+          "wallUs": 39.0336,
+          "cpuUs": 60.1224
         },
         "scroll/capture": {
-          "wallUs": 45.7508,
-          "cpuUs": 49.5677
+          "wallUs": 45.4764,
+          "cpuUs": 49.8307
         },
         "update/paint": {
-          "wallUs": 0.8293,
-          "cpuUs": 1.1758
+          "wallUs": 1.1021,
+          "cpuUs": 1.5521
         },
         "update/capture": {
-          "wallUs": 14.9362,
-          "cpuUs": 15.7214
+          "wallUs": 13.0366,
+          "cpuUs": 14.0977
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 105988,
+      "peakRssKiB": 105084,
       "results": {
         "scroll/paint": {
-          "wallUs": 130.7347,
-          "cpuUs": 166.6042
+          "wallUs": 146.1407,
+          "cpuUs": 172.8411
         },
         "scroll/capture": {
-          "wallUs": 151.4361,
-          "cpuUs": 161.1133
+          "wallUs": 138.4826,
+          "cpuUs": 146.7786
         },
         "update/paint": {
-          "wallUs": 3.7457,
-          "cpuUs": 3.7747
+          "wallUs": 4.4984,
+          "cpuUs": 5.0169
         },
         "update/capture": {
-          "wallUs": 48.0267,
-          "cpuUs": 53.3268
+          "wallUs": 45.2214,
+          "cpuUs": 50.9779
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 105908,
+      "peakRssKiB": 104876,
       "results": {
         "scroll/paint": {
-          "wallUs": 119.661,
-          "cpuUs": 158.3216
+          "wallUs": 107.139,
+          "cpuUs": 154.5547
         },
         "scroll/capture": {
-          "wallUs": 145.4819,
-          "cpuUs": 154.0547
+          "wallUs": 141.0519,
+          "cpuUs": 149.0078
         },
         "update/paint": {
-          "wallUs": 3.8505,
-          "cpuUs": 4.4232
+          "wallUs": 3.9292,
+          "cpuUs": 4.3841
         },
         "update/capture": {
-          "wallUs": 45.5675,
-          "cpuUs": 50.1497
+          "wallUs": 42.1932,
+          "cpuUs": 46.4831
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 75140,
+      "peakRssKiB": 76108,
       "results": {
         "scroll/paint": {
-          "wallUs": 29.2606,
-          "cpuUs": 46.7253
+          "wallUs": 31.9484,
+          "cpuUs": 46.25
         },
         "scroll/capture": {
-          "wallUs": 40.2924,
-          "cpuUs": 43.4792
+          "wallUs": 55.4995,
+          "cpuUs": 59.5078
         },
         "update/paint": {
-          "wallUs": 0.7745,
-          "cpuUs": 0.8268
+          "wallUs": 0.7551,
+          "cpuUs": 1.1497
         },
         "update/capture": {
-          "wallUs": 10.6907,
-          "cpuUs": 11.4349
+          "wallUs": 11.4547,
+          "cpuUs": 12.3815
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 77908,
+      "peakRssKiB": 77972,
       "results": {
         "scroll/capture": {
-          "wallUs": 44.1564,
-          "cpuUs": 66.918
+          "wallUs": 46.6492,
+          "cpuUs": 66.8359
         },
         "update/paint": {
-          "wallUs": 0.6785,
-          "cpuUs": 0.7005
+          "wallUs": 0.7001,
+          "cpuUs": 0.7188
         },
         "update/capture": {
-          "wallUs": 11.4581,
-          "cpuUs": 12.7969
+          "wallUs": 10.403,
+          "cpuUs": 11.3659
         },
         "scroll/paint": {
-          "wallUs": 31.164,
-          "cpuUs": 31.2747
+          "wallUs": 27.9655,
+          "cpuUs": 28.0169
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 114736,
+      "peakRssKiB": 114440,
       "results": {
         "scroll/capture": {
-          "wallUs": 156.6128,
-          "cpuUs": 212.1589
+          "wallUs": 155.261,
+          "cpuUs": 223.8529
         },
         "update/paint": {
-          "wallUs": 4.2116,
-          "cpuUs": 4.6055
+          "wallUs": 3.7771,
+          "cpuUs": 4.5677
         },
         "update/capture": {
-          "wallUs": 44.2035,
-          "cpuUs": 48.9401
+          "wallUs": 45.5031,
+          "cpuUs": 50.0234
         },
         "scroll/paint": {
-          "wallUs": 122.0904,
-          "cpuUs": 125.2943
+          "wallUs": 102.175,
+          "cpuUs": 105.5547
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 114864,
+      "peakRssKiB": 114212,
       "results": {
         "scroll/capture": {
-          "wallUs": 154.8975,
-          "cpuUs": 215.3073
+          "wallUs": 155.6094,
+          "cpuUs": 220.1615
         },
         "update/paint": {
-          "wallUs": 4.1294,
-          "cpuUs": 4.5456
+          "wallUs": 3.72,
+          "cpuUs": 4.1055
         },
         "update/capture": {
-          "wallUs": 45.5717,
-          "cpuUs": 50.0352
+          "wallUs": 40.5004,
+          "cpuUs": 45.25
         },
         "scroll/paint": {
-          "wallUs": 127.703,
-          "cpuUs": 131.2487
+          "wallUs": 100.7862,
+          "cpuUs": 104.6719
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 78168,
+      "peakRssKiB": 78012,
       "results": {
         "scroll/capture": {
-          "wallUs": 79.0545,
-          "cpuUs": 104.1263
+          "wallUs": 50.551,
+          "cpuUs": 72.4727
         },
         "update/paint": {
-          "wallUs": 2.188,
-          "cpuUs": 2.5169
+          "wallUs": 0.8521,
+          "cpuUs": 1.3568
         },
         "update/capture": {
-          "wallUs": 13.2179,
-          "cpuUs": 14.1029
+          "wallUs": 11.8968,
+          "cpuUs": 12.1523
         },
         "scroll/paint": {
-          "wallUs": 45.5431,
-          "cpuUs": 45.668
+          "wallUs": 29.6914,
+          "cpuUs": 29.6966
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 78424,
+      "peakRssKiB": 77264,
       "results": {
         "update/paint": {
-          "wallUs": 4.2686,
-          "cpuUs": 4.5352
+          "wallUs": 3.2553,
+          "cpuUs": 9.6185
         },
         "update/capture": {
-          "wallUs": 14.0919,
-          "cpuUs": 17.9974
+          "wallUs": 11.9813,
+          "cpuUs": 16.7292
         },
         "scroll/paint": {
-          "wallUs": 32.1019,
-          "cpuUs": 46.4349
+          "wallUs": 32.1102,
+          "cpuUs": 51.2747
         },
         "scroll/capture": {
-          "wallUs": 52.0412,
-          "cpuUs": 52.8125
+          "wallUs": 40.6467,
+          "cpuUs": 41.5664
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 113844,
+      "peakRssKiB": 113368,
       "results": {
         "update/paint": {
-          "wallUs": 5.9449,
-          "cpuUs": 10.7266
+          "wallUs": 4.776,
+          "cpuUs": 6.6979
         },
         "update/capture": {
-          "wallUs": 86.2616,
-          "cpuUs": 102.6849
+          "wallUs": 54.9081,
+          "cpuUs": 66.7396
         },
         "scroll/paint": {
-          "wallUs": 110.5683,
-          "cpuUs": 146.0143
+          "wallUs": 117.6622,
+          "cpuUs": 152.9896
         },
         "scroll/capture": {
-          "wallUs": 193.0868,
-          "cpuUs": 196.4401
+          "wallUs": 147.4607,
+          "cpuUs": 150.7422
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 113792,
+      "peakRssKiB": 113632,
       "results": {
         "update/paint": {
-          "wallUs": 5.27,
-          "cpuUs": 5.8216
+          "wallUs": 5.0151,
+          "cpuUs": 6.4596
         },
         "update/capture": {
-          "wallUs": 56.5956,
-          "cpuUs": 70.7708
+          "wallUs": 72.1973,
+          "cpuUs": 108.6732
         },
         "scroll/paint": {
-          "wallUs": 108.8006,
-          "cpuUs": 144.6328
+          "wallUs": 98.0549,
+          "cpuUs": 135.9401
         },
         "scroll/capture": {
-          "wallUs": 174.7499,
-          "cpuUs": 179.0859
+          "wallUs": 157.5983,
+          "cpuUs": 160.4323
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 78124,
+      "peakRssKiB": 78916,
       "results": {
         "update/paint": {
-          "wallUs": 2.1944,
-          "cpuUs": 3.9961
+          "wallUs": 2.0943,
+          "cpuUs": 2.1549
         },
         "update/capture": {
-          "wallUs": 12.9331,
-          "cpuUs": 16.1315
+          "wallUs": 12.1328,
+          "cpuUs": 14.6406
         },
         "scroll/paint": {
-          "wallUs": 28.3785,
-          "cpuUs": 45.4388
+          "wallUs": 31.0114,
+          "cpuUs": 48.5482
         },
         "scroll/capture": {
-          "wallUs": 38.2685,
-          "cpuUs": 38.9427
+          "wallUs": 46.5576,
+          "cpuUs": 47.6393
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 77908,
+      "peakRssKiB": 76356,
       "results": {
         "update/capture": {
-          "wallUs": 12.8706,
-          "cpuUs": 19.0768
+          "wallUs": 14.6379,
+          "cpuUs": 24.8307
         },
         "scroll/paint": {
-          "wallUs": 30.2707,
-          "cpuUs": 47.293
+          "wallUs": 44.1074,
+          "cpuUs": 66.2747
         },
         "scroll/capture": {
-          "wallUs": 40.15,
-          "cpuUs": 41.1393
+          "wallUs": 39.8071,
+          "cpuUs": 40.7917
         },
         "update/paint": {
-          "wallUs": 0.7593,
-          "cpuUs": 0.7773
+          "wallUs": 0.7411,
+          "cpuUs": 0.7617
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 114448,
+      "peakRssKiB": 116008,
       "results": {
         "update/capture": {
-          "wallUs": 199.8308,
-          "cpuUs": 221.7786
+          "wallUs": 94.5574,
+          "cpuUs": 117.9701
         },
         "scroll/paint": {
-          "wallUs": 113.3532,
-          "cpuUs": 147.6263
+          "wallUs": 117.4948,
+          "cpuUs": 158.5859
         },
         "scroll/capture": {
-          "wallUs": 206.709,
-          "cpuUs": 207.6875
+          "wallUs": 220.367,
+          "cpuUs": 225.1615
         },
         "update/paint": {
-          "wallUs": 3.7863,
-          "cpuUs": 3.8086
+          "wallUs": 4.4658,
+          "cpuUs": 4.513
         }
       }
     },
     {
       "engine": "opentui",
-      "peakRssKiB": 114788,
+      "peakRssKiB": 114452,
       "results": {
         "update/capture": {
-          "wallUs": 50.8518,
-          "cpuUs": 68.2669
+          "wallUs": 54.7199,
+          "cpuUs": 72.6706
         },
         "scroll/paint": {
-          "wallUs": 107.225,
-          "cpuUs": 147.582
+          "wallUs": 108.1144,
+          "cpuUs": 143.1875
         },
         "scroll/capture": {
-          "wallUs": 243.3509,
-          "cpuUs": 247.8034
+          "wallUs": 183.9109,
+          "cpuUs": 186.7174
         },
         "update/paint": {
-          "wallUs": 5.2104,
-          "cpuUs": 5.2474
+          "wallUs": 3.595,
+          "cpuUs": 3.707
         }
       }
     },
     {
       "engine": "tidal",
-      "peakRssKiB": 77888,
+      "peakRssKiB": 75872,
       "results": {
         "update/capture": {
-          "wallUs": 13.8352,
-          "cpuUs": 21.7409
+          "wallUs": 15.2892,
+          "cpuUs": 25.6536
         },
         "scroll/paint": {
-          "wallUs": 31.7177,
-          "cpuUs": 51.8151
+          "wallUs": 49.4319,
+          "cpuUs": 67.6484
         },
         "scroll/capture": {
-          "wallUs": 38.6173,
-          "cpuUs": 39.9388
+          "wallUs": 68.8293,
+          "cpuUs": 70.4141
         },
         "update/paint": {
-          "wallUs": 0.674,
-          "cpuUs": 0.6966
+          "wallUs": 1.3085,
+          "cpuUs": 1.3372
         }
       }
     }
