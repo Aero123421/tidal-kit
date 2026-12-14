@@ -25,9 +25,26 @@ const sample =
 ;
 
 const Model = struct {
+    const Footer = ui.hints.Controller(enum { reset, layout, quit });
     view: ui.diff.View,
+    footer: Footer = .{},
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
+        const bar = self.footer.handle(ev);
+        if (bar.activated) |action| return self.dispatch(.{ .key = .{
+            .code = .char,
+            .cp = switch (action) {
+                .reset => '0',
+                .layout => 's',
+                .quit => 'q',
+            },
+        } });
+        if (bar.consumed) return .redraw;
+        const result = self.dispatch(ev);
+        return if (result == .ignore and bar.redraw) .redraw else result;
+    }
+
+    fn dispatch(self: *Model, ev: ui.input.Event) ui.app.Action {
         if (ev == .mouse and ev.mouse.kind == .press) {
             const m = ev.mouse;
             switch (m.button) {
@@ -42,6 +59,7 @@ const Model = struct {
         if (ev == .key) {
             const k = ev.key;
             if (k.code == .char and !k.mods.alt and !k.mods.ctrl and k.cp == 's') {
+                if (self.view.viewport_width < ui.diff.View.split_min_width) return .ignore;
                 self.view.layout = if (self.view.layout == .split) .unified else .split;
                 return .redraw;
             }
@@ -97,18 +115,42 @@ const Model = struct {
         const footer: usize = @intFromBool(c.h >= 2);
         if (header != 0) self.heading(chrome.line(c, 0));
         self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), chrome.palette);
-        if (footer != 0) {
-            const bar = chrome.line(c, c.h - 1);
-            bar.clear(chrome.ink(chrome.theme.muted, chrome.rail));
-            // Keep movement ahead of layout if the first four hints won't fit.
-            const hints: []const chrome.Hint = if (bar.w < 37) &.{
-                .{ "q", "quit" }, .{ "↑↓", "move" }, .{ "n/p", "hunk" }, .{ "←/→", "pan" },
-            } else &.{
-                .{ "q", "quit" },      .{ "s", "layout" }, .{ "n/p", "hunk" },       .{ "j/k", "line" },
-                .{ "←/→", "pan" }, .{ "0", "reset" },  .{ "PgUp/PgDn", "page" }, .{ "g/G", "ends" },
-            };
-            chrome.hints(bar, hints, frame.mode == .mono);
-        }
+        if (footer == 0) return self.footer.invalidate();
+        self.shortcuts(chrome.line(c, c.h - 1), frame.mode == .mono);
+    }
+
+    fn shortcuts(self: *Model, bar: ui.Canvas, mono: bool) void {
+        const Action = Footer.Action;
+        const hunk = Action{ .key = "n/p", .label = "Hunk", .priority = 1 };
+        const move = Action{ .key = "↑↓", .label = "Move", .priority = 3 };
+        const reset = Action{ .id = .reset, .key = "0", .label = "Reset", .priority = 3 };
+        const pan = Action{ .key = "←→", .label = "Pan", .priority = 2 };
+        const quit = Action{ .id = .quit, .key = "q", .label = if (bar.w < 6) "" else "Quit", .priority = 4 };
+        const layout = Action{ .id = .layout, .key = "s", .label = if (self.view.split_active) "Unified" else "Split" };
+        const page = Action{ .key = "PgUp/PgDn", .label = "Page" };
+        // Keep the shorter shortcut visible while making room for Page.
+        const ends = Action{ .key = "g/G", .label = "Ends", .priority = 1 };
+        const movement = if (self.view.offset == 0) move else reset;
+        // Keep Move (or Reset) ahead of Pan even one cell below its minimum.
+        const actions: []const Action = if (bar.w < 15)
+            &.{ movement, quit }
+        else if (bar.w < ui.diff.View.split_min_width)
+            &.{ hunk, movement, pan, page, ends, quit }
+        else
+            &.{ hunk, movement, pan, layout, page, ends, quit };
+
+        const surface = chrome.ink(chrome.theme.muted, chrome.rail);
+        bar.clear(surface);
+        // Add outer margins only after all four core hints fit in 33 cells.
+        const margin: usize = @intFromBool(bar.w >= 35);
+        _ = self.footer.draw(chrome.part(bar, margin, bar.w - 2 * margin), actions, .{
+            .theme = chrome.theme,
+            .surface = surface,
+            .key = chrome.bold(if (mono) chrome.theme.fg else chrome.blue, chrome.rail),
+            .label = chrome.ink(0xb8c3dc, chrome.rail),
+            .keep_gap = true,
+            .trailing = if (bar.w >= 6) actions.len - 1 else null,
+        }) catch unreachable;
     }
 };
 
@@ -120,7 +162,7 @@ const usage =
     \\  --svg       Export the preview as a standalone SVG
     \\  --width     Set the column count for --snapshot or --svg (default 96)
     \\  --height    Set the row count for --snapshot or --svg (default 16)
-    \\Press s to switch layouts. Narrow terminals use unified lines.
+    \\At 72 columns or wider, press s to switch between unified and split views.
     \\
 ;
 
@@ -271,7 +313,7 @@ test "new-side selection survives switching layouts and resizing" {
     try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
     try screen.resize(16, 4);
     _ = screen.step(0);
-    try screen.expectContains("q quit  ↑↓ move");
+    try screen.expectContains("↑↓ Move   q Quit");
     try screen.expectContains(">  4 + const");
     try screen.resize(4, 2);
     _ = screen.step(0);
@@ -281,4 +323,55 @@ test "new-side selection survives switching layouts and resizing" {
     _ = screen.step(0);
     try t.expect(model.view.split_active);
     try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+}
+
+test "narrow pan, reset and hunk navigation survive the split threshold" {
+    const t = std.testing;
+    var patch = try ui.diff.Patch.parse(t.allocator, sample, .{});
+    defer patch.deinit();
+    var model = Model{ .view = try patch.splitView() };
+    var screen = try ui.testing.init(t.allocator, &model, 36, 8, .{});
+    defer screen.deinit();
+    for (36..38) |w| {
+        try screen.resize(w, 8);
+        _ = screen.step(0);
+        try screen.expectContains("n/p Hunk  ↑↓ Move  ←→ Pan");
+        try screen.expectContains("const prompt = \"Open a proj");
+        try t.expect(model.footer.bounds(.layout) == null);
+    }
+    screen.feed("s\x1b[C");
+    _ = screen.step(0);
+    try screen.expectContains("Open a project\";");
+    try screen.expectContains("n/p Hunk  0 Reset  ←→ Pan");
+    screen.feed("0");
+    _ = screen.step(0);
+    try screen.expectContains("const prompt = \"Open a proj");
+    try t.expectEqual(0, model.view.offset);
+    try t.expect(model.footer.bounds(.reset) == null);
+    _ = screen.press(.right);
+    _ = screen.step(0);
+    try screen.clickId(&model.footer, .reset);
+    try t.expectEqual(0, model.view.offset);
+
+    screen.feed("n");
+    for ([_]usize{ 37, 71, 72, 71 }) |w| {
+        try screen.resize(w, 8);
+        _ = screen.step(0);
+        try screen.expectContains("Hunk 2/3");
+        try screen.expectContains("> @@ -20 +21 @@");
+        try t.expectEqual(patch.hunks[1].row, model.view.selectedRow().?);
+        try t.expectEqual(w >= 72, model.view.split_active);
+        try t.expectEqual(w >= 72, model.footer.bounds(.layout) != null);
+        if (w == 72) {
+            try screen.expectContains("s Unified");
+            try screen.clickId(&model.footer, .layout);
+            _ = screen.step(0);
+            try screen.expectContains("s Split");
+            screen.feed("s");
+            _ = screen.step(0);
+            try screen.expectContains("s Unified");
+        }
+    }
+    try screen.clickId(&model.footer, .quit);
+    try t.expect(screen.finished());
 }

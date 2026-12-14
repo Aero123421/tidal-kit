@@ -138,28 +138,18 @@
 <svg x="710" y="200" width="10" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">•</text></svg>
 <svg x="740" y="200" width="170" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs">Enter to continue</text></svg>
 <rect x="0" y="220" width="960" height="20" fill="#101321"/>
-<rect x="10" y="240" width="10" height="20" fill="#303853"/>
-<rect x="90" y="240" width="10" height="20" fill="#303853"/>
-<rect x="190" y="240" width="30" height="20" fill="#303853"/>
-<rect x="290" y="240" width="30" height="20" fill="#303853"/>
-<rect x="390" y="240" width="30" height="20" fill="#303853"/>
-<rect x="480" y="240" width="10" height="20" fill="#303853"/>
-<rect x="570" y="240" width="90" height="20" fill="#303853"/>
-<rect x="730" y="240" width="30" height="20" fill="#303853"/>
-<svg x="10" y="240" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">q</text></svg>
-<svg x="30" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">quit</text></svg>
-<svg x="90" y="240" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">s</text></svg>
-<svg x="110" y="240" width="60" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">layout</text></svg>
-<svg x="190" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">n/p</text></svg>
-<svg x="230" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">hunk</text></svg>
-<svg x="290" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">j/k</text></svg>
-<svg x="330" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">line</text></svg>
-<svg x="390" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">←/→</text></svg>
-<svg x="430" y="240" width="30" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">pan</text></svg>
-<svg x="480" y="240" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">0</text></svg>
-<svg x="500" y="240" width="50" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">reset</text></svg>
-<svg x="570" y="240" width="90" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs" font-weight="bold">PgUp/PgDn</text></svg>
-<svg x="670" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">page</text></svg>
-<svg x="730" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">g/G</text></svg>
-<svg x="770" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">ends</text></svg>
+<svg x="10" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">n/p</text></svg>
+<svg x="50" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Hunk</text></svg>
+<svg x="110" y="240" width="20" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">↑↓</text></svg>
+<svg x="140" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Move</text></svg>
+<svg x="200" y="240" width="20" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">←→</text></svg>
+<svg x="230" y="240" width="30" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Pan</text></svg>
+<svg x="280" y="240" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">s</text></svg>
+<svg x="300" y="240" width="70" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">Unified</text></svg>
+<svg x="390" y="240" width="90" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs" font-weight="bold">PgUp/PgDn</text></svg>
+<svg x="490" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Page</text></svg>
+<svg x="550" y="240" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">g/G</text></svg>
+<svg x="590" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Ends</text></svg>
+<svg x="890" y="240" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">q</text></svg>
+<svg x="910" y="240" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
 </svg>

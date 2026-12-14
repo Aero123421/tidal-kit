@@ -463,7 +463,7 @@ def resize_screens(lib, prefix, env, mode):
         # Every interactive executable. Meter writes progress without taking input.
         # Wait for initial data, then assert whole labels at 16 columns.
         cases = {
-            "changes": (("--sample", "--split"), "prompt.zig", ("@@", "q quit", "↑↓ move")),
+            "changes": (("--sample", "--split"), "prompt.zig", ("@@", "q Quit", "↑↓ Move")),
             "choose": ((), "東京", ("Filter", "Esc", "東京")),
             "commands": ((), "Ctrl+P", ("Ctrl+P", "Esc Quit")),
             "compose": ((), "Submit", ("Ctrl+S", "Esc")),

@@ -115,7 +115,7 @@ for mode in color mono; do
     expect changes-$mode 'prompt.zig' 'Split' 'Old' 'New'
     cp frame wide
     resize 60 17
-    expect changes-narrow-$mode 'prompt.zig' 'Unified (narrow)' 'q quit'
+    expect changes-narrow-$mode 'prompt.zig' 'Unified (narrow)' 'q Quit'
     cp frame narrow
 
     # Like dragging a window edge, change the size many times without waiting

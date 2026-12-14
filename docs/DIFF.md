@@ -29,7 +29,7 @@ Only counts go to stdout in summary mode. Invalid input returns a nonzero status
 
 ![Side-by-side review of a prompt change, followed by the same edit in a second file](changes.svg)
 
-Press **s** to switch between unified lines and two panes. The split view
+At 72 columns or wider, press **s** to switch between unified lines and two panes. The split view
 aligns each run of removed lines with the following additions in order.
 An unmatched line leaves a gap. Context appears on both sides. Each hunk
 shows its range on the left. In a single file the path stays in the title and the function can use the right pane. In a multi-file patch the right pane shows the path.
@@ -38,7 +38,7 @@ both panes.
 
 Below 72 columns the view returns to unified lines. Widen it to restore the
 split. The selected source line survives both transitions. Long paths keep the filename and as much of its parent directory as fits. A middle ellipsis preserves the extension when possible.
-The bottom bar shows only complete shortcuts.
+The bottom bar shows only complete shortcuts. In this checkout, open the sample at 36 columns and press **→** to see the end of `Open a project`. Click **0 Reset** to return to the start of the line. **n** moves to the next hunk. Widen the window to 72 columns to compare it side by side. Click **s Unified** to return to a single pane or **q Quit** to exit. Drag away before releasing to cancel a click. Paired keys such as **n/p** are keyboard reminders.
 
 `--snapshot` prints a plain text preview. `--svg` exports the same frame as
 a standalone image, including the visible patch text. Both options override
@@ -56,7 +56,7 @@ The heading follows the selected row's hunk and file. The left and right numbers
 
 | Key | Action |
 | --- | --- |
-| s | Switch between split and unified views |
+| s | Switch between split and unified views at 72 columns or wider |
 | ↓ / j, ↑ / k | Move one row |
 | Page Down, Page Up | Move one visible page |
 | ←, → | Pan the visible source left or right by up to eight columns |

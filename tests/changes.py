@@ -64,20 +64,31 @@ def check(binary):
         assert svg.stdout == (ROOT / f"docs/{name}.svg").read_bytes()
         rows = subprocess.check_output([*args, "--snapshot"], timeout=5).decode().splitlines()
         assert len(rows) == height and "Enter to continue" in rows[-3]
-        assert "←/→ pan" in rows[-1] and all("…" not in row for row in rows)
+        assert "←→ Pan" in rows[-1] and all("…" not in row for row in rows)
         if width == 48:
             assert "Unified" in rows[0] and "fn draw() void {  src/prompt.zig" in rows[8]
 
-    hints = ("q quit", "s layout", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends")
-    # These labels and hunk headers use only single-cell glyphs.
-    footers = ["q"] + ["  ".join(hints[:i]) for i in range(1, len(hints) + 1)]
-    for width in (1, 5, 6, 7, 15, 44, 45, 48, 71, 72, 73, 79, 80, 95, 96, 97, 100, 101):
+    for width in (1, 5, 6, 7, 14, 15, 16, 22, 23, 32, 33, 34, 35, 36, 37, 44, 45, 48,
+                  50, 51, 60, 61, 62, 71, 72, 73, 79, 80, 95, 96, 97, 100, 101):
         view = subprocess.check_output([binary, "--sample", "--split", "--width", str(width), "--snapshot"], timeout=5)
         rows = view.decode().splitlines()
         assert len(rows) == 16 and ("Split" in rows[0]) == (width >= 72)
-        available = width - 1 if width > len(hints[0]) else width
-        expected = max((f for f in footers if len(f) <= available), key=len)
-        assert rows[-1].strip() == expected, (width, rows[-1])
+        # Widening the viewer should never hide an earlier shortcut.
+        expected = []
+        if width >= 33:
+            expected.append("n/p Hunk")
+        if width >= 15:
+            expected.append("↑↓ Move")
+        if width >= 23:
+            expected.append("←→ Pan")
+        if width >= 72:
+            expected.append("s Unified")
+        if width >= 61:
+            expected.append("PgUp/PgDn Page")
+        if width >= 45:
+            expected.append("g/G Ends")
+        expected.append("q Quit" if width >= 6 else "q")
+        assert rows[-1].split() == " ".join(expected).split(), (width, rows[-1])
         if width < 72:
             assert all("│" not in row for row in rows)
             continue
@@ -133,35 +144,35 @@ def interactive(binary, quit_key):
                 wait_for("Hunk 1/3")
                 wait_for(FIRST)
                 wait_for("海辺へ")
-                wait_for("q quit")
+                wait_for("Quit")
                 assert not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON)
                 os.write(master, b"s\x1b[I")
                 wait_for("Split")
                 wait_for("Hunk 1/3")
                 wait_for("old label")
                 wait_for("海辺へ")
-                wait_for("q quit")
+                wait_for("Quit")
                 # Request a full repaint on focus-in, since the diff might
                 # otherwise only carry one changed digit in the title.
                 os.write(master, b"\x1b[200~qnp\x1b[201~n\x1b[I")
                 wait_for("Hunk 2/3")
                 wait_for("second")
-                wait_for("q quit")
+                wait_for("Quit")
                 resize(20, 6)
                 wait_for("@@ -12")
                 resize(98, 20)
                 wait_for("Split")
                 wait_for("Hunk 2/3")
                 wait_for(FIRST)
-                wait_for("q quit")
+                wait_for("Quit")
                 os.write(master, b"n\x1b[C\x1b[I")
                 wait_for("+8 cols")
                 wait_for("Hunk 3/3")
                 wait_for(SECOND)
-                wait_for("q quit")
+                wait_for("Quit")
                 os.write(master, b"0\x1b[I")
                 wait_for("the end")
-                wait_for("q quit")
+                wait_for("Quit")
                 os.write(master, b"p\x1b[I")
                 wait_for("Hunk 2/3")
                 wait_for("first")
