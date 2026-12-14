@@ -143,6 +143,13 @@ export fn tidal_focus_hit(handle: ?*const Focus, x: u32, y: u32) u32 {
     return @intCast(f.router.hit(x, y) orelse 0);
 }
 
+export fn tidal_focus_neighbor(handle: ?*const Focus, code: u32) u32 {
+    const f = handle orelse return 0;
+    const Code = @import("input.zig").Code;
+    if (!f.ready or code < @intFromEnum(Code.up) or code > @intFromEnum(Code.right)) return 0;
+    return @intCast(f.router.neighbor(@enumFromInt(code)) orelse 0);
+}
+
 export fn tidal_focus_set(handle: ?*Focus, id: u32) u32 {
     const self = handle orelse return 0;
     if (!self.router.focus(id)) return 0;

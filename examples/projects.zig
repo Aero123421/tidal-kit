@@ -41,6 +41,10 @@ const Projects = struct {
         if (self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
         const r = self.screen.handle(self, ev);
         if (self.reviewing) |index| {
+            // The two dialog buttons share a row. Leave arrows in the
+            // search field to its own editor and result list.
+            if (ev == .key and !ev.key.mods.ctrl and !ev.key.mods.alt and !ev.key.mods.shift and
+                self.screen.moveFocus(ev.key.code)) return .redraw;
             if (r.activated == .confirm) self.done[index] = !self.done[index];
             if (r.cancelled or r.activated == .confirm or r.activated == .back) {
                 self.reviewing = null;
@@ -115,7 +119,7 @@ const Projects = struct {
         const filtered = self.search.query().len != 0;
         const narrow = c.w < 50;
         const hint: []const u8 = if (self.reviewing != null)
-            (if (narrow) "Tab Swap  Enter  Esc Cancel" else "Tab Switch  Enter Select  Esc Cancel")
+            (if (narrow) "←→ Swap  Enter  Esc Cancel" else "←→ Switch  Tab Cycle  Enter Select  Esc Cancel")
         else if (self.search.rejected or self.search.count == 0)
             (if (filtered) "Esc Clear filter  Q Quit" else "↑↓ Move  Esc Quit")
         else if (self.screen.focused() == .review)
@@ -262,6 +266,30 @@ pub fn main() !void {
         return buf.flush();
     }
     try ui.run(allocator, &model, .{ .terminal = .{ .standalone = true, .focus = true, .mouse = true } });
+}
+
+test "spatial navigation belongs to the dialog and never wraps from Cancel to Complete" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(t.allocator, &model, 84, 20, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.press(.right);
+    try t.expect(model.screen.focused() == .search);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    _ = screen.press(.right);
+    try t.expect(model.screen.focused() == .back);
+    try screen.resize(30, 9);
+    _ = screen.step(0);
+    _ = screen.press(.left);
+    try t.expect(model.screen.focused() == .confirm);
+    _ = screen.press(.right);
+    _ = screen.press(.right);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try t.expect(model.reviewing == null and !model.done[0] and model.screen.focused() == .search);
 }
 
 test "search, review, cancel, and confirm in a narrow window" {

@@ -339,6 +339,7 @@ NATIVE_API(tidal_focus_confirmed, U, const tidal_focus *);
 NATIVE_API(tidal_focus_set, U, tidal_focus *, U);
 NATIVE_API(tidal_focus_bounds, U, const tidal_focus *, U, tidal_rect *);
 NATIVE_API(tidal_focus_hit, U, const tidal_focus *, U, U);
+NATIVE_API(tidal_focus_neighbor, U, const tidal_focus *, U);
 NATIVE_API(tidal_focus_event, U, tidal_focus *, const U [6], tidal_focus_result *);
 NATIVE_API(tidal_layout_split, U, Grid, Area, U, U, const tidal_track *, U, tidal_rect *);
 NATIVE_API(tidal_label, U, Grid, Area, Text, U, U, Colors);

@@ -22,6 +22,9 @@ pub const Options = struct {
     /// False skips Tab and direct focus. A press can focus an eligible
     /// ancestor. At the top level it leaves the keyboard owner unchanged.
     focusable: bool = true,
+    /// False keeps Tab and direct focus but excludes both ends of spatial
+    /// navigation, e.g. a virtual button waiting to scroll into view.
+    spatial: bool = true,
     disabled: bool = false,
     hidden: bool = false,
     /// False keeps a keyboard-only stop even when another control covers it.
@@ -43,6 +46,7 @@ pub const Region = struct {
     hidden: bool,
     pointer: bool,
     capture: bool,
+    spatial: bool = true,
     // A layout can briefly give the focused button no cells. Keep this
     // distinct from deliberately hiding it or painting an overlay.
     clipped: bool = false,
@@ -74,6 +78,53 @@ fn contains(r: Rect, x: usize, y: usize) bool {
 fn absolute(c: Canvas) Rect {
     return .{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
 }
+
+// Project up/down onto the same axis as left/right. Half-open intervals
+// distinguish an aligned control from a diagonal one touching a corner.
+const Projected = struct {
+    start: usize,
+    end: usize,
+    low: usize,
+    high: usize,
+
+    fn init(r: Rect, vertical: bool) Projected {
+        return if (vertical)
+            .{ .start = r.y, .end = r.y + r.h, .low = r.x, .high = r.x + r.w }
+        else
+            .{ .start = r.x, .end = r.x + r.w, .low = r.y, .high = r.y + r.h };
+    }
+
+    fn rank(a: Projected, b: Projected, before: bool) ?Rank {
+        const from = if (before) b.end else a.end;
+        const to = if (before) a.start else b.start;
+        if (to < from) return null;
+        const gap = to - from;
+        const low = @max(a.low, b.low);
+        const high = @min(a.high, b.high);
+        const cross = low -| high;
+        // Twice the center retains half-cell offsets. Grid.max_axis bounds
+        // both squared gaps even on 32-bit targets.
+        const ac = a.low + a.high;
+        const bc = b.low + b.high;
+        return .{
+            .aligned = high > low,
+            .distance2 = gap * gap + cross * cross,
+            .offset = @max(ac, bc) - @min(ac, bc),
+        };
+    }
+};
+
+const Rank = struct {
+    aligned: bool,
+    distance2: usize,
+    offset: usize,
+
+    fn better(a: Rank, b: Rank) bool {
+        if (a.aligned != b.aligned) return a.aligned;
+        if (a.distance2 != b.distance2) return a.distance2 < b.distance2;
+        return a.offset < b.offset;
+    }
+};
 
 pub const Scene = struct {
     regions: []Region,
@@ -145,6 +196,7 @@ pub const Scene = struct {
             .parent = parent,
             .scope = scope,
             .focusable = opts.focusable,
+            .spatial = opts.spatial,
             .pointer = opts.pointer,
             .capture = opts.capture,
             .disabled = disabled,
@@ -274,6 +326,42 @@ pub const Scene = struct {
         s.suspended_id = null;
         return true;
     }
+    /// Query an arrow direction from the focused control in the last frame.
+    /// Prefer a shared row or column, then the nearest pair of edges, the
+    /// smallest perpendicular center offset and finally registration order.
+    /// Only consider controls past the requested edge. Never wrap or scroll.
+    pub fn neighbor(s: *const Scene, code: input.Code) ?Id {
+        if (s.building) return null;
+        const vertical = switch (code) {
+            .up, .down => true,
+            .left, .right => false,
+            else => return null,
+        };
+        const before = code == .left or code == .up;
+        const current = s.valid(s.focused_id, true) orelse return null;
+        if (!s.regions[current].spatial) return null;
+        const source = Projected.init(s.regions[current].clip, vertical);
+        var best: ?Id = null;
+        var score: Rank = undefined;
+        for (s.regions[0..s.len]) |r| {
+            if (!r.focusable or !r.spatial or !s.enabled(r)) continue;
+            const rank = source.rank(Projected.init(r.clip, vertical), before) orelse continue;
+            if (best == null or rank.better(score)) {
+                best = r.id;
+                score = rank;
+            }
+        }
+        return best;
+    }
+
+    /// Opt in after a control declines an arrow. Dispatch never consumes
+    /// arrows for spatial navigation on its own.
+    pub fn moveFocus(s: *Scene, code: input.Code) bool {
+        s.focused_id = s.neighbor(code) orelse return false;
+        s.suspended_id = null;
+        return true;
+    }
+
     /// Move focus, wrapping within the active scope. True if a target exists.
     pub fn traverse(s: *Scene, backwards: bool) bool {
         if (s.building or s.len == 0) return false;
@@ -1001,4 +1089,63 @@ test "a clipped choice cannot redirect Enter and restores unless the user naviga
         try Form.draw(&s, small, opts);
         try t.expect(s.isFocused(1));
     }
+}
+
+test "spatial focus follows painted geometry, skips covered controls and does not wrap" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 32, 12);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [13]Region = undefined;
+    var scopes: [1]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    s.beginFrame();
+    try s.register(0, c.view(.{ .x = 1, .y = 4, .w = 5, .h = 3 }), .{});
+    try s.register(1, c.view(.{ .x = 6, .y = 3, .w = 1, .h = 1 }), .{});
+    try s.register(2, c.view(.{ .x = 6, .y = 4, .w = 2, .h = 2 }), .{});
+    try s.register(3, c.view(.{ .x = 6, .y = 4, .w = 1, .h = 2 }), .{ .disabled = true });
+    try s.register(4, c.view(.{ .x = 7, .y = 4, .w = 1, .h = 2 }), .{ .focusable = false });
+    try s.register(5, c.view(.{ .x = 8, .y = 4, .w = 1, .h = 2 }), .{ .spatial = false });
+    try s.register(6, c.view(.{ .x = 23, .y = 4, .w = 50, .h = 1 }), .{});
+    try s.register(7, c.view(.{ .x = 23, .y = 5, .w = 9, .h = 1 }), .{});
+    try s.register(8, c.view(.{ .x = 23, .y = 6, .w = 9, .h = 1 }), .{});
+    try s.register(9, c.view(.{ .x = 22, .y = 4, .w = 1, .h = 3 }), .{ .scope = 1 });
+    try s.register(10, c.view(.{ .x = 21, .y = 4, .w = 1, .h = 3 }), .{ .scope = 1 });
+    try t.expect(s.neighbor(.right) == null and !s.moveFocus(.right));
+    s.endFrame();
+    try t.expect(s.neighbor(.right) == 7 and s.isFocused(0));
+    try t.expect(s.neighbor(.up) == 1 and s.neighbor(.down) == null);
+    try t.expect(!s.moveFocus(.tab) and !s.moveFocus(.left));
+    try t.expect(s.moveFocus(.right) and s.isFocused(7));
+    try t.expect(!s.moveFocus(.right) and s.neighbor(.up) == 6 and s.neighbor(.down) == 8);
+    try t.expect(s.moveFocus(.left) and s.isFocused(0));
+    try t.expect(s.focus(5) and s.neighbor(.right) == null and s.traverse(false));
+    try t.expect(s.isFocused(6));
+    try s.push(1);
+    try t.expect(s.neighbor(.right) == null and s.moveFocus(.left) and s.isFocused(10));
+    try t.expect(s.pop() == 1 and s.isFocused(6));
+    s.invalidate();
+    try t.expect(s.neighbor(.left) == null and !s.moveFocus(.down));
+}
+
+test "spatial focus ranks diagonals using parent clips and stable ties" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 32, 12);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [6]Region = undefined;
+    var s = Scene.init(&regions, &.{});
+    s.beginFrame();
+    try s.register(10, c.view(.{ .x = 1, .y = 5, .w = 2, .h = 2 }), .{});
+    try s.register(42, c.view(.{ .x = 5, .y = 2, .w = 2, .h = 2 }), .{});
+    try s.register(1, c.view(.{ .x = 5, .y = 8, .w = 2, .h = 2 }), .{});
+    try s.register(2, c.view(.{ .x = 3, .w = 2, .h = 1 }), .{ .focusable = false });
+    try s.register(3, c.view(.{ .x = 3, .w = 2, .h = 9 }), .{ .parent = 2 });
+    // Horizontal overlap with the source disqualifies a nearer center.
+    try s.register(4, c.view(.{ .x = 2, .y = 4, .w = 2, .h = 1 }), .{});
+    s.endFrame();
+    try t.expect(s.neighbor(.right) == 42);
+    try t.expect(s.neighbor(.up) == 4);
+    try t.expect(s.neighbor(.down) == 1);
+    try t.expect(s.capture(10) and s.neighbor(.right) == 42 and s.captured_id == 10);
 }

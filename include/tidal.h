@@ -862,6 +862,12 @@ uint32_t tidal_focus_confirmed(const tidal_focus *focus);
 /* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
  * and does not change focus. Disabled controls block hits below them. */
 uint32_t tidal_focus_hit(const tidal_focus *focus, uint32_t x, uint32_t y);
+/* Query from current focus using TIDAL_KEY_LEFT/RIGHT/UP/DOWN. ID or 0
+ * for no neighbor, non-arrow or unavailable frame. No mutation or wrap.
+ * Among eligible controls past the requested edge, prefer a shared row
+ * or column, nearest edges, smallest cross-axis center offset, then
+ * registration order. Call tidal_focus_set to make the move. */
+uint32_t tidal_focus_neighbor(const tidal_focus *focus, uint32_t code);
 uint32_t tidal_focus_set(tidal_focus *focus, uint32_t id);
 uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *out);
 /* Route a parser event. Returns 1 even on a miss. Returns 0 without changes

@@ -23,6 +23,29 @@ static tidal_focus_result mouse(tidal_focus *focus, uint32_t kind, uint32_t x, u
     return route(focus, TIDAL_MOUSE, TIDAL_MOUSE_LEFT, kind, 0, x, y);
 }
 
+static void navigation(tidal_ctx *ctx, tidal_focus *focus) {
+    assert(tidal_resize(ctx, 20, 6));
+    const tidal_focus_region controls[] = {
+        {UINT32_MAX, {1, 1, 4, 2}, 0},
+        {2, {5, 0, 1, 1}, 0},
+        {3, {5, 1, 1, 1}, TIDAL_FOCUS_POINTER_ONLY},
+        {4, {6, 2, 2, 1}, TIDAL_FOCUS_DISABLED},
+        {5, {18, 2, UINT32_MAX, UINT32_MAX}, 0},
+    };
+    assert(!tidal_focus_neighbor(NULL, TIDAL_KEY_RIGHT));
+    assert(tidal_focus_sync(focus, ctx, controls, 5, 0));
+    assert(tidal_focus_set(focus, UINT32_MAX));
+    assert(!tidal_focus_neighbor(focus, UINT32_MAX) && !tidal_focus_neighbor(focus, TIDAL_KEY_TAB));
+    assert(tidal_focus_neighbor(focus, TIDAL_KEY_RIGHT) == 5);
+    assert(tidal_focus_neighbor(focus, TIDAL_KEY_UP) == 2);
+    assert(tidal_focus_current(focus) == UINT32_MAX);
+    assert(tidal_focus_set(focus, 5));
+    assert(!tidal_focus_neighbor(focus, TIDAL_KEY_RIGHT));
+    assert(tidal_focus_neighbor(focus, TIDAL_KEY_LEFT) == UINT32_MAX);
+    tidal_focus_invalidate(focus);
+    assert(!tidal_focus_neighbor(focus, TIDAL_KEY_LEFT));
+}
+
 static void routing(tidal_ctx *ctx, tidal_focus *focus) {
     tidal_focus_region controls[] = {
         {UINT32_MAX, {2, 1, 9, 3}, TIDAL_FOCUS_CAPTURE},
@@ -347,6 +370,7 @@ int main(void) {
     retired(ctx, focus);
     children(ctx, focus);
     shortcuts(ctx, focus);
+    navigation(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);
     puts("PASS native focus routing");

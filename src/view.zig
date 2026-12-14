@@ -693,6 +693,20 @@ pub fn UI(comptime Id: type) type {
             return s.focus(Index.indexOf(id));
         }
 
+        /// Preview spatial focus on the last complete layout without moving.
+        pub fn neighbor(self: *Self, code: input.Code) ?Id {
+            const s = self.router();
+            return Index.keyForIndex(@intCast(s.neighbor(code) orelse return null));
+        }
+
+        /// Move within the visible scope without wrapping. Redraw on success.
+        pub fn moveFocus(self: *Self, code: input.Code) bool {
+            var s = self.router();
+            if (!s.moveFocus(code)) return false;
+            self.save(&s);
+            return true;
+        }
+
         /// Compare with application state to guard transitions between a
         /// modal opening or closing and the next scheduled draw.
         pub fn modalActive(self: *const Self) bool {
@@ -989,6 +1003,7 @@ pub fn UI(comptime Id: type) type {
                 .disabled = inactive,
                 .scope = pass.scope,
                 .focusable = !node.pointer_only,
+                .spatial = !pass.slot.offscreen and control.caption_visible,
                 .pointer = !pass.slot.offscreen,
                 .capture = control.release or control.kind == .custom or control.kind == .text_area,
             }) catch return error.DuplicateId;
@@ -1599,10 +1614,15 @@ test "view traps modal shortcuts, clicks and Tab, and restores focus by ID" {
     const shortcut = input.Event{ .key = .{ .code = .char, .cp = 's', .mods = .{ .alt = true } } };
     v.draw(&m, c, root);
     try expect(v.focused() == .save and !v.focus(.done));
+    try expect(v.neighbor(.down) == .menu and !v.moveFocus(.up));
+    try expect(v.handle(&m, keyEvent(.down)).action == .ignore and v.focused() == .save);
     try expect(v.handle(&m, mouseEvent(0, 1, .left)).activated == null);
     try expect(v.handle(&m, back).action == .redraw and v.focused() == .menu);
     v.drawModal(&m, c, root, dialog);
     try expect(v.modalActive() and v.focused() == .status);
+    try expect(v.neighbor(.right) == .cancel and v.neighbor(.down) == null);
+    try expect(v.moveFocus(.right) and v.focused() == .cancel);
+    try expect(!v.moveFocus(.right) and v.moveFocus(.left) and v.focused() == .status);
     try expect(v.handle(&m, shortcut).activated == null);
     try expect(v.handle(&m, mouseEvent(0, 0, .left)).target == null);
     try expect(v.handle(&m, back).action == .redraw and v.focused() == .cancel);
@@ -2750,6 +2770,8 @@ test "unreadable action captions keep focus but reject clicks, keys and shortcut
     try t.expect(v.focused() == .save);
     v.draw(&m, c.view(.{ .w = 1, .h = 3 }), root);
     try t.expect(v.focused() == .save and c.get(0, 1).cp == 'C');
+    try t.expect(v.neighbor(.down) == null and !v.moveFocus(.down));
+    try t.expect(v.focus(.cancel) and v.neighbor(.up) == null and v.focus(.save));
     try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .save);
     try t.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'd', .mods = .{ .alt = true } } }).rejected == .save);
     var pointer = mouseEvent(0, 0, .left);
