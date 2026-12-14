@@ -35,6 +35,7 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     return TIDAL_IGNORE;
 }
 
+#ifndef TIDAL_NO_MAIN
 static int snapshot(Counter *c) {
     const tidal_rect screen = {0, 0, 36, 2};
     tidal_ctx *ctx = tidal_create(screen.w, screen.h);
@@ -61,3 +62,4 @@ int main(int argc, char **argv) {
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
 }
+#endif

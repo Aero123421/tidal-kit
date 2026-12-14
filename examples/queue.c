@@ -139,6 +139,26 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     return TIDAL_REDRAW;
 }
 
+static int queue_init(Queue *q) {
+    char labels[512];
+    size_t used = 0;
+    for (unsigned i = 0; i < JOBS; ++i) {
+        size_t len = strlen(jobs[i].name) + 1;
+        if (len > sizeof labels - used) return 0;
+        memcpy(labels + used, jobs[i].name, len);
+        used += len;
+    }
+    q->picker = tidal_picker_create((const uint8_t *)labels, (uint32_t)used);
+    q->focus = tidal_focus_create(3);
+    return q->picker && q->focus;
+}
+
+static void queue_destroy(Queue *q) {
+    tidal_picker_destroy(q->picker);
+    tidal_focus_destroy(q->focus);
+}
+
+#ifndef TIDAL_NO_MAIN
 static int snapshot(Queue *q, uint32_t w, uint32_t h) {
     tidal_ctx *ctx = tidal_create(w, h);
     if (!ctx) return 0;
@@ -157,30 +177,26 @@ static uint32_t size_arg(const char *arg) {
 }
 
 int main(int argc, char **argv) {
+    const char usage[] = "usage: queue [--snapshot [width height]]";
+    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        int n = printf("%s\nType to filter jobs. Enter opens a review. Tab selects a button.\n"
+                       "--snapshot  Print a plain preview without opening a terminal.\n", usage);
+        return n < 0 || fflush(stdout) != 0;
+    }
     if (argc != 1 && !((argc == 2 || argc == 4) && !strcmp(argv[1], "--snapshot"))) {
-        fputs("usage: queue [--snapshot [width height]]\n", stderr);
+        fprintf(stderr, "%s\n", usage);
         return 2;
     }
-    char labels[512];
-    size_t used = 0;
-    for (unsigned i = 0; i < JOBS; ++i) {
-        size_t len = strlen(jobs[i].name) + 1;
-        if (len > sizeof labels - used) return 1;
-        memcpy(labels + used, jobs[i].name, len);
-        used += len;
-    }
     Queue q = {0};
-    q.picker = tidal_picker_create((const uint8_t *)labels, (uint32_t)used);
-    q.focus = tidal_focus_create(3);
     const char *error = NULL;
-    if (!q.picker || !q.focus) error = "Cannot create controls";
+    if (!queue_init(&q)) error = "Cannot create controls";
     else if (argc == 1) {
         const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
         error = tidal_run(&app, &q);
     } else if (!snapshot(&q, argc == 4 ? size_arg(argv[2]) : 72,
                             argc == 4 ? size_arg(argv[3]) : 14)) error = "Cannot export queue";
-    tidal_picker_destroy(q.picker);
-    tidal_focus_destroy(q.focus);
+    queue_destroy(&q);
     if (error) fprintf(stderr, "%s\n", error);
     return error ? 1 : 0;
 }
+#endif

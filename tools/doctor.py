@@ -141,14 +141,15 @@ def native_files(prefix, target, *, app_header=False):
 
 def c_commands(target, template):
     archive = "sdk/lib/" + archive_names(target)[0]
-    if target == "windows-x64":
-        compile_app = (f"cl /nologo /std:c11 /utf-8 /W4 /Isdk/include {template}.c "
-                       f"{archive} kernel32.lib /Fe:{template}.exe")
-        binary = f".\\{template}.exe"
-    else:
-        compile_app = f"cc -std=c11 -Wall -Wextra -Isdk/include {template}.c {archive} -o {template}"
-        binary = "./" + template
-    return (compile_app, binary + " --snapshot", binary)
+
+    def build(name):
+        if target == "windows-x64":
+            return (f"cl /nologo /std:c11 /utf-8 /W4 /Isdk/include {name}.c "
+                    f"{archive} kernel32.lib /Fe:{name}.exe", f".\\{name}.exe")
+        return (f"cc -std=c11 -Wall -Wextra -Isdk/include {name}.c {archive} -o {name}", "./" + name)
+
+    compile_app, binary = build(template)
+    return (*build("test_" + template), compile_app, binary + " --snapshot", binary)
 
 
 def python_commands(target, template):
@@ -412,7 +413,7 @@ def check(language, template=None, prefix=None):
                 files.extend([f"bindings/go/cmd/{template}/main.go",
                               f"bindings/go/cmd/{template}/main_test.go"])
             elif language == "c":
-                files.extend(["include/tidal_app.h", f"examples/{template}.c"])
+                files.extend(["include/tidal_app.h", f"examples/{template}.c", f"examples/test_{template}.c"])
             else:
                 files.extend(["bindings/python/tidal.py", f"bindings/python/{template}.py",
                               f"bindings/python/test_{template}.py"])
@@ -437,7 +438,7 @@ def check(language, template=None, prefix=None):
         commands.extend([create, f"cd {app}"])
         if language in ("c", "python"):
             steps = c_commands if language == "c" else python_commands
-            commands.extend(steps(host[0], template)[:2])
+            commands.extend(steps(host[0], template)[:-1])
         else:
             commands.append({"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
                              "go": "go test -p 2 -tags tidal_static ./..."}[language])

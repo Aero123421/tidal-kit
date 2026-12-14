@@ -255,15 +255,19 @@ Keep it beside the program when moving this project."""
     else:
         commands = c_commands(target, template)
         entry = template + ".c"
+        test = "test_" + entry
         files = {"sdk/" + name: data for name, data in dep.items()}
-        files[entry] = require_file(ROOT / "examples" / entry).read_bytes()
-        outputs = f"/{template}\n/{template}.exe\n/{template}.obj\n"
-        files[".gitignore"] = keep_inputs([entry, "sdk/.gitignore"]) + outputs.encode()
+        for name in (entry, test):
+            files[name] = require_file(ROOT / "examples" / name).read_bytes()
+        outputs = "".join(f"/{name}\n/{name}.exe\n/{name}.obj\n" for name in (template, "test_" + template))
+        files[".gitignore"] = keep_inputs([entry, test, "sdk/.gitignore"]) + outputs.encode()
         compiler = ("a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK"
                     if target == "windows-x64" else "a C11 compiler and the system linker")
-        usage = f"""Use {compiler}. Compile with the
-[bundled SDK](sdk/README.md) for {target}, print a snapshot without opening a
-terminal, then run the app interactively. The executable links Tidal statically."""
+        usage = f"""Use {compiler} with the [bundled SDK](sdk/README.md) for {target}.
+Compile the [screen test]({test}) on its own. It includes [{entry}]({entry})
+and sends input to the same callbacks the terminal uses. A successful test
+exits silently. Build the app separately and check the plain preview before
+opening it in a terminal. Both executables link Tidal statically."""
     files["skills/tidal-kit/SKILL.md"] = require_file(ROOT / "skills/tidal-kit/SKILL.md").read_bytes()
     block = "bat" if target == "windows-x64" else "sh"
     steps = "\n".join(commands)

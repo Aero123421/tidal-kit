@@ -115,13 +115,18 @@ class NativeStarters(unittest.TestCase):
                 self.assertEqual((app / "sdk" / ARCHIVE).read_bytes(), (PREFIX / ARCHIVE).read_bytes())
                 self.assertEqual((app / "sdk/include/tidal_app.h").read_bytes(),
                                  (ROOT / "include/tidal_app.h").read_bytes())
+                test = "test_" + template
+                self.assertIn(test + ".c", (app / "README.md").read_text(encoding="utf-8"))
+                self.invoke(app, "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-DNDEBUG",
+                            "-Isdk/include", test + ".c", "sdk/lib/libtidal_static.a", "-o", test)
+                self.assertEqual(self.invoke(app, app / test), b"")
                 self.invoke(app, "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Isdk/include",
                             f"{template}.c", "sdk/lib/libtidal_static.a", "-o", template)
                 binary = (app / template).rename(self.work / template)
                 frame = self.invoke(self.work, binary, "--snapshot")
                 self.assertNotIn(b"\x1b", frame)
+                self.check_options(binary)
                 if template == "counter":
-                    self.check_options(binary)
                     self.assertEqual([line.rstrip() for line in frame.splitlines()],
                                      [b"Count   0", b"Enter / click  +1       Esc  quit"])
                 else:
@@ -255,6 +260,9 @@ class NativeStarters(unittest.TestCase):
         self.invoke(checkout / "app", "cc", "-std=c11", "-Isdk/include", "counter.c",
                     "sdk/lib/libtidal_static.a", "-o", "counter")
         self.assertIn(b"Count", self.invoke(checkout / "app", "./counter", "--snapshot"))
+        self.invoke(checkout / "app", "cc", "-std=c11", "-Isdk/include", "test_counter.c",
+                    "sdk/lib/libtidal_static.a", "-o", "test_counter")
+        self.invoke(checkout / "app", "./test_counter")
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_python_checkout_keeps_a_copied_package(self):

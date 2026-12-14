@@ -196,6 +196,7 @@ class Doctor(unittest.TestCase):
         self.assertEqual(doctor.check("go", prefix=prefix)["status"], "blocked")
         self.sdk(str(prefix.relative_to(self.root)))
         self.write("examples/counter.c", b"fixture")
+        self.write("examples/test_counter.c", b"fixture")
         self.write("include/tidal_app.h", b"app")
         self.write(prefix / "include/tidal_app.h", b"stale")
         self.assertEqual(doctor.check("c", prefix=prefix)["status"], "blocked")
@@ -265,15 +266,19 @@ class Doctor(unittest.TestCase):
 
     def test_compiler_and_header_for_c(self):
         self.sdk()
-        for name in ("examples/counter.c", "examples/queue.c", "include/tidal_app.h"):
+        for name in ("examples/counter.c", "examples/queue.c", "include/tidal_app.h", "examples/test_counter.c"):
             self.write(name, b"fixture")
         self.blocked("c", "tidal_app.h")
         self.write("dist/linux-x64/include/tidal_app.h", b"other")
         self.blocked("c", "differs")
         self.write("dist/linux-x64/include/tidal_app.h", b"fixture")
+        self.assertIn("test_queue.c", " ".join(doctor.check("c", "queue")["details"]))
+        self.write("examples/test_queue.c", b"fixture")
         report = doctor.check("c", "queue")
         self.assertEqual(report["status"], "ready", report)
         self.assertEqual(report["commands"][-1], "./queue --snapshot")
+        self.assertIn("test_queue.c", report["commands"][-4])
+        self.assertEqual(report["commands"][-3], "./test_queue")
         self.assertIn("sdk/lib/libtidal_static.a", report["commands"][-2])
         self.tools.pop("cc")
         self.blocked("c", "compiler")
