@@ -28,6 +28,7 @@ mod field;
 mod filter;
 mod focus;
 mod grid;
+mod hints;
 mod input;
 mod interaction;
 mod motion;
@@ -70,6 +71,7 @@ pub use focus::{
 pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
+pub use hints::{layout_hints, Hint, HintLayout, HintSpan, HintStyle};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{MapMode, PaneMap, Slider, SliderResult};
 pub use motion::{Bezier, FrameInfo, MotionSample, Transition};
@@ -144,6 +146,7 @@ pub enum Error {
     InvalidFocus,
     InvalidPopup,
     InvalidGrid,
+    InvalidHints,
     GridBatchFull,
     InvalidBars,
     InvalidTrace,
@@ -192,6 +195,7 @@ impl fmt::Display for Error {
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
+            Self::InvalidHints => "invalid shortcut hint count, text length, style or width",
             Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",

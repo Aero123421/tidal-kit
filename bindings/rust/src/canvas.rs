@@ -1,6 +1,7 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
-    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Rect, Result, Style, Theme, Tidal,
+    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Hint, HintLayout, HintStyle, Rect,
+    Result, Style, Theme, Tidal,
 };
 
 impl Rect {
@@ -259,6 +260,17 @@ impl Canvas<'_> {
     ) -> Result<()> {
         self.ui
             .checkbox(self.absolute(area), text, checked, state, theme)
+    }
+
+    /// Like [Tidal::hints], with local coordinates. Span positions are
+    /// relative to the first column of the clipped hint row.
+    pub fn hints(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        style: HintStyle,
+    ) -> Result<HintLayout> {
+        self.ui.hints(self.absolute(area), items, style)
     }
 
     /// Fill a fraction of the visible width of one row.

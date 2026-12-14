@@ -49,6 +49,39 @@ pub struct DiffInfo {
 pub type Context = *mut c_void;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Hint {
+    pub key: *const u8,
+    pub key_len: u32,
+    pub label: *const u8,
+    pub label_len: u32,
+    pub compact: *const u8,
+    pub compact_len: u32,
+    pub priority: u32,
+}
+
+#[repr(C)]
+pub struct HintStyle {
+    pub gap: u32,
+    pub alignment: u32,
+    pub pressed: u32,
+    pub key_fg: u32,
+    pub key_bg: u32,
+    pub key_attrs: u32,
+    pub label_fg: u32,
+    pub label_bg: u32,
+    pub label_attrs: u32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct HintSpan {
+    pub x: u32,
+    pub width: u32,
+    pub compact: u32,
+}
+
+#[repr(C)]
 pub struct BarOptions {
     pub selected: u32,
     pub logarithmic: u32,
@@ -146,6 +179,14 @@ pub struct GridFrame {
 }
 
 extern "C" {
+    pub fn tidal_hints(
+        ctx: Context,
+        area: *const Rect,
+        items: *const Hint,
+        count: u32,
+        style: *const HintStyle,
+        out: *mut HintSpan,
+    ) -> u32;
     pub fn tidal_grid_create(rows: u32, widths: *const u32, columns: u32, frozen: u32) -> Context;
     pub fn tidal_grid_destroy(grid: Context);
     pub fn tidal_grid_set_rows(grid: Context, rows: u32) -> u32;

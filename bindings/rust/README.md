@@ -138,6 +138,28 @@ Use `row.area()` for the local rectangle starting at zero. `row.bounds()` gives 
 
 `restyle` preserves text, skips split glyphs and leaves the text cursor in place. Provide RGB colors, set `opacity` from 0 to 255 for color blending and use `remove` and `add` for attributes. Removal happens first. Repaint the base before repeating a translucent overlay. Overwriting half of an existing wide glyph clears the other half to a space in its original style, even across a pane boundary.
 
+## Fit shortcuts to a footer
+
+Use `Hint::new("F1", "Help")` when the caption is required. Set `compact: Some("Save")` for a shorter caption or `Some("")` to allow just the key. Higher priorities fit first and visible hints keep their original order. Measure without drawing with `layout_hints(width, &items, style)?`.
+
+```rust
+use tidal_kit::{Hint, HintStyle, Rect, Result, Theme, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(24, 4)?;
+    let items = [
+        Hint::new("F1", "Help"),
+        Hint { key: "Esc", label: "Cancel", compact: Some(""), priority: 2 },
+    ];
+    let bar = Rect::new(2, 3, 8, 1);
+    let layout = ui.hints(bar, &items, HintStyle::themed(Theme::DUSK))?;
+    assert_eq!(layout.hit(0), Some(1)); // Esc starts at screen column 2.
+    Ok(())
+}
+```
+
+Keep the returned layout for pointer events. Check the row and use `x.checked_sub(bar.x).and_then(|column| layout.hit(column))` with the absolute bar origin. Padding and gaps return `None`. Both `Tidal::hints` and `Canvas::hints` replace only the first row. Set `style.pressed` to the original item index for held feedback. Handle keys and clicks in your app, and cancel any pending click when a resize or data change moves its target.
+
 ## Route input to multiple controls
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts.
