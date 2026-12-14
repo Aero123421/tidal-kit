@@ -38,6 +38,14 @@ A stable `id` updates one entry even when other tools report in between. Use `de
 
 For review history, retain the originals and include `imageSHA256` to verify each capture. When another capture still holds the same verified PNG, the worker checks the new bytes and can [reuse the thumbnail](SESSION-PERFORMANCE.md#repeated-screenshots) without merging history entries. A digest cannot restore overwritten bytes. Use `--live-images` only for monitoring because older entries then show the latest slot and skip digest verification. See [preview sizing](SESSION-PERFORMANCE.md) for slow links.
 
+### Start another run
+
+**Use a new log for each run.** If a viewer must keep watching the same path, write the new file separately and rename it over the old one. On a detected restart, `tidal session` clears the transcript and capture references and reads complete lines from the last 4 MiB. The separate `tidal review` viewer keeps earlier activity in its rolling list.
+
+The v2.0.0 reader detects file replacement by inode or a size below its read position. Truncating and refilling the same file between polls can leave an old result visible. In this checkout the reader also compares up to 1 KiB just before that position, even when the size is unchanged. If those bytes differ, it restarts. Earlier edits that leave the checked bytes unchanged can still go unnoticed.
+
+Session takes up to 64 KiB of new data per poll. It waits for LF before accepting a record, including when a UTF-8 character or CRLF spans two polls. When a long partial line finishes, the reader verifies the rest of its saved prefix before joining the pieces. Session skips invalid records and lines over 128 KiB and shows the skipped count.
+
 ## Stream events inside your CLI
 
 Save this as `agent.mjs` and run `node agent.mjs`. The timer simulates a test runner. Replace `produce` with your cancellable event source. The UI stays open after the result arrives so you can inspect it.

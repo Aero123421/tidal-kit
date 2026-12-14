@@ -89,6 +89,27 @@ def session(log, cmd, run):
         os.close(slave)
 
 
+def restart(log, mode):
+    # Session rebuilds the transcript. Review keeps its rolling activity
+    # history just as it does when a log is replaced by rename.
+    log.write_bytes(record(agent="Build", text="RUNNING"))
+    cmd = ["node", "bindings/js/cli.js", mode, "--cells", "--events", log]
+
+    def run(size, wait, send, append, output):
+        wait(b"RUNNING")
+        log.write_bytes(record(agent="Build", text="success"))
+        wait(b"success")
+        size(110, 28)
+        frame = wait(b"success")
+        assert (b"RUNNING" in frame) == (mode == "review"), frame
+        append(record(agent="Build", text="next-stage"))
+        wait(b"next-stage")
+        send(b"q")
+
+    session(log, cmd, run)
+    print("PASS", mode, "same-size JSONL restart and subsequent append")
+
+
 def exercise(log, with_images):
     # The first poll reads two entries plus the beginning of a split UTF-8 scalar.
     needle = "q確認y"
@@ -253,6 +274,8 @@ def preview(log):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
+        for mode in ("session", "review"):
+            restart(Path(directory) / "restart.jsonl", mode)
         preview(Path(directory) / "preview.jsonl")
         for images in (False, True):
             exercise(Path(directory) / "events.jsonl", images)

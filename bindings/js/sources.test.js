@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { follow, readPNG, sixelCells } from "./sources.js";
@@ -53,6 +53,83 @@ test("follow handles tail boundary, invalid UTF-8, oversized chunks, truncation 
   assert.deepEqual(a.slice(-2),["new","ok"]);
   assert.equal(resets,2);
 });
+test("follow restarts in place on equal and longer replacements but never on a touch",async t=>{
+  const path=await pathFor(t);
+  const seen=[], row=text=>JSON.stringify({text})+"\n";
+  const poll=follow(path,r=>seen.push(r.text),{reset(){seen.push("reset");}});
+  await writeFile(path,row("running"));
+  const original=await stat(path);
+  assert.equal(await poll(),false);
+  await utimes(path,1234,1234);
+  assert.equal(await poll(),false);
+  await writeFile(path,row("success"));
+  await utimes(path,1234,1234);
+  assert.equal((await stat(path)).ino,original.ino);
+  assert.equal(await poll(),false);
+  await writeFile(path,row("next run")+row("result"));
+  assert.equal(await poll(),false);
+  await appendFile(path,row("done"));
+  assert.equal(await poll(),false);
+  assert.equal(await poll(),false);
+  assert.deepEqual(seen,["running","reset","success","reset","next run","result","done"]);
+});
+
+test("follow cannot splice a pending prefix into another run, even with a common suffix",async t=>{
+  const path=await pathFor(t);
+  let resets=0, invalid=0;
+  const seen=[], shared="x".repeat(131072);
+  const poll=follow(path,r=>seen.push(r),{
+    maxLine:200000,reset(){resets++;},invalid(){invalid++;}
+  });
+  await writeFile(path,'{"id":"old","text":"'+shared);
+  while(await poll()) {}
+  assert.equal(await poll(),false);
+  await writeFile(path,'{"id":"new","text":"'+shared+'海"}\r');
+  assert.equal(await poll(),false);
+  assert.deepEqual(seen,[]);
+  await appendFile(path,"\n");
+  while(await poll()) {}
+  await appendFile(path,'{"id":"end"}\r');
+  await poll();
+  await appendFile(path,"\n");
+  await poll();
+  assert.deepEqual(seen.map(r=>r.id),["new","end"]);
+  assert.equal(seen[0].text,shared+"海");
+  assert.equal(resets,1);
+  assert.equal(invalid,0);
+});
+
+test("follow reapplies tail limits and drops oversized skip state on rapid restart",async t=>{
+  const path=await pathFor(t);
+  const seen=[], row='{"id":1}\n';
+  const poll=follow(path,r=>seen.push(r.id),{
+    maxLine:8,tailBytes:2*row.length,reset(){seen.push("reset");},invalid(){seen.push("invalid");}
+  });
+  await writeFile(path,"x".repeat(12));
+  await poll();
+  await writeFile(path,row.repeat(3));
+  await poll();
+  await writeFile(path,'{"id":2}\n'+"z".repeat(10)+ '\n{"id":3}\n');
+  await poll();
+  assert.deepEqual(seen,["invalid","reset",1,1,"reset",3]);
+});
+
+test("follow reads 64 KiB of new data per poll even when checking a chunk boundary",async t=>{
+  const path=await pathFor(t), row='{"v":1}\n';
+  const count=65536/row.length;
+  let records=0,resets=0;
+  const poll=follow(path,()=>records++,{reset(){resets++;}});
+  await writeFile(path,row.repeat(count*2));
+  assert.equal(await poll(),true);
+  assert.equal(records,count);
+  assert.equal(await poll(),false);
+  assert.equal(records,count*2);
+  await appendFile(path,row);
+  assert.equal(await poll(),false);
+  assert.equal(records,count*2+1);
+  assert.equal(resets,0);
+});
+
 test("source limits reject invalid dimensions and empty files",async t=>{
   for(const s of ["1","20x0","-1x5","257x11","50x20px"])assert.throws(()=>sixelCells(s));
   assert.deepEqual(sixelCells("10x20"),{cellWidth:10,cellHeight:20});
