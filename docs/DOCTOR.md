@@ -53,9 +53,9 @@ For CI, `--json` returns `host` and `checks` keyed by language. Each entry conta
 
 ## Fix a blocked result
 
-The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64, macOS ARM64 and Windows x64. To prepare another machine’s dependency, use `tools/new.py` with `--target` and test there.
+The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64, macOS 13+ on ARM64 and Windows x64. To prepare another machine’s dependency, use `tools/new.py` with `--target` and test there.
 
-- **Missing or stale binaries.** The generator prefers `dist/<target>`. It only falls back to `zig-out` when the host’s core library of the required kind is absent. Restore the core and pixel libraries from one SDK. Rust, Go and C need both static archives and matching headers. C also needs `tidal_app.h`. Python needs both shared libraries for the same platform. A Windows DLL import library cannot replace a static archive.
+- **Missing or stale binaries.** The generator prefers `dist/<target>`. It only falls back to `zig-out` when the host’s core library of the required kind is absent. Restore the core and pixel libraries from one SDK. Rust, Go and C need matching headers and static libraries. Windows packages both APIs in `tidal_static.lib`. C also needs `tidal_app.h`. Python needs both shared libraries for the same platform. A Windows DLL import library cannot replace a static archive.
 - **Local rebuild.** Use `zig build native-static -Doptimize=ReleaseSafe` for Rust, Go or C, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Pass `--prefix zig-out` to `tools/doctor.py` and `tools/new.py` to use the rebuilt libraries while keeping `dist/` intact. If the preferred build is stale, both commands check the local files before suggesting them. They leave the project directory untouched until you choose a valid build.
 - **Rust override.** An absolute `TIDAL_LIB_DIR` can override a generated dependency. Clear it with `unset TIDAL_LIB_DIR` or `Remove-Item Env:TIDAL_LIB_DIR` in PowerShell. Clear a stale `CARGO_BUILD_TARGET` too.
 - **Wrong Go target.** Inspect `go env GOOS GOARCH CGO_ENABLED CC`. Clear cross-build overrides, enable cgo and check the compiler target.

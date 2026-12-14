@@ -32,12 +32,15 @@ The [runner](../tests/arm64.py) ran all 24 ReleaseSafe binaries from `dist/linux
 | [Generated C apps](C.md) | Counter and Queue tests passed. Help text and snapshots matched Linux x86-64 |
 | Go 1.24.4 with cgo | 219 binding tests and examples plus 8 Jobs tests passed in each link mode |
 | Rust 1.74.0 on `aarch64-unknown-linux-gnu` | With `pixels` enabled, 2 unit tests, 230 integration tests and 26 example tests passed in each link mode. Standalone clients passed 13 PTY cases per mode. Projects and Compose snapshots matched their Linux x86-64 Rust equivalents. Cross-target doctests were skipped. |
+| CPython 3.13.5 and the Linux AArch64 wheel | All 290 [binding tests](../bindings/python/test_tidal.py) passed, including PTY, paste recovery, keyboard input and pipes. |
 | Static C11 client | The grid smoke test ran on QEMU with no shared library search path set |
 | `hello` | The terminal stream contained `こんにちは、世界！`. Escape left the alternate screen and the process restored the terminal settings. |
 
 The [Zig 0.17.1 adapter test](../tests/zig17.py) also ran the Linux ARM64 examples under QEMU. Set `QEMU_AARCH64` to the emulator path and `QEMU_LD_PREFIX` to the guest sysroot to include this check.
 
 The Rust run used a separate cross-toolchain. With a matching AArch64 Rust standard library, a cross linker and a QEMU runner configured for Cargo, set `TIDAL_LIB_DIR` to the absolute path of `dist/linux-arm64/lib`. Make the shared libraries available to the guest loader. From `bindings/rust`, run `cargo test --locked --offline --target aarch64-unknown-linux-gnu --features pixels` and repeat with `--features static,pixels`. Add `--examples` in each mode to test the examples. Pass the same target and feature options to `cargo run --example compose -- --snapshot` and `cargo run --example projects -- --snapshot`, before the `--` separator. The Rust tests below the ABI boundary and the separate PTY cases use different harnesses. The Python runner below covers the Zig, C and Go checks.
+
+The Python run used the AArch64 interpreter and libraries from Debian 13. We installed the wheel with `pip install --no-deps --no-index --platform linux_aarch64 --target <directory> <wheel>` and exposed the resulting package to the guest interpreter. With no system-wide binfmt registration, we pointed `sys.executable` at a launcher for the same interpreter under QEMU. That kept subprocesses on ARM64. We imported the package twice to warm the guest bytecode cache before running `test_tidal.py`. Cold startup under emulation had exceeded the five-second timeout in three prompt tests. The pass count is for the warm run. On the target machine use [the isolated wheel test](../tests/compat_wheel.py) with `--wheel` instead.
 
 ## Reproduce from the source tree
 

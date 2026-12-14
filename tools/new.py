@@ -29,7 +29,7 @@ TEMPLATES = {
 def library_guide(lang, target, version):
     archives = archive_names(target)
     core = archives[0]
-    pixel_input = (f"Link [the pixel archive]({archives[1]}) with the core archive."
+    pixel_input = (f"The binding links [the pixel archive]({archives[1]}) alongside the core."
                    if len(archives) > 1 else "Windows keeps the pixel renderer in a separate object in the same archive.")
     if lang == "rust":
         usage = """Use Rust 1.74+, Cargo and a native linker. In your app's `Cargo.toml`,
@@ -45,7 +45,7 @@ to read the API in `target/doc/tidal_kit/index.html`.
 
 To check a package for offline redistribution, run `cargo package --offline --features pixels`
 inside the generated library directory, outside another Cargo workspace. Cargo
-builds the extracted crate with both static archives. It is specific to this
+builds the extracted crate with the bundled static libraries. It is specific to this
 target. The crate is unpublished. For an application with a path dependency,
 distribute its executable or include the library directory with its source.
 
@@ -116,6 +116,8 @@ func main() {{
     if target == "windows-x64":
         prerequisite = "the MSVC x64 toolchain and Windows SDK" if lang == "rust" else "a MinGW-w64 x64 C compiler with cgo"
         usage = f"Windows preview. Install {prerequisite}. The shell examples assume Git Bash.\n\n" + usage
+    elif target == "macos-arm64":
+        usage = "The prebuilt SDK targets Apple Silicon on macOS 13 or later.\n\n" + usage
     return f"""# Tidal Kit {version} for {lang.title()} on {target}
 
 Keep this directory together. The [archive]({core}) and
@@ -136,7 +138,7 @@ mkdir third_party/tidal &&
 ## Optional pixel graphics
 
 {"Enable the `pixels` Cargo feature." if lang == "rust" else "Build with `go build -tags tidal_pixels`."}
-{pixel_input} The binding handles linking and includes the [pixel header](tidal_pixels.h).
+{pixel_input} Keep the [pixel header](tidal_pixels.h) with the binding.
 Only applications that use the pixel renderer need to redistribute the
 [Inter font license](LICENSE-Inter.txt). You can draw raw RGB into ordinary
 terminal cells without enabling the pixel renderer.

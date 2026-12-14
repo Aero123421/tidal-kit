@@ -188,7 +188,7 @@ test "complete the invoice project" {
 
 ## 配布の前に
 
-**2.0.0 は未公開のリリース候補です。** 主な動作対象は Linux x86-64 です。Linux arm64、macOS arm64、Windows x64 はプレビューです。[OS ごとの検証範囲](docs/VALIDATION.md)と[端末の制約](docs/TERMINAL.md)を確認してください。ローカルビルドのバイナリは未署名です。
+**2.0.0 は未公開のリリース候補です。** 主な動作対象は Linux x86-64 です。Linux arm64、macOS 13 以降の arm64、Windows x64 はプレビューです。[OS ごとの検証範囲](docs/VALIDATION.md)と[端末の制約](docs/TERMINAL.md)を確認してください。ローカルビルドのバイナリは未署名です。
 
 - [キーボードと配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅](docs/TEXT-WIDTH.md)、[狭い画面のレイアウト](docs/ARRANGE.ja.md)を確認する。
 - [性能の測定結果](docs/PERFORMANCE.md)、[入力遅延](docs/TYPING.md)、[設計の考え方](docs/ECOSYSTEM.md)、[移行ガイド](docs/PORTING.md)を読む。

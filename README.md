@@ -188,7 +188,7 @@ For a browser preview, download a raw HTML file and open it locally. [Horizon](T
 
 ## Before you ship
 
-**2.0.0 is an unpublished release candidate.** Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews. Read [what ran on each platform](docs/VALIDATION.md) and the [terminal limits](docs/TERMINAL.md). Local binaries are unsigned.
+**2.0.0 is an unpublished release candidate.** Linux x86-64 is the primary runtime target. Linux arm64, macOS 13+ on arm64 and Windows x64 are previews. Read [what ran on each platform](docs/VALIDATION.md) and the [terminal limits](docs/TERMINAL.md). Local binaries are unsigned.
 
 - Design for [keyboard and color accessibility](docs/ACCESSIBILITY.md), [IME input](docs/IME.md), [text width](docs/TEXT-WIDTH.md) and [small windows](docs/ARRANGE.md).
 - Check [measurements](docs/PERFORMANCE.md), [typing latency](docs/TYPING.md), [design choices](docs/ECOSYSTEM.md) and the [migration guide](docs/PORTING.md).

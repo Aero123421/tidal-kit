@@ -2,7 +2,7 @@
 
 Use [`tidal.PickCLI`](#cancel-a-prompt-during-shutdown) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
 - **Drawing an image?** [Preview RGB in cells or enable the pixel renderer](#draw-images-in-terminal-cells).
 - **Windows x64?** [Build Projects and the chart in PowerShell](#windows-x64-preview).
@@ -125,7 +125,7 @@ go run -tags tidal_static ./cmd/projects --snapshot
 go run -tags 'tidal_static,tidal_pixels' ./cmd/pixels --png tide.png
 ```
 
-`tidal_static` links `tidal_static.lib` and, with `tidal_pixels`, `tidal_pixels_static.lib`. The resulting executable needs no Tidal DLL. For a shared build, omit `tidal_static`. The linker uses `tidal.lib` and optionally `tidal_pixels.lib`. Place the matching DLLs beside your executable. From the same directory in the full SDK run these commands. For a source build, change `../../dist/windows-x64/bin` to `../../zig-out/bin`.
+`tidal_static` links `tidal_static.lib`. The optional `tidal_pixels` API uses another object in the same archive. The resulting executable needs no Tidal DLL. For a shared build, omit `tidal_static`. The linker uses `tidal.lib` and optionally `tidal_pixels.lib`. Place the matching DLLs beside your executable. From the same directory in the full SDK run these commands. For a source build, change `../../dist/windows-x64/bin` to `../../zig-out/bin`.
 
 ```powershell
 go build -tags tidal_pixels -o tide.exe ./cmd/pixels
@@ -177,7 +177,7 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 Import `"github.com/Aero123421/tidal-kit/bindings/go/v2"` as `tidal`. Keep the `/v2` suffix. For a first program, see `third_party/tidal/README.md`. Run `go test ./...` and `go build ./...` from your app root. For a single main package use `go run .`.
 
-Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. On Windows the archives are `tidal_static.lib` and `tidal_pixels_static.lib`. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
+Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. On Windows one `tidal_static.lib` supplies both APIs. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
 
 Keep the dependency's `.gitignore` so Git can track its native inputs. If you commit `vendor/`, include `vendor/modules.txt`. If Git ignores `vendor/`, keep the original dependency in a tracked location such as `third_party/tidal` or the starter’s `sdk/` and run `go mod vendor` after checkout to restore the copy.
 

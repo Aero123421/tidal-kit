@@ -6,7 +6,7 @@ Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](
 
 ## 静的リンクで最初の画面を作る
 
-完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64、Windows x64 MSVC 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
+完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 MSVC 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
 
 ```sh
 cargo run --manifest-path bindings/rust/Cargo.toml --locked --offline --features static --example projects
@@ -29,7 +29,7 @@ Projects では、**Print** の上でマウスの左ボタンを押すとラベ�
 
 ### Windows x64 のプレビュー
 
-Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、PowerShell で上記の Cargo コマンドを実行します。`static` を指定すると、完全版 SDK の `dist/windows-x64/lib/tidal_static.lib` をリンクします。`pixels` も指定した場合は同じ場所の `tidal_pixels_static.lib` を使います。実行時に Tidal の DLL は不要です。Windows のシステムライブラリと C ランタイムは使用します。
+Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、PowerShell で上記の Cargo コマンドを実行します。`static` を指定すると、完全版 SDK の `dist/windows-x64/lib/tidal_static.lib` をリンクします。`pixels` も指定すると同じアーカイブの画像用オブジェクトを利用できます。実行時に Tidal の DLL は不要です。Windows のシステムライブラリと C ランタイムは使用します。
 
 両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で画面の描画とコンソール操作の一部を確認しました。Windows 実機での MSVC リンクと対話操作は別途確認が必要です。
 

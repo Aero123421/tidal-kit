@@ -20,7 +20,12 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 
 端末で `./queue` を実行します。`queue.c` を編集したら再コンパイルします。移動するときは `sdk/` をソースと一緒に移します。実行ファイルには Tidal が静的にリンクされます。Windows x64 では Visual Studio の x64 開発者コマンドプロンプトで `python3` を `python` に読み替え、生成された README にある `cl` コマンドを使います。
 
-最小のアプリを作るには SDK のルートで `python3 tools/new.py c my-counter` を実行します。既存のプロジェクトには `python3 tools/new.py c my-sdk --library` を使えます。`my-sdk/include` にヘッダー、`my-sdk/lib` に 2 つの静的ライブラリが入り、ライセンスも付属します。画像用ライブラリのリンクはその API を使う場合だけ必要です。
+最小のアプリを作るには SDK のルートで `python3 tools/new.py c my-counter` を実行します。既存のプロジェクトには `python3 tools/new.py c my-sdk --library` を使えます。`my-sdk/include` にヘッダー、`my-sdk/lib` に静的ライブラリが入り、ライセンスも付属します。
+
+- **Linux と macOS** では、端末用の `libtidal_static.a` と描画用の `libtidal_pixels_static.a` のうち必要なものをリンクします。Apple Silicon 用の配布物は macOS 13 以降を対象にしています。
+- **Windows x64** では `tidal_static.lib` が両方の API を提供します。オブジェクトは分かれているので、文字だけを使うアプリでは画像処理を省けます。MSVC なら `tidal_static.lib kernel32.lib ntdll.lib`、MinGW-w64 GCC なら `tidal_static.lib` の後に `-lntdll` を指定します。Queue のプレビューは Windows コンソールへは UTF-16、パイプへは UTF-8 で出力します。
+
+両方のひな形で生成されたコマンドを実行するには SDK のルートで `python3 -I tests/c_starters.py` を使います。Windows の場合は x64 開発者コマンドプロンプトで `python` を使います。
 
 ## 端末を使わずに操作をテストする
 

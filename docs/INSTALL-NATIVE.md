@@ -16,7 +16,7 @@ Keep one target’s static dependency with your source. Build and move your proj
 | --- | --- | --- |
 | Linux x86-64 | `tidal-kit-rust-2.0.0-linux-x64.tar.gz` | `tidal-kit-go-2.0.0-linux-x64.tar.gz` |
 | Linux ARM64 | `tidal-kit-rust-2.0.0-linux-arm64.tar.gz` | `tidal-kit-go-2.0.0-linux-arm64.tar.gz` |
-| macOS ARM64 | `tidal-kit-rust-2.0.0-macos-arm64.tar.gz` | `tidal-kit-go-2.0.0-macos-arm64.tar.gz` |
+| macOS 13+ on ARM64 | `tidal-kit-rust-2.0.0-macos-arm64.tar.gz` | `tidal-kit-go-2.0.0-macos-arm64.tar.gz` |
 | Windows x64 | `tidal-kit-rust-2.0.0-windows-x64.tar.gz` | `tidal-kit-go-2.0.0-windows-x64.tar.gz` |
 
 **Full SDK or source checkout.** Generate the same dependency with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the SDK root. The examples assume the app and `tidal-kit` share a parent directory. See [platform coverage](#platform-coverage) for preview targets.
@@ -66,7 +66,7 @@ tidal-kit = { path = "third_party/tidal" }
 
 Use `tidal_kit` in imports, as in the [picker example](../bindings/rust/examples/pick.rs). Unset `TIDAL_LIB_DIR` if it points at another SDK. Run `cargo test --offline` and `cargo build --offline`.
 
-The generated library also works as a local Cargo package. To verify an archive, put a clean copy outside other Cargo workspaces and run `cargo package --offline --features pixels` inside it. Cargo extracts the crate and checks that it builds. Its target marker, headers, two archives, license and font notices travel with the source. The package works only for the stated target. Store packages for different targets separately because the crate filenames are identical.
+The generated library also works as a local Cargo package. To verify an archive, put a clean copy outside other Cargo workspaces and run `cargo package --offline --features pixels` inside it. Cargo extracts the crate and checks that it builds. Its target marker, headers, static libraries, license and font notices travel with the source. The package works only for the stated target. Store packages for different targets separately because the crate filenames are identical.
 
 This is an unpublished dependency. To distribute your own app today, ship its executable and notices or include the path dependency with its sources. Cargo requires a registry version of each dependency for an app published to a registry.
 
@@ -90,24 +90,24 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 Import `github.com/Aero123421/tidal-kit/bindings/go/v2` as in the [picker example](../bindings/go/cmd/pick/main.go). Run `go test ./...` and `go build ./...`.
 
-If you already use Go vendoring, run `go mod vendor` after adding the import. It copies both headers and both static archives into the vendored package. You can build with `go build -mod=vendor ./...` without any SDK paths or extra cgo flags. Keep the generated module available for future vendor refreshes.
+If you already use Go vendoring, run `go mod vendor` after adding the import. It copies the headers and static libraries into the vendored package. You can build with `go build -mod=vendor ./...` without any SDK paths or extra cgo flags. Keep the generated module available for future vendor refreshes.
 
 ### Core and optional pixels
 
-You can display packed RGB24 images in terminal cells with just the core library. Enable the pixel renderer for a drawing surface, PNG decoding and font rendering. Use both libraries from one SDK version and target.
+You can display packed RGB24 images in terminal cells with just the core library. Enable the pixel renderer for a drawing surface, PNG decoding and font rendering. Keep the headers and libraries from the same SDK version and target.
 
 | Native files | Core | Optional renderer |
 | --- | --- | --- |
 | Header | `tidal.h` | `tidal_pixels.h` |
 | Linux and macOS | `libtidal_static.a` | `libtidal_pixels_static.a` |
-| Windows x64 | `tidal_static.lib` | `tidal_pixels_static.lib` |
+| Windows x64 | `tidal_static.lib` | Separate object in `tidal_static.lib` |
 
 - For Rust add `features = ["pixels"]` to the bundled dependency in `Cargo.toml`. When using the original SDK binding directly, use `features = ["static", "pixels"]`.
 - For Go use `go build -tags tidal_pixels ./...` with a bundled dependency. When using the original SDK binding directly, use `go build -tags 'tidal_static,tidal_pixels' ./...`.
 
 ### Commit and update the dependency
 
-Commit the whole dependency directory, including both headers and archives. Check that your repository’s ignore rules allow the archives in every copy you ship. Distribute `LICENSE` and `NOTICE` with the executable. Include `LICENSE-Inter.txt` when shipping the pixel renderer. In the full SDK the font license is in `src/fonts/`.
+Commit the whole dependency directory, including the headers and static libraries. Check that your repository’s ignore rules allow the archives in every copy you ship. Distribute `LICENSE` and `NOTICE` with the executable. Include `LICENSE-Inter.txt` when shipping the pixel renderer. In the full SDK the font license is in `src/fonts/`.
 
 To upgrade, generate the dependency from the new SDK in a fresh directory. For example, for Go run the following from your app root.
 
@@ -119,7 +119,7 @@ For Rust use `rust` in place of `go`. Point your manifest to `third_party/tidal-
 
 ## Generate a movable app
 
-Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. The full SDK ZIP supplies both archives. From a checkout, run `zig build native-static -Doptimize=ReleaseSafe` first. Choose the commands for your language.
+Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. The full SDK ZIP supplies the target libraries. From a checkout, run `zig build native-static -Doptimize=ReleaseSafe` first. Choose the commands for your language.
 
 **Linux or macOS**
 
@@ -167,7 +167,7 @@ Omit the snapshot argument to try Projects in a terminal. Both languages have th
 | `jobs` | Press End to jump to the last of 100,000 jobs, then Enter. | The selection returns the expected ID. |
 | `compose` | Type multiple lines, then Ctrl+S. Esc cancels. | Pasting a control key cannot submit the draft. |
 
-Edit `src/main.rs` or `main.go`. Keep `sdk/` in your source tree. The binding directory under `sdk/bindings/` includes both archives, both headers and a `.gitignore` exception for each archive. Every generated project includes `skills/tidal-kit/SKILL.md`.
+Edit `src/main.rs` or `main.go`. Keep `sdk/` in your source tree. The binding directory under `sdk/bindings/` includes the static libraries, both headers and a `.gitignore` exception for each archive. Every generated project includes `skills/tidal-kit/SKILL.md`.
 
 In a generated Go app, run `go mod vendor` and `go test -mod=vendor ./...` at the app root to test a vendored build. Both headers and archives travel with the module. Refresh the vendor directory when you upgrade.
 
@@ -285,7 +285,7 @@ Go can reuse an existing executable when only the native library changes. Use `g
 | --- | --- | --- |
 | `dist/linux-x64` | Static and shared | Primary runtime target, including offline installs |
 | `dist/linux-arm64` | Static and shared | [Selected checks under QEMU](ARM64.md), including shared Go tests |
-| `dist/macos-arm64` | Static and shared | Cross-built preview |
+| `dist/macos-arm64` | Static and shared | Cross-built preview for macOS 13+ |
 | `dist/windows-x64` | Static and shared | [Rust MSVC](../bindings/rust/README.md#windows-x64-preview) and [Go cgo](../bindings/go/README.md#windows-x64-preview) preview, cross-built and tested headlessly under Wine |
 
 ## Select the native library

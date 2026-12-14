@@ -20,7 +20,12 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 
 Run `./queue` in a terminal. Edit `queue.c` and recompile after changes. Keep the local `sdk/` directory with the source when moving the project. The executable links Tidal statically. On Windows x64 use a Visual Studio x64 Developer Command Prompt, replace `python3` with `python` and use the generated README’s `cl` command.
 
-For the smallest app, run `python3 tools/new.py c my-counter` from the SDK root. For an existing project, `python3 tools/new.py c my-sdk --library` writes headers in `my-sdk/include`, both static archives in `my-sdk/lib` and the accompanying notices. Only link the pixel archive if you use its API.
+For the smallest app, run `python3 tools/new.py c my-counter` from the SDK root. For an existing project, `python3 tools/new.py c my-sdk --library` writes headers in `my-sdk/include`, static libraries in `my-sdk/lib` and the accompanying notices.
+
+- **Linux and macOS** use `libtidal_static.a` for the terminal and `libtidal_pixels_static.a` for the raster API. Link just the libraries your app uses. The packaged Apple Silicon libraries target macOS 13 or later.
+- **Windows x64** uses `tidal_static.lib` for both APIs. It contains separate objects so cell-only programs can omit the rasterizer. With MSVC, link `tidal_static.lib kernel32.lib ntdll.lib`. With MinGW-w64 GCC, put `-lntdll` after `tidal_static.lib`. The Queue example writes UTF-16 to a Windows console and UTF-8 to a pipe.
+
+To run the exact build commands printed for both projects, use `python3 -I tests/c_starters.py` from the SDK root. On Windows, use `python` from the x64 Developer Command Prompt.
 
 ## Test an interaction without a terminal
 

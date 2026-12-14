@@ -53,14 +53,26 @@ DLL の検査には `bin/tidal.dll` が必要です。Wine 10 では `GetProcess
 | 対象 | 確認した範囲 |
 | --- | --- |
 | コマンド | [検査ツール](../tools/verify.py)で全 24 本の `-h` と `--help`、非対話出力 18 件を確認。別に Windows 版 Python 3.12.10 でログ、CSV、画像、曲線、配色などの非対話試験 42 件に合格。POSIX 端末が必要な試験は除外 |
-| C11 | インポートライブラリ、DLL 直接リンク、静的リンクの 25 本を実行。うち [9 分野](../tests/portable_outputs.py)の描画と編集の出力は共有・静的の各 60,015 バイトが Linux x64 と一致。追加で [Queue](../examples/test_queue.c) と [Counter](../examples/test_counter.c) の操作試験が通り、ヘルプとスナップショットも改行コードを揃えると一致 |
+| C11 | インポートライブラリ、DLL 直接リンク、静的リンクの 25 本を実行。うち [9 分野](../tests/portable_outputs.py)の描画と編集の出力は共有・静的の各 60,015 バイトが Linux x64 と一致。追加で [Queue](../examples/test_queue.c) と [Counter](../examples/test_counter.c) の操作試験が通り、ヘルプとスナップショットも改行コードを揃えると一致。CP437 のコンソールに出した「東京」を UTF-16 で読み戻し、コードページの保持も確認 |
 | Rust 1.74.0 | `pixels` 有効。DLL 版と静的版のそれぞれで 42 本の実行ファイル、258 件に合格 |
 | Go 1.24.4 | `tidal_pixels` 有効。DLL 版と静的版のそれぞれでバインディング 248 件、6 作例 31 件に合格。Compose 内のサブテスト 3 件を別に数えると 282 件 |
 | Python 3.12.10 | 配布用 wheel を仮想環境にオフラインで導入。282 件が通過し、POSIX 端末などを使う 8 件を除外。Counter と Snippets、画像プレビュー、端末がない状態での `-i` の拒否を確認 |
 
 Windows の仮想環境では `DETACHED_PROCESS` で起動したランチャーが次の Python プロセスにコンソールを割り当てる場合があります。端末なしの試験では、実際にプレビューを開くテスト用子プロセスでコンソールがないことを確かめます。端末ありの試験では専用コンソールを新しく作ります。どちらも親プロセスのコンソールを変更しません。
 
-これらは Linux でのクロスビルドです。C と cgo は Zig 0.14.1 の `zig cc`、Rust は `x86_64-pc-windows-msvc` の標準ライブラリと `rust-lld`、テスト用の CRT とインポートライブラリを使いました。Visual Studio でのビルドと実行は別に確認が必要です。
+これらは Linux でのクロスビルドです。C と cgo は Zig 0.14.1 の `zig cc` および MinGW-w64 GCC 14（POSIX スレッド版）、Rust は `x86_64-pc-windows-msvc` の標準ライブラリと `rust-lld`、テスト用の CRT とインポートライブラリを使いました。Visual Studio でのビルドと実行は別に確認が必要です。
+
+### Windows の静的リンク
+
+`tidal_static.lib` は端末用、画像用、コンパイラのランタイムの 3 つのオブジェクトを収めています。端末と画像の両方を使うときも、MinGW-w64 のリンカーが同じランタイムを二重に取り込まずに済みます。GCC 14 でビルドした Counter では画像用のシンボルが取り込まれていないことを確認しました。MSVC は `kernel32.lib ntdll.lib`、MinGW-w64 GCC は `-lntdll` をアーカイブの後ろに指定します。
+
+Visual Studio の x64 開発者コマンドプロンプトで次の手順を実行すると、生成された [C の手順](C.ja.md)に従って Counter と Queue をビルドします。リダイレクトしたプレビューと専用コンソールの両方を使います。
+
+```bat
+python -I tests/c_starters.py
+```
+
+ソースからの場合は `zig build native-static -Doptimize=ReleaseSafe` を実行して `--prefix zig-out` を付けます。
 
 ### コンソールと入力の検証履歴
 

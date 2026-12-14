@@ -8,7 +8,7 @@
 | --- | --- |
 | Zig 0.14.1 | Debug と ReleaseSafe の各 1,004 件（コア 843、アプリ 161）。starter 1 件、API リファレンス生成、整形。ソースを他の Zig でビルドした場合の診断を確認。[0.17.1 アダプター](../bindings/zig17/README.md) は Counter・Projects・Compose・Jobs の 4 例を Linux x64 と ARM64（QEMU）で実行し、macOS arm64 にクロスリンク |
 | Zig 専用 tar.gz | [外部利用試験](../tests/zig_package.py)で展開後に 1,004 件、生成した 4 アプリで計 15 件に合格。親の Git 除外設定、ローカル fetch、空白を含むパス、上書き拒否、SDK の同梱ファイル、移動後のプレビュー引数を検査 |
-| [単体の静的依存](INSTALL-NATIVE.md#choose-a-package) | Rust と Go の各 3 環境向けを SDK からの生成結果と全件照合。Linux x64 向けは単体版の README から取り出したコードを、SDK を外した後でビルド・実行。Go では vendor のみのビルドも確認 |
+| [単体の静的依存](INSTALL-NATIVE.md#choose-a-package) | Rust と Go の各 4 環境向けを SDK からの生成結果と全件照合。Linux x64 向けは単体版の README から取り出したコードを、SDK を外した後でビルド・実行。Go では vendor のみのビルドも確認 |
 | ひな形の外部利用 | [Rust と Go の各 4 本](../tests/native_starters.py) を生成し、日本語と空白を含む新しい場所でテストとビルドをオフライン実行。SDK なしで動くこと、Projects、Compose、Jobs の両言語のスナップショットが一致することを確認。Go は 4 本とも `go mod vendor` の後で `sdk/` を外し、テスト・ビルド・実行を再検査。C は 2 本とも操作を再現するテストを同梱。Python の 2 本はサイトパッケージを無効にして確認 |
 | Linux x64 の端末 | [統合試験](../tests/integration.py) 15 件、Studio 10 件、[端末 I/O](../tests/terminal_io.py) 32 件。パイプ切断や出力停止、貼り付け、終了時の復元、差分、ストリームの停止と再開を確認 |
 | エミュレーターと日本語変換 | [xterm 398](XTERM.md) の 4 件で Projects（カラー・単色）、Compose、Editor を検査。[Fcitx 5 と Anthy](IME.md) では変換中のキャンセル、`にほんご` → `日本語` の変換確定、改行と送信を検査。Xvfb 上で X11 にキーを送り、画面、13 B の出力と termios の復元を確認 |
@@ -20,9 +20,9 @@
 | [Git レビュー](GIT-REVIEW.md) | [一時リポジトリを使った 11 件](../tests/git_review.py)で初回コミット前、ステージ前後、ブランチ間、バイナリ、特殊なパスを検査。擬似端末で操作とリサイズを行い、終了後にインデックスと作業ファイルが変わっていないことを確認。幅 1〜160 列の[描画テスト](../examples/review/model.zig)、幅 1〜161 列と[5 万ファイルの地図](../examples/review/map.zig)も検査 |
 | C と Wasm | [ABI 1](../tests/compat.c) のネイティブ 299 関数、インライン 12 関数、Wasm 216 関数の型を検査。4 環境に[共有リンク](../reports/c-client-links-2.0.0.json)と[静的リンク](../tests/static_clients.py)。[ANSI 183 フレーム](../tests/parity.py)が一致 |
 | 言語間の一致 | [17 分野を 2 回ずつ検証](../tests/cross_language.py)。Zig・C・C++・Rust・Go・Python・JS・コンパイル後の TypeScript を対象に、対応する言語間で編集、座標、操作結果、SVG・PNG 出力などを照合 |
-| プレビュー | [Linux arm64](ARM64.md) は QEMU で Zig コア 843 件と配布アプリ全 24 本、C・Go・Rust を確認。[Windows x64](WINDOWS-QA.md) は Wine 10 で専用コンソール、C クライアント 25 本と各リンク方式で Rust 258 件、Go 279 件を確認。macOS arm64 はクロスビルドと C・Rust のリンクまで |
+| プレビュー | [Linux arm64](ARM64.md) は QEMU で Zig コア 843 件と配布アプリ全 24 本、C・Go・Rust、Python 3.13.5 の wheel 290 件を確認。[Windows x64](WINDOWS-QA.md) は Wine 10 で専用コンソール、C クライアント 25 本、各リンク方式で Rust 258 件、Go 279 件、仮想環境の Python で 282 件を確認。macOS 13 以降の arm64 版は C・Rust のリンクと Go のアーカイブ作成まで。Go の最終リンクには Apple SDK が必要 |
 | Node.js 20.20.2・22.24.0・24.22.3 | 各版でリポジトリ直下 39 件、コア 549 件、React 37 件、Solid 31 件。アーカイブの導入と TypeScript のコンパイルを確認。別途[画像付きセッションでの入力](SESSION-PERFORMANCE.md)を 3 設定で計 864 回測定 |
-| Python | 3.12.14 の [wheel](../tests/compat_wheel.py) で 290 件に合格。別途アプリ 34 件、部品 13 件、CLI 4 件、型検査。3.9 と 3.15 でも導入とひな形を確認 |
+| Python | 3.12.14 の [wheel](../tests/compat_wheel.py) で 290 件に合格。別途アプリ 34 件、部品 13 件、CLI 13 件、型検査。3.9 と 3.15 でも導入とひな形を確認 |
 | ブラウザ | オフライン HTML 4 本を Chromium で日英・幅 270〜1,440 px の範囲で検査。タッチ、IME、キーボードによる画像移動、動きの軽減、画像出力を確認。[4 枚の SVG](../tests/demo_web.mjs) は端末版とバイト単位で一致。`file://` に制限があるためファイルの内容をメモリ上で読み込み |
 | 配布物の検証手順 | `tools/package.py` でビルドした ZIP を空の場所に展開。Linux x64 で `tools/verify.py --terminal` と [ホスト検査](HOST-CHECK.md) を実行し、マニフェスト、ネイティブ API、コンソール、ABI、セッションを個別に確認。[同梱ファイル](../tests/bundles.py) は 9 アーカイブ、C と JS の計測入力、Zig 版 Compose のハッシュと測定項目の欠落を検査。Node.js がない場合は通常のホスト検査で `partial`、`--require-all` で終了コード 1 を確認 |
 
