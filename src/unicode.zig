@@ -499,7 +499,9 @@ fn contains(table: []const Interval, cp: u21) bool {
     var lo: usize = 0;
     var hi = table.len;
     while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
+        // lo < hi guarantees lo <= mid < hi, so this addition cannot wrap.
+        // Avoid LLVM inconsistently retaining an overflow trap in Wasm.
+        const mid = lo +% ((hi - lo) / 2);
         const range = table[mid];
         if (cp < range[0]) {
             hi = mid;
