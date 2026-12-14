@@ -133,7 +133,11 @@ class Edit(TerminalTest):
         # Leaving the heading cancels even if released over the original key.
         self.command(b"\x1b[<0;78;1M\x1b[<32;72;1M\x1b[<0;78;1m", EASE)
         self.resize(34, 10)
+        # "Enter" also occurs in the previous header. Wait for the key on
+        # the compact footer, where the key and its label have separate styles.
+        self.expect("\x1b[10;1H")
         self.expect("Enter")
+        self.expect(" CSS")
         self.result(b"\x1b[<0;13;10M\x1b[<0;21;10m")
 
     def test_click_header_export(self):
