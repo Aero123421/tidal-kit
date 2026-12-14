@@ -63,6 +63,10 @@ export fn tidal_field_can_submit(handle: ?*const Field) u32 {
     return @intFromBool((handle orelse return 0).submission() != null);
 }
 
+export fn tidal_field_revision(handle: ?*const Field) u64 {
+    return (handle orelse return 0).revision();
+}
+
 export fn tidal_field_cancel_paste(handle: ?*Field) void {
     (handle orelse return).cancelPaste();
 }
@@ -102,6 +106,8 @@ test "owned field protects the last value across invalid API inputs and partial 
     try t.expect(tidal_field_create(null, 1, 12) == null);
     const h = tidal_field_create("海", 3, 4).?;
     defer tidal_field_destroy(h);
+    try t.expectEqual(0, tidal_field_revision(null));
+    const created = tidal_field_revision(h);
     var enter = [_]u32{ 1, 1, 0, 0, 0, 0 };
     for (&enter) |*word| word.* = std.mem.nativeToLittle(u32, word.*);
     var state: [4]u32 = undefined;
@@ -115,8 +121,10 @@ test "owned field protects the last value across invalid API inputs and partial 
     try t.expectEqual(3, tidal_field_text(h, &out, 2));
     try t.expectEqualStrings("____", &out);
     try t.expectEqual(0, tidal_field_insert(h, null, 0));
+    try t.expectEqual(created, tidal_field_revision(h));
     try t.expectEqual(3, tidal_field_event(h, &enter));
     try t.expectEqual(2, tidal_field_insert(h, "!", 1));
+    try t.expect(tidal_field_revision(h) != created);
     try t.expectEqual(4, tidal_field_event(h, &enter));
     try t.expectEqual(3, tidal_field_insert(h, "\t", 1));
     try t.expectEqual(3, tidal_field_insert(h, "x", 65537));

@@ -370,6 +370,7 @@ NATIVE_API(tidal_field_select, U, tidal_field *, U, U);
 NATIVE_API(tidal_field_selected, U, const tidal_field *, uint8_t *, U);
 NATIVE_API(tidal_field_text, U, const tidal_field *, uint8_t *, U);
 NATIVE_API(tidal_field_can_submit, U, const tidal_field *);
+NATIVE_API(tidal_field_revision, uint64_t, const tidal_field *);
 NATIVE_API(tidal_field_cancel_paste, void, tidal_field *);
 NATIVE_API(tidal_field_state, U, const tidal_field *, U [4]);
 NATIVE_API(tidal_field_event, U, tidal_field *, const U [6]);

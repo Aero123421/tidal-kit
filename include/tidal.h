@@ -975,6 +975,11 @@ uint32_t tidal_field_text(const tidal_field *field, uint8_t *out, uint32_t capac
  * Zero means pending paste, unresolved rejection or NULL. No state changes.
  * Cancel rejects a pending paste and otherwise changes nothing. */
 uint32_t tidal_field_can_submit(const tidal_field *field);
+/* Compare tokens within one live field on the UI thread. Successful
+ * assignments and edits advance the token, even at equal byte length.
+ * Movement, selection and failed edits leave it unchanged. Check
+ * can_submit before accepting a delayed result. Returns 0 for NULL. */
+uint64_t tidal_field_revision(const tidal_field *field);
 void tidal_field_cancel_paste(tidal_field *field);
 uint32_t tidal_field_state(const tidal_field *field, uint32_t out[4]);
 uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);

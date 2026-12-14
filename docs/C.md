@@ -136,6 +136,8 @@ Check `tidal_field_can_submit(field)` before reading the string for an external 
 
 Paint the button with `tidal_button_ex` and pass one of `TIDAL_BUTTON_NORMAL`, `TIDAL_BUTTON_FOCUSED`, `TIDAL_BUTTON_PRESSED` and `TIDAL_BUTTON_DISABLED`. A held button underlines its caption even when the text has no uppercase form. `tidal_checkbox` takes the checked value before that same state. Keep disabled controls disabled in the focus router too. `tidal_label_style` aligns and ellipsizes status text with explicit colors and emphasis. Use `tidal_fitted_width` for hits on ordinary unellipsized text. With two cells available, `A海` paints only the `A`.
 
+When validation runs in a worker, copy the text and record `tidal_field_revision(field)` on the UI thread. Check this token on the same live field when the reply arrives. Ignore the reply if the token changed or `tidal_field_can_submit(field)` is false. Assignments and edits advance the token even if the byte count stays constant. A rejected edit blocks submission without changing the token. Use a separate request ID for duplicate checks on one revision.
+
 ## Draw the visible rows
 
 For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.

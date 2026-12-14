@@ -193,6 +193,8 @@ To support an explicit Copy action, read `self.name.selected()` for a field or `
 
 After validation, focus the first invalid field and call `try self.name.selectBytes(start, end)` with its offending UTF-8 byte range. The user can fix it with the next keystroke. Moving the selection alone cannot clear a rejected edit. [Selection rules](TEXTAREA.md#jump-to-a-search-result-or-a-diagnostic)
 
+For a background check, read `self.name.revision()` and copy the submitted bytes into the job on the UI thread. Send the result back with the same field identity and token. Apply it only while `self.name.revision() == job.revision` and `self.name.submission() != null`. An edit from `ada` to `bob` and back to `ada` invalidates the first result. Moving the cursor preserves it. A failed edit leaves the token unchanged, but blocks submission. Keep a separate request number if multiple checks of the same revision can finish out of order. See [worker ownership](WORKERS.md).
+
 For programmatic selection, call `editor.moveTo(start, false)` followed by `editor.moveTo(end, true)`. Both arguments are byte offsets. The editor clamps them to the text and snaps to the glyph boundary on the left. `editor.selection()` returns the ordered half-open byte range. A custom filter can compare `editor.revision` before and after input to detect a replacement even when the byte count stays the same.
 
 ## Ask for confirmation

@@ -30,6 +30,13 @@ pub fn value(self: *const Field) []const u8 {
     return self.editor.text();
 }
 
+/// Compare on the UI thread before using a delayed result for this field.
+/// Edits and assignments advance the token, selection and rejection do not.
+/// Also check submission() to guard a pending paste or a rejected edit.
+pub fn revision(self: *const Field) usize {
+    return self.editor.revision;
+}
+
 /// Selected UTF-8 borrowed until the next edit.
 pub fn selected(self: *const Field) []const u8 {
     return self.editor.selected();
@@ -136,9 +143,9 @@ pub fn handle(self: *Field, event: input.Event) Result {
         if (self.submission() == null) return self.reject();
         return .submitted;
     }
-    const revision = self.editor.revision;
+    const before = self.revision();
     const handled = self.editor.handle(key);
-    if (self.editor.revision != revision) {
+    if (self.revision() != before) {
         self.rejected = false;
         return .edited;
     }
@@ -479,4 +486,27 @@ test "ZWNJ at the insertion boundary belongs to the preceding Arabic letter" {
     }
     try t.expectEqual(Result.edited, try pasteText(&f, word));
     try t.expectEqualStrings(word, f.submission().?);
+}
+
+test "validate only the latest single-line edit, never a pending or rejected paste" {
+    var bytes: [32]u8 = undefined;
+    var name = Field.init(&bytes);
+    try t.expect(name.set("ada"));
+    const check_ada = name.revision();
+    try name.selectBytes(0, 3);
+    try t.expectEqual(check_ada, name.revision());
+    _ = name.handle(.paste_begin);
+    for ("bob") |b| _ = name.handle(.{ .paste_byte = b });
+    try t.expectEqual(check_ada, name.revision());
+    try t.expect(name.submission() == null);
+    try t.expect(name.handle(.paste_end) == .edited);
+    const check_bob = name.revision();
+    try t.expect(check_bob != check_ada);
+    try t.expectEqualStrings("bob", name.submission().?);
+    try t.expect(name.set("ada"));
+    try t.expect(name.revision() != check_bob and name.revision() != check_ada);
+    const latest = name.revision();
+    try t.expect(name.insert("\n") == .rejected);
+    try t.expectEqual(latest, name.revision());
+    try t.expect(name.submission() == null);
 }
