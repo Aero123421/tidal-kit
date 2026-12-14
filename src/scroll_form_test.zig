@@ -83,6 +83,29 @@ test "scroll form keeps a pinned action while Tab, shortcuts and batched typing 
     try t.expect(v.handle(&m, enter).target == null);
 }
 
+test "Tab waits for a hidden button to be painted before Enter or Space activates it" {
+    var grid = try core.Grid.init(t.allocator, 12, 1);
+    defer grid.deinit();
+    var model = struct {}{};
+    const space = input.Event{ .key = .{ .code = .char, .cp = ' ' } };
+    for ([_]input.Event{ enter, space }) |key| {
+        var v = V{};
+        var window = view.Scroll{};
+        const root = V.scrollColumn(&window, .{}, &.{
+            V.button(.cancel, "Cancel").shortcut('c'),
+            V.button(.two, "Delete").onRelease(),
+        });
+        v.draw(&model, grid.canvas(), root);
+        _ = v.handle(&model, tab);
+        try t.expect(v.focused() == .two and v.bounds(.two) == null);
+        const before = v.handle(&model, key);
+        try t.expect(before.rejected == .two and before.activated == null and before.action == .redraw);
+        v.draw(&model, grid.canvas(), root);
+        try t.expect(v.bounds(.two) != null and v.handle(&model, key).activated == .two);
+        try t.expect(v.bounds(.cancel) == null and v.handle(&model, alt('c')).activated == .cancel);
+    }
+}
+
 test "scroll form sibling wheels, nested list and modal keep independent windows" {
     var grid = try core.Grid.init(t.allocator, 36, 6);
     defer grid.deinit();

@@ -632,6 +632,9 @@ pub fn UI(comptime Id: type) type {
             self.focus_id = s.focused_id;
             self.suspended_id = s.suspended_id;
             self.captured_id = s.captured_id;
+            // The router is rebuilt for every event. Keep guarding the
+            // tail across draws even if the captured control disappears.
+            if (s.captured_id != null) self.guard_release = true;
             if (s.captured_id) |id| {
                 if (id != s.focused_id and (self.drag_state != null or self.controls[@intCast(id)].kind == .text_area or self.controls[@intCast(id)].kind == .slider))
                     self.captured_id = null;
@@ -1282,15 +1285,22 @@ pub fn UI(comptime Id: type) type {
             if (result.routed) |*msg| {
                 // Batched Tab + typing can reach a row before its first paint.
                 // Do not expose the measurement canvas as a real hit region.
-                if (self.controls[@intCast(msg.current)].slot.offscreen) msg.bounds = .{};
+                const control = self.controls[@intCast(msg.current)];
+                if (control.slot.offscreen) {
+                    msg.bounds = .{};
+                    // Tab can reach a virtual button before its reveal is
+                    // painted. Only an explicit shortcut may activate it now.
+                    if (control.kind == .button and ev == .key and ev.key.activates()) {
+                        result.rejected = result.target;
+                        result.action = .redraw;
+                        return result;
+                    }
+                }
                 if (ev == .mouse) {
-                    if (self.controls[@intCast(msg.current)].kind == .custom) {
+                    if (control.kind == .custom) {
                         const m = ev.mouse;
                         if (m.kind == .press and m.button == .left) {
                             self.drag_state = .{ .bounds = msg.bounds };
-                            // The tail must not hit a newly exposed control
-                            // if this capture is interrupted before release.
-                            self.guard_release = true;
                         } else if (self.captured_id != msg.current and dragTail(m)) return .{};
                     }
                     if (self.wheelColumn(&s, msg.*)) return .{ .action = .redraw };
@@ -2531,7 +2541,11 @@ test "a released pointer cannot confirm a different control, label, frame or ges
         }
         try t.expect(v.pressed() == null);
         v.draw(&m, c, node);
-        try t.expect(v.handle(&m, up).activated == null);
+        var move = up;
+        move.mouse.kind = .move;
+        try t.expect(v.handle(&m, move).target == null);
+        const late = v.handle(&m, up);
+        try t.expect(late.target == null and late.activated == null);
         if (i == 3) _ = v.handle(&m, .paste_end);
     }
     try t.expect(v.handle(&m, keyEvent(.enter)).activated == .save);

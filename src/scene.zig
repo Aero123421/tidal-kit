@@ -155,8 +155,7 @@ pub const Scene = struct {
         s.invalidated = true;
         s.suspended_id = s.focused_id orelse s.suspended_id;
         s.focused_id = null;
-        if (s.captured_id != null) s.cancelled_drag = true;
-        s.release();
+        s.cancelCapture();
     }
     /// Rebuild geometry every frame. Focus and capture survive by stable ID.
     pub fn beginFrame(s: *Scene) void {
@@ -285,7 +284,6 @@ pub const Scene = struct {
                 if (r.parent) |parent| regions[parent].exposed = true;
             } else if (r.pointer) {
                 regions[i].hidden = true;
-                if (s.captured_id == r.id) s.cancelled_drag = true;
             }
         }
     }
@@ -302,7 +300,7 @@ pub const Scene = struct {
         s.invalidated = false;
         s.hideCovered();
         s.reconcileFocus();
-        if (s.valid(s.captured_id, false) == null) s.captured_id = null;
+        if (s.valid(s.captured_id, false) == null) s.cancelCapture();
     }
     fn reconcileFocus(s: *Scene) void {
         if (s.focused_id == null) s.focused_id = s.suspended_id;
@@ -386,7 +384,7 @@ pub const Scene = struct {
         s.scopes[s.depth] = .{ .id = id, .restore = s.focused_id orelse s.suspended_id };
         s.depth += 1;
         s.epoch +%= 1;
-        s.captured_id = null;
+        s.cancelCapture();
         s.focused_id = null;
         s.suspended_id = null;
         if (!s.building) {
@@ -401,7 +399,7 @@ pub const Scene = struct {
         s.depth -= 1;
         const q = s.scopes[s.depth];
         s.epoch +%= 1;
-        s.captured_id = null;
+        s.cancelCapture();
         s.focused_id = q.restore;
         s.suspended_id = null;
         if (!s.building) {
@@ -433,8 +431,15 @@ pub const Scene = struct {
         s.cancelled_drag = false;
         return true;
     }
+    /// End a completed drag. Use cancelCapture for an interrupted gesture.
     pub fn release(s: *Scene) void {
         s.captured_id = null;
+    }
+    /// Drop capture and consume any remaining held motion and left release.
+    /// A new left press or an explicit capture starts a fresh gesture.
+    pub fn cancelCapture(s: *Scene) void {
+        if (s.captured_id != null) s.cancelled_drag = true;
+        s.release();
     }
 
     // A new layer must not receive the tail of a drag it never started.
@@ -451,8 +456,7 @@ pub const Scene = struct {
         if (m.kind == .move and m.button == .none and s.captured_id != null) {
             // The terminal lost our release. Deliver the hover to the true
             // target now and swallow a late tail instead of retargeting it.
-            s.cancelled_drag = true;
-            s.release();
+            s.cancelCapture();
         }
         if (m.kind == .move or (m.kind == .release and (m.button == .left or m.button == .none))) {
             const locked = s.valid(s.captured_id, false);
@@ -504,7 +508,7 @@ pub const Scene = struct {
         if (event == .key and s.suspended_id != null and event.key.activates()) {
             for (s.regions[0..s.len]) |r| if (r.focusable and s.enabled(r)) return true;
         }
-        if (event == .focus and !event.focus) s.release();
+        if (event == .focus and !event.focus) s.cancelCapture();
         var cursor = if (event == .mouse) s.mouseTarget(event.mouse) else s.valid(s.focused_id, true);
         const target = s.regions[cursor orelse return blocked].id;
         while (cursor) |i| {
@@ -800,6 +804,57 @@ test "nested scopes trap mouse and tab, restore focus, and never leak a callback
     rec.reset();
     try expect(s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive) and rec.len == 0);
     try expect(s.pop() == 400 and s.isFocused(2));
+}
+
+test "an interrupted capture cannot send held motion or release to a replacement" {
+    var grid = try core.Grid.init(std.testing.allocator, 8, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const Cause = enum { removed, clipped, disabled, open, close, blur };
+    for (std.enums.values(Cause)) |cause| {
+        var regions: [2]Region = undefined;
+        var scopes: [1]Scope = undefined;
+        var s = Scene.init(&regions, &scopes);
+        if (cause == .close) try s.push(1);
+        s.beginFrame();
+        try s.register(1, c, .{ .scope = s.activeScope() });
+        s.endFrame();
+        var rec = Recorder{};
+        _ = s.dispatch(mouse(0, 0, .press), &rec, Recorder.receive);
+        try expect(s.captured_id == 1);
+        if (cause == .blur) _ = s.dispatch(.{ .focus = false }, &rec, Recorder.receive);
+        s.beginFrame();
+        switch (cause) {
+            .removed, .blur => {},
+            .clipped => try s.register(1, c.view(.{}), .{}),
+            .disabled => try s.register(1, c.view(.{ .x = 4, .w = 4, .h = 1 }), .{ .disabled = true }),
+            .open => try s.push(1),
+            .close => try expect(s.pop() == 1),
+        }
+        try s.register(2, c.view(.{ .w = 4, .h = 1 }), .{ .scope = s.activeScope() });
+        s.endFrame();
+        try expect(s.captured_id == null and s.hit(0, 0) == 2);
+        rec.reset();
+        try expect(s.dispatch(mouse(0, 0, .move), &rec, Recorder.receive));
+        try expect(rec.len == 0);
+        // Hover and wheel still reach the current surface.
+        _ = s.dispatch(.{ .mouse = .{ .kind = .move, .button = .none, .x = 0, .y = 0 } }, &rec, Recorder.receive);
+        _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .wheel_up, .x = 0, .y = 0 } }, &rec, Recorder.receive);
+        try expect(rec.len == 2 and rec.events[0].target == 2 and rec.events[1].target == 2);
+        var up = mouse(0, 0, .release);
+        if (cause == .blur) up.mouse.button = .none;
+        try expect(s.dispatch(up, &rec, Recorder.receive));
+        try expect(rec.len == 2);
+        _ = s.dispatch(mouse(0, 0, .press), &rec, Recorder.receive);
+        try expect(s.captured_id == 2);
+        // A lost release cannot block the next press and drag.
+        s.cancelCapture();
+        _ = s.dispatch(mouse(1, 0, .press), &rec, Recorder.receive);
+        _ = s.dispatch(mouse(7, 0, .move), &rec, Recorder.receive);
+        _ = s.dispatch(mouse(7, 0, .release), &rec, Recorder.receive);
+        try expect(rec.len == 6 and rec.events[4].target == 2 and rec.events[5].target == 2);
+        try expect(rec.events[5].local == null and s.captured_id == null);
+    }
 }
 
 test "relative coordinates, capture outside, release, wheel routing, and ancestor bubbling" {
