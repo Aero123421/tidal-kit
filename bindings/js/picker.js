@@ -6,6 +6,8 @@ const pickerDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const pickerInvalid = /[\ud800-\udfff]/u;
 const pickerLimit = 131072, pickerBytes = 16 << 20, pickerQuery = 1024;
 const pickerEffects = ["ignored", "changed", "cancelled", "rejected"];
+const confirmations = [undefined, "current", "checked", "pendingPaste", "rejected",
+  "tooSmall", "stale", "noMatches", "unreadable"];
 const pickerOps = ["destroy", "count", "selected", "query", "reset", "event", "draw"];
 const pickerMultiOps = ["create_multi", "checked", "is_checked", "set_checked"];
 
@@ -44,6 +46,9 @@ function packPicker(owner, labels, create) {
 export function createPicker(owner, labels, options) {
   return new Picker(pickerToken, owner, labels, options);
 }
+
+// The recorder checks the private brand without probing a custom painter.
+export let inspectPickerConfirmation;
 
 export class Picker {
   #owner;
@@ -85,6 +90,34 @@ export class Picker {
 
   get supportsStyled() {
     return !!(this.#owner?.ui.supportsWorkspace && this.#owner.wasm.tidal_picker_draw_styled);
+  }
+  get supportsConfirmation() {
+    return typeof this.#owner?.wasm.tidal_picker_confirmation === "function";
+  }
+
+  static {
+    inspectPickerConfirmation = picker => {
+      if (!(#owner in picker) || !picker.#owner) return;
+      const owner = picker.#owner;
+      const check = owner.wasm.tidal_picker_confirmation;
+      if (typeof check !== "function") return;
+      // Match handle(): the native picker only learns of a resize on draw.
+      if (picker.#revision !== undefined && picker.#revision !== owner.revision()) return "stale";
+      const n = check(picker.#ptr);
+      if (!Number.isInteger(n) || n < 1 || n >= confirmations.length)
+        throw new Error("Invalid picker confirmation");
+      return confirmations[n];
+    };
+  }
+  get confirmation() {
+    this.#open();
+    const state = inspectPickerConfirmation(this);
+    if (!state) throw new Error("Picker confirmation requires a matching tidal.wasm");
+    return state;
+  }
+  get canConfirm() {
+    const state = this.confirmation;
+    return state === "current" || state === "checked";
   }
   get multiple() { return this.#multiple; }
   get count() { return this.#open().wasm.tidal_picker_count(this.#ptr); }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Attr, Focus, Picker, Tidal, button, column, modal, view } from "tidal-kit";
+import { Attr, Focus, Picker, Tidal, ViewRecorder, button, column, modal, view } from "tidal-kit";
 
 const key = (code, mods) => ({ type: "key", code, ...mods });
 const ctrl = text => key("char", { text, ctrl: true });
@@ -286,4 +286,115 @@ test("older picker modules keep the system palette and legacy drawing without a 
   assert.deepEqual(ui.cellAt(0, 1), before);
   assert.equal(ui.cellAt(2, 0).bg, system.theme.surface);
   assert.equal(focus.hit(0, 1), "find");
+});
+
+test("picker confirmation predicts plain Enter without changing checks or selection", async t => {
+  const ui = await screen(t);
+  for (const multiple of [false, true]) {
+    const p = ui.picker(["Oslo", "Tokyo", "Toronto"], { multiple });
+    function expect(state) {
+      assert.equal(p.confirmation, state);
+      assert.equal(p.canConfirm, state === "checked" || state === "current");
+    }
+    assert.ok(p.supportsConfirmation);
+    expect("current"); // headless selection is valid
+    if (multiple) assert.equal(p.checkedCount, 0);
+    p.draw(ui);
+    p.handle(paste("to"));
+    p.handle(click(2, 2)); // targets the previous filter's rows
+    expect("stale");
+    assert.equal(p.handle(key("enter")).type, "ignored");
+    p.draw(ui);
+    expect("current");
+    assert.equal(p.selected, 1);
+    p.handle(paste("xyz"));
+    expect("noMatches");
+    if (multiple) {
+      p.setChecked(2);
+      expect("checked");
+      assert.deepEqual(p.handle(key("enter")), { type: "confirmed", indices: [2] });
+    }
+    p.handle(paste("cut", true));
+    expect("rejected");
+    assert.equal(p.handle(key("enter")).type, "rejected");
+    p.reset();
+    p.draw(ui);
+    ui.resize(ui.width + 1, ui.height);
+    expect("stale");
+    p.draw(ui, { width: 5, height: 1 });
+    expect("tooSmall");
+    p.draw(ui);
+    expect("current");
+    p.destroy();
+    assert.equal(p.supportsConfirmation, false);
+    assert.throws(() => p.confirmation, /closed/);
+    assert.throws(() => p.canConfirm, /closed/);
+  }
+});
+
+test("the recorder snapshots only built-in confirmation codes at each picker paint", async t => {
+  const ui = await screen(t), recorder = new ViewRecorder(), focus = new Focus();
+  const p = ui.picker(["海", "private label"]), checks = ui.picker(["private check"], { multiple: true });
+  checks.setChecked(0);
+  checks.handle(paste("private filter"));
+  for (const name of ["confirmation", "canConfirm", "supportsConfirmation", "query", "checked"])
+    Object.defineProperty(p, name, { get: assert.fail });
+  const custom = { draw() {}, get confirmation() { assert.fail(); } };
+  const tree = column({},
+    view(p, { id: "tiny", width: 5, height: 1 }),
+    view(p, { id: "narrow", width: 1, height: 4 }),
+    view(p, { id: "ready", height: 1 }),
+    view(checks, { id: "checked", height: 1 }),
+    view(custom, { height: 1 }),
+    view(p, { id: "hidden" }));
+  for (const controller of [undefined, focus]) {
+    ui.draw(tree, { recorder, focus: controller, system: {} });
+    const records = recorder.records;
+    assert.deepEqual(records.map(r => r.confirmation),
+      [undefined, "tooSmall", "unreadable", "current", "checked", undefined, undefined]);
+    assert.equal(records[1].reason, "minimum");
+    assert.equal(records[2].reason, "caption");
+    assert.ok(records[6].hidden);
+    assert.ok(!JSON.stringify(records).includes("private"));
+  }
+  const before = recorder.records;
+  checks.handle(paste("private", true));
+  ui.draw(view(checks, { id: "checked" }), { recorder });
+  checks.destroy();
+  assert.equal(recorder.records[0].confirmation, "rejected");
+  assert.equal(before[4].confirmation, "checked");
+});
+
+test("older picker modules omit confirmation diagnostics and keep existing selection", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_picker_confirmation: undefined } };
+  });
+  const ui = await screen(t), recorder = new ViewRecorder(), p = ui.picker(["Sea"]);
+  assert.equal(p.supportsConfirmation, false);
+  assert.throws(() => p.confirmation, /matching tidal.wasm/);
+  assert.throws(() => p.canConfirm, /matching tidal.wasm/);
+  ui.draw(view(p, { id: "choice" }), { recorder });
+  assert.ok(!("confirmation" in recorder.records[0]));
+  assert.deepEqual(p.handle(key("enter")), { type: "chosen", index: 0 });
+});
+
+test("a paste is pending until the final byte sequence has been accepted", async t => {
+  let picker;
+  const states = [], instantiate = WebAssembly.instantiate;
+  // The JS API sends a whole paste synchronously. Observe the native
+  // boundary between the opening delimiter, one byte and the terminator.
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_picker_event(...args) {
+      const effect = exports.tidal_picker_event(...args);
+      states.push(picker.confirmation);
+      return effect;
+    } } };
+  });
+  const ui = await screen(t);
+  picker = ui.picker(["Sea"]);
+  picker.handle(paste("S"));
+  assert.deepEqual(states, ["pendingPaste", "pendingPaste", "current"]);
 });

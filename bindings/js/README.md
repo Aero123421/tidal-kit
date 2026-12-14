@@ -367,6 +367,9 @@ ui.destroy();
 ```
 
 - Without `multiple`, Enter returns `{ type: "chosen", index }`. In multiple mode, F2 or a click toggles a row, Shift+arrows extends the range and Ctrl+T toggles all matches. Space types a space. Enter includes hidden checks in source order, or checks the highlighted row if nothing is checked.
+- Read `ports.confirmation` to see what plain Enter would do without changing the selection. `ports.canConfirm` is true for `"current"` (highlighted row) and `"checked"` (existing checks, even with no matches). Focus, disabled state and application validation still apply.
+- Redraw on `"stale"` after a resize or an outdated click. Make room for the picker on `"tooSmall"` or the selected label on `"unreadable"`. Edit the query on `"noMatches"` or `"rejected"`. `"pendingPaste"` lasts until the paste ends.
+- With `ui.draw(view(ports, { id: "ports" }), { focus, recorder })`, the painted picker's `ViewRecord.confirmation` holds the state at draw time. It contains no labels or search text. If `ports.supportsConfirmation` is false on older Wasm, the record omits this field and both getters throw. You can still use `handle`.
 - For a form, use `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` with `Focus`. Read `ports.selected` in single mode. Tab moves focus and Escape bubbles to the dialog. When calling `handle` directly, Tab and Shift+Tab toggle and move in multiple mode.
 - Redraw after input. Commit only on `chosen`, `confirmed` or `onActivate`. A rejected edit or truncated paste blocks Enter until recovery. `reset()` clears the query and checks. Call `destroy()` when replacing a picker. The screen releases any remaining pickers.
 - Allow up to 131,072 labels and 16 MiB of UTF-8 including one separator byte per label. Labels cannot contain NUL. The query fits 1,024 UTF-8 bytes.

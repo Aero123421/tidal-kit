@@ -588,7 +588,9 @@ export interface ViewRecord {
   readonly style?: Readonly<Required<Style>>;
   readonly textCells?: number;
   readonly caption?: "hidden" | "partial" | "full";
-  readonly reason?: "empty" | "track" | "padding" | "border" | "caption" | "text" | "covered";
+  /** Built-in picker state at paint time, when the module supports it. */
+  readonly confirmation?: PickerConfirmation;
+  readonly reason?: "empty" | "track" | "padding" | "border" | "caption" | "text" | "covered" | "minimum";
   readonly clipped: boolean;
   readonly hidden: boolean;
   readonly disabled: boolean;
@@ -962,6 +964,8 @@ export interface PickerDrawOptions extends TextAreaDrawOptions {
   /** A disabled picker has no caret. The host still routes events. */
   disabled?: boolean;
 }
+export type PickerConfirmation = "current" | "checked" | "pendingPaste" | "rejected"
+  | "tooSmall" | "stale" | "noMatches" | "unreadable";
 export type PickerEffect =
   | { type: "ignored" | "changed" | "cancelled" | "rejected" }
   | { type: "chosen"; index: number }
@@ -970,6 +974,13 @@ export type PickerEffect =
 export declare class Picker {
   /** True when this picker can apply individual design system parts. */
   readonly supportsStyled: boolean;
+  /** Older Wasm modules lack this query. Both getters below then throw. */
+  readonly supportsConfirmation: boolean;
+  /** Outcome of plain Enter before host focus, disabled and validation rules.
+   * Reading this property leaves selection, checks and query untouched. */
+  readonly confirmation: PickerConfirmation;
+  /** True for current or checked. Commit only on chosen, confirmed or onActivate. */
+  readonly canConfirm: boolean;
   private constructor();
   readonly multiple: boolean;
   /** Number of current matches. */

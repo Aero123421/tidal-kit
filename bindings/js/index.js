@@ -6,7 +6,7 @@ import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequen
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
-import { Picker, createPicker } from "./picker.js";
+import { Picker, createPicker, inspectPickerConfirmation } from "./picker.js";
 export { DataGrid, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const snapshotDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -3778,7 +3778,7 @@ function paintTree(ui, node, options, trace) {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
       layout: ctx.layout,
     }, ctx.clippedIds, recording);
-    for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
+    for (const rec of ctx.records) if (rec.w && rec.h) paint(ctx, rec, rec === selected);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
   if (ctx.layout) ctx.layout.painted = inputSequence();
@@ -3837,7 +3837,8 @@ function systemButton(rec, focused) {
   };
 }
 
-function paint(ui, rec, focused) {
+function paint(ctx, rec, focused) {
+  const { ui } = ctx;
   const { node, x, y, w, h, style, theme } = rec;
   const o = node.options;
   if (node.kind === "modal" || node.kind === "box") {
@@ -3870,6 +3871,16 @@ function paint(ui, rec, focused) {
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");
+    if (ctx.recording) {
+      // Capture now: a later painter can reuse or destroy the controller.
+      const state = inspectPickerConfirmation(painter);
+      if (state) {
+        const item = ctx.recording.byNode.get(rec);
+        item.confirmation = state;
+        if (state === "tooSmall") item.reason ??= "minimum";
+        if (state === "unreadable") item.reason ??= "caption";
+      }
+    }
     // Picker owns disabled styling, including the legacy Wasm fallback.
     // Custom views get disabled in their bounds and choose their own cue.
     if (rec.disabled && ui.supportsRestyle &&
@@ -3986,7 +3997,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     rec.owner = control || rec.disabled || node.kind === "modal" ? records.length : parent.owner;
     records.push(rec);
   }
-  if (!ctx.records && !ctx.trace) paint(ctx.ui, rec, false);
+  if (!ctx.records && !ctx.trace) paint(ctx, rec, false);
   if (["text", "button", "progress", "view"].includes(node.kind)) return;
 
   if (node.kind === "box" || node.kind === "modal") {
