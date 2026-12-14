@@ -31,6 +31,9 @@ export declare class LineEditor {
   constructor(options?: LineEditorOptions);
   /** Replaced when setting value. Stable across edits, undo and redo. */
   readonly inputKey: symbol;
+  /** Compare only on this editor. Changes on assignment, accepted edits,
+   * undo and redo. Moving, selecting and rejected edits keep it stable. */
+  readonly revision: bigint;
   /** Setting value resets the selection, cursor and undo history. Invalid input throws. */
   value: string;
   readonly cursor: number;

@@ -446,3 +446,36 @@ test("Persian half-spaces stay with their letter through typing, paste and selec
     assert.equal(editor.value, word);
   }
 });
+
+test("revision retires stale suggestions across accepted edits, assignment, undo and redo", async () => {
+  const line = new LineEditor({ value: "ab", maxBytes: 4 });
+  const original = line.revision;
+  assert.equal(typeof original, "bigint");
+  const suggestion = Promise.resolve().then(() => line.revision === original);
+  line.selectAll();
+  assert.equal(line.revision, original);
+  line.insert("cd");
+  const changed = line.revision;
+  line.undo();
+  assert.equal(line.value, "ab");
+  assert.equal(await suggestion, false);
+  const restored = line.revision;
+  line.redo();
+  const redone = line.revision;
+  line.selectAll();
+  line.insert("cd");
+  const identical = line.revision;
+  line.value = "cd";
+  const assigned = line.revision;
+  assert.equal(new Set([original, changed, restored, redone, identical, assigned]).size, 6);
+  assert.equal(line.undo(), false);
+  line.handle(key("home"));
+  line.handle(key("backspace"));
+  line.handle(key("end"));
+  line.handle(key("delete"));
+  line.handle(paste("extra"));
+  assert.throws(() => { line.value = "overflow"; }, RangeError);
+  line.clearHistory();
+  assert.equal(line.revision, assigned);
+  assert.equal(line.canSubmit, false);
+});

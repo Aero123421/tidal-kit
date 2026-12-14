@@ -112,6 +112,7 @@ export class LineEditor {
   #error = null;
   #rejected = false;
   #inputKey;
+  #revision = 0n;
   #pasteBarrier = 0;
 
   constructor({ value = "", maxBytes = 8192, historyLimit = 64 } = {}) {
@@ -121,6 +122,7 @@ export class LineEditor {
   }
   get value() { return this.#s; }
   get inputKey() { return this.#inputKey; }
+  get revision() { return this.#revision; }
   set value(s) {
     checked(s, this.#max);
     this.#restore({ s, anchor: s.length, cursor: s.length });
@@ -154,6 +156,7 @@ export class LineEditor {
     stack.push({ s: this.#s, cursor: this.#cursor, anchor: this.#anchor });
   }
   #restore({ s, cursor, anchor }) {
+    this.#revision++;
     this.#pasteBarrier = inputSequence();
     this.#s = s;
     this.#parts = segments(s);

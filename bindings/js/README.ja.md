@@ -732,6 +732,8 @@ function drawHeader(ui, count) {
 
 ### 再描画を待たずに連続入力する
 
+非同期の候補取得では、送信前に `const revision = query.revision` を保存し、同じ `LineEditor` で `query.revision === revision` のときだけ結果を反映します。この bigint は同じ内容でも、編集の確定、代入、取り消し、やり直しのたびに変わります。カーソル移動、範囲選択、編集の拒否では変わりません。候補の確定前には `query.canSubmit` も確認します。
+
 端末から複数のキーが一度に届くことがあります。入力欄のインスタンスと ID は使い続けてください。`LineEditor` は値が変わると `onEdit` を、修飾キーなしの Enter で `onSubmit` を呼びます。編集を拒否したり貼り付けが途中で切れたりすると、復旧するまで確定を止めます。`TextArea` は編集を受け付けると `onEdit` を呼び、Enter で改行します。いずれも同期コールバック内で入力欄から直接値を読みます。
 
 ```js
