@@ -129,6 +129,36 @@ class Doctor(unittest.TestCase):
                 self.write(name, b"fixture")
         self.assertEqual(doctor.check("zig", "counter")["status"], "ready")
 
+    def test_zig_checks_nested_sources_and_ignores_examples_in_comments(self):
+        self.write("src/root.zig", br'''
+            // @import("comment.zig")
+            const sample = "@import(\"quoted.zig\")";
+            const help =
+                \\\\Use @import("literal.zig");
+            ;
+            const std = @import("std");
+            pub const feature = @import(
+                "parts/module.zig"
+            );
+        ''')
+        self.write("src/parts/module.zig", b'const shared = @import("../shared.zig");')
+        self.blocked("zig", "src/shared.zig required by src/parts/module.zig")
+        self.write("src/shared.zig", b'const data = @embedFile("fonts/extra.bin");')
+        self.blocked("zig", "src/fonts/extra.bin")
+        self.write("src/fonts/extra.bin", b"fixture")
+        self.write("src/.zig-cache/temp.zig", b'const ignored = @import("missing.zig");')
+        self.assertEqual(doctor.check("zig")["status"], "ready")
+
+    def test_zig_preview_commands(self):
+        for template, edit in (("counter", "Attempts"), ("projects", "75%"), ("compose", "Draft"), ("jobs", "Build CLI")):
+            with self.subTest(template=template):
+                if template not in ("projects", "counter"):
+                    self.write(f"examples/{template}.zig", b"fixture")
+                result = doctor.check("zig", template)
+                size = " 60 17" if template == "projects" else ""
+                self.assertEqual(result["commands"][-2:], ["zig build test -j2", "zig build run -j2 -- --snapshot" + size])
+                self.assertIn(edit, result["details"][-1])
+
     def test_adapter_hint(self):
         self.tools["zig"] = "0.17.1"
         self.blocked("zig", "bindings/zig17/README.md")

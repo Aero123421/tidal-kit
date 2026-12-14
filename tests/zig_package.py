@@ -108,7 +108,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     if list(empty.iterdir()):
         raise RuntimeError("Generator modified an existing empty directory")
     incomplete = work / "Incomplete"
-    for path in ("starter/README.md", "starter/build.zig.zon", "examples/projects.zig",
+    for path in ("starter/README.md", "starter/build.zig.zon", "examples/projects.zig", "src/system.zig",
                  "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
                  "src/fonts/mono-400.bin", "src/fonts/mono-700.bin", "src/fonts/LICENSE-Inter.txt", "examples/session.ms"):
         (dep / path).rename(work / "held")
@@ -118,6 +118,18 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
                 raise RuntimeError(f"Missing {path} should be diagnosed before creating a project: {message!r}")
         finally:
             (work / "held").rename(dep / path)
+    # An import added after this release must be checked without updating a file list.
+    nested = dep / "src/probe_module"
+    nested.mkdir()
+    probe = nested / "feature.zig"
+    probe.write_bytes(b'// @import("example.zig")\nconst x = @import("../future.zig");\n')
+    try:
+        message = generate(incomplete, success=False)
+        if b"src/future.zig" not in message or incomplete.exists():
+            raise RuntimeError(f"Missing nested dependency left a project: {message!r}")
+    finally:
+        probe.unlink()
+        nested.rmdir()
     # A system-wide SDK can be read-only. Its permissions must not propagate
     # to the user's editable app, including files copied into the vendor tree.
     if os.name == "posix":
@@ -159,6 +171,10 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         guide = (app / "README.md").read_text(encoding="utf-8")
         if not guide.startswith("# " + binary.title() + "\n") or "zig build test" not in guide:
             raise RuntimeError(f"Missing {binary} quickstart")
+        preview = "zig build run -- --snapshot" + (" 60 17" if binary == "projects" else "")
+        expected_edit = {"counter": "Attempts", "projects": "75%", "compose": "Draft", "jobs": "Build CLI"}
+        if preview + "\n" not in guide or expected_edit[binary] not in guide:
+            raise RuntimeError(f"Missing {binary} preview or first change")
         for link in re.findall(r"\]\(([^)]+)\)", guide):
             target = (app / link).resolve()
             if not target.is_relative_to(app.resolve()) or not target.is_file():

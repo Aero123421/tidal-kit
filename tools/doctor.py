@@ -48,7 +48,7 @@ BINDING_FILES = {
              "src/virtual_list.rs", "src/widgets.rs", "src/paths.rs", "src/pixels.rs", "src/pixel_ffi.rs", "src/viewport.rs"),
     "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "canvas.go", "hints.go", "hint_bar.go", "design.go", "layer.go", "form.go", "cells.go", "color.go", "diff.go", "document.go", "field.go", "filter.go", "grid.go",
            "image.go", "input.go", "interaction.go", "motion.go", "palette.go", "paths.go", "pixels.go", "pixel_trace.go",
-           "testing.go", "textarea.go", "trace.go", "scale.go", "viewport.go", "virtual_list.go", "widgets.go"),
+           "testing.go", "textarea.go", "trace.go", "scale.go", "viewport.go", "virtual_list.go", "widgets.go", "workspace.go"),
 }
 
 
@@ -425,7 +425,19 @@ def check(language, template=None, prefix=None):
             require_file(ROOT / name)
         app = "my-" + language + "-app"
         if language == "zig":
+            try:
+                from zig_package import framework_files
+            except ImportError as exc:
+                raise ValueError("Restore the SDK source checks in tools/zig_package.py.") from exc
+            framework_files(ROOT)
             details.append(zig())
+            change = {
+                "counter": "rename the counter label to Attempts",
+                "projects": "change Release notes from 85% to 75%",
+                "jobs": "rename Build API to Build CLI",
+                "compose": "rename the Compose panel to Draft",
+            }[template]
+            details.append(f"After the preview, {change} in main.zig. See the generated README.md for the test edit.")
             status = "ready"
             create = f"zig build new -j2 -- {app} --template {template}"
         else:
@@ -445,8 +457,11 @@ def check(language, template=None, prefix=None):
             commands.extend(steps(host[0], template)[:-1])
         else:
             commands.append({"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
-                             "go": "go test -p 2 -tags tidal_static ./..."}[language])
-            if language in SNAPSHOT_COMMANDS:
+                             "go": "go test -p 2 ./..."}[language])
+            if language == "zig":
+                size = " 60 17" if template == "projects" else ""
+                commands.append("zig build run -j2 -- --snapshot" + size)
+            else:
                 commands.append(SNAPSHOT_COMMANDS[language])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         status, commands = "blocked", []

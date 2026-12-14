@@ -1,11 +1,44 @@
 """Create the self-contained Zig source dependency without native binaries."""
 from gzip import GzipFile
 from io import BytesIO
+import os
 from pathlib import Path
+import posixpath
 import re
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+# The SDK uses literal relative paths for local imports and font data.
+# Skip comments and quoted or multiline text containing example imports.
+_REFERENCE = re.compile(
+    r"""//[^\n]* | \\\\[^\n]* | "(?:[^"\\\n]|\\.)*" | '(?:[^'\\\n]|\\.)*'
+      | @(import|embedFile)\s*\(\s*"([^"\n]+)"\s*\)""", re.X)
+
+
+def framework_files(root):
+    """Check the same framework source set used by tools/new.zig."""
+    names = set()
+    for base, dirs, files in os.walk(root / "src"):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "zig-out")]
+        relative = Path(base).relative_to(root)
+        names.update((relative / f).as_posix() for f in files if f.endswith(".zig"))
+    names.update(path.relative_to(root).as_posix() for path in (root / "src/fonts").glob("*.bin"))
+    names.add("src/root.zig")
+    for name in sorted(names):
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular file at {name}. Restore the SDK files.")
+        if name.endswith(".zig"):
+            for match in _REFERENCE.finditer(path.read_text(encoding="utf-8")):
+                kind, dep = match.groups()
+                if kind is None or (kind == "import" and not dep.endswith(".zig")):
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), dep))
+                if target not in names:
+                    raise ValueError(f"Missing {target} required by {name}. Restore the SDK files.")
+    return names
 
 
 def build(output, version):
@@ -16,8 +49,8 @@ def build(output, version):
              "starter/README.md", "skills/tidal-kit/SKILL.md", "examples/session.ms"}
     names.update("src/fonts/" + font for font in (
         "ui-400.bin", "ui-600.bin", "mono-400.bin", "mono-700.bin", "LICENSE-Inter.txt"))
-    for pattern in ("src/**/*.zig",
-                    "examples/*.zig", "examples/review/*.zig", "bench/*.zig",
+    names.update(framework_files(ROOT))
+    for pattern in ("examples/*.zig", "examples/review/*.zig", "bench/*.zig",
                     "include/*.h", "starter/*.zig",
                     "starter/build.zig.zon"):
         names.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern))

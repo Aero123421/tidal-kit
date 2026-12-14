@@ -79,22 +79,59 @@ const source_dirs = [_]struct { path: []const u8, suffix: []const u8 }{
     .{ .path = "examples/review", .suffix = ".zig" },
 };
 
-// Check the exact files we'll copy before reserving the project name.
-// As in tools/zig_package.py, report links instead of silently omitting modules.
+fn collectDir(paths: *std.ArrayList([]const u8), root: Dir, path: []const u8, suffix: []const u8, recursive: bool) !void {
+    var dir = root.openDir(path, .{ .iterate = true }) catch |err| invalidInput(path, @errorName(err));
+    defer dir.close();
+    var it = dir.iterate();
+    while (try it.next()) |entry| {
+        const nested = recursive and entry.kind == .directory;
+        if (nested) {
+            if (entry.name[0] == '.' or std.mem.eql(u8, entry.name, "node_modules") or std.mem.eql(u8, entry.name, "zig-out")) continue;
+        } else if (!std.mem.endsWith(u8, entry.name, suffix)) continue;
+        const name = try std.fmt.allocPrint(paths.allocator, "{s}/{s}", .{ path, entry.name });
+        if (nested) {
+            try collectDir(paths, root, name, suffix, true);
+            continue;
+        }
+        if (entry.kind == .sym_link) invalidInput(name, "expected a regular file, found a symbolic link");
+        requireFile(root, name);
+        try paths.append(name);
+    }
+}
+
+// Validate the collected set, not just the checkout. A directory walk alone
+// cannot tell us if a module imported by another module has gone missing.
+fn checkModules(arena: std.mem.Allocator, root: Dir, paths: []const []const u8) !void {
+    var included = std.StringHashMap(void).init(arena);
+    for (paths) |path| try included.put(path, {});
+    for (paths) |path| {
+        if (!std.mem.startsWith(u8, path, "src/") or !std.mem.endsWith(u8, path, ".zig")) continue;
+        const text = root.readFileAllocOptions(arena, path, std.math.maxInt(usize), null, 1, 0) catch |err| invalidInput(path, @errorName(err));
+        var tokens = std.zig.Tokenizer.init(text);
+        while (true) {
+            const token = tokens.next();
+            if (token.tag == .eof) break;
+            if (token.tag != .builtin) continue;
+            const builtin = text[token.loc.start..token.loc.end];
+            const embed = std.mem.eql(u8, builtin, "@embedFile");
+            if (!embed and !std.mem.eql(u8, builtin, "@import")) continue;
+            if (tokens.next().tag != .l_paren) continue;
+            const arg = tokens.next();
+            if (arg.tag != .string_literal or tokens.next().tag != .r_paren) continue;
+            const file = text[arg.loc.start + 1 .. arg.loc.end - 1];
+            if (!embed and !std.mem.endsWith(u8, file, ".zig")) continue;
+            const name = try std.fs.path.resolvePosix(arena, &.{ std.fs.path.dirnamePosix(path).?, file });
+            if (!included.contains(name)) invalidInput(name, try std.fmt.allocPrint(arena, "required by {s}", .{path}));
+        }
+    }
+}
+
 fn collectSources(arena: std.mem.Allocator, root: Dir) ![]const []const u8 {
     var paths = std.ArrayList([]const u8).init(arena);
     for (source_dirs) |group| {
-        var dir = root.openDir(group.path, .{ .iterate = true }) catch |err| invalidInput(group.path, @errorName(err));
-        defer dir.close();
-        var it = dir.iterate();
-        while (try it.next()) |entry| {
-            if (!std.mem.endsWith(u8, entry.name, group.suffix)) continue;
-            const name = try std.fmt.allocPrint(arena, "{s}/{s}", .{ group.path, entry.name });
-            if (entry.kind == .sym_link) invalidInput(name, "expected a regular file, found a symbolic link");
-            requireFile(root, name);
-            try paths.append(name);
-        }
+        try collectDir(&paths, root, group.path, group.suffix, std.mem.eql(u8, group.path, "src"));
     }
+    try checkModules(arena, root, paths.items);
     return paths.items;
 }
 
@@ -113,39 +150,50 @@ const usage =
 ;
 
 fn guide(template: Template) []const u8 {
-    const body =
-        \\Use Zig 0.14.1 in this directory. The first command tests the app
-        \\without a terminal. The second starts the interactive UI.
+    const start =
+        \\Use Zig 0.14.1 in this directory. Run these checks without a terminal.
         \\
         \\```sh
         \\zig build test
-        \\zig build run
+        \\zig build run -- --snapshot
+    ;
+    const edit =
+        \\
         \\```
         \\
-        \\Edit [main.zig](main.zig) and its tests. Change `app_name` in
-        \\[build.zig](build.zig) to rename the executable. Keep `vendor/tidal`
-        \\with the project when moving it or sharing it. It contains the
-        \\[offline SDK](vendor/tidal/README.md), [license](vendor/tidal/LICENSE),
-        \\[notices](vendor/tidal/NOTICE) and
-        \\[coding skill](vendor/tidal/skills/tidal-kit/SKILL.md).
+        \\## Make a first change
+        \\
+        \\
+    ;
+    const finish =
+        \\
+        \\
+        \\Repeat both commands to check your edit. Run `zig build run` in a terminal
+        \\to interact. Change `app_name` in [build.zig](build.zig) to rename the executable.
+        \\Keep `vendor/tidal` with the project when moving it or sharing it. It contains
+        \\the [offline SDK](vendor/tidal/README.md), [license](vendor/tidal/LICENSE),
+        \\[notices](vendor/tidal/NOTICE) and [coding skill](vendor/tidal/skills/tidal-kit/SKILL.md).
         \\
     ;
     return switch (template) {
-        .counter => "# Counter\n\nPress Enter or click to increment. Esc quits. Preview without a terminal\n" ++
-            "with `zig build run -- --snapshot`.\n\n" ++ body,
+        .counter => "# Counter\n\nPress Enter or click to increment. Esc quits.\n\n" ++ start ++ edit ++
+            "In [main.zig](main.zig), replace `カウント` with `Attempts` in the label and\n" ++
+            "all three test expectations. Keep the spaces before the number." ++ finish,
         .projects => "# Projects\n\nType `invoice` and press Enter to review. Press Enter again to mark the\n" ++
-            "item complete. Ctrl+Q quits and discards the changes. Preview without a\n" ++
-            "terminal with `zig build run -- --snapshot 60 17` or export an SVG with\n" ++
-            "`zig build run -- --svg 84 20 > projects.svg`.\n\n" ++ body,
+            "item complete. Ctrl+Q quits and discards the changes. Export an SVG with\n" ++
+            "`zig build run -- --svg 84 20 > projects.svg`.\n\n" ++ start ++ " 60 17" ++ edit ++
+            "In [main.zig](main.zig), change `.percent = 85` for Release notes to\n" ++
+            "`.percent = 75`. Change the test expectation from `In review  85%` to `In review  75%`." ++ finish,
         .jobs => "# Jobs\n\nJump to the last of 100,000 jobs with End. Enter prints its ID.\n" ++
-            "Esc cancels. Preview the first page with `zig build run -- --snapshot`.\n" ++
-            "For your own data, pipe ID, name and status separated by tabs to\n" ++
-            "`zig build run -- --tsv`. Omit the header. Add `--snapshot` for CI.\n\n" ++ body,
-        .compose => "# Compose\n\nEnter inserts a line. Ctrl+S submits the draft to stdout. Esc cancels.\n" ++
-            "Preview a sample draft with `zig build run -- --snapshot`. Long lines\n" ++
-            "scroll horizontally by default. Compare `zig build run -- --wrap=word --snapshot`\n" ++
-            "with `zig build run -- --wrap=glyph --snapshot`. Omit `--snapshot` to edit.\n" ++
-            "Soft wrapping adds no newlines to the submitted draft.\n\n" ++ body,
+            "Esc cancels. For your own data, pipe ID, name and status separated by tabs to\n" ++
+            "`zig build run -- --tsv`. Omit the header. Add `--snapshot` for CI.\n\n" ++ start ++ edit ++
+            "In [main.zig](main.zig), replace `Build API` with `Build CLI` in the sample names\n" ++
+            "and in the test for the first row. The preview should show `#000001 Build CLI`." ++ finish,
+        .compose => "# Compose\n\nEnter inserts a line. Ctrl+S submits the draft. Esc cancels.\n" ++
+            "Long lines scroll horizontally by default. Compare `zig build run -- --wrap=word --snapshot`\n" ++
+            "with `zig build run -- --wrap=glyph --snapshot`. Soft wrapping adds no newlines.\n\n" ++ start ++ edit ++
+            "In [main.zig](main.zig), change the panel title from `Compose` to `Draft` and\n" ++
+            "update `screen.expectContains(\"Compose\")` to check for `Draft`." ++ finish,
     };
 }
 
@@ -227,7 +275,10 @@ pub fn main() !void {
     var sdk = try project.openDir("vendor/tidal", .{});
     defer sdk.close();
     for (source_dirs) |group| try sdk.makePath(group.path);
-    for (files) |file| try root.copyFile(file, sdk, file, copy_options);
+    for (files) |file| {
+        try sdk.makePath(std.fs.path.dirnamePosix(file).?);
+        try root.copyFile(file, sdk, file, copy_options);
+    }
     try sdk.makeDir("starter");
     try sdk.makeDir("tools");
     try sdk.makePath("skills/tidal-kit");
