@@ -304,7 +304,13 @@ export async function runSession(ui, wasm, {
       if (release) held = undefined;
       else if (event.button === "left" && (event.kind === "press" || held)) held = event;
     }
-    if (event.type === "focus" && !event.focused) held = undefined;
+    // Deliver hover or blur itself, then ignore the stale drag tail until
+    // a fresh left press. A later resize must not cancel this hold again.
+    if (held && ((event.type === "focus" && !event.focused) ||
+        (event.type === "mouse" && event.kind === "move" && event.button === "none"))) {
+      held = undefined;
+      discardDrag = "cancelled";
+    }
     if (stalePress && event.type === "key" && event.code === "enter") return;
     if (painted !== layout) {
       if (event.type === "paste") pasteUnits += event.text.length;

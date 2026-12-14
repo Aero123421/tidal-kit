@@ -811,7 +811,7 @@ React と Solid ではアダプターが自動で処理します。自分で描�
 
 領域内に直接 `LineEditor` や `SessionView` を描画する場合、描画位置は領域内の相対座標、マウス入力は画面の絶対座標で指定します。非アクティブな領域には `focused: false` を渡すと、操作中の入力欄にカーソルが残ります。
 
-ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールとホバーはポインターの下の部品に届きます。
+ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールはポインターの下の部品に届きます。`button: "none"` の移動は解放の取りこぼしとみなし、捕捉を解除してからポインターの下の部品にホバーを送ります。遅れて届いた解放でドラッグが確定することはありません。一方、ドラッグ中の `button: "none"` の解放は通常どおり処理します。独自のホストで捕捉を失った場合は `focus.cancelPointer()` を呼びます。キーボードのフォーカスは変わりません。
 
 ボタンは既定で左ボタンを押した時点で実行します。`button("公開", { id: "publish", activateOn: "release", onActivate: publish })` とすると、同じボタンの上で離したときに実行します。`mouse: true` と `focus: true` を設定し、毎回同じ `Focus` にイベントを渡します。修飾キーなしの Enter と Space ではすぐに実行します。
 

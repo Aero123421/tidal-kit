@@ -218,7 +218,7 @@ test("a wrapped LineEditor receives off-row release and cannot extend selection 
   assert.equal(clicks, 1);
 });
 
-test("left capture follows the visible ID across redraws while wheel and hover hit-test normally", async t => {
+test("left capture follows the visible ID across redraws while other buttons hit-test normally", async t => {
   const { focus, draw } = await setup(t, 12, 2);
   const seen = [];
   const target = (id, capturePointer) => text(id, {
@@ -229,14 +229,13 @@ test("left capture follows the visible ID across redraws while wheel and hover h
   focus.invalidate();
   draw(column({}, target("B"), target("A", true)));
   focus.dispatch(press(1, 0, "wheel_down"));
-  focus.dispatch(move(1, 0, "none"));
   focus.dispatch(release(1, 0, "right"));
   assert.equal(focus.capturedId, "A");
   assert.ok(focus.dispatch(move(1, 0)));
   assert.ok(focus.dispatch(release(99, 99, "none")));
   assert.equal(focus.capturedId, undefined);
   assert.deepEqual(seen, [
-    ["A", "press", "left"], ["B", "press", "wheel_down"], ["B", "move", "none"],
+    ["A", "press", "left"], ["B", "press", "wheel_down"],
     ["B", "release", "right"], ["A", "move", "left"], ["A", "release", "none"],
   ]);
 });
@@ -1036,4 +1035,28 @@ test("pointer-only controller drag can capture without taking focus and recover 
   assert.equal(focus.capturedId, undefined);
   focus.dispatch(release(2, 1));
   assert.deepEqual(events, ["press", "move", "cancel", "move"]);
+});
+
+test("a lost release cancels the old capture once, hit-tests hover and suppresses a late release", async t => {
+  const { focus, draw } = await setup(t, 12, 2);
+  const calls = [];
+  const tree = column({},
+    text("Drag", { id: "a", focusable: true, capturePointer: true,
+      onEvent(e) { calls.push("a:" + e.kind); }, onPointerCancel() { calls.push("cancel"); } }),
+    button("Other", { id: "b", onEvent(e) { calls.push("b:" + e.kind); } }));
+  draw(tree);
+  focus.dispatch(press(1, 0));
+  focus.dispatch(move(1, 1));
+  focus.dispatch(move(1, 1, "none"));
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(focus.id, "a");
+  assert.equal(focus.cancelPointer(), false);
+  draw(tree);
+  assert.ok(focus.dispatch(release(1, 1, "none")));
+  assert.deepEqual(calls, ["a:press", "a:move", "cancel", "b:move"]);
+  focus.dispatch(press(1, 0));
+  assert.equal(focus.cancelPointer(), true);
+  assert.equal(focus.cancelPointer(), false);
+  assert.ok(focus.dispatch(release(1, 1)));
+  assert.deepEqual(calls.slice(4), ["a:press", "cancel"]);
 });

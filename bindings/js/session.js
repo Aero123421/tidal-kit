@@ -312,7 +312,8 @@ export class SessionView {
     finally { this.#handling = false; }
   }
   #handle(e) {
-    if (e.type === "focus" || (e.type === "mouse" && e.cancelled)) {
+    if (e.type === "focus" || (e.type === "mouse" &&
+        (e.cancelled || (e.kind === "move" && e.button === "none")))) {
       this.cancelPointer();
       return false;
     }

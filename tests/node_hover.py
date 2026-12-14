@@ -32,7 +32,9 @@ function preview(cell) {
 const buttonProps = {
   id: "open", capturePointer: true,
   onActivate() { events.push("open"); },
+  onPointerCancel() { events.push("cancel"); },
   onEvent(e) {
+    if (e.kind === "move" && e.button === "none") { events.push("hover"); return true; }
     if (e.type === "mouse" && e.button === "left")
       events.push(e.pixel ? [e.kind, e.x, e.y, e.pixel.x, e.pixel.y] : e.kind);
   },
@@ -111,9 +113,11 @@ def test(name, script, pixels=False):
             wait(b"Pointer8")
             # A reactive hover update must not invalidate the current focus map
             # before the following real input. Drag outside the one-line button.
+            # The second gesture loses its release. Cancel it before hit-testing
+            # the hover, even when the late up arrives in this same read.
             actions = [b"a\r", b"\x1b[200~paste\x1b[201~", b"\x1b[<65;1;1M",
-                       b"\x1b[O", b"\x1b[I", b"\x1b[<0;2;2M", b"\x1b[<32;33;8M",
-                       b"\x1b[<0;33;8m", b"\tabc" + "海".encode() + b"\r"]
+                       b"\x1b[O", b"\x1b[I", b"\x1b[<0;2;2M\x1b[<32;33;8M\x1b[<0;33;8m",
+                       b"\x1b[<0;2;2M\x1b[<35;3;2M\x1b[<0;3;2m", b"\tabc" + "海".encode() + b"\r"]
             packet = b"".join(hover + action for action in actions)
             assert os.write(master, packet) == len(packet)
             wait("abc海".encode())
@@ -130,7 +134,8 @@ def test(name, script, pixels=False):
         else:
             assert b"\x1b[?1016" not in data and b"\x1b[16t" not in data
             assert seen == ["a", "open", "paste", "wheel", False, True,
-                            "press", "open", "move", "release", "abc海"], seen
+                            "press", "open", "move", "release",
+                            "press", "open", "cancel", "hover", "abc海"], seen
         assert termios.tcgetattr(slave) == before
         print("PASS", name, "measured image and pixel pointer" if pixels else "cell hover and input", "with teardown")
     finally:

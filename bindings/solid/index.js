@@ -88,6 +88,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         const current = next && clockFrame(next);
         painting = true;
         try {
+          if (next?.focused === false && focus.cancelPointer()) dirty = true;
           if (hover && sameSize()) dispatch(hover);
           publishingClock = !!next && next.focused !== false && sameSize();
           batch(() => {
@@ -146,7 +147,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
 
 /** Use Tidal's Node session for input decoding, terminal restoration and pacing. */
 export async function render(setup, options = {}) {
-  let root, hover;
+  let root, hover, held = false;
   try {
     await runApp({
       ...options,
@@ -156,10 +157,14 @@ export async function render(setup, options = {}) {
         hover = undefined;
       },
       onEvent(event) {
-        // A hover-driven commit can invalidate the hit map before the next
-        // key or click. Keep only trailing unpressed motion for the next draw.
-        hover = options.hover && event.type === "mouse" && event.kind === "move" &&
-          event.button === "none" ? event : undefined;
+        // Coalesce ordinary hover. The first buttonless motion after a press
+        // must end the gesture even if another event precedes the next draw.
+        const mouse = event.type === "mouse";
+        const motion = mouse && event.kind === "move" && event.button === "none";
+        hover = options.hover && motion && !held ? event : undefined;
+        if (mouse && event.kind === "press" && event.button === "left") held = true;
+        if (motion || (event.type === "focus" && !event.focused) ||
+            (mouse && event.kind === "release" && (event.button === "left" || event.button === "none"))) held = false;
         if (!hover) root?.dispatch(event);
       },
     });

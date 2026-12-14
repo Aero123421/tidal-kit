@@ -256,6 +256,15 @@ test("a release can finish a drag across focus gain, but never after blur or ref
   ed.draw(ui, box);
   assert.ok(ed.handle({ ...click(6, 1, "release"), button: "none" }));
   assert.equal(ed.selectedText, "海🐟");
+  for (const lost of [{ ...click(6, 1, "move"), button: "none" }, { type: "focus", focused: false }]) {
+    ed.handle(click(3));
+    ed.handle(click(5, 1, "move"));
+    assert.equal(ed.selectedText, "海");
+    assert.equal(ed.handle(lost), false);
+    assert.equal(ed.handle(click(6, 1, "move")), false);
+    assert.equal(ed.handle({ ...click(6, 1, "release"), button: "none" }), false);
+    assert.equal(ed.selectedText, "海");
+  }
   for (const change of [{ focused: false }, { width: 4 }, { x: 1 }, { y: 0 }]) {
     ed.draw(ui, box);
     ed.handle(click(3));

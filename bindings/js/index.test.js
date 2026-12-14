@@ -2044,3 +2044,24 @@ test("reset leaves another tree's shared viewport and hit map intact", async t =
   right.reset();
   assert.equal(viewport.handle(wheel), false);
 });
+
+test("Node forwards lost-release hover and blur without a stale drag tail or second resize cancellation", async t => {
+  const ui = await screen(t), host = terminal(), seen = [];
+  const session = runSession(ui, await core(), {
+    mouse: true, hover: true, focus: true,
+    draw() {}, onEvent(e) { seen.push(e.cancelled ? "cancel" : e.kind ?? e.type); },
+  }, host);
+  const send = bytes => host.stdin.emit("data", Buffer.from(bytes));
+  const down = "\x1b[<0;2;1M", drag = "\x1b[<32;3;1M", up = "\x1b[<0;4;1m";
+  await tick();
+  send(down + "\x1b[<35;3;1M" + drag + up + down + "\x1b[O\x1b[I" + up);
+  assert.deepEqual(seen, ["press", "move", "press", "focus", "focus"]);
+  send(down + "\x1b[<35;3;1M");
+  host.stdout.columns++;
+  host.stdout.emit("resize");
+  await tick();
+  send(down + drag + "\x1b[<3;4;1m");
+  assert.deepEqual(seen.slice(5), ["press", "move", "press", "move", "release"]);
+  send("\x03");
+  await session;
+});

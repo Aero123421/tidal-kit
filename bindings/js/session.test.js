@@ -264,6 +264,11 @@ test("mouse coordinates use the viewport origin, reject stale targets and releas
   assert.equal(view.handle(mouse(10, 3, "move")), false);
   assert.ok(view.handle(mouse(10, 9, "press", "wheel_up")));
   assert.equal(view.selection(), "二");
+  assert.ok(view.handle(mouse(10, 3)));
+  assert.equal(view.handle(mouse(10, 9, "move", "none")), false);
+  assert.equal(view.handle(mouse(10, 9, "move")), false);
+  assert.equal(view.handle(mouse(10, 9, "release", "none")), false);
+  assert.equal(view.selection(), "一");
   assert.ok(view.handle(mouse(7, 3)));
   assert.ok(view.collapsed(view.selected));
   view.handle(mouse(7, 3, "release"));

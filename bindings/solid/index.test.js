@@ -684,3 +684,31 @@ test("a squeezed Solid button cancels release and restores its own action after 
   root.dispatch(key("enter"));
   assert.equal(saves, 1);
 });
+
+test("hover, blur and an unfocused host frame each cancel once before a late release", async t => {
+  const events = [];
+  const options = {
+    id: "save", activateOn: "release", onActivate() { events.push("save"); },
+    onPointerCancel() { events.push("cancel"); },
+  };
+  const other = { id: "other", onEvent(e) { events.push(e.kind); } };
+  const { attach } = await surface(t);
+  const root = attach(() => () => column({}, button("Save", options), button("Other", other)));
+  const press = { type: "mouse", kind: "press", button: "left", x: 1, y: 0 };
+  const release = { ...press, kind: "release", button: "none" };
+  root.dispatch(press);
+  root.dispatch({ ...press, kind: "move", button: "none", y: 1 });
+  root.dispatch(release);
+  assert.deepEqual(events, ["cancel", "move"]);
+  for (const sendBlur of [true, false]) {
+    root.dispatch(press);
+    if (sendBlur) root.dispatch({ type: "focus", focused: false });
+    root.draw({ time: 1, delta: 0, focused: false });
+    root.draw({ time: 2, delta: 1, focused: false });
+    root.draw({ time: 3, delta: 1, focused: true });
+    root.dispatch(release);
+  }
+  root.dispatch(press);
+  root.dispatch(release);
+  assert.deepEqual(events, ["cancel", "move", "cancel", "cancel", "save"]);
+});

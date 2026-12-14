@@ -197,6 +197,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
 
   const sameSize = () => ui.width === size.get().width && ui.height === size.get().height;
   function refresh(frame) {
+    if (frame?.value.focused === false && focus.cancelPointer()) dirty = true;
     const { width, height } = ui;
     const resized = !sameSize();
     if (resized) dirty = true;
@@ -299,7 +300,7 @@ export async function render(element, options = {}) {
   const { fps, animating, ...settings } = options;
   if (animating !== undefined && typeof animating !== "function")
     throw new TypeError("Expected an animating() function");
-  let root, hover;
+  let root, hover, held = false;
   try {
     await runApp({
       ...settings, fps: fps ?? 24,
@@ -312,10 +313,14 @@ export async function render(element, options = {}) {
         hover = undefined;
       },
       onEvent(event) {
-        // A hover-driven commit can invalidate the hit map before the next
-        // key or click. Keep only trailing unpressed motion for the next draw.
-        hover = options.hover && event.type === "mouse" && event.kind === "move" &&
-          event.button === "none" ? event : undefined;
+        // Coalesce ordinary hover. The first buttonless motion after a press
+        // must end the gesture even if another event precedes the next draw.
+        const mouse = event.type === "mouse";
+        const motion = mouse && event.kind === "move" && event.button === "none";
+        hover = options.hover && motion && !held ? event : undefined;
+        if (mouse && event.kind === "press" && event.button === "left") held = true;
+        if (motion || (event.type === "focus" && !event.focused) ||
+            (mouse && event.kind === "release" && (event.button === "left" || event.button === "none"))) held = false;
         if (!hover) root?.dispatch(event);
       },
     });

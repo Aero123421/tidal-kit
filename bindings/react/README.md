@@ -90,7 +90,7 @@ A custom host can pass the current frame to `root.render(element, frame)` or `ro
 
 Keep `useKey`, `useInput` and control callbacks synchronous. Returning a promise raises a `TypeError`. To start a background command, handle both outcomes inside the callback, for example `() => { void save().then(showSaved, showError); }`.
 
-Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Resizing or receiving any other event discards the pending hover. Keys and clicks are dispatched immediately at a stable size. During startup and resize, Node waits for the new layout before dispatching keys and drops stale pointer reports. In a custom loop, `root.dispatch` stays immediate.
+Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). The first buttonless move during a left drag cancels it immediately and reaches the control under the pointer. Otherwise only the latest hover reaches the next draw. Resizing or receiving any other event discards the pending hover. Keys and clicks are dispatched immediately at a stable size. During startup and resize, Node waits for the new layout before dispatching keys and drops stale pointer reports. In a custom loop, `root.dispatch` stays immediate.
 
 Pass `measureCells: true` to `App.render` to read the pixel size of one cell from `useFrame().cellPixels`. The optional `{ width, height }` can be absent before the terminal replies or while it remeasures after a resize. Set `fps: 0` for event-driven rendering when using the hook only for measurements.
 

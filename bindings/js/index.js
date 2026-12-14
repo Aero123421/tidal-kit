@@ -2253,8 +2253,11 @@ export class Focus {
     return rec?.armed && liveButton(rec) ? rec.release.id : undefined;
   }
 
+  // A host can lose capture without receiving a terminal blur event.
+  cancelPointer() { return this.#cancelPointer(); }
+
   #cancelPointer() {
-    if (!this.#capture) return;
+    if (!this.#capture) return false;
     const { node } = this.#capture.target;
     this.#capture = undefined;
     // Ignore the remainder of a cancelled stream, including over a new
@@ -2265,6 +2268,7 @@ export class Focus {
     } finally {
       syncResult(node.options.onPointerCancel?.(), "onPointerCancel");
     }
+    return true;
   }
 
   #detachLists() {
@@ -2396,8 +2400,11 @@ export class Focus {
     // A button requires one uninterrupted left-button gesture. Custom
     // controllers retain their own policies for keys and other buttons.
     const held = this.#capture?.target;
-    if (held?.pointerFrame && (!livePointer(held) || (this.#active?.inputKey && !liveInput(this.#active)) ||
-        (event.type === "mouse" && event.kind === "move" && event.button === "none")))
+    // Buttonless motion ends a lost hold, then hit-tests as ordinary hover.
+    // A release with no button is instead a valid end to a left drag.
+    if (held && event.type === "mouse" && event.kind === "move" && event.button === "none")
+      this.#cancelPointer();
+    else if (held?.pointerFrame && (!livePointer(held) || (this.#active?.inputKey && !liveInput(this.#active))))
       this.#cancelPointer();
     else if (held?.release && (!liveButton(held) || event.type === "key" || event.type === "paste" ||
         (event.type === "mouse" && event.button !== "left" &&

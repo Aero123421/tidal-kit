@@ -303,6 +303,8 @@ export declare class Focus {
   readonly modalId: string | undefined;
   /** The current owner of a left-button drag, if any. */
   readonly capturedId: string | undefined;
+  /** Cancel the current gesture without changing focus. False when idle. */
+  cancelPointer(): boolean;
   /** A release button held inside its hit area. Undefined while dragged outside. */
   readonly pressedId: string | undefined;
   /** The current layout contains at least one custom view. */

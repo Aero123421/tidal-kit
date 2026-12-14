@@ -236,6 +236,7 @@ export class LineEditor {
   cancelPointer() { this.#drag = undefined; }
   #mouse(e) {
     const box = this.#bounds;
+    if (e.kind === "move" && e.button === "none") this.cancelPointer();
     const release = e.kind === "release";
     if (!box || (e.button !== "left" && !(release && e.button === "none"))) return false;
     const col = e.x - box.x;
