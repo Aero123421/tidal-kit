@@ -24,3 +24,12 @@ view({ draw() {}, handle() { return true; } });
 view(() => {}, { pointerOnly: true, focusable: false });
 // @ts-expect-error A keyboard target needs an ID.
 view(() => {}, { focusable: true });
+
+import { Focus } from "tidal-kit";
+import { bindTextInput } from "tidal-kit/browser-input";
+declare const entry: HTMLTextAreaElement;
+const focus = new Focus();
+const detach = bindTextInput(entry, focus, () => {}, { clipboard: [new LineEditor(), ui.textArea()] });
+// @ts-expect-error A control id can refer to a different editor after redraw.
+bindTextInput(entry, focus, () => {}, { clipboard: ["id"] });
+detach();

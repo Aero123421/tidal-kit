@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
@@ -2634,6 +2634,12 @@ export class Focus {
   get hasViews() { return this.#views; }
   get id() { return this.#active?.node.options.id; }
   get modalId() { return this.#dialog?.node.options.id; }
+
+  [clipboardEditor]() {
+    const rec = this.#active;
+    if (rec?.inputKey && !this.#pending && !this.#stale() && navigable(rec))
+      return rec.node.painter;
+  }
 
   /** Clipped layout rectangle of a visible control from the last draw. */
   bounds(id = this.id) {

@@ -1206,7 +1206,7 @@ function redraw() {
   mirror.value = note.value;
 }
 redraw();
-const detach = bindTextInput(entry, focus, redraw);
+const detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
 function dispose() {
   detach();
   screen.invalidate();
@@ -1216,7 +1216,9 @@ function dispose() {
 
 Call `dispose()` on unmount. The page owns DOM focus and Tab order. For multiple editors, set `focus.focus(id)` and redraw when the user selects one. Keep the input box visible near the editor. IME candidates follow its browser caret. To position it near the canvas caret, map `ui.textCursor` from cells to CSS pixels after drawing. Canvas draws individual glyphs in logical order and cannot shape joined Arabic text or reorder bidi runs. Use a native DOM editor when accessible selection, shaping or bidi navigation is essential.
 
-The bridge sends an IME commit once as a paste. Enter during composition stays with the IME. Changing focus, the document or the selection during composition or between `beforeinput` and `input` cancels the pending edit. If the browser omits the final candidate before `compositionend`, the bridge treats one matching `insertText` without a new keydown as a duplicate. Plain text paste and compositions default to 65,536 UTF-8 bytes. Override with a fourth argument `{ maxPasteBytes: 1048576 }`. Oversize edits are rejected whole. Arrow keys, Shift selection and Ctrl/Cmd+A and Z act on the Tidal editor. Copy from the read-only mirror. The bridge does not implement cutting, copying or app shortcuts. Avoid a second text or Enter handler on the target.
+The bridge sends an IME commit once as a paste. Enter during composition stays with the IME. Changing focus, the document or the selection during composition or between `beforeinput` and `input` cancels the pending edit. If the browser omits the final candidate before `compositionend`, the bridge treats one matching `insertText` without a new keydown as a duplicate. Plain text paste and compositions default to 65,536 UTF-8 bytes. Override with a fourth argument `{ maxPasteBytes: 1048576 }`. Oversize edits are rejected whole. Arrow keys, Shift selection and Ctrl/Cmd+A and Z act on the Tidal editor. Avoid a second text or Enter handler on the target.
+
+By default copy and cut stay with the browser. Pass `clipboard: [note]` to enable them on the entry box for specific `TextArea` or `LineEditor` instances. Keep password fields out of the list. Only the focused editor’s selection is copied as plain text. An empty selection or an ongoing IME composition leaves the clipboard alone. Cut uses the normal undoable deletion after the browser accepts the text for transfer. The OS can still block the final clipboard update.
 
 ### Limits to plan around
 

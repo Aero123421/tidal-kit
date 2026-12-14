@@ -1,6 +1,6 @@
 // A dedicated textarea holds only the browser's current composition. The
 // editor owns committed text, selection and history. No DOM work at import.
-import { inputSequence, tagInput } from "./input.js";
+import { clipboardEditor, inputSequence, tagInput } from "./input.js";
 
 const attached = new WeakMap();
 const keys = new Map(Object.entries({
@@ -14,7 +14,7 @@ const edits = new Map(Object.entries({
   historyUndo: "z", historyRedo: "y",
 }));
 
-export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } = {}) {
+export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, clipboard = [] } = {}) {
   if (target?.localName !== "textarea" || target.value !== "" || attached.has(target))
     throw new TypeError("Expected a dedicated empty textarea with no existing binding");
   if (typeof focus?.dispatch !== "function" || typeof redraw !== "function")
@@ -22,6 +22,8 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
   if (!Number.isInteger(maxPasteBytes) || maxPasteBytes < 0 || maxPasteBytes > 1048576)
     throw new RangeError("maxPasteBytes must be 0..1048576");
 
+  if (!Array.isArray(clipboard)) throw new TypeError("Expected an array of clipboard editors");
+  const allowed = new WeakSet(clipboard);
   let started, preedit, echo, pending, confirming = false, blurred = false;
   function send(event, start) {
     const tag = start === undefined ? undefined : tagInput(event, start);
@@ -44,8 +46,34 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
     e.preventDefault();
     e.stopPropagation();
   }
+  function blocked() {
+    return blurred || target.disabled || target.readOnly;
+  }
+  function copy(e) {
+    if (!e.isTrusted || !e.cancelable || e.defaultPrevented || !e.clipboardData ||
+        blocked() || composing(e) || target.value !== "") return;
+    const start = inputSequence();
+    const editor = focus[clipboardEditor]?.();
+    if (!allowed.has(editor)) return;
+    const text = editor.selectedText;
+    if (!text) return;
+    const data = e.clipboardData;
+    try {
+      data.setData("text/plain", text);
+      // A read-only or protected transfer can silently discard writes.
+      if (data.getData("text/plain") !== text) return;
+    } catch {
+      return;
+    }
+    command(e);
+    // Delete through ordinary editing so undo, onEdit and changes to
+    // selection, focus or document during the transfer are respected.
+    if (e.type === "cut" && attached.get(target) === handlers && !blocked() &&
+        focus[clipboardEditor]?.() === editor)
+      key("delete", "", start);
+  }
   function keydown(e) {
-    if (blurred || e.defaultPrevented) return;
+    if (blocked() || e.defaultPrevented) return;
     // Let the native IME use Enter and arrows without bubbling to app shortcuts.
     if (composing(e)) {
       if (e.key === "Enter") confirming = true;
@@ -76,7 +104,7 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
     let start = before ? inputSequence() : pending;
     pending = undefined;
     if (!before) target.value = "";
-    if (blurred || start === null || e.defaultPrevented || e.isComposing) return;
+    if (blocked() || start === null || e.defaultPrevented || e.isComposing) return;
     const edit = edits.get(type);
     if (type === "insertCompositionText" || type === "insertFromComposition" ||
         (confirming && edit === "enter")) {
@@ -122,7 +150,7 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
       target.value = "";
     },
     paste(e) {
-      if (blurred || e.defaultPrevented || !e.clipboardData) return;
+      if (blocked() || e.defaultPrevented || !e.clipboardData) return;
       command(e);
       echo = pending = undefined;
       if (!composing(e)) paste(e.clipboardData.getData("text/plain"), inputSequence());
@@ -140,11 +168,12 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
       const complete = preedit === e.data;
       preedit = undefined;
       const id = focus.id, modal = focus.modalId;
-      const committed = !blurred && start !== undefined && paste(e.data, start);
+      const committed = !blocked() && start !== undefined && paste(e.data, start);
       const repeat = committed && complete && id === focus.id && modal === focus.modalId;
       echo = e.data && { text: e.data, after: repeat ? committed : 0 };
     },
   };
+  if (clipboard.length) handlers.copy = handlers.cut = copy;
   attached.set(target, handlers);
   for (const [type, handle] of Object.entries(handlers)) target.addEventListener(type, handle);
   return function detach() {

@@ -258,3 +258,111 @@ test("routed edits and pointer selection cancel older multiline IME and beforein
   target.insert("京");
   assert.equal(note.value, "a京京c");
 });
+
+// A browser supplies a writable transfer only for its own clipboard events.
+// Model those calls directly. EventTarget tests also cover untrusted events.
+class ClipboardTarget extends Target {
+  listeners = new Map();
+  addEventListener(type, callback) {
+    this.listeners.set(type, callback);
+    super.addEventListener(type, callback);
+  }
+  removeEventListener(type, callback) {
+    this.listeners.delete(type);
+    super.removeEventListener(type, callback);
+  }
+  transfer(type, onWrite, props) {
+    let content, prevented = false;
+    this.listeners.get(type)?.({
+      type, isTrusted: true, cancelable: true, stopPropagation() {},
+      preventDefault() { prevented = true; },
+      clipboardData: {
+        setData(format, text) {
+          if (format === "text/plain") content = text;
+          onWrite?.();
+        },
+        getData(format) { return format === "text/plain" ? content : ""; },
+      }, ...props,
+    });
+    return prevented ? content : undefined;
+  }
+}
+
+test("browser copy and cut use only listed editors, preserve Unicode and support undo", async t => {
+  const { focus, line, note, ui, target } = await setup(t);
+  const entry = new ClipboardTarget();
+  let edits = 0;
+  const onEdit = () => edits++;
+  const paint = () => ui.draw(column({},
+    view(line, { id: "line", height: 1, onEdit }), view(note, { id: "note", onEdit })), { focus });
+  assert.throws(() => bindTextInput(entry, focus, paint, { clipboard: true }), /array/);
+  const detach = bindTextInput(entry, focus, paint, { clipboard: [line, note] });
+  t.after(detach);
+  for (const [id, editor, text] of [["line", line, "海🌊"], ["note", note, "京\r\n都"]]) {
+    editor.value = text;
+    paint();
+    focus.focus(id);
+    assert.equal(entry.transfer("cut"), undefined);
+    entry.key("a", { metaKey: true });
+    assert.equal(target.emit("copy"), false);
+    assert.equal(entry.emit("cut", { clipboardData: { setData() { throw Error("untrusted"); } } }), false);
+    assert.equal(entry.transfer("copy"), text);
+    assert.equal(editor.selectedText, text);
+    edits = 0;
+    assert.equal(entry.transfer("cut"), text);
+    assert.equal(editor.value, "");
+    assert.equal(edits, 1);
+    entry.key("z", { ctrlKey: true });
+    assert.equal(editor.value, text);
+    assert.equal(edits, 2);
+  }
+  detach();
+  assert.equal(entry.transfer("cut"), undefined);
+});
+
+test("clipboard ignores IME, private editors, stale layouts and failed transfers", async t => {
+  const { focus, line, note, ui, paint } = await setup(t);
+  const entry = new ClipboardTarget();
+  t.after(bindTextInput(entry, focus, paint, { clipboard: [line] }));
+  line.value = "abc";
+  note.value = "private";
+  paint();
+  line.selectAll();
+  note.selectBytes(0, 7);
+  focus.focus("note");
+  assert.equal(entry.transfer("copy"), undefined);
+  ui.draw(stack({}, modal({ id: "modal" }, view(note, { id: "line" }))), { focus });
+  assert.equal(entry.transfer("cut"), undefined);
+  assert.equal(note.value, "private");
+  paint();
+  focus.focus("line");
+  for (const clipboardData of [null, { setData() { throw Error("denied"); } },
+    { setData() {}, getData() { return ""; } }])
+    assert.equal(entry.transfer("cut", undefined, { clipboardData }), undefined);
+  entry.emit("compositionstart");
+  assert.equal(entry.transfer("cut"), undefined);
+  entry.emit("compositionend", { data: "" });
+  for (const key of ["disabled", "readOnly"]) {
+    entry[key] = true;
+    assert.equal(entry.transfer("cut"), undefined);
+    entry.key("Delete");
+    entry[key] = false;
+  }
+  assert.equal(line.selectedText, "abc");
+  entry.transfer("cut", () => line.select(1, 2));
+  assert.equal(line.selectedText, "b");
+  entry.transfer("cut", () => focus.focus("note"));
+  assert.equal(note.value, "private");
+  assert.equal(line.value, "abc");
+  focus.focus("line");
+  focus.invalidate();
+  assert.equal(entry.transfer("cut"), undefined);
+  paint();
+  line.value = "new";
+  line.selectAll();
+  assert.equal(entry.transfer("copy"), undefined);
+  paint();
+  ui.destroy();
+  assert.equal(entry.transfer("cut"), undefined);
+  assert.equal(line.value, "new");
+});

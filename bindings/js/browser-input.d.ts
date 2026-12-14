@@ -1,4 +1,5 @@
-import type { Focus } from "./index.js";
+import type { Focus, TextArea } from "./index.js";
+import type { LineEditor } from "./line-editor.js";
 
 /** Bind an empty, labelled textarea to an editor in a Focus tree. The app
  * owns DOM and Tidal focus, navigation between fields, and the visible value.
@@ -7,5 +8,11 @@ export declare function bindTextInput(
   target: HTMLTextAreaElement,
   focus: Focus,
   redraw: () => void,
-  options?: { /** Defaults to 65536 UTF-8 bytes, maximum 1048576. */ maxPasteBytes?: number },
+  options?: {
+    /** Defaults to 65536 UTF-8 bytes, maximum 1048576. */
+    maxPasteBytes?: number;
+    /** Opt in to browser copy and cut for these specific editors only.
+     * Never include a password field. Defaults to no clipboard output. */
+    clipboard?: readonly (LineEditor | TextArea)[];
+  },
 ): () => void;
