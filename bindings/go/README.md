@@ -404,6 +404,45 @@ the previous text but blocks submission until a successful edit, a successful
 tidal.AlignLeft, tidal.Style{FG: theme.Accent, BG: theme.BG, Attrs: tidal.Bold})`
 to keep emphasis and a glyph-aware ellipsis.
 
+### Align labelled inputs
+
+`FormRow` draws a label, a status marker and one line of supporting text.
+It leaves the input to your control. Here the row starts at (2, 1).
+The layout uses local coordinates, so convert `parts.Input` to absolute
+bounds once for both focus and painting.
+
+```go
+func drawHost(s *tidal.Surface, focus *tidal.FocusRouter, host *tidal.Field) error {
+    panel, err := s.View(tidal.Rect{X: 2, Y: 1, Width: 36, Height: 3})
+    if err != nil { return err }
+    theme := tidal.HighContrastLight()
+    row := tidal.FormRow{
+        Label: "Host", LabelWidth: 8, MinInput: 12, ReserveMessage: true,
+        Status: tidal.FormPending, Message: "Checking…",
+    }
+    parts, err := panel.FormRow(panel.Area(), row, theme)
+    if err != nil { return err }
+    input, err := panel.View(parts.Input)
+    if err != nil { return err }
+    area := input.Bounds()
+    id, err := focus.Sync(s, []tidal.FocusRegion{{ID: 1, Area: area, Capture: true}}, false)
+    if err != nil { return err }
+    return host.Draw(s, area, "example.org", id == 1, theme)
+}
+```
+
+Keep `host` and `focus` alive between draws. Enable `Options.Mouse` and
+pass each event to `focus.Handle`. If the returned target is 1, forward the
+original event to `host.Handle`, including absolute mouse coordinates.
+For multiple fields, register all inputs in one `Sync` call.
+
+Choose a common `LabelWidth` at least as wide as the longest label.
+`tidal.MeasureFormRow(width, 0, row)` returns the desired `Height` without
+drawing. A short pane can stack or clip the caption. `ReserveMessage` keeps
+the input stable while its status changes between `FormNormal` (no marker),
+`FormPending` (~), `FormValid` (+) and `FormInvalid` (!). Omit the theme in
+`Surface.FormRow` or `Canvas.FormRow` to use `DefaultTheme()`.
+
 ### Ignore stale validation results
 
 Keep all edits, checks and model updates on the UI goroutine. Each method
