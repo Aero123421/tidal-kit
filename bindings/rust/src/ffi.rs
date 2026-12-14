@@ -2,8 +2,8 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, Split, Theme, TracePlot,
-    Transition,
+    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, SeriesPoint, Split, Theme,
+    TracePlot, Transition,
 };
 use std::ffi::c_void;
 
@@ -391,6 +391,16 @@ extern "C" {
         count: u32,
         inverse: u32,
     ) -> u32;
+    pub fn tidal_series_nearest(x: *const Scale, xs: *const f64, count: u32, position: f64) -> u32;
+    pub fn tidal_series_points(
+        x: *const Scale,
+        y: *const Scale,
+        xs: *const f64,
+        ys: *const f64,
+        count: u32,
+        out: *mut SeriesPoint,
+        capacity: u32,
+    ) -> u32;
     pub fn tidal_trace_draw(
         ctx: Context,
         area: *const Rect,
@@ -417,6 +427,12 @@ extern "C" {
     pub fn tidal_trace_value(plot: *const TracePlot, y: u32, dots: u32, out: *mut f32) -> u32;
     pub fn tidal_brush_sync(brush: *mut Brush, area: *const Rect, count: u32) -> u32;
     pub fn tidal_brush_set(brush: *mut Brush, first: u32, end: u32) -> u32;
+    pub fn tidal_brush_set_directional(
+        brush: *mut Brush,
+        first: u32,
+        end: u32,
+        reverse: u32,
+    ) -> u32;
     pub fn tidal_brush_cancel(brush: *mut Brush) -> u32;
     pub fn tidal_brush_event(
         brush: *mut Brush,

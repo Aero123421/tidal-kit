@@ -285,6 +285,18 @@ impl Brush {
         }
     }
 
+    /// Like [Self::set], retaining the active end of a rebased selection.
+    /// For a right-to-left selection pass `true` to put the cursor at the
+    /// first sample. Shift+arrows then extend from that end.
+    pub fn set_directional(&mut self, range: Option<Range<usize>>, reverse: bool) -> Result<()> {
+        let (first, end) = bounds(range)?;
+        // SAFETY: exclusive brush, ordered endpoints and a 0/1 direction.
+        match unsafe { ffi::tidal_brush_set_directional(self, first, end, reverse.into()) } {
+            1 => Ok(()),
+            _ => Err(Error::InvalidTrace),
+        }
+    }
+
     /// Roll back a drag on lost capture. No effect outside a drag.
     pub fn cancel(&mut self) -> Result<BrushResult> {
         // SAFETY: exclusive access to initialized brush state.

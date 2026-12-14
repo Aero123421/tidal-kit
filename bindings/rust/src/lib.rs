@@ -88,7 +88,7 @@ pub use pixels::{
     PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
     PngOptions,
 };
-pub use scale::Scale;
+pub use scale::{Scale, SeriesPoint};
 pub use session::{DrawFrame, Session, SessionOptions, SessionStep, StopHandle};
 pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};
 use std::{
@@ -204,7 +204,7 @@ impl fmt::Display for Error {
                 "filter requires at most 1,048,576 labels, 64 MiB of data and a 512-byte query"
             }
             Self::InvalidTrace => "invalid trace size, extent, style, sample range or brush input",
-            Self::InvalidScale => "invalid axis endpoints or incompatible scale buffers",
+            Self::InvalidScale => "invalid axis endpoints, scale buffers or series ordering",
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
             Self::InvalidPopup => {
                 "popup dimensions, gap and rectangle endpoints must be at most 8192"

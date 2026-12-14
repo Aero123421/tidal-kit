@@ -2,6 +2,28 @@
 use crate::{check_abi, ffi, Error, Result};
 use std::mem::MaybeUninit;
 
+/// One projected sample from [Scale::points]. Coordinates retain subpixel precision.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeriesPoint {
+    pub x: f64,
+    pub y: f64,
+    index: u32,
+    start: u32,
+}
+
+impl SeriesPoint {
+    /// Original source row, including any preceding gaps or offscreen rows.
+    pub const fn index(self) -> usize {
+        self.index as usize
+    }
+
+    /// Start a new stroke here. Always true for the first point and after gaps.
+    pub const fn move_to(self) -> bool {
+        self.start != 0
+    }
+}
+
 /// A bounded mapping from data values (domain) to screen positions (range).
 /// Both pairs must have distinct finite endpoints. Either pair can descend.
 /// Endpoints map exactly. Values can coincide at the resolution of an f64.
@@ -103,6 +125,94 @@ impl Scale {
         // SAFETY: the output is exclusive and has at least capacity slots.
         let n = unsafe { ffi::tidal_scale_ticks(self, out.as_mut_ptr(), capacity as u32) };
         out.get(..n as usize).unwrap_or_default()
+    }
+
+    /// Find the original row nearest a screen position on this x axis.
+    /// Checks up to [Self::MAX_SAMPLES] finite, nondecreasing x values on
+    /// each call. Ties choose the first row. A row with missing y is still
+    /// inspectable. Returns None outside the range or with no visible rows.
+    pub fn nearest(&self, xs: &[f64], position: f64) -> Result<Option<usize>> {
+        if xs.len() > Self::MAX_SAMPLES {
+            return Err(Error::InvalidScale);
+        }
+        // SAFETY: read-only scale and bounded input live through the call.
+        let row = unsafe { ffi::tidal_series_nearest(self, xs.as_ptr(), xs.len() as u32, position) }
+            as usize;
+        if row > xs.len() {
+            return Err(Error::InvalidScale);
+        }
+        Ok((row < xs.len()).then_some(row))
+    }
+
+    /// Project a series with finite, nondecreasing x values in source order.
+    /// Each rounded x column retains its first, minimum, maximum and last
+    /// visible samples without duplicates. Nonfinite and out-of-domain y
+    /// values break the stroke. Other runs in the same column may disappear.
+    /// Use [Self::nearest] for inspection and the original data for analysis.
+    ///
+    /// ```
+    /// use tidal_kit::Scale;
+    /// let time = Scale::linear((0., 10.), (0., 120.))?;
+    /// let pressure = Scale::log((1., 100.), (60., 0.))?;
+    /// let xs = [0., 2., 3., 10.];
+    /// let p = time.points(&pressure, &xs, &[5., 10., f64::NAN, 20.])?;
+    /// assert_eq!(p.len(), 3);
+    /// assert!(p[2].move_to() && p[2].index() == 3);
+    /// assert_eq!(time.nearest(&xs, 36.)?, Some(2)); // inspect a gap
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn points(&self, y: &Scale, xs: &[f64], ys: &[f64]) -> Result<Vec<SeriesPoint>> {
+        let mut out = Vec::new();
+        self.points_into(y, xs, ys, &mut out)?;
+        Ok(out)
+    }
+
+    /// Reuse a vector for [Self::points] across redraws. Clears the output
+    /// even on error. Both arrays must have the same length up to 1,048,576.
+    pub fn points_into(
+        &self,
+        y: &Scale,
+        xs: &[f64],
+        ys: &[f64],
+        out: &mut Vec<SeriesPoint>,
+    ) -> Result<()> {
+        out.clear();
+        if xs.len() > Self::MAX_SAMPLES || xs.len() != ys.len() {
+            return Err(Error::InvalidScale);
+        }
+        if xs.is_empty() {
+            return Ok(());
+        }
+        // A few hundred columns usually fit in the first pass. The native
+        // function reports the full count even on a short write.
+        let mut needed = xs.len().min(1024);
+        loop {
+            out.try_reserve_exact(needed)
+                .map_err(|_| Error::Allocation)?;
+            let capacity = out.capacity().min(xs.len());
+            // SAFETY: both inputs are read-only, bounded and equally long.
+            // The exclusive output has room for capacity C-layout points.
+            let n = unsafe {
+                ffi::tidal_series_points(
+                    self,
+                    y,
+                    xs.as_ptr(),
+                    ys.as_ptr(),
+                    xs.len() as u32,
+                    out.as_mut_ptr(),
+                    capacity as u32,
+                )
+            } as usize;
+            if n > xs.len() {
+                return Err(Error::InvalidScale);
+            }
+            if n <= capacity {
+                // SAFETY: success initialized all n records, with no overlap.
+                unsafe { out.set_len(n) };
+                return Ok(());
+            }
+            needed = n;
+        }
     }
 
     /// Project up to [Self::MAX_SAMPLES] values in one native call. The output

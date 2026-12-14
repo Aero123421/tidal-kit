@@ -922,6 +922,10 @@ fn main() -> Result<()> {
 
 For live charts, keep the source data and call `time.project_into(&seconds, &mut columns)?` with a reusable, equal-length buffer. Each batch handles up to 1,048,576 samples. Map a click back to seconds with `time.invert(f64::from(column))`. A click in the label margin returns `None`.
 
+For a dense line, pass the **original data** to `time.points(&counts, &seconds, &readings)?`. Times must be finite and nondecreasing. Repeated timestamps are valid. Each rounded x column retains up to four samples in source order, covering its endpoints and extrema. Start a new stroke whenever `point.move_to()` is true to avoid joining gaps. Use `point.index()` for the original row, or `time.nearest(&seconds, pointer_x)?` to inspect a reading even if it was omitted from the line. For repeated draws, reuse a vector with `time.points_into(&counts, &seconds, &readings, &mut points)?`.
+
+If a linked `Brush` shows a different window of samples, rebase the half-open selection to its local indices. After syncing the new window, use `brush.set_directional(Some(first..end), true)?` to keep the cursor on the first sample of a right-to-left selection. Pass `false` for the last sample.
+
 ## Draw a clickable bar chart
 
 Pass a slice of `Bar` values to `ui.diverging_bars(area, &bars, BarOptions::default())?`. Each bar has unsigned `up` and `down` magnitudes and a `muted` flag. For example, use `Bar { up: 24, down: 7, muted: false }` for 24 additions and seven deletions. Set `selected: Some(i)` to highlight a zero-based source index. Use `logarithmic: true` for large differences in scale or `monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `Theme::DUSK` for widgets beside the chart.

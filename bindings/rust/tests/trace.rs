@@ -224,3 +224,25 @@ fn sample_limit_and_last_bucket() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn directional_brush_preserves_the_moving_end_after_rebasing() -> Result<()> {
+    let mut brush = Brush::default();
+    brush.sync(Rect::new(0, 0, 8, 2), 12)?;
+    brush.set_directional(Some(3..7), true)?;
+    assert_eq!(brush.cursor(), Some(3));
+    brush.handle(key(Key::Left, true))?;
+    assert_eq!(brush.range(), Some(2..7));
+    brush.set_directional(Some(2..usize::MAX), false)?;
+    assert_eq!(brush.cursor(), Some(11));
+    assert_eq!(
+        brush.set_directional(Some(std::ops::Range { start: 5, end: 1 }), true),
+        Err(Error::InvalidTrace)
+    );
+    assert_eq!(brush.range(), Some(2..12));
+    assert_eq!(brush.cursor(), Some(11));
+    brush.set_directional(None, true)?;
+    assert_eq!(brush.range(), None);
+    assert_eq!(brush.cursor(), None);
+    Ok(())
+}

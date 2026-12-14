@@ -110,3 +110,69 @@ fn batched_lengths_are_checked_before_writing() -> Result<()> {
     assert_eq!(batch[Scale::MAX_SAMPLES], 1.);
     Ok(())
 }
+
+#[test]
+fn nearest_uses_screen_distance_and_earliest_source_index() -> Result<()> {
+    let x = Scale::log((100., 1.), (0., 20.))?;
+    let xs = [0., 1., 10., 10., 100., 1000.];
+    assert_eq!(x.nearest(&xs, 10.)?, Some(2));
+    assert_eq!(x.nearest(&xs, 6.)?, Some(2)); // 25.1 is nearer 10 in both spaces
+    assert_eq!(x.nearest(&xs, 4.)?, Some(4)); // 39.8 is nearer 100 on screen
+    assert_eq!(x.nearest(&xs, -1.)?, None);
+    assert_eq!(x.nearest(&xs, f64::NAN)?, None);
+    assert_eq!(x.nearest(&[], 5.)?, None);
+    assert_eq!(x.nearest(&[0., 101.], 5.)?, None);
+    let linear = Scale::linear((0., 2.), (10., 0.))?;
+    assert_eq!(linear.nearest(&[0., 0., 2.], 5.)?, Some(0));
+    Ok(())
+}
+
+#[test]
+fn series_preserves_source_order_extrema_and_breaks_in_a_single_column() -> Result<()> {
+    let x = Scale::linear((0., 2.), (10., 0.))?;
+    let y = Scale::linear((0., 10.), (20., 0.))?;
+    let xs = [-1., 0., 0., 0., 0., 0., 0., 0., 1., 2., 3.];
+    let ys = [0., 4., 8., 5., f64::NAN, 1., 4., 3., -1., 7., 9.];
+    let p = x.points(&y, &xs, &ys)?;
+    let rows: Vec<_> = p.iter().map(|pt| (pt.index(), pt.move_to())).collect();
+    assert_eq!(
+        rows,
+        [(1, true), (2, false), (5, true), (7, false), (9, true)]
+    );
+    for pt in p {
+        assert_eq!(x.project(xs[pt.index()]), Some(pt.x));
+        assert_eq!(y.project(ys[pt.index()]), Some(pt.y));
+    }
+    Ok(())
+}
+
+#[test]
+fn series_checks_shape_retries_short_writes_and_reuses_storage() -> Result<()> {
+    let axis = Scale::linear((0., 4095.), (0., 4095.))?;
+    let xs: Vec<_> = (0..4096).map(f64::from).collect();
+    let mut points = axis.points(&axis, &xs, &xs)?;
+    assert_eq!(points.len(), 4096);
+    assert_eq!(points[4095].index(), 4095);
+    let ptr = points.as_ptr();
+    axis.points_into(&axis, &xs, &xs, &mut points)?;
+    assert_eq!(points.as_ptr(), ptr);
+    for bad in [[1., 0.], [1., f64::NAN], [0., f64::INFINITY]] {
+        assert_eq!(axis.nearest(&bad, 0.), Err(Error::InvalidScale));
+        assert_eq!(
+            axis.points_into(&axis, &bad, &[0., 1.], &mut points),
+            Err(Error::InvalidScale)
+        );
+        assert!(points.is_empty());
+    }
+    assert!(axis.points(&axis, &[], &[])?.is_empty());
+    assert!(axis.points(&axis, &xs, &xs[1..]).is_err());
+    let huge = vec![1.; Scale::MAX_SAMPLES + 1];
+    assert!(axis.nearest(&huge, 0.).is_err());
+    assert!(axis.points(&axis, &huge, &huge).is_err());
+    let limit = &huge[..Scale::MAX_SAMPLES];
+    assert_eq!(axis.nearest(limit, 1.)?, Some(0));
+    let dense = axis.points(&axis, limit, limit)?;
+    assert_eq!(dense.last().unwrap().index(), Scale::MAX_SAMPLES - 1);
+    assert!(dense.len() <= 4);
+    Ok(())
+}
