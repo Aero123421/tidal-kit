@@ -908,3 +908,32 @@ test("a normalized match spans the old cutoff on a single long line and survives
   view.handle(key("end"));
   assert.match(frame(ui, view), /END/);
 });
+
+test("session text stays readable on actual selection, diff and search backgrounds", async t => {
+  const ui = await screen(t, 84, 28), log = new Transcript();
+  log.push({ text: "# Status\n> note\n- list\n```js\nlet x = 1;\n```" });
+  log.push({ kind: "tool", state: "error", text: "failed" });
+  log.push({ state: "running", text: "checking" });
+  log.push({ kind: "diff", text: "@@ -7,2 +22,2 @@\n context\n-removed\n+added" });
+  for (const theme of ["light", "dark"]) {
+    const session = new SessionView(log, { theme });
+    const checked = new Set();
+    function verify() {
+      session.draw(ui);
+      for (let y = 0; y < ui.height; y++) for (let x = 0; x < ui.width; x++) {
+        const { text, fg, bg } = ui.cellAt(x, y);
+        if (!text.trim() || text === "─") continue;
+        const pair = fg + "/" + bg;
+        if (checked.has(pair)) continue;
+        checked.add(pair);
+        for (const mode of ["rgb", "indexed"])
+          assert.ok(ui.contrastRatio(fg, bg, mode) >= 4.5, theme + " " + mode + " " + pair + " " + text);
+      }
+    }
+    verify();
+    assert.match(ui.snapshot(), /-removed[\s\S]*\+added/);
+    for (let i = 0; i < log.length; i++) { session.select(i); verify(); }
+    session.find("removed");
+    verify();
+  }
+});
