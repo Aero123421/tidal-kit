@@ -10,6 +10,23 @@ We plan to ship compatible fixes in patch releases and compatible additions in m
 - **Rust and Go** own application state and concurrency. Both expose interactive and headless screens, event routing, drawing, search, editing, data grids and wakeups. The [API map](API.en.md) covers the differences, including Zig-specific forms and mailboxes. Check the [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) guides for target and linker requirements.
 - **C and WebAssembly** keep ABI 1. New native exports can require a newer library, so ship matching headers, libraries and bindings. **JavaScript** compatibility covers public ES modules and type declarations. Use the 2.x core with the corresponding React and Solid adapters.
 
+## Launch time and memory
+
+How quickly can you open a list of 100,000 jobs? [Jobs](JOBS.md) generates labels for just the visible rows. [Inspect](INSPECT.md) does more work before drawing. It computes a terrain map, draws two revisions and indexes their differences. Both examples run locally without downloading data.
+
+| Linux x86-64 program | Executable bytes | Median ms | p95 ms | Median RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Jobs | 212,304 | 2.23 | 4.84 | 404 |
+| Projects | 352,416 | 2.18 | 5.86 | 560 |
+| Compose | 288,088 | 2.08 | 2.95 | 560 |
+| Plot | 546,720 | 2.88 | 5.65 | 948 |
+| Inspect | 611,728 | 68.62 | 111.49 | 5,104 |
+| Studio | 752,560 | 2.99 | 8.18 | 1,184 |
+
+The [runner](../bench/launch.py) opened a fresh 96 × 24 pseudo-terminal for each launch. It timed Python's process creation through receipt of the complete first frame and then read the child's resident memory from `smaps_rollup`. Every frame had to match a reference byte for byte. Ctrl+C had to restore the terminal settings.
+
+Each program ran once to warm the cache, then 60 times in rotating order on a shared Linux host with a four-CPU quota. The apps used cells and reduced motion. This excludes terminal display time, cold storage and image protocols. The RSS sample captures memory just after the frame arrives. Peak memory can be higher. See the [360 trials and executable hashes](../reports/launch-2.0.0.json). To reproduce with the full SDK on Linux x86-64, run `python3 -I bench/launch.py --prefix dist/linux-x64 --rounds 60`.
+
 ## Rendering endurance
 
 Run `zig build soak -j1 -Doptimize=ReleaseSafe -- 14400` with Zig 0.14.1. In a four-hour Linux x64 run, the [workload](../bench/soak.zig) completed 304,947,200 frames in 297,800 batches. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes across the run. The sink discarded output. These figures measure the renderer and exclude terminal display speed and process RSS.

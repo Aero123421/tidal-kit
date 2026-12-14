@@ -181,8 +181,10 @@ test "complete the invoice project" {
 | [`zig build sheet`](docs/SHEET.ja.md) | 日照時間の表をキーボードで矩形選択する。 |
 | [`zig build logs`](docs/LOGS.ja.md) | 複数のログからエラーを探し、仕切りを動かして前後を読む。 |
 | [`zig build review -- --base HEAD~1 --map`](docs/GIT-REVIEW.md) | [変更の分布図](docs/git-review-map.svg)からファイルを開く。Git と 2 件以上のコミットが必要。 |
-| [`zig build jobs`](docs/JOBS.md) | End で 10 万件の最後に移動する。 |
+| [`zig build jobs`](docs/JOBS.md) | End で 10 万件の最後に移動する。行のラベルを作るのは表示範囲だけ。 |
 | [`zig build demo`](docs/GRAPHICS.md#horizon) | 波を調べ、結び目を回し、Unicode 文字の中身を見る。 |
+
+Linux x86-64 版 Jobs の実行ファイルは約 207 KiB です。キャッシュを温めて 60 回起動したとき、擬似端末に最初の画面が届くまでの中央値は **2.23 ms** でした。[6 つのアプリの起動時間とメモリ使用量](docs/PERFORMANCE.md#起動時間とメモリ)を掲載しています。
 
 ブラウザーで試すには、HTML の生ファイルをダウンロードして手元で開きます。[Horizon](TidalDemo.html) · [部品ギャラリー](TidalKit.html) · [Studio](TidalStudio.html) · [セッション閲覧](TidalSession.html)
 

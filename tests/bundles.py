@@ -2,6 +2,7 @@
 import argparse
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -88,10 +89,59 @@ def bundles(version):
     print("PASS standalone skill matches the SDK")
 
 
+def startup(report):
+    runner = ROOT / "bench/launch.py"
+    if (report["runnerSha256"] != sha256(runner.read_bytes()).hexdigest()
+            or set(report["apps"]) != {"jobs", "projects", "compose", "plot", "inspect", "studio"}
+            or (report["width"], report["height"], report["rounds"]) != (96, 24, 60)
+            or report["columns"] != ["launchNs", "rssKiB"]):
+        raise ValueError("Launch measurement inputs changed")
+    count = report["rounds"]
+    for name, case in report["apps"].items():
+        binary = (DIST / "linux-x64/bin" / name).read_bytes()
+        if (case["sha256"] != sha256(binary).hexdigest() or len(binary) != case["bytes"]
+                or case["frameBytes"] <= 0 or not re.fullmatch("[a-f0-9]{64}", case["frameSha256"])
+                or len(case["trials"]) != count
+                or any(ns <= 0 or rss <= 0 for ns, rss in case["trials"])):
+            raise ValueError(f"Invalid launch evidence for {name}")
+        times, memory = map(sorted, zip(*case["trials"]))
+        middle = math.ceil(count / 2) - 1
+        if (round(times[middle] / 1e6, 3) != case["p50ms"]
+                or round(times[math.ceil(count * .95) - 1] / 1e6, 3) != case["p95ms"]
+                or memory[middle] != case["p50rssKiB"]):
+            raise ValueError(f"Launch percentiles disagree with the trials for {name}")
+    print("PASS six launch binaries and all 360 measured starts")
+
+
+def editing(report, seconds, rate, *, packaged):
+    paths = [ROOT / "bench/interactive.py"]
+    if packaged:
+        paths.extend([ROOT / "bindings/python/tidal.py", DIST / "linux-x64/lib/libtidal.so"])
+    if any(report["sha256"][p.name] != sha256(p.read_bytes()).hexdigest() for p in paths):
+        raise ValueError("Interactive benchmark inputs changed")
+    samples = report["samples"]
+    latency = report["twoRoundTripsMs"]
+    if (report["requestedSeconds"] != seconds or report["targetCyclesPerSecond"] != rate
+            or report["elapsedSeconds"] < seconds or not report["terminalRestored"]
+            or report["resizes"] != (report["cycles"] - 1) // 20
+            or report["outputBytes"] <= 0 or len(samples) < seconds // 300
+            or samples[-1]["cycles"] != report["cycles"]
+            or samples[-1]["seconds"] != report["elapsedSeconds"]
+            or len({s["fds"] for s in samples}) != 1 or any(s["rss"] <= 0 for s in samples)
+            or any(a["cycles"] > b["cycles"] or a["seconds"] > b["seconds"]
+                   for a, b in zip(samples, samples[1:]))
+            or not 0 <= latency["p50"] <= latency["p95"] <= latency["p99"] <= latency["maximum"]):
+        raise ValueError("Incomplete interactive benchmark")
+    print(f"PASS {seconds}s of interaction at a target of {rate} cycles per second")
+
+
 def evidence(version):
     # A locally rebuilt SDK may have valid binaries with different hashes.
     # Only request this comparison for the exact build under review.
     reports = ROOT / "reports"
+    startup(json.loads((reports / f"launch-{version}.json").read_bytes()))
+    # The twelve-hour run predates the packaged binding. Its driver is unchanged.
+    editing(json.loads((reports / f"interactive-{version}.json").read_bytes()), 43200, 4, packaged=False)
     baseline = (ROOT / "tests/compat.c").read_text(encoding="utf-8")
     abi_symbols = len(re.findall(r"^(?:NATIVE_)?API\(tidal_\w+,", baseline, re.M))
     targets = {*POSIX_TARGETS, "windows-x64"}
