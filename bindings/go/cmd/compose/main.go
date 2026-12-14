@@ -54,20 +54,24 @@ func (c *compose) Event(e ui.Event) ui.Action {
 }
 
 func (c *compose) Draw(s *ui.Surface) error {
-	theme := ui.DefaultTheme()
+	theme, err := ui.ThemePreset(ui.PresetHarbor)
+	if err != nil {
+		return err
+	}
 	if err := s.Clear(theme.BG); err != nil {
 		return err
 	}
 	area := s.Area()
 	frame, live := s.FrameInfo()
 	focused := !live || frame.Focused
-	state, err := c.editor.SubmissionState()
-	if err != nil {
-		return err
-	}
-	rejected := state == ui.SubmitRejected
-	if area.Height == 1 && !rejected {
-		return c.editor.Draw(s, area, focused, theme)
+	if area.Height == 1 {
+		state, err := c.editor.SubmissionState()
+		if err != nil {
+			return err
+		}
+		if state != ui.SubmitRejected {
+			return c.editor.Draw(s, area, focused, theme)
+		}
 	}
 	rows, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
 	if err != nil {
@@ -83,40 +87,88 @@ func (c *compose) Draw(s *ui.Surface) error {
 	if err := c.editor.Draw(s, inside, focused, theme); err != nil {
 		return err
 	}
-	return s.Label(rows[1], footerHint(rows[1].Width, rejected), ui.AlignCenter, theme)
+	state, err := c.editor.SubmissionState()
+	if err != nil {
+		return err
+	}
+	return drawFooter(s, rows[1], state, theme)
 }
 
-func footerHint(width int, rejected bool) string {
-	// These labels are ASCII, so each byte takes one cell.
-	hints := []string{
-		"Ctrl+S Submit   Enter New line   Esc Cancel",
-		"Ctrl+S Submit  Enter Newline  Esc",
-		"Ctrl+S Submit  Esc Cancel",
-		"Ctrl+S Esc",
-		"^S Esc",
-	}
-	fallback := "Esc"
-	if rejected {
-		hints = []string{
-			"Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
-			"Input rejected  64 KiB max  F2 Keep",
-			"Input rejected  F2 Keep",
-			"Input rejected  F2",
-			"Rejected F2",
-			"Err F2",
+func drawFooter(s *ui.Surface, row ui.Rect, state ui.SubmissionState, theme ui.Theme) error {
+	w := row.Width
+	style := theme.HintStyle()
+	switch state {
+	case ui.SubmitReady:
+		style.Alignment = ui.AlignCenter
+		if w >= 43 {
+			style.Gap = 3
 		}
-		fallback = "Err"
-	}
-	for _, hint := range hints {
-		if len(hint) <= width {
-			return hint
+		bare := ""
+		items := []ui.Hint{
+			{Key: "Ctrl+S", Priority: 2},
+			{Key: "Enter", Label: "Newline"},
+			{Key: "Esc", Label: "Cancel", Compact: &bare, Priority: 1},
 		}
+		if w >= 6 && w < 10 {
+			items[0].Key = "^S"
+		}
+		if w >= 17 {
+			items[0].Label = "Submit"
+		}
+		if w >= 39 {
+			items[1].Label = "New line"
+		}
+		_, err := s.Hints(row, items, style)
+		return err
+	case ui.SubmitPendingPaste:
+		text := "Pasting…"
+		if w < 8 {
+			text = "…"
+		}
+		return s.LabelStyle(row, text, ui.AlignLeft, *style.Label)
+	case ui.SubmitRejected:
+		system := ui.DesignSystem{Theme: &theme}
+		warning, err := system.Style(ui.PartWarning, 0)
+		if err != nil {
+			return err
+		}
+		if _, err := s.Text(row.X, row.Y, "!", warning); err != nil || w <= 2 {
+			return err
+		}
+		reason := ""
+		switch {
+		case w >= 38:
+			reason = "Input rejected  Edit or "
+		case w >= 32:
+			reason = "Rejected  Edit or "
+		case w >= 19:
+			reason = "Rejected  "
+		}
+		n, err := s.Text(row.X+2, row.Y, reason, ui.Style{FG: theme.FG, BG: theme.BG})
+		if err != nil {
+			return err
+		}
+		keys := []ui.Hint{{Key: "F2"}, {Key: "Esc"}}
+		if w >= 51 {
+			keys[0].Label, keys[1].Label = "Keep draft", "Cancel"
+		} else if w >= 9 {
+			keys[0].Label = "Keep"
+		}
+		if w < 24 {
+			keys = keys[:1]
+		}
+		style.Gap = w // Align Esc with the right edge.
+		row.X += 2 + n
+		row.Width -= 2 + n
+		_, err = s.Hints(row, keys, style)
+		return err
 	}
-	return fallback
+	return ui.ErrABI
 }
 
 const usage = `usage: compose [--snapshot] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+After rejected input, edit or press F2 to keep the draft (64 KiB max).
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.

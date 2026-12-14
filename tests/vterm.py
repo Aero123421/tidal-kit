@@ -268,6 +268,18 @@ def compose(session, snapshot):
     session.check_input_position(2, 15)
     session.expect(keys=b"\x1a", exact=blank)
     session.expect(keys=b"\x19", exact=snapshot)
+    # A Ctrl+S in the rejecting read must neither close the editor nor
+    # display Submit. Keep the input anchor on the original draft.
+    rejected = session.expect("! Input rejected  Edit or F2 Keep draft", "Esc Cancel",
+                              keys=paste("bad\x13") + b"\x13")
+    if "Submit" in rejected or rejected.splitlines()[:-1] != snapshot.splitlines()[:-1]:
+        raise AssertionError(f"unexpected change to a rejected draft\n{rejected}")
+    session.check_input_position(2, 15)
+    warning = "! Rejected  F2 Keep  Esc"
+    session.check_resize((24, 3), "日本語のガイド", warning, cursor=(1, 14))
+    session.check_resize((24, 1), exact=warning)
+    session.expect("日本語のガイド", keys=b"\x1bOQ")
+    session.check_input_position(0, 14)
     session.check_resize((34, 7), "日本語のガイド", "╰" + "─" * 32 + "╯", cursor=(2, 15))
     session.check_resize((60, 12), exact=snapshot, cursor=(2, 15))
     session.finish(b"\x13", DRAFT.encode())

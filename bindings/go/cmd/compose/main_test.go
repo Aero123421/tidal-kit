@@ -111,10 +111,13 @@ func TestComposeRequiresRecovery(t *testing.T) {
 			t.Fatalf("want %q at %dx%d, got %q, %v", want, w, h, grid, err)
 		}
 	}
+	show(60, 3, "Ctrl+S Submit   Enter New line   Esc Cancel")
+	show(36, 3, "Ctrl+S Submit  Enter Newline  Esc")
 	show(12, 1, "draft")
 	feed("!\x1b[D\x1b[200~\x1b[201~\x13\x13")
-	show(12, 1, "Rejected F2")
-	show(30, 2, "Input rejected  F2 Keep")
+	show(1, 1, "!")
+	show(12, 1, "! F2 Keep")
+	show(24, 2, "! Rejected  F2 Keep  Esc")
 	if screen.Finished() || app.output != nil || !rejected(t, editor) {
 		t.Fatal("submitted stale text")
 	}
@@ -147,6 +150,19 @@ func TestCommandsDuringPaste(t *testing.T) {
 	}
 	if state, err := editor.SubmissionState(); err != nil || state != ui.SubmitPendingPaste {
 		t.Fatal(state, err)
+	}
+	for width, expected := range map[int]string{1: "…", 8: "Pasting…"} {
+		s, err := ui.New(width, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := app.Draw(s); err != nil {
+			t.Fatal(err)
+		}
+		if grid, err := s.Snapshot(); err != nil || !strings.HasSuffix(grid, expected) {
+			t.Fatal(grid, err)
+		}
 	}
 	app.Event(ui.Event{Kind: ui.PasteEnd})
 	if app.Event(submit) != ui.Quit || app.output == nil || *app.output != "x" {

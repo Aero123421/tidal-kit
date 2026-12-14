@@ -41,6 +41,7 @@ class Cases:
         self.assertIn("Compose", rows[0])
         self.assertIn("Release notes", rows[1])
         self.assertIn("日本語のガイド", rows[2])
+        self.assertEqual(rows[-1].strip(), "Ctrl+S Submit   Enter New line   Esc Cancel")
         return rows
 
     def test_snapshot(self):
@@ -63,7 +64,7 @@ class Cases:
             help_text = self.headless(flag)
             self.assertEqual(help_text.returncode, 0)
             self.assertEqual(help_text.stderr, b"")
-            for option in (b"--wrap=word", b"--wrap=glyph", b"--wrap=prose", b"--snapshot"):
+            for option in (b"--wrap=word", b"--wrap=glyph", b"--wrap=prose", b"--snapshot", b"F2", b"64 KiB"):
                 self.assertIn(option, help_text.stdout)
         for args in (("--wrap",), ("--wrap=none",), ("--snapshot", "--snapshot"),
                      ("--wrap=word", "--wrap=word"), ("--wrap=glyph", "--wrap=word"),
@@ -105,18 +106,36 @@ class Cases:
         self.expect("\x1b[0m\x1b[2;10H")
         self.close_editor("XY日本語Z")
 
+    def expect_hints(self, *parts):
+        # A real PTY has SGR changes between each key and its description.
+        for part in parts:
+            self.expect(part)
+
     def test_footer_resize(self):
         self.start_editor()
-        self.expect("Ctrl+S Submit   Enter New line   Esc Cancel")
+        self.expect_hints("Ctrl+S", "Submit", "Enter", "New line", "Esc", "Cancel")
         self.resize(36, 8)
-        self.expect("Ctrl+S Submit  Enter Newline  Esc")
-        self.command(paste("bad\x13"), "Input rejected  64 KiB max  F2 Keep")
+        self.expect_hints("Ctrl+S", "Submit", "Enter", "Newline", "Esc")
+        self.command(paste("bad\x13"), "Rejected  Edit or")
+        self.expect_hints("F2", "Keep", "Esc")
         self.resize(18, 6)
-        self.expect("Input rejected  F2")
-        self.command(b"!", "Ctrl+S Esc")
+        self.expect_hints("!", "F2", "Keep")
+        self.command(b"!", "Ctrl+S")
+        self.expect_hints("Submit", "Esc")
         self.resize(28, 7)
-        self.expect("Ctrl+S Submit  Esc Cancel")
+        self.expect_hints("Ctrl+S", "Submit", "Esc", "Cancel")
         self.close_editor("!")
+
+    def test_receiving_paste_during_resize(self):
+        self.start_editor()
+        chunk = b"draft\x1b[200~first"
+        self.assertEqual(os.write(self.master, chunk), len(chunk))
+        self.expect("draft")
+        self.resize(37, 4)
+        self.expect("Pasting")
+        self.command(b"\nlast\x1b[201~", "last")
+        self.expect_hints("Ctrl+S", "Submit")
+        self.close_editor("draftfirst\nlast")
 
     def test_multiline_resize(self):
         self.start_editor()
@@ -160,7 +179,8 @@ class Cases:
         self.expect("draft")
         self.resize(24, 1)
         self.expect("draft")
-        self.command(paste("bad\x13") + b"\x13", "F2 Keep")
+        self.command(paste("bad\x13") + b"\x13", "Rejected")
+        self.expect_hints("F2", "Keep", "Esc")
         self.command(b"\033OQ", "draft")
         self.close_editor("draft")
 
@@ -201,8 +221,10 @@ class Cases:
         self.start_editor()
         self.command(b"keep", "keep")
         # A following Ctrl+S in the same read cannot submit the old value.
-        self.command(paste("bad\x13\x1b\x03") + b"\x13", "Edit or F2 Keep")
-        self.command(b"\033[D\033[C\x13", "Edit or F2 Keep")
+        self.command(paste("bad\x13\x1b\x03") + b"\x13", "Edit or")
+        self.expect_hints("F2", "Keep draft", "Esc", "Cancel")
+        self.command(b"\033[D\033[C\x13", "Edit or")
+        self.expect_hints("F2", "Keep draft")
         self.command(b"!", "keep!")
         self.close_editor("keep!")
 
@@ -217,8 +239,10 @@ class Cases:
             self.assertTrue(select.select([], [self.master], [], TIMEOUT)[1])
             packet = packet[os.write(self.master, packet[:512]):]
         self.expect("xxxxxxxx")
-        self.command(b"!\x13", "Edit or F2 Keep")
-        self.command(b"\033OQ", "Ctrl+S Submit")  # F2 keeps all 64 KiB without submitting
+        self.command(b"!\x13", "Edit or")
+        self.expect_hints("F2", "Keep draft")
+        self.command(b"\033OQ", "Ctrl+S")  # F2 keeps all 64 KiB without submitting
+        self.expect("Submit")
         self.close_editor(text)
 
     def test_escape(self):
@@ -235,7 +259,8 @@ class Cases:
         self.start_editor()
         # Ctrl+C inside a complete paste remains data. Reject the paste
         # without executing either shortcut or losing the original draft.
-        self.command(b"draft" + paste("\x03\x13"), "Edit or F2 Keep")
+        self.command(b"draft" + paste("\x03\x13"), "Edit or")
+        self.expect_hints("F2", "Keep draft")
         packet = b"!\033[I\033[200~unfinished"
         self.assertEqual(os.write(self.master, packet), len(packet))
         self.expect("draft!")

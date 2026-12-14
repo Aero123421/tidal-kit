@@ -5,8 +5,9 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run_standalone, Action, Align, App, EditResult, Event, Key, Options, Result, SubmissionState,
-    TestScreen, TextArea, Theme, Tidal, Track::*, Wrap,
+    run_standalone, Action, Align, App, DesignPart, DesignSystem, EditResult, Event, Hint,
+    HintStyle, Key, Options, Rect, Result, SubmissionState, TestScreen, TextArea, Theme,
+    ThemePreset, Tidal, Track::*, Wrap,
 };
 
 struct Compose {
@@ -64,11 +65,10 @@ impl App for Compose {
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
-        let theme = Theme::HIGH_CONTRAST_DARK;
+        let theme = Theme::preset(ThemePreset::Harbor)?;
         ui.clear(theme.bg);
         let [body, footer] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
-        let rejected = self.editor.submission_state() == SubmissionState::Rejected;
-        if ui.height() == 1 && !rejected {
+        if ui.height() == 1 && self.editor.submission_state() != SubmissionState::Rejected {
             return self.editor.draw(ui, footer, self.focused, theme);
         }
         let inner = if body.h >= 3 && body.w >= 5 {
@@ -77,40 +77,79 @@ impl App for Compose {
             body
         };
         self.editor.draw(ui, inner, self.focused, theme)?;
-        let help = footer_hint(footer.w, rejected);
-        ui.label(footer, help, Align::Center, theme)
+        draw_footer(ui, footer, self.editor.submission_state(), theme)
     }
 }
 
-fn footer_hint(width: u32, rejected: bool) -> &'static str {
-    // These labels are ASCII, so each byte takes one cell.
-    let hints: &[&str] = if rejected {
-        &[
-            "Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
-            "Input rejected  64 KiB max  F2 Keep",
-            "Input rejected  F2 Keep",
-            "Input rejected  F2",
-            "Rejected F2",
-            "Err F2",
-        ]
-    } else {
-        &[
-            "Ctrl+S Submit   Enter New line   Esc Cancel",
-            "Ctrl+S Submit  Enter Newline  Esc",
-            "Ctrl+S Submit  Esc Cancel",
-            "Ctrl+S Esc",
-            "^S Esc",
-        ]
-    };
-    hints
-        .iter()
-        .copied()
-        .find(|hint| hint.len() <= width as usize)
-        .unwrap_or(if rejected { "Err" } else { "Esc" })
+fn draw_footer(ui: &mut Tidal, row: Rect, state: SubmissionState, theme: Theme) -> Result<()> {
+    let w = row.w;
+    let mut style = HintStyle::themed(theme);
+    match state {
+        SubmissionState::Ready => {
+            style.alignment = Align::Center;
+            style.gap = if w >= 43 { 3 } else { 2 };
+            let submit = if (6..10).contains(&w) { "^S" } else { "Ctrl+S" };
+            let items = [
+                Hint {
+                    priority: 2,
+                    ..Hint::new(submit, if w >= 17 { "Submit" } else { "" })
+                },
+                Hint::new("Enter", if w >= 39 { "New line" } else { "Newline" }),
+                Hint {
+                    priority: 1,
+                    compact: Some(""),
+                    ..Hint::new("Esc", "Cancel")
+                },
+            ];
+            ui.hints(row, &items, style)?;
+        }
+        SubmissionState::PendingPaste => {
+            let text = if w >= 8 { "Pasting…" } else { "…" };
+            ui.label_style(row, text, Align::Left, style.label)?;
+        }
+        SubmissionState::Rejected => {
+            let system = DesignSystem {
+                theme: Some(theme),
+                ..Default::default()
+            };
+            let warning = system.style(DesignPart::Warning, Default::default())?;
+            ui.text(row.x, row.y, "!", warning)?;
+            if w <= 2 {
+                return Ok(());
+            }
+            let reason = match w {
+                38.. => "Input rejected  Edit or ",
+                32.. => "Rejected  Edit or ",
+                19.. => "Rejected  ",
+                _ => "",
+            };
+            let x = 2 + ui.text(
+                row.x + 2,
+                row.y,
+                reason,
+                tidal_kit::Style::new(theme.fg, theme.bg),
+            )?;
+            let keep = match w {
+                51.. => "Keep draft",
+                9.. => "Keep",
+                _ => "",
+            };
+            let keys = [
+                Hint::new("F2", keep),
+                Hint::new("Esc", if w >= 51 { "Cancel" } else { "" }),
+            ];
+            let actions = Rect::new(row.x + x, row.y, w - x, 1);
+            style.gap = w; // Align Esc with the right edge.
+            ui.hints(actions, &keys[..if w >= 24 { 2 } else { 1 }], style)?;
+        }
+        SubmissionState::Invalid => return Err(tidal_kit::Error::TextArea),
+    }
+    Ok(())
 }
 
 const USAGE: &str = "usage: compose [--snapshot] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+After rejected input, edit or press F2 to keep the draft (64 KiB max).
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.
@@ -198,6 +237,11 @@ mod tests {
         assert_eq!(app.event(submit), Action::Redraw);
         assert!(app.output.is_none());
         assert_eq!(app.editor.submission_state(), SubmissionState::PendingPaste);
+        for (width, expected) in [(1, "…"), (8, "Pasting…")] {
+            let mut ui = Tidal::new(width, 2)?;
+            app.draw(&mut ui)?;
+            assert!(ui.snapshot()?.ends_with(expected));
+        }
         app.event(Event::PasteEnd);
         assert_eq!(app.event(submit), Action::Quit);
         assert_eq!(app.output.transpose()?.as_deref(), Some("x"));
@@ -217,9 +261,15 @@ mod tests {
             screen.paste(b"bad\x00");
             screen.feed(b"\x13\x1b[D\x1b[C\x13");
             screen.paste(b"");
-            screen.resize(12, 1)?;
-            screen.step(Duration::ZERO)?;
-            assert!(screen.snapshot()?.contains("Rejected F2"));
+            for (width, expected) in [
+                (1, "!"),
+                (12, "! F2 Keep"),
+                (24, "! Rejected  F2 Keep  Esc"),
+            ] {
+                screen.resize(width, 1)?;
+                screen.step(Duration::ZERO)?;
+                assert!(screen.snapshot()?.contains(expected));
+            }
             assert!(!screen.finished());
             screen.feed(recovery);
             screen.timeout();

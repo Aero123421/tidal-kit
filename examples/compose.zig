@@ -28,41 +28,53 @@ const Compose = struct {
         return if (result == .ignored) .ignore else .redraw;
     }
 
-    pub fn draw(self: *Compose, canvas: ui.Canvas, _: ui.app.Frame) void {
-        const theme: ui.widgets.Theme = .{};
+    pub fn draw(self: *Compose, canvas: ui.Canvas, frame: ui.app.Frame) void {
+        const system: ui.design.System = .{};
+        const theme = system.theme;
         canvas.clear(theme.normal());
+        const state = self.draft.submissionState();
+        if (canvas.h == 1 and state != .rejected) return self.draft.draw(canvas, frame.focused, theme);
         const rows = ui.layout.split(canvas, .vertical, 0, &.{ .{ .flex = 1 }, .{ .fixed = 1 } });
-        const rejected = self.draft.submissionState() == .rejected;
-        if (canvas.h == 1 and !rejected) return self.draft.draw(canvas, true, theme);
         const inner = if (rows[0].h >= 3 and rows[0].w >= 5) ui.widgets.panel(rows[0], "Compose", theme) else rows[0];
-        self.draft.draw(inner, true, theme);
-        ui.widgets.label(rows[1], footerHint(rows[1].w, rejected), .center, theme.normal());
+        self.draft.draw(inner, frame.focused, theme);
+        drawFooter(rows[1], self.draft.submissionState(), &system);
     }
 };
 
-fn footerHint(width: usize, rejected: bool) []const u8 {
-    // These labels are ASCII, so each byte takes one cell.
-    const hints: []const []const u8 = if (rejected) &.{
-        "Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
-        "Input rejected  64 KiB max  F2 Keep",
-        "Input rejected  F2 Keep",
-        "Input rejected  F2",
-        "Rejected F2",
-        "Err F2",
-    } else &.{
-        "Ctrl+S Submit   Enter New line   Esc Cancel",
-        "Ctrl+S Submit  Enter Newline  Esc",
-        "Ctrl+S Submit  Esc Cancel",
-        "Ctrl+S Esc",
-        "^S Esc",
-    };
-    for (hints) |hint| if (hint.len <= width) return hint;
-    return if (rejected) "Err" else "Esc";
+fn drawFooter(row: ui.Canvas, state: ui.TextArea.SubmissionState, system: *const ui.design.System) void {
+    const w = row.w;
+    var hints = ui.hints.Options.themed(system.theme);
+    switch (state) {
+        .ready => {
+            hints.alignment = .center;
+            hints.gap = if (w >= 43) 3 else 2;
+            _ = ui.hints.draw(row, &.{
+                .{ .key = if (w >= 6 and w < 10) "^S" else "Ctrl+S", .label = if (w >= 17) "Submit" else "", .priority = 2 },
+                .{ .key = "Enter", .label = if (w >= 39) "New line" else "Newline" },
+                .{ .key = "Esc", .label = "Cancel", .compact = "", .priority = 1 },
+            }, hints) catch unreachable;
+        },
+        .pending_paste => ui.widgets.label(row, if (w >= 8) "Pasting…" else "…", .left, hints.label),
+        .rejected => {
+            // Keep the draft visible and offer only actions that work now.
+            _ = row.text(0, 0, "!", system.style(.warning, .{}));
+            const reason = if (w >= 38) "Input rejected  Edit or " else if (w >= 32) "Rejected  Edit or " else if (w >= 19) "Rejected  " else "";
+            const x = 2 + row.text(2, 0, reason, system.theme.normal());
+            const keys = [_]ui.hints.Item{
+                .{ .key = "F2", .label = if (w >= 51) "Keep draft" else if (w >= 9) "Keep" else "" },
+                .{ .key = "Esc", .label = if (w >= 51) "Cancel" else "" },
+            };
+            hints.gap = w; // Align Esc with the right edge.
+            const actions = row.view(.{ .x = x, .w = w -| x, .h = 1 });
+            _ = ui.hints.draw(actions, keys[0..if (w >= 24) @as(usize, 2) else 1], hints) catch unreachable;
+        },
+    }
 }
 
 const usage =
     \\usage: compose [--snapshot] [--wrap=word|glyph|prose]
     \\Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
+    \\After rejected input, edit or press F2 to keep the draft (64 KiB max).
     \\Long lines scroll horizontally by default. Wrapping adds no newlines.
     \\  --wrap=word   Prefer breaks after spaces and tabs.
     \\  --wrap=glyph  Break at grapheme boundaries.
@@ -200,4 +212,26 @@ test "a paste interrupted by blur cannot submit the old draft on return" {
     _ = screen.press(.f2);
     screen.feed("\x13");
     try t.expect(screen.finished() and app.submitted);
+}
+
+test "a rejection keeps whole recovery keys as the row grows" {
+    const t = std.testing;
+    const system: ui.design.System = .{};
+    var grid = try ui.Grid.init(t.allocator, 128, 1);
+    defer grid.deinit();
+    for (1..129) |w| {
+        const row = grid.canvas().view(.{ .w = w, .h = 1 });
+        row.clear(system.theme.normal());
+        drawFooter(row, .rejected, &system);
+        var buf: [128]u8 = undefined;
+        for (buf[0..w], 0..) |*ch, x| ch.* = @intCast(row.get(x, 0).cp);
+        const text = buf[0..w];
+        try t.expect(text[0] == '!' and row.get(0, 0).style.attrs.bold);
+        try t.expect(!std.mem.containsAtLeast(u8, text, 1, "Submit"));
+        for ([_][]const u8{ "F2", "Keep", "Esc", "Cancel" }, [_]usize{ 4, 9, 24, 51 }) |key, min| {
+            const index = std.mem.indexOf(u8, text, key);
+            try t.expectEqual(w >= min, index != null);
+            if (index) |x| try t.expectEqual(key[0] == 'F' or key[0] == 'E', row.get(x, 0).style.attrs.bold);
+        }
+    }
 }
