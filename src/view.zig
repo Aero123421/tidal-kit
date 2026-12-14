@@ -1012,23 +1012,26 @@ pub fn UI(comptime Id: type) type {
                     control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
                     // A PageDown can follow Tab in the same input batch.
                     control.visible = if (control.kind == .list) c.h else @min(control.count, @max(1, c.w / 8));
-                    if (control.kind == .list) {
-                        // Include the neighboring pages so a page jump or a
-                        // scrollbar release can be followed immediately by Enter.
-                        // Keep work proportional to the viewport and never retain
-                        // borrowed label text after drawing.
-                        sel.fit(control.count, c.h);
-                        const width = widgets.listLabelWidth(c.w, control.count > c.h);
-                        control.readable_first = sel.first -| c.h;
-                        control.readable_end = @min(control.count, sel.first +| c.h +| c.h);
-                        for (control.readable_first..control.readable_end) |i| {
-                            if (widgets.actionCaption(node.content.list[i], width) != null) continue;
-                            if (i >= sel.index) {
-                                control.readable_end = i;
-                                break;
-                            }
-                            control.readable_first = i + 1;
+                    // Check the current page and adjacent pages for batched
+                    // navigation + Enter without retaining borrowed captions.
+                    const labels = if (kind == .list) node.content.list else node.content.tabs;
+                    const page = control.visible;
+                    sel.fit(control.count, page);
+                    control.readable_first = sel.first -| page;
+                    control.readable_end = @min(control.count, sel.first +| page +| page);
+                    for (control.readable_first..control.readable_end) |i| {
+                        // A tab outside the page slides into the nearest
+                        // edge slot. Rounding can make that slot wider.
+                        const width = if (kind == .list)
+                            widgets.listLabelWidth(c.w, control.count > c.h)
+                        else
+                            tabArea(c, @min(i -| sel.first, page - 1), page).w;
+                        if (widgets.actionCaption(labels[i], width) != null) continue;
+                        if (i >= sel.index) {
+                            control.readable_end = i;
+                            break;
                         }
+                        control.readable_first = i + 1;
                     }
                 },
                 else => {},
@@ -1055,6 +1058,11 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             self.controls[index] = control;
+        }
+
+        fn tabArea(c: Canvas, i: usize, count: usize) Canvas {
+            const x = i * c.w / count;
+            return c.view(.{ .x = x, .w = (i + 1) * c.w / count - x, .h = 1 });
         }
 
         fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, palette: Theme, active: bool, inactive: bool) DrawError!void {
@@ -1105,9 +1113,9 @@ pub fn UI(comptime Id: type) type {
                     } else {
                         sel.fit(labels.len, control.visible);
                         for (0..control.visible) |i| {
-                            const x = i * c.w / control.visible;
-                            const tab = c.view(.{ .x = x, .w = (i + 1) * c.w / control.visible - x, .h = 1 });
-                            const label = labels[sel.first + i];
+                            const tab = tabArea(c, i, control.visible);
+                            const caption = labels[sel.first + i];
+                            const label = widgets.actionCaption(caption, tab.w) orelse caption;
                             if (sel.first + i == sel.index) {
                                 const mark = if (active) t.focusStyle() else t.selectionStyle(false);
                                 tab.clear(mark);
@@ -1546,7 +1554,7 @@ pub fn UI(comptime Id: type) type {
                     const horizontal = ctrl.kind == .tabs;
                     const page: isize = @intCast(ctrl.visible);
                     if (enter) {
-                        if (!horizontal and (sel.index < ctrl.readable_first or sel.index >= ctrl.readable_end)) {
+                        if (sel.index < ctrl.readable_first or sel.index >= ctrl.readable_end) {
                             result.rejected = id;
                             result.action = .redraw;
                             return;
@@ -1793,6 +1801,44 @@ test "view rejects a paste that loses its owner across frames and maps unsorted 
     try std.testing.expectEqualStrings("X", m.name.value());
     _ = v.handle(&m, keyEvent(.tab));
     try std.testing.expect(v.focused() == .open);
+}
+
+test "tabs require a readable selection across resize, clicks and batched navigation" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 17, 1);
+    defer grid.deinit();
+    var m = struct { menu: widgets.Selection = .{} }{};
+    var v = TestUI{};
+    const root = TestUI.tabs(.menu, &.{ "削除", "Save", "\u{200b}", "　" }).shortcut('m');
+    const c = grid.canvas();
+    const enter = keyEvent(.enter);
+    const one = c.view(.{ .w = 1, .h = 1 });
+    v.draw(&m, one, root);
+    try t.expect(v.handle(&m, enter).rejected == .menu and v.focused() == .menu);
+    v.draw(&m, c.view(.{ .w = 2, .h = 1 }), root);
+    try t.expect(c.get(0, 0).cp == '削' and v.handle(&m, enter).activated == .menu);
+    _ = v.handle(&m, keyEvent(.right));
+    v.draw(&m, one, root);
+    try t.expect(c.get(0, 0).cp == 'S' and v.handle(&m, enter).activated == .menu);
+    _ = v.handle(&m, keyEvent(.right));
+    try t.expect(v.handle(&m, enter).rejected == .menu);
+    v.draw(&m, c, root);
+    _ = v.handle(&m, .{ .key = .{ .code = .char, .cp = 'm', .mods = .{ .alt = true } } });
+    try t.expect(v.handle(&m, enter).rejected == .menu);
+    _ = v.handle(&m, mouseEvent(16, 0, .left));
+    try t.expect(m.menu.index == 2 and v.handle(&m, enter).rejected == .menu);
+    _ = v.handle(&m, keyEvent(.end));
+    v.draw(&m, c, root);
+    try t.expect(v.handle(&m, enter).rejected == .menu);
+
+    // A 17-cell strip has eight cells on the left and nine on the right.
+    m.menu = .{};
+    const pair = TestUI.tabs(.menu, &.{ "       海", "       海" });
+    v.draw(&m, c, pair);
+    try t.expect(v.handle(&m, enter).rejected == .menu);
+    _ = v.handle(&m, mouseEvent(8, 0, .left));
+    v.draw(&m, c, pair);
+    try t.expect(c.get(15, 0).cp == '海' and v.handle(&m, enter).activated == .menu);
 }
 
 test "narrow lists preserve wide labels and block Enter on unreadable rows" {

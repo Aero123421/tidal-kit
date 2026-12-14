@@ -473,7 +473,7 @@ pub const Scene = struct {
         var x = start;
         var rest = run.text;
         while (unicode.next(rest)) |g| {
-            if (!unicode.spaceSeparator(g.cp) and exposed.isSet(x) and
+            if (widgets.captionGlyph(g.cp) and exposed.isSet(x) and
                 (g.width == 1 or exposed.isSet(x + 1))) return .partial;
             rest = rest[g.len..];
             x += g.width;

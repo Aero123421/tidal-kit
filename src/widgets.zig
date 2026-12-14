@@ -259,6 +259,15 @@ pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
 
 pub const ButtonState = enum { normal, focused, pressed, disabled };
 
+/// An action needs identifiable text. Blank braille, Hangul fillers and
+/// the replacement glyph for isolated marks or formatting cannot supply it.
+pub fn captionGlyph(cp: u21) bool {
+    return switch (cp) {
+        0x115f, 0x1160, 0x2800, 0x3164, 0xffa0, 0xfffd => false,
+        else => !uni.spaceSeparator(cp),
+    };
+}
+
 /// If an ellipsis would replace the only readable glyph, keep that glyph.
 /// A null result means the caption cannot identify an action at this width.
 pub fn actionCaption(str: Text, width: usize) ?Text {
@@ -269,7 +278,7 @@ pub fn actionCaption(str: Text, width: usize) ?Text {
         if (glyph.width > room) break;
         bytes += glyph.len;
         room -= glyph.width;
-        if (!uni.spaceSeparator(glyph.cp)) return if (room == 0) str[0..bytes] else str;
+        if (captionGlyph(glyph.cp)) return if (room == 0) str[0..bytes] else str;
     }
     return null;
 }
@@ -277,6 +286,9 @@ pub fn actionCaption(str: Text, width: usize) ?Text {
 test "an action needs more than leading spaces at every display width" {
     const t = std.testing;
     try t.expect(actionCaption(" \u{a0}\u{3000}", 99) == null);
+    try t.expect(actionCaption("\u{2800}\u{3164}\u{115f}\u{1160}\u{ffa0}", 99) == null);
+    try t.expect(actionCaption("\u{200b}\u{301}\u{200d}", 99) == null);
+    try t.expect(actionCaption("\u{200b}保存", 3) != null);
     try t.expect(actionCaption("　保存", 3) == null);
     try t.expectEqualStrings("　保", actionCaption("　保存", 4).?);
     try t.expectEqualStrings(" e\u{301}", actionCaption(" e\u{301}x", 2).?);
