@@ -46,6 +46,9 @@ zig build test
 
 The generator uses your normal file creation permissions for `main.zig`
 and the local copy of Tidal. You can edit the app without modifying the SDK.
+If the generator reports an unreadable source or a symbolic link in the
+source list, restore the file from the archive and retry with the same
+project name. These checks run before the generator creates the directory.
 
 ### Choose another Zig template
 

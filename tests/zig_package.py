@@ -109,6 +109,27 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     # A system-wide SDK can be read-only. Its permissions must not propagate
     # to the user's editable app, including files copied into the vendor tree.
     if os.name == "posix":
+        module = dep / "src/root.zig"
+        held = work / "linked source"
+        module.rename(held)
+        try:
+            module.symlink_to(held)
+            message = generate(incomplete, success=False)
+            if b"src/root.zig" not in message or b"symbolic link" not in message or incomplete.exists():
+                raise RuntimeError("Generator silently skipped a linked source")
+        finally:
+            held.replace(module)
+        layout = dep / "src/layout.zig"
+        before = layout.stat().st_mode
+        try:
+            layout.chmod(0)
+            # A privileged build user may still have read access.
+            if not os.access(layout, os.R_OK):
+                message = generate(incomplete, success=False)
+                if b"src/layout.zig" not in message or incomplete.exists():
+                    raise RuntimeError("Unreadable SDK source left a partially created project")
+        finally:
+            layout.chmod(before)
         for path in ("examples/projects.zig", "src/root.zig", "tools/new.zig", "starter/README.md"):
             (dep / path).chmod(0o400)
     generate("--template", "projects", "Before")

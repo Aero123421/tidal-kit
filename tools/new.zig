@@ -66,17 +66,32 @@ fn requireFile(root: Dir, path: []const u8) void {
     file.close();
 }
 
-fn copySources(dest: Dir, path: []const u8, ext: []const u8) !void {
-    var source = try std.fs.cwd().openDir(path, .{ .iterate = true });
-    defer source.close();
-    try dest.makePath(path);
-    var target = try dest.openDir(path, .{});
-    defer target.close();
-    var it = source.iterate();
-    while (try it.next()) |entry| {
-        if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ext))
-            try source.copyFile(entry.name, target, entry.name, copy_options);
+const source_dirs = [_]struct { path: []const u8, suffix: []const u8 }{
+    .{ .path = "src", .suffix = ".zig" },
+    .{ .path = "src/fonts", .suffix = ".bin" },
+    .{ .path = "include", .suffix = ".h" },
+    .{ .path = "bench", .suffix = ".zig" },
+    .{ .path = "examples", .suffix = ".zig" },
+    .{ .path = "examples/review", .suffix = ".zig" },
+};
+
+// Check the exact files we'll copy before reserving the project name.
+// As in tools/zig_package.py, report links instead of silently omitting modules.
+fn collectSources(arena: std.mem.Allocator, root: Dir) ![]const []const u8 {
+    var paths = std.ArrayList([]const u8).init(arena);
+    for (source_dirs) |group| {
+        var dir = root.openDir(group.path, .{ .iterate = true }) catch |err| invalidInput(group.path, @errorName(err));
+        defer dir.close();
+        var it = dir.iterate();
+        while (try it.next()) |entry| {
+            if (!std.mem.endsWith(u8, entry.name, group.suffix)) continue;
+            const name = try std.fmt.allocPrint(arena, "{s}/{s}", .{ group.path, entry.name });
+            if (entry.kind == .sym_link) invalidInput(name, "expected a regular file, found a symbolic link");
+            requireFile(root, name);
+            try paths.append(name);
+        }
     }
+    return paths.items;
 }
 
 const Template = enum { counter, projects, compose, jobs };
@@ -172,6 +187,9 @@ pub fn main() !void {
     // An incomplete SDK should leave the name available for a retry.
     requireFile(root, source);
     for (required_files) |file| requireFile(root, file);
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    const files = try collectSources(arena.allocator(), root);
 
     // Keep destination paths out of Zig source, including mixed case and spaces.
     const build = try root.readFileAlloc(alloc, "starter/build.zig", 8192);
@@ -204,12 +222,8 @@ pub fn main() !void {
     try project.makePath("vendor/tidal");
     var sdk = try project.openDir("vendor/tidal", .{});
     defer sdk.close();
-    try copySources(sdk, "src", ".zig");
-    try copySources(sdk, "src/fonts", ".bin");
-    try copySources(sdk, "include", ".h");
-    try copySources(sdk, "bench", ".zig");
-    try copySources(sdk, "examples", ".zig");
-    try copySources(sdk, "examples/review", ".zig");
+    for (source_dirs) |group| try sdk.makePath(group.path);
+    for (files) |file| try root.copyFile(file, sdk, file, copy_options);
     try sdk.makeDir("starter");
     try sdk.makeDir("tools");
     try sdk.makePath("skills/tidal-kit");
