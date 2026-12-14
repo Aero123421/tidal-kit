@@ -34,6 +34,14 @@ def decode_rgb(data: bytes, width: int, height: int) -> bytes:
         raise AssertionError("Invalid PNG zlib stream") from error
     if not decoder.eof or decoder.unused_data or len(rows) != stride * height:
         raise AssertionError("Invalid PNG stream length or trailing data")
-    if rows[::stride] != bytes(height):
-        raise AssertionError("Expected PNG filter None")
-    return b"".join(rows[i + 1:i + stride] for i in range(0, len(rows), stride))
+    rgb = bytearray()
+    above = bytes(stride - 1)
+    for i in range(0, len(rows), stride):
+        line = rows[i + 1:i + stride]
+        if rows[i] == 2:  # Up
+            line = bytes((value + prev) & 255 for value, prev in zip(line, above))
+        elif rows[i]:
+            raise AssertionError(f"Unexpected RGB filter {rows[i]}")
+        rgb.extend(line)
+        above = line
+    return bytes(rgb)

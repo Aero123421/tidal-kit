@@ -43,7 +43,7 @@ pub fn encodedSize(width: usize, height: usize) error{InvalidImage}!usize {
 
 /// Borrow a destination of at least encodedSize(w,h) bytes disjoint from
 /// the image. Try bounded lossless compression, falling back to stored
-/// blocks for small images and noise. No allocation or filtered copy.
+/// blocks for small images and noise. No heap allocation. Filtered rows use spare output space.
 pub fn encodeBuffer(dest: []u8, image: Image) ![]const u8 {
     _ = try Image.init(image.w, image.h, image.bytes);
     const size = try encodedSize(image.w, image.h);
@@ -251,4 +251,24 @@ test "PNG buffer encoding covers both deflate paths and exact bounds" {
     try t.expectError(error.InvalidImage, encodedSize(0, 1));
     try t.expectError(error.InvalidImage, encodedSize(1, 8193));
     try t.expectError(error.InvalidImage, encodeBuffer(&.{}, .{ .w = 2, .h = 1, .bytes = "rgb" }));
+}
+
+test "a vertically shifted color ramp uses the spare output buffer and survives exact decoding" {
+    const w = 401;
+    const h = 97;
+    const len = try encodedSize(w, h);
+    const dest = try t.allocator.alloc(u8, len + 1);
+    defer t.allocator.free(dest);
+    dest[len] = 0x31;
+    const rgb = try t.allocator.alloc(u8, w * h * 3);
+    defer t.allocator.free(rgb);
+    var random = std.Random.DefaultPrng.init(101);
+    random.random().bytes(rgb[0 .. 3 * w]);
+    for (3 * w..rgb.len) |i| rgb[i] = rgb[i - 3 * w] +% 1;
+    const bytes = try encodeBuffer(dest[0..len], try Image.init(w, h, rgb));
+    try t.expect(bytes.len < len / 8);
+    try t.expectEqual(0x31, dest[len]);
+    var decoded = try @import("png.zig").decodeExact(t.allocator, bytes, 0);
+    defer decoded.deinit(t.allocator);
+    try t.expectEqualSlices(u8, rgb, decoded.rgb);
 }

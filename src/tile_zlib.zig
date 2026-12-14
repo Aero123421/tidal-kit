@@ -1,5 +1,5 @@
-//! Output-only RFC 1950 stream for RGB tiles or PNG scanlines. A single fixed-code DEFLATE
-//! block keeps work bounded: one hash probe per pixel, at most 32 KiB back.
+//! Output-only RFC 1950 stream for RGB tiles and PNGs. A fixed-code DEFLATE
+//! block keeps work bounded. At most one probe per tile pixel, four per PNG pixel.
 //! No heap allocation or dependency on the system's libz. The encoder is
 //! deliberately optional. It returns null before any terminal I/O if the
 //! staging buffer fills or if raw RGB would cost almost the same.
@@ -10,6 +10,21 @@ const Bits = struct {
     pos: usize = 2, // two-byte zlib header
     used: u6 = 0,
     pending: u64 = 0,
+
+    // Callers reserve enough space for the fixed Huffman header and the
+    // final word. Fall back to raw data if savings would be less than 1/16.
+    fn init(dest: []u8, len: usize) Bits {
+        const buf = dest[0..@min(dest.len, len - len / 16)];
+        buf[0..2].* = .{ 0x78, 0x01 }; // 32 KiB window, no dictionary
+        return .{ .buf = buf, .pending = 0b011, .used = 3 }; // BFINAL and fixed codes
+    }
+
+    fn finish(bits: *Bits, checksum: u32) ?[]const u8 {
+        if (!bits.put(0, 7)) return null; // end of block, zero-padded to a byte
+        const end = bits.pos + @as(usize, @intFromBool(bits.used != 0));
+        std.mem.writeInt(u32, bits.buf[end..][0..4], checksum, .big);
+        return bits.buf[0 .. end + 4];
+    }
 
     // DEFLATE packs fields low bit first. A call appends <= 31 bits, leaving
     // < 8 pending. Reserve eight bytes for the word store including the
@@ -120,7 +135,7 @@ fn common(a: []const u8, b: []const u8) usize {
 /// Source and destination must be disjoint. The returned stream borrows
 /// destination. One encode call consumes at most an 8 KiB match table.
 pub fn encode(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
-    return encodeImpl(.continuous, source, stride, source.len, 1, dest);
+    return encodeImpl(false, source, stride, source.len, 1, dest);
 }
 
 /// Read each tile row directly from an image, with no intermediate copy.
@@ -128,32 +143,17 @@ pub fn encode(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
 pub fn encodeRows(source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
     if (rows == 0 or width == 0 or width > stride or width > source.len or
         rows - 1 > (source.len - width) / stride) return null;
-    return encodeImpl(.tile, source, stride, width, rows, dest);
+    return encodeImpl(true, source, stride, width, rows, dest);
 }
 
-/// Include a filter byte (None) before every scanline in a packed RGB image.
-/// Keep the index in source coordinates so the raw image need not be copied.
-pub fn encodePngRows(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
-    if (stride == 0 or source.len % stride != 0 or stride > 8192 * 3) return null;
-    return encodeImpl(.png, source, stride, stride, source.len / stride, dest);
-}
-
-const Framing = enum { continuous, tile, png };
-
-fn encodeImpl(comptime framing: Framing, source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
+fn encodeImpl(comptime split: bool, source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
     const len = width * rows;
     if (len < 96 or width % 3 != 0 or dest.len < 12 or !promising(source, stride, width, len)) return null;
-    var bits = Bits{ .buf = dest[0..@min(dest.len, len - len / 16)] };
-    bits.buf[0..2].* = .{ 0x78, 0x01 }; // 32 KiB window, fastest, no dictionary
-    if (!bits.put(0b011, 3)) return null; // BFINAL, fixed Huffman codes
+    var bits = Bits.init(dest, len);
     var index: [4096]u16 = @splat(0);
     var checksum = std.hash.Adler32.init();
     for (0..rows) |row| {
         const line = source[row * stride ..][0..width];
-        if (framing == .png) {
-            if (!bits.put(literals[0].bits, literals[0].n)) return null;
-            checksum.update("\x00");
-        }
         var x: usize = 0;
         while (x < width) {
             if (x + 6 <= width) {
@@ -167,14 +167,11 @@ fn encodeImpl(comptime framing: Framing, source: []const u8, stride: usize, widt
                 // image. Recheck wrapped entries and stop at both row ends.
                 if (distance > 0 and distance <= 32768 and distance <= i) {
                     const prev = i - distance;
-                    const previous = if (framing == .continuous) source[prev..] else source[prev / width * stride ..][0..width][prev % width ..];
+                    const previous = if (split) source[prev / width * stride ..][0..width][prev % width ..] else source[prev..];
                     if (previous.len >= 6 and key(previous) == word) {
                         const run = common(line[x..], previous) / 3 * 3;
-                        // PNG inserts a byte at every crossed row boundary.
-                        // A valid RGB match can now be outside the 32 KiB window.
-                        const gap = if (framing == .png) row - prev / width else 0;
-                        if (run >= 6 and gap <= 32768 - distance) {
-                            if (!bits.match(run, distance + @as(u16, @intCast(gap)))) return null;
+                        if (run >= 6) {
+                            if (!bits.match(run, distance)) return null;
                             x += run;
                             continue;
                         }
@@ -186,10 +183,154 @@ fn encodeImpl(comptime framing: Framing, source: []const u8, stride: usize, widt
         }
         checksum.update(line);
     }
-    if (!bits.put(0, 7)) return null; // end of block, zero-padded to a byte
-    const end = bits.pos + @as(usize, @intFromBool(bits.used != 0));
-    std.mem.writeInt(u32, bits.buf[end..][0..4], checksum.final(), .big);
-    return bits.buf[0 .. end + 4];
+    return bits.finish(checksum.final());
+}
+
+/// PNG rows have a one-byte prefix. For a chart with many colors, the
+/// difference from the preceding row (filter Up) can be far more repetitive
+/// than the colors themselves. Keep the first result and use only *unused*
+/// output space for a second candidate and its small ring of filtered rows.
+pub fn encodePngRows(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
+    if (stride == 0 or stride % 3 != 0 or stride > 8192 * 3 or source.len % stride != 0 or
+        source.len < 96 or dest.len < 12) return null;
+    const plain = if (promising(source, stride, stride, source.len))
+        pngStream(source, stride, dest, &.{})
+    else
+        null;
+    const used = if (plain) |bytes| bytes.len else 0;
+    const spare = dest[used..];
+    if (source.len < 4096 or spare.len < 4 * stride or
+        (used != 0 and used <= source.len / 6) or !upPromising(source, stride)) return plain;
+
+    // Retain at most a DEFLATE window plus the current row. A shorter
+    // history only affects compression. Both attempts use the same stack.
+    const rows = @min(32768 / stride + 1, spare.len / (2 * stride));
+    const at = spare.len - rows * stride;
+    const limit = if (used != 0) @min(at, used) else at;
+    const better = pngStream(source, stride, spare[0..limit], spare[at..]) orelse return plain;
+    if (used != 0) @memcpy(dest[0..better.len], better);
+    return dest[0..better.len];
+}
+
+// Sample consecutive horizontal pixels and compare the two vertical deltas.
+// Skip flat colors which already compress well, and uncorrelated noise.
+fn upPromising(source: []const u8, stride: usize) bool {
+    if (stride < 6 or source.len < stride * 2) return false;
+    const step = (source.len - stride) / 128 / 3 * 3;
+    var hits: usize = 0;
+    for (0..128) |i| {
+        const at = i * step;
+        const pos = at - at % stride + @min(at % stride, stride - 6);
+        const a = source[pos..][0..6];
+        const b = source[pos + stride ..][0..6];
+        if (std.mem.eql(u8, a[0..3], a[3..]) or std.mem.eql(u8, a[0..3], b[0..3])) continue;
+        for (0..3) |j| {
+            if (b[j] -% a[j] != b[j + 3] -% a[j + 3]) break;
+        } else {
+            hits += 1;
+            if (hits >= 2) return true;
+        }
+    }
+    return false;
+}
+
+fn pngHash(pair: *const [6]u8) usize {
+    const tail: u32 = std.mem.readInt(u16, pair[4..], .little);
+    return ((key(pair) ^ (tail *% 0x165667b1)) *% 0x9e3779b1) >> 20;
+}
+
+// A PNG match stays inside both its source and destination scanline.
+// Offsets in the 16 KiB index refer to unfiltered RGB positions modulo
+// 65536. Always compare bytes again, including after a counter wrap.
+const PngMatcher = struct {
+    source: []const u8,
+    stride: usize,
+    ring: []u8,
+    capacity: usize,
+    index: [4096][2]u16 = @splat(.{ 0, 0 }),
+
+    const Run = struct { len: usize = 0, distance: u16 = 0 };
+
+    fn prepare(self: *const PngMatcher, row: usize) []const u8 {
+        const start = row * self.stride;
+        const raw = self.source[start..][0..self.stride];
+        if (self.capacity == 0) return raw;
+        const buf = self.ring[(row % self.capacity) * self.stride ..][0..self.stride];
+        if (row == 0) {
+            @memcpy(buf, raw);
+        } else {
+            const above = self.source[start - self.stride ..][0..self.stride];
+            for (buf, raw, above) |*v, here, prev| v.* = here -% prev;
+        }
+        return buf;
+    }
+
+    fn find(self: *PngMatcher, line: []const u8, row: usize, x: usize) ?Run {
+        if (x + 6 > line.len) return null;
+        const i = row * self.stride + x;
+        const slot = pngHash(line[x..][0..6]);
+        const offset: u16 = @truncate(i);
+        const recent = self.index[slot];
+        self.index[slot] = .{ offset, recent[0] };
+        var best = Run{};
+
+        // Look left for runs of color, at the two most recent occurrences
+        // of this color pair, and directly above for repeated rows.
+        for ([_]u16{ 3, offset -% recent[0], offset -% recent[1], @intCast(self.stride) }) |distance| {
+            if (distance == 0 or distance > 32768 or distance > i) continue;
+            const prev = i - distance;
+            const prior = prev / self.stride;
+            // Every skipped row inserts one filter byte into the distance.
+            const gap = row - prior;
+            if (gap > 32768 - distance or (self.capacity != 0 and gap >= self.capacity)) continue;
+            const data = if (self.capacity == 0)
+                self.source[prior * self.stride ..]
+            else
+                self.ring[(prior % self.capacity) * self.stride ..];
+            const span = data[0..self.stride][prev % self.stride ..];
+            if (span.len <= best.len or span.len < 6 or key(span) != key(line[x..])) continue;
+            const n = common(line[x..], span) / 3 * 3;
+            if (n > best.len) {
+                best = .{ .len = n, .distance = @intCast(distance + gap) };
+                if (n == 258 or x + n == line.len) break;
+            }
+        }
+        // A distant match for just one pixel can cost more than the literals.
+        if (best.len == 0 or (best.len == 3 and best.distance >= 8192)) return null;
+        // Remember color boundaries as well as the start of unfiltered runs.
+        if (self.capacity == 0 and x + best.len < line.len) {
+            const tail = pngHash(line[x + best.len - 3 ..][0..6]);
+            if (tail != slot) self.index[tail] = .{ @truncate(i + best.len - 3), self.index[tail][0] };
+        }
+        return best;
+    }
+};
+
+fn pngStream(source: []const u8, stride: usize, dest: []u8, ring: []u8) ?[]const u8 {
+    if (dest.len < 12) return null;
+    var bits = Bits.init(dest, source.len);
+    var matcher = PngMatcher{ .source = source, .stride = stride, .ring = ring, .capacity = ring.len / stride };
+    var checksum = std.hash.Adler32.init();
+    for (0..source.len / stride) |row| {
+        const line = matcher.prepare(row);
+        const filter: u8 = if (ring.len != 0 and row != 0) 2 else 0;
+        if (!bits.put(literals[filter].bits, literals[filter].n)) return null;
+        checksum.update(&.{filter});
+        var x: usize = 0;
+        while (x < stride) {
+            if (matcher.find(line, row, x)) |run| {
+                if (!bits.match(run.len, run.distance)) return null;
+                x += run.len;
+                continue;
+            }
+            if (x >= 3 and std.mem.eql(u8, line[x - 3 ..][0..3], line[x..][0..3])) {
+                if (!bits.match(3, 3)) return null;
+            } else if (!bits.pixel(line[x..][0..3])) return null;
+            x += 3;
+        }
+        checksum.update(line);
+    }
+    return bits.finish(checksum.final());
 }
 
 const testing = std.testing;
@@ -266,4 +407,41 @@ test "strided rows preserve the packed bytes across wrapping entries and padding
     try testing.expectEqual(null, encodeRows(source, stride, width, rows, dest[0..100]));
     try testing.expectEqual(null, encodeRows(source, stride, width, rows + 1, dest));
     try testing.expectEqual(null, encodeRows(source, stride, stride + 3, rows, dest));
+}
+
+test "PNG scanline matching crosses counters and ring boundaries without copying a prefix byte" {
+    // Two 5461-pixel RGB scanlines plus two filter bytes exactly span the
+    // 32 KiB DEFLATE window. Exercise offset truncation and very small rings.
+    const a = testing.allocator;
+    var prng = std.Random.DefaultPrng.init(677);
+    for ([_]usize{ 2, 31, 256, 5461, 5462, 8192 }) |width| {
+        const stride = width * 3;
+        const rows = @min(8192, 140000 / stride + 2);
+        const raw = try a.alloc(u8, rows * stride);
+        defer a.free(raw);
+        const dest = try a.alloc(u8, raw.len + 2);
+        defer a.free(dest);
+        const filtered = try a.alloc(u8, raw.len + rows);
+        defer a.free(filtered);
+        const history = try a.alloc(u8, stride * 3);
+        defer a.free(history);
+        prng.random().bytes(raw[0..stride]);
+        for (1..rows) |row| {
+            const here = raw[row * stride ..][0..stride];
+            const prev = raw[(row - 1) * stride ..][0..stride];
+            for (here, prev, 0..) |*v, above, i| v.* = above +% @as(u8, @intCast((row + i) % 3));
+        }
+        for ([_]usize{ 2, 3 }) |capacity| {
+            for (0..rows) |row| {
+                const dst = filtered[row * (stride + 1) ..][0 .. stride + 1];
+                dst[0] = if (row == 0) 0 else 2;
+                const pos = row * stride;
+                for (0..stride) |i| dst[1 + i] = raw[pos + i] -% if (row == 0) 0 else raw[pos + i - stride];
+            }
+            @memset(dest, 0xdd);
+            const data = pngStream(raw, stride, dest[1 .. dest.len - 1], history[0 .. capacity * stride]) orelse return error.MissingCompression;
+            try testing.expect(dest[0] == 0xdd and dest[dest.len - 1] == 0xdd);
+            try verify(filtered, data);
+        }
+    }
 }
