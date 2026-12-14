@@ -50,6 +50,14 @@ uint32_t tidal_text(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_cells,
                     const char *text, uint32_t len, uint32_t fg, uint32_t bg,
                     uint32_t attrs);
 uint32_t tidal_width(const char *text, uint32_t len);
+/* Unicode 17 extended grapheme clusters (UAX #29). End offsets in UTF-8
+ * bytes, including len for nonempty text. Each malformed byte stands
+ * alone. These are editing boundaries, independent of terminal width.
+ * Return the total number even when only the first capacity entries fit.
+ * Query with NULL ends, capacity=0. NULL text requires len=0. The output
+ * may not overlap text. UINT32_MAX on error or input over 1 MiB. */
+uint32_t tidal_grapheme_ends(const char *text, uint32_t len,
+                            uint32_t *ends, uint32_t capacity);
 /* As tidal_width, counting only complete glyphs that fit in limit cells.
  * A wide glyph at the right edge can leave one cell unused. */
 uint32_t tidal_fitted_width(const char *text, uint32_t len, uint32_t limit);
@@ -424,7 +432,7 @@ uint32_t tidal_document_hit(const tidal_document *doc, uint32_t column, uint32_t
  * Use zero count to clear. Tags are application data, default 0. The first
  * span touching a display glyph styles the whole glyph and supplies its tag.
  * Selection accepts either direction and returns the ordered range expanded
- * to whole display glyphs and CRLF. An empty selection snaps left.
+ * to whole graphemes including CRLF. An empty selection snaps left.
  * Both functions return 1 on success or 0 without changes on failure. */
 uint32_t tidal_document_set_spans(tidal_document *doc, const tidal_doc_span *spans, uint32_t count);
 uint32_t tidal_document_selection(const tidal_document *doc, uint32_t anchor, uint32_t cursor,
@@ -648,7 +656,7 @@ uint32_t tidal_textarea_mark_saved(tidal_textarea *editor, uint64_t revision);
 /* Find the next exact UTF-8 match after the selection, wrapping once.
  * BACKWARD starts before the selection and puts the caret on the left.
  * IGNORE_CASE uses Unicode simple case folding. NO_WRAP stops at the edge.
- * Query length is 0..512 bytes. Return 1 to select whole display glyphs
+ * Query length is 0..512 bytes. Return 1 to select whole graphemes
  * (including CRLF) and cancel pending paste/drag. A miss or empty query
  * returns 0, invalid input UINT32_MAX. Both leave the editor unchanged. */
 enum tidal_search_option {
@@ -658,7 +666,7 @@ enum tidal_search_option {
 uint32_t tidal_textarea_find(tidal_textarea *editor, const uint8_t *query, uint32_t length, uint32_t options);
 /* Select a half-open range by UTF-8 byte offsets, in either direction.
  * The cursor follows the second offset. Nonempty ranges expand to whole
- * display glyphs and CRLF. Equal offsets place the caret on the left
+ * graphemes including CRLF. Equal offsets place the caret on the left
  * boundary. Return 0 without changes for offsets beyond the text or inside
  * a UTF-8 scalar. Move_to takes a zero-based row and cell column, clamped
  * to the document. Set extend=1 to keep the anchor or 0 to clear it.

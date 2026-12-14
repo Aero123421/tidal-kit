@@ -42,7 +42,7 @@ pub fn selected(self: *const Field) []const u8 {
     return self.editor.selected();
 }
 
-/// Select UTF-8 bytes, expanding outwards to display glyphs. An empty
+/// Select UTF-8 bytes, expanding outwards to whole graphemes. An empty
 /// range places the cursor on the left boundary. Moving the cursor
 /// interrupts an unfinished paste and never clears a rejection.
 pub fn selectBytes(self: *Field, anchor: usize, cursor: usize) error{InvalidOffset}!void {
@@ -530,4 +530,26 @@ test "validate only the latest single-line edit, never a pending or rejected pas
     try t.expect(name.insert("\n") == .rejected);
     try t.expectEqual(latest, name.revision());
     try t.expect(name.submission() == null);
+}
+
+test "one keystroke removes the entire grapheme under a clicked cell" {
+    var buf: [128]u8 = undefined;
+    var f = init(&buf);
+    const cluster = "क्षि";
+    try t.expect(f.set("A" ++ cluster ++ "Z"));
+    for (0..@import("unicode.zig").width(cluster)) |i| {
+        f.editor.placeCaret(0, .{ .x = 4, .w = 8, .h = 1 }, .{
+            .button = .left,
+            .kind = .press,
+            .x = 5 + i,
+            .y = 0,
+        }, false);
+        try t.expectEqual(1, f.editor.cursor);
+    }
+    try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .delete } }));
+    try t.expectEqualStrings("AZ", f.value());
+    const marks = "a" ++ "\u{301}" ** 5;
+    try t.expect(f.set("Z" ++ marks));
+    try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .backspace } }));
+    try t.expectEqualStrings("Z", f.value());
 }

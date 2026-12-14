@@ -299,7 +299,9 @@ pub const Editor = struct {
             i += s.len;
             x += s.width;
         }
-        return i;
+        // A single grapheme may span several terminal display glyphs.
+        // Hit testing and vertical movement must land between clusters.
+        return e.snap(i, past_right_edge);
     }
     fn column(e: *const Editor, row: usize, offset: usize) usize {
         const start = e.scanStart(row, offset, std.math.maxInt(usize));
@@ -344,7 +346,7 @@ pub const Editor = struct {
         e.desired = col;
     }
     /// Find the next exact substring, with wrap-around. Selection is expanded
-    /// to whole display glyphs. A miss or empty query leaves the model intact.
+    /// to whole graphemes. A miss or empty query leaves the model intact.
     pub fn find(e: *Editor, query: Bytes) bool {
         if (query.len <= Pattern.capacity) return e.findWithOptions(query, .{}) catch false;
         if (!std.unicode.utf8ValidateSlice(query)) return false;
@@ -353,7 +355,7 @@ pub const Editor = struct {
         return true;
     }
     /// Search toward the start with wrap-around. The caret moves to the
-    /// start of the match, including matches expanded to whole glyphs.
+    /// start of the match, including matches expanded to whole graphemes.
     pub fn findPrevious(e: *Editor, query: Bytes) bool {
         if (query.len <= Pattern.capacity) return e.findWithOptions(query, .{ .backward = true }) catch false;
         if (!std.unicode.utf8ValidateSlice(query)) return false;
@@ -892,7 +894,7 @@ test "editor deterministic mixed actions keep indexed rows and selection on glyp
     defer e.deinit();
     var prng = std.Random.DefaultPrng.init(7178221);
     const r = prng.random();
-    const sample = [_]Bytes{ "\n", "\r\n", "🧑‍💻", "🏁", "a", "e\u{301}", "あ", "\t", "\u{301}", "1234" };
+    const sample = [_]Bytes{ "\n", "\r\n", "🧑‍💻", "🏁", "a", "e\u{301}", "あ", "\t", "\u{301}", "1234", "क्षि", "গি", "ᄀ", "ᅡ", "🧑🏼‍🦯‍➡️" };
     const moves = [_]input.Code{ .up, .down, .left, .right, .backspace, .delete, .home, .end };
     for (0..2000) |_| {
         switch (r.uintLessThan(u8, 12)) {
@@ -1233,4 +1235,25 @@ test "revision tokens never wrap or alias a prior save" {
     try t.expectEqualStrings("_line", e.text());
     try t.expect(e.modified());
     try t.expect(e.undo() and !e.modified());
+}
+
+test "a conjunct occupies several cells but is one editing unit even after vertical movement" {
+    const unit = "क्षि";
+    var e = try Editor.init(testing.allocator, "ABCD\n" ++ unit ++ "Z", .{});
+    defer e.deinit();
+    e.moveTo(.{ .row = 0, .column = 2 }, false);
+    _ = try e.key(.{ .code = .down });
+    try expect(e.cursor().column == 0);
+    _ = try e.key(.{ .code = .right, .mods = .{ .shift = true } });
+    try eq(unit, e.selected());
+    try expect(e.cursor().column == uni.width(unit));
+    _ = try e.key(.{ .code = .backspace });
+    try eq("ABCD\nZ", e.text());
+    try expect(e.undo());
+    try eq(unit, e.selected());
+    try expect(e.find("ष"));
+    try eq(unit, e.selected());
+    e.moveTo(.{ .row = 1, .column = 1 }, false);
+    _ = try e.key(.{ .code = .delete });
+    try eq("ABCD\nZ", e.text());
 }

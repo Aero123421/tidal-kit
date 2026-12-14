@@ -175,7 +175,7 @@ pub fn hit(doc: *const Document, column: usize, row_index: usize) ?Hit {
     return null;
 }
 
-/// Expand to display glyph and CRLF boundaries in the original text.
+/// Expand to grapheme boundaries (including CRLF) in the original text.
 /// A collapsed selection stays empty at the left boundary.
 pub fn selection(doc: *const Document, anchor: usize, cursor: usize) !Range {
     const snapped = try motion.selection(doc.text, @min(anchor, cursor), @max(anchor, cursor));

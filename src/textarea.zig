@@ -79,7 +79,7 @@ pub fn find(self: *TextArea, query: []const u8, options: SearchOptions) error{ I
 }
 
 /// Select a range of UTF-8 bytes in either direction. A nonempty range
-/// expands to whole display glyphs and CRLF. Equal offsets set a caret
+/// expands to whole graphemes, including CRLF. Equal offsets set a caret
 /// on the left boundary. Invalid offsets leave even a pending paste intact.
 pub fn selectBytes(self: *TextArea, anchor: usize, cursor: usize) error{InvalidOffset}!void {
     try self.model.selectBytes(anchor, cursor);
@@ -87,7 +87,7 @@ pub fn selectBytes(self: *TextArea, anchor: usize, cursor: usize) error{InvalidO
 }
 
 /// Move to a zero-based row and cell column, clamped to the document.
-/// Inside a wide glyph or tab, stop at its left edge.
+/// Inside a multi-cell grapheme or tab, stop at its left edge.
 pub fn moveTo(self: *TextArea, pos: editor.Position, extend: bool) void {
     self.model.moveTo(pos, extend);
     self.cancelPaste();

@@ -580,7 +580,7 @@ pub const Editor = struct {
     }
 
     /// Select a range of UTF-8 bytes in either direction, expanding to
-    /// whole display glyphs. Equal offsets set a left-biased caret.
+    /// whole grapheme clusters. Equal offsets set a left-biased caret.
     pub fn selectBytes(self: *Editor, anchor: usize, cursor: usize) error{InvalidOffset}!void {
         const sel = try motion.selection(self.text(), anchor, cursor);
         self.anchor = if (sel.anchor == sel.cursor) null else sel.anchor;
@@ -588,10 +588,10 @@ pub const Editor = struct {
         self.first = @min(self.first, sel.cursor);
     }
 
-    /// Move to a byte offset, snapping left to a full glyph. Set extend to
+    /// Move to a byte offset, snapping left to a full grapheme. Set extend to
     /// keep the original anchor while moving either end of a selection.
     pub fn moveTo(self: *Editor, offset: usize, extend: bool) void {
-        const at = uni.snap(self.text(), offset, false);
+        const at = motion.snap(self.text(), offset, false);
         const anchor = self.anchor orelse self.cursor;
         self.anchor = if (extend and anchor != at) anchor else null;
         self.cursor = at;
@@ -603,7 +603,7 @@ pub const Editor = struct {
         const value = editor.text();
         var offset = uni.snap(value, first, false);
         if (mouse.x < bounds.x) {
-            editor.moveTo(uni.previous(value[0..offset]), extend);
+            editor.moveTo(motion.boundary(value, offset, true, false), extend);
             return;
         }
         const x = @min(mouse.x - bounds.x, bounds.w);
@@ -617,7 +617,7 @@ pub const Editor = struct {
             offset += g.len;
             column += g.width;
         }
-        editor.moveTo(offset, extend);
+        editor.moveTo(if (x == bounds.w) motion.snap(value, offset, true) else offset, extend);
     }
 
     fn valid(retained: Text, bytes: Text) bool {
@@ -645,7 +645,7 @@ pub const Editor = struct {
     // An edit can join glyphs across the cursor. Snap to the right edge of
     // the resulting cluster. Appending plain ASCII needs no rescan.
     fn snap(self: *Editor) void {
-        self.cursor = uni.snap(self.text(), self.cursor, true);
+        self.cursor = motion.snap(self.text(), self.cursor, true);
         self.first = uni.snap(self.text(), @min(self.first, self.cursor), false);
     }
 
@@ -980,7 +980,7 @@ test "editor cursor and scroll stay on glyph boundaries through mixed edits" {
     var rng = std.Random.DefaultPrng.init(0x819bb0);
     const random = rng.random();
     const keys = [_]input.Code{ .home, .end, .left, .right, .delete, .backspace };
-    const parts = [_]Text{ "a", "日", "👩", "🏽", "🇯", "🇵", "\u{301}", "\u{200d}", "💻", "1️⃣" };
+    const parts = [_]Text{ "a", "日", "👩", "🏽", "🇯", "🇵", "\u{301}", "\u{200d}", "💻", "1️⃣", "कि", "ಷ", "क्षि", "\u{d4e}", "a\u{301}" };
     for (0..1200) |_| {
         if (random.boolean()) {
             _ = editor.handle(.{ .code = keys[random.uintLessThan(usize, keys.len)], .mods = .{ .shift = random.boolean() } });

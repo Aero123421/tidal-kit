@@ -13,8 +13,10 @@ pub fn main() !void {
     defer allocator.free(data);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "8445f23ac8388e096be19d0262e14fceff856ff52093f2356dc89485f1a853db"))
-        return error.ExpectedOriginalEmojiTest15;
+    const hash = std.fmt.bytesToHex(digest, .lower);
+    const v15 = std.mem.eql(u8, &hash, "8445f23ac8388e096be19d0262e14fceff856ff52093f2356dc89485f1a853db");
+    if (!v15 and !std.mem.eql(u8, &hash, "1d8a944f88d7952f7ef7c5167fef3c67995bcae24543949710231b03a201acda"))
+        return error.ExpectedOriginalEmojiTest;
 
     var grid = try ui.Grid.init(allocator, 2, 1);
     defer grid.deinit();
@@ -65,6 +67,6 @@ pub fn main() !void {
             !std.mem.eql(u8, text, result[0..n])) return error.RoundTripFailed;
         passed += 1;
     }
-    if (passed != 3652 or filtered != 3) return error.UnexpectedCounts;
-    std.debug.print("Emoji 15.0 fully qualified: {d} single wide glyphs round-tripped, {d} tag flags filtered.\n", .{ passed, filtered });
+    if (passed != (if (v15) @as(usize, 3652) else 3941) or filtered != 3) return error.UnexpectedCounts;
+    std.debug.print("Emoji {s} fully qualified: {d} single wide glyphs round-tripped, {d} tag flags filtered.\n", .{ if (v15) "15.0" else "17.0", passed, filtered });
 }

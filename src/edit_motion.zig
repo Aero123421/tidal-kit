@@ -1,10 +1,11 @@
 //! Shared horizontal movement for single and multiline editors. The
-//! caller supplies valid editor text and a cursor on a glyph boundary.
+//! caller supplies valid editor text and a cursor on a grapheme boundary.
 const std = @import("std");
 const uni = @import("unicode.zig");
+const grapheme = @import("grapheme.zig");
 
 /// Resolve byte offsets from a UTF-8 search or diagnostic. A cursor is
-/// left-biased. A range covers every display glyph touched, in the
+/// left-biased. A range covers every extended grapheme touched, in the
 /// original direction. CRLF is indivisible even when matching just LF.
 pub fn selection(s: []const u8, anchor: usize, cursor: usize) error{InvalidOffset}!struct { anchor: usize, cursor: usize } {
     for ([_]usize{ anchor, cursor }) |at| {
@@ -17,22 +18,17 @@ pub fn selection(s: []const u8, anchor: usize, cursor: usize) error{InvalidOffse
 }
 
 pub fn snap(s: []const u8, offset: usize, right: bool) usize {
-    if (offset > 0 and offset < s.len and s[offset] == '\n' and s[offset - 1] == '\r')
-        return if (right) offset + 1 else offset - 1;
-    return uni.snap(s, offset, right);
+    return grapheme.snap(s, offset, right);
 }
 
 pub fn boundary(s: []const u8, at: usize, left: bool, by_word: bool) usize {
-    if (by_word) return word(s, at, left);
+    if (by_word) return snap(s, word(s, at, left), !left);
     if (!left) return following(s, at);
-    if (at >= 2 and s[at - 1] == '\n' and s[at - 2] == '\r') return at - 2;
-    return uni.previous(s[0..at]);
+    return grapheme.previous(s[0..at]);
 }
 
 fn following(s: []const u8, at: usize) usize {
-    if (at == s.len) return at;
-    if (s[at] == '\r') return at + 2;
-    return at + uni.next(s[at..]).?.len;
+    return at + (grapheme.next(s[at..]) orelse 0);
 }
 
 // Keep ASCII identifier rules. Of the Unicode White_Space characters,

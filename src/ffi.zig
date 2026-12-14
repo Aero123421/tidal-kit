@@ -215,6 +215,25 @@ export fn tidal_width(ptr: ?[*]const u8, len: u32) u32 {
     return @intCast(core.width(bytes[0..len]));
 }
 
+export fn tidal_grapheme_ends(ptr: ?[*]const u8, len: u32, ends: ?[*]align(1) u32, capacity: u32) u32 {
+    if (len > max_text or (ends == null and capacity != 0)) return failed;
+    if (len == 0) return 0;
+    const bytes = (ptr orelse return failed)[0..len];
+    if (capacity != 0) {
+        const a = @intFromPtr(bytes.ptr);
+        const b = @intFromPtr(ends.?);
+        if (if (a <= b) b - a < len else a - b < @min(capacity, len) * @sizeOf(u32)) return failed;
+    }
+    var count: u32 = 0;
+    var i: u32 = 0;
+    while (@import("grapheme.zig").next(bytes[i..])) |size| {
+        i += @intCast(size);
+        if (count < capacity) ends.?[count] = i;
+        count += 1;
+    }
+    return count;
+}
+
 export fn tidal_fitted_width(ptr: ?[*]const u8, len: u32, limit: u32) u32 {
     if (len == 0 or len > max_text) return 0;
     const bytes = ptr orelse return 0;
@@ -1321,4 +1340,23 @@ test "whole glyph fit predicts Canvas.text at every right edge" {
     }
     try t.expectEqual(0, tidal_fitted_width(null, 1, 3));
     try t.expectEqual(0, tidal_fitted_width("x", max_text + 1, 1));
+}
+
+test "grapheme end offsets count all clusters even if output is short" {
+    const t = std.testing;
+    const value = "e\u{301}क्षि\r\n\xff\xff";
+    var ends = [_]u32{999} ** 5;
+    try t.expectEqual(5, tidal_grapheme_ends(value, value.len, null, 0));
+    try t.expectEqual(5, tidal_grapheme_ends(value, value.len, &ends, 2));
+    try t.expectEqualSlices(u32, &.{ 3, 15, 999, 999, 999 }, &ends);
+    try t.expectEqual(5, tidal_grapheme_ends(value, value.len, &ends, ends.len));
+    try t.expectEqualSlices(u32, &.{ 3, 15, 17, 18, 19 }, &ends);
+    try t.expectEqual(0, tidal_grapheme_ends(null, 0, null, 0));
+    try t.expectEqual(failed, tidal_grapheme_ends(null, 1, &ends, 2));
+    try t.expectEqual(failed, tidal_grapheme_ends(value, value.len, null, 1));
+    try t.expectEqual(failed, tidal_grapheme_ends(value, max_text + 1, &ends, 5));
+    var raw = [_]u8{'a'} ** 32;
+    try t.expectEqual(failed, tidal_grapheme_ends(&raw, 8, @ptrCast(&raw[7]), 1));
+    try t.expectEqual(failed, tidal_grapheme_ends(raw[3..].ptr, 8, @ptrCast(&raw), 2));
+    try t.expectEqual(8, tidal_grapheme_ends(&raw, 8, @ptrCast(&raw[8]), 2));
 }

@@ -15,6 +15,7 @@ pub const Rect = core.Rect;
 pub const width = core.width;
 pub const mix = core.mix;
 pub const unicode = @import("unicode.zig");
+pub const grapheme = @import("grapheme.zig");
 pub const input = @import("input.zig");
 pub const terminal = @import("terminal.zig");
 pub const Terminal = terminal.Terminal;
@@ -130,6 +131,7 @@ test {
     _ = charts;
     _ = Scale;
     _ = Series;
+    _ = grapheme;
     _ = trace;
     _ = CommandPalette;
     _ = DataGrid;
