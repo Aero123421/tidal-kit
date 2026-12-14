@@ -77,14 +77,13 @@ class Pipeline(TerminalTest):
             try:
                 self.expect("Enter insert")
                 self.command(b"\r", "本日はありがとうございました。")
-                os.write(self.master, b"\x13")
-                output, errors = proc.communicate(timeout=TIMEOUT)
-                self.assertEqual(proc.returncode, 0, errors)
-                self.assertEqual(errors, b"")
+                # Darwin waits for the terminal output queue to drain before
+                # letting the session leader exit. Read the final reset first.
+                self.color = False
+                output = self.finish_attached(b"\x13")
                 self.assertEqual(output, "本日はありがとうございました。\n次のステップ：\n".encode())
             finally:
-                if proc.poll() is None:
-                    proc.terminate()
+                self.reap()
 
 class FilterWorkflow(TerminalTest):
     def test_invalid_paste_blocks_stale_submission(self):

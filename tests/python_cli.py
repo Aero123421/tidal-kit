@@ -137,6 +137,7 @@ class Shutdown(TerminalTest):
                 if name == "snippets":
                     self.command(b"\r", "Completed:")
                 os.write(self.master, quit_key)
+                self.expect("\x1b[?1049l")
                 out, err = proc.communicate(timeout=TIMEOUT)
                 self.assertEqual((proc.returncode, err), (0, b""))
                 return out
