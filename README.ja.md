@@ -81,7 +81,7 @@ zig build new -- review --template projects
 (cd review && zig build test && zig build run -- --snapshot 60 17)
 ```
 
-`review` の中で `zig build run` を実行します。`invoice` と入力し、**Enter** を 2 回押してください。アプリがデータを持ち、`event` で状態を更新し、`draw` で表示します。[画面テスト](docs/TEST-SCREEN.md)では同じ処理にキー入力、クリック、サイズ変更を渡し、時間も自分で進められます。
+`review` の中で `zig build run` を実行します。`invoice` と入力し、**Enter** を 2 回押してください。[入力から表示までの流れ](docs/ARCHITECTURE.md)を追うと、`event` で状態を更新し、`draw` で表示する様子がわかります。[画面テスト](docs/TEST-SCREEN.md)では同じ処理にキー入力、クリック、サイズ変更を渡し、時間も自分で進められます。レイアウトの変更は [SVG に保存](docs/SNAPSHOTS.ja.md)して確認できます。
 
 <details>
 <summary>1 セルに 2 色を描く</summary>

@@ -8,6 +8,8 @@ Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) open
 
 ## Choose your entry point
 
+[Who owns the terminal?](ARCHITECTURE.en.md) Follow a keypress through a real app, or keep your existing event loop and use the renderer on its own.
+
 | Host | What it provides | Begin here |
 | --- | --- | --- |
 | Zig 0.14.1 | Full source framework, typed layouts, widgets, event loop, raw cell and pixel rendering | [Start a new app](STARTERS.md) · [Use your build](EMBED.md) · [Public module](../src/root.zig) |

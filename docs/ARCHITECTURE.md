@@ -1,9 +1,15 @@
 # 描画とアプリの境界
 
+[English](ARCHITECTURE.en.md) · [言語別の導入](STARTERS.ja.md) · [画面の記録](SNAPSHOTS.ja.md)
+
 Tidal Kit 2.0.0 は、端末の入出力を所有するアプリにも、描画結果だけを受け取るホストにも使える Zig ライブラリです。アプリの状態、描画面、入出力の寿命を別々に管理します。
+
+最初に、入力を読み、描画のタイミングを決め、終了時に端末を元に戻す担当を一つ決めます。既存の CLI では、標準入出力をそのまま使い、標準エラーに[進捗だけを描く](LIVE.ja.md)こともできます。フレームワークとして使うなら、端末の管理はランナーに任せて、アプリには状態とイベント処理、描画を持たせます。
 
 | 作りたいもの | 出発点 | アプリが用意するもの |
 | --- | --- | --- |
+| 転送やビルドの進捗 | [Live](LIVE.ja.md) | 入出力、計測と更新のタイミング。キーボード入力を取りません |
+| パイプラインの途中で 1 件を選ぶ | [Choose](CHOOSE.ja.md) | 候補、キャンセル時の動作、選択後に標準出力に渡す値 |
 | エージェントのログと画像 | [ImageDeck と runApp](ATTACHMENTS.md) | ホストが画像の取得と再描画の要求を行い、デッキが縮小、保存、配置、差分転送を担当 |
 | フォームやレビュー画面 | [ui.view.UI](COMPONENTS.md) と [データ表示](DATA.md) | 安定した ID、入力状態、分岐条件とデータ。配置とフォーカスはビューが管理 |
 | ログビューア・エディタ・設定画面 | [ui.run と Canvas](API.md) | event と draw。入力と端末復帰はライブラリが担当 |
@@ -13,6 +19,12 @@ Tidal Kit 2.0.0 は、端末の入出力を所有するアプリにも、描画�
 | 既存の Node アプリ・Web ページ | [PixelSurface](PIXELS.md) | RGB24、Canvas 2D、Kitty 命令、文字セルのいずれかを選択 |
 | Rust と Go の対話アプリ | [Rust の run](RUST.md)、[Go の Run](GO.md) | `App` と状態。入力と描画のタイミングは [Zig の端末処理](../src/native_app.zig) が管理 |
 | 描画だけを使うホスト | [文字用 ABI](../include/tidal.h) と [画像用 ABI](../include/tidal_pixels.h) | 必要な共有ライブラリだけをロード。イベントループはホストが所有 |
+
+## 操作を一つ追う
+
+`zig build projects` で[プロジェクト一覧](../examples/projects.zig)を開き、`invoice` と入力します。最初の Enter で `Projects.event` が `search.confirmable()` から確認対象の番号を受け取ります。ここで Esc を押すと、確認だけを取り消し、検索語は残ります。もう一度 Enter を押して確認画面を開き、さらに Enter を押すと、初めて `done[index]` が変わります。Ctrl+Q で終了します。
+
+`Projects.draw` は同じ状態を、横幅が 60 列なら左右に、59 列なら上下に配置します。30 列または 9 行を下回ると操作対象を一時的に無効にして、リサイズの案内を出します。`zig build projects -- --svg 59 17 > narrow.svg` なら端末を開かずに境界付近の表示を確認できます。
 
 ## Zig のデータ更新
 

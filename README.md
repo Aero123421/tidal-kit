@@ -81,7 +81,7 @@ zig build new -- review --template projects
 (cd review && zig build test && zig build run -- --snapshot 60 17)
 ```
 
-Run `zig build run` inside `review`. Type `invoice` and press **Enter** twice. The app owns the data. Its `event` method updates the model and its `draw` method paints the view. [Test screens](docs/TEST-SCREEN.md) drive those same methods with key sequences, clicks, resizes and a clock you control.
+Run `zig build run` inside `review`. Type `invoice` and press **Enter** twice. [Follow the keypress](docs/ARCHITECTURE.en.md) from `event`, which updates the model, to `draw`, which paints the view. [Test screens](docs/TEST-SCREEN.md) drive those same methods with key sequences, clicks, resizes and a clock you control. [Save a frame as SVG](docs/SNAPSHOTS.md) to review a layout change.
 
 <details>
 <summary>Paint two colors in a single cell</summary>
