@@ -8,9 +8,13 @@ pub const Point = struct { x: usize, y: usize };
 pub const Popup = @import("popup.zig");
 pub const placePopup = Popup.place;
 pub const Tiles = @import("tiles.zig");
+pub const TrackSpec = @import("arrange.zig").TrackSpec;
+pub const Arrangement = @import("arrange.zig").Arrangement;
+pub const arrange = @import("arrange.zig").arrange;
 
 test {
     _ = Tiles;
+    _ = arrange;
 }
 
 pub const Track = union(enum) {

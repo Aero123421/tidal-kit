@@ -455,6 +455,24 @@ uint32_t tidal_document_draw(const tidal_document *doc, tidal_ctx *ctx, const ti
                              const tidal_doc_span *highlight);
 
 enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
+/* Pure responsive layout, independent of a screen. Start with the minimum
+ * of every required track (priority 0), then admit optional tracks whose
+ * minima still fit, higher priority first, earlier first on ties. Restore
+ * as much uniform gap as fits. Share spare cells by weight, up to each
+ * maximum. Weight and minimum default to 1 when zero. A zero maximum
+ * means no cap. Equal nonzero minimum and maximum give a fixed track. */
+typedef struct tidal_track_spec { uint32_t min_cells, max_cells, weight, priority; } tidal_track_spec;
+typedef struct tidal_arrangement { uint32_t fits, shown, gap, spare; } tidal_arrangement;
+/* Write count absolute rectangles in input order. Hidden tracks have a
+ * zero rectangle and no gaps. gap is the actual uniform gap and spare is
+ * unused trailing space. Empty bounds, insufficient room for required
+ * minima or no visible tracks give fits=0 and zero rectangles, still a
+ * successful layout. Count 1..64, bounds end at or before 8192, gap and
+ * sizes 0..8192, weight 0..65535, priority 0..255. Returns 1 on success
+ * or 0 without writing on NULL or invalid input. No allocation. */
+uint32_t tidal_arrange(const tidal_rect *bounds, uint32_t axis, uint32_t gap, const tidal_track_spec *tracks,
+                       uint32_t count, tidal_rect *rects, tidal_arrangement *out);
+
 /* Resizable pair of panes. Zero-initialize once per divider. No allocation.
  * position is the preferred first share in basis points (1..9999), or 0
  * for initial_percent. Save and restore this value only, in a fresh zeroed

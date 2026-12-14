@@ -163,6 +163,9 @@ API(tidal_tiles_layout, U, const tidal_rect *, U, const tidal_tile_options *, U,
 API(tidal_tiles_rect, U, const tidal_tiles *, U, tidal_rect *);
 API(tidal_tiles_hit, U, const tidal_tiles *, U, U);
 API(tidal_tiles_step, U, const tidal_tiles *, U, U);
+VALUE(sizeof(tidal_track_spec), 16);
+VALUE(sizeof(tidal_arrangement), 16);
+API(tidal_arrange, U, const tidal_rect *, U, U, const tidal_track_spec *, U, tidal_rect *, tidal_arrangement *);
 VALUE(TIDAL_SCALE_LINEAR, 0);
 VALUE(TIDAL_SCALE_LOG, 1);
 VALUE(sizeof(tidal_scale), 40);
