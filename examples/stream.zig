@@ -34,11 +34,17 @@ const Stats = struct {
     clipped: u64 = 0,
     repaired: u64 = 0,
 
-    fn add(self: *Stats, line: *const Lines.Line) void {
+    // Count, search and draw the same retained text. Never search hidden
+    // hyperlink targets or let an SGR change break up a diagnostic.
+    fn add(self: *Stats, line: *const Lines.Line, view: ?*ui.data.LogView) void {
+        var buffer: [limit]u8 = undefined;
+        const plain = ui.ansi.plainText(line.text(), &buffer, 4);
+        const clipped = line.truncated or plain.truncated;
         self.total +|= 1;
-        if (std.ascii.indexOfIgnoreCase(line.text(), "error") != null) self.errors +|= 1;
-        if (line.truncated) self.clipped +|= 1;
+        if (std.ascii.indexOfIgnoreCase(plain.text, "error") != null) self.errors +|= 1;
+        if (clipped) self.clipped +|= 1;
         if (line.repaired) self.repaired +|= 1;
+        if (view) |log| log.appendRecord(plain.text, clipped);
     }
 };
 
@@ -50,25 +56,27 @@ const Model = struct {
     done: bool = false,
     failure: ?anyerror = null,
     no_match: bool = false,
+    focused: bool = true,
 
-    pub fn tickIntervalMs(self: *const Model) ?u32 {
-        return if (self.done or !self.view.following()) null else 33;
-    }
-
-    pub fn onTick(self: *Model, _: ui.app.Frame) ui.app.Action {
+    pub fn onWake(self: *Model) ui.app.Action {
+        // A full drain rearms the worker. During HOLD, let the bounded
+        // queue fill and sleep until the user explicitly resumes.
+        if (self.done or !self.view.following()) return .ignore;
         var lines: [batch_size]Lines.Line = undefined;
         const batch = self.job.drain(&lines);
-        for (lines[0..batch.count]) |*line| {
-            self.stats.add(line);
-            self.view.appendRecord(line.text(), line.truncated);
-        }
+        for (lines[0..batch.count]) |*line| self.stats.add(line, &self.view);
         self.done = batch.done;
         self.failure = batch.failure;
         if (batch.count > 0) self.no_match = false;
-        return if (batch.count > 0 or batch.done) .redraw else .ignore;
+        // Focus-in invalidates the terminal and shows the latest state.
+        return if (self.focused and (batch.count > 0 or batch.done)) .redraw else .ignore;
     }
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
+        if (ev == .focus) {
+            self.focused = ev.focus;
+            return .ignore;
+        }
         if (ev == .key) {
             const k = ev.key;
             if (k.code == .escape) return .quit;
@@ -81,7 +89,16 @@ const Model = struct {
                 else => {},
             };
         }
-        if (!self.view.handle(ev, self.area)) return .ignore;
+        const held = !self.view.following();
+        if (self.area.h == 0 and ev == .key and !ev.key.mods.ctrl and !ev.key.mods.alt and
+            (ev.key.code == .end or (ev.key.code == .char and ev.key.cp == ' ')))
+        {
+            // A resize can temporarily hide every log row during HOLD.
+            if (held or ev.key.code == .end) self.view.follow() else self.view.pause();
+        } else if (!self.view.handle(ev, self.area)) return .ignore;
+        // A wake consumed while held might be the last one (full queue
+        // or EOF). Drain once on resume without waiting for another send.
+        if (held and self.view.following()) _ = self.onWake();
         self.no_match = false;
         return .redraw;
     }
@@ -143,9 +160,9 @@ fn summarize(reader: anytype, out: anytype) !void {
         const n = try reader.read(&buffer);
         if (n == 0) break;
         var chunk: Text = buffer[0..n];
-        while (lines.next(&chunk)) |line| stats.add(&line);
+        while (lines.next(&chunk)) |line| stats.add(&line, null);
     }
-    if (lines.finish()) |line| stats.add(&line);
+    if (lines.finish()) |line| stats.add(&line, null);
     try out.print("lines={d} errors={d} clipped={d} repaired={d}\n", .{ stats.total, stats.errors, stats.clipped, stats.repaired });
 }
 
@@ -193,13 +210,15 @@ fn runViewer() !void {
         return summarize(source.reader(), stdout.writer());
     }
     if (!use_sample and !ui.stream.supports_pipe) return error.UnsupportedPlatform;
-    var job = Job{};
+    var waker = try ui.Waker.init();
+    defer waker.deinit();
+    var job = Job.initWithWaker(&waker);
     var model = Model{ .job = &job, .view = try ui.data.LogView.init(allocator, 1024, limit) };
     defer model.view.deinit();
     model.view.pan_keys = true;
     if (use_sample) try job.start({}, demo) else try job.startPipe(stdin);
     defer job.deinit();
-    try ui.run(allocator, &model, .{ .terminal = .{
+    try ui.run(allocator, &model, .{ .waker = &waker, .max_redraw_fps = 30, .terminal = .{
         .standalone = true,
         .controlling_tty = !stdin.isTty(),
         .quit_during_output = true,
@@ -237,9 +256,12 @@ test "reduced motion still drains one batch per turn, pauses for review and hono
     var screen = try ui.testing.init(t.allocator, &model, 80, 12, .{ .reduced_motion = true });
     defer screen.deinit();
     _ = screen.step(0);
+    _ = screen.wake();
+    _ = screen.step(0);
     try screen.expectContains("64 lines");
     try screen.expectContains("error: 海");
     _ = screen.press(.up);
+    try t.expect(screen.wake() == .ignore);
     _ = screen.step(1000);
     try screen.expectContains("HOLD");
     try t.expect(screen.step(1000) == null);
@@ -340,4 +362,69 @@ test "the stream footer keeps its main action and exit while scrolling, searchin
     try screen.expectText("Q");
     screen.feed("q");
     try t.expect(screen.finished());
+}
+
+test "styled errors and hidden links agree across the summary, viewer and search" {
+    const t = std.testing;
+    const source = "ok\x1b]8;;https://example.org/error\x07 link\x1b]8;;\x1b\\\r\n" ++
+        "海\tEr\x1b[1mRor\x1b[0m: this one\n" ++
+        "retried\roperation\x1b]0;hidden ERROR\n" ++
+        "x" ** (limit - 6) ++ "\x1b[31mERROR\n" ++
+        "\t" ** 128 ++ "error\n" ++
+        "err\rOr\xff";
+    var input = std.io.fixedBufferStream(source);
+    var bytes: [100]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    try summarize(input.reader(), out.writer());
+    try t.expectEqualStrings("lines=6 errors=2 clipped=2 repaired=1\n", out.getWritten());
+
+    var view = try ui.data.LogView.init(t.allocator, 6, limit);
+    defer view.deinit();
+    var lines = Lines{};
+    var stats = Stats{};
+    // Every escape, scalar and CRLF is split across reads.
+    for (0..source.len) |i| {
+        var chunk: Text = source[i..][0..1];
+        while (lines.next(&chunk)) |line| stats.add(&line, &view);
+    }
+    if (lines.finish()) |line| stats.add(&line, &view);
+    try t.expectEqual(2, stats.errors);
+    try t.expectEqualStrings("ok link", view.log.get(0).?);
+    try t.expectEqualStrings("海  ErRor: this one", view.log.get(1).?);
+    try t.expectEqualStrings("retriedoperation", view.log.get(2).?);
+    try t.expect(view.log.truncated(3) and view.log.truncated(4));
+    try t.expectEqualStrings("errOr�", view.log.get(5).?);
+    try t.expectEqual(1, view.find("error", .next, 6).?);
+    try t.expectEqual(5, view.find("error", .next, 6).?);
+    try t.expectEqual(1, view.find("error", .next, 6).?);
+}
+
+test "holding a full batch through a resize still allows keyboard resume" {
+    const t = std.testing;
+    var job = Job{};
+    var model = Model{ .job = &job, .view = try ui.data.LogView.init(t.allocator, 100, limit) };
+    defer model.view.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 40, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed(" ");
+    _ = screen.step(0);
+    try screen.expectContains("HOLD");
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    for (0..batch_size) |_| try job.sender.send(.{});
+    try t.expect(screen.wake() == .ignore);
+    try t.expectEqual(0, model.stats.total);
+    _ = screen.press(.end);
+    try t.expectEqual(batch_size, model.stats.total);
+    _ = screen.dispatch(.{ .focus = false });
+    _ = screen.step(0);
+    try job.sender.send(.{});
+    try t.expect(screen.wake() == .ignore);
+    try t.expectEqual(batch_size + 1, model.stats.total);
+    try t.expect(screen.step(1000) == null);
+    _ = screen.dispatch(.{ .focus = true });
+    try screen.resize(40, 8);
+    _ = screen.step(0);
+    try screen.expectContains("65 lines");
 }

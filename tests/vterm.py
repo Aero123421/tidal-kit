@@ -225,8 +225,8 @@ def stream(session):
     source.write(b"\x8c\x8a\r\n\x1b]2;injected\x07\nfinal")
     source.close()
     session.proc.stdin = None  # communicate() must not flush a closed pipe.
-    lines = session.expect("split-🌊", "]2;injected", "final").splitlines()
-    if [line.rstrip() for line in lines[1:4]] != ["split-🌊", "�]2;injected�", "final"]:
+    lines = session.expect("split-🌊", "final").splitlines()
+    if "injected" in "\n".join(lines) or [line.rstrip() for line in lines[1:4]] != ["split-🌊", "", "final"]:
         raise AssertionError(f"unexpected stream rows {lines[1:4]!r}")
     session.finish(b"q")
 

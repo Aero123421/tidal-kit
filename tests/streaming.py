@@ -17,11 +17,20 @@ from tty_session import attached
 command = sys.argv[1:] or ["zig-out/bin/stream"]
 
 
+def attach():
+    fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+
+
 def run(case):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 98, 0, 0))
-    child = subprocess.Popen(attached(command), stdin=subprocess.PIPE, stdout=slave,
-                             stderr=slave, start_new_session=True, bufsize=0)
+    # On Linux launch the viewer directly so /proc reports its CPU time,
+    # not the Python session leader's. Darwin needs the cleanup wrapper.
+    direct = sys.platform.startswith("linux")
+    before = termios.tcgetattr(slave)
+    child = subprocess.Popen(command if direct else attached(command), stdin=subprocess.PIPE,
+                             stdout=slave, stderr=slave, start_new_session=True, bufsize=0,
+                             preexec_fn=attach if direct else None)
 
     def read(until=None, seconds=5):
         deadline = time.monotonic() + seconds
@@ -34,6 +43,18 @@ def run(case):
                 break
         assert not until or until in data, (case, child.poll(), until, data[-500:])
         return data
+
+    def check_idle():
+        stat = Path(f"/proc/{child.pid}/stat")
+
+        def ticks():
+            return sum(map(int, stat.read_text().rsplit(")", 1)[1].split()[11:13]))
+
+        start = ticks() if direct and stat.exists() else None
+        assert not read(seconds=.5)
+        if start is not None:
+            used = ticks() - start
+            assert used <= os.sysconf("SC_CLK_TCK") // 5 + 1, used
 
     try:
         read(b"quit")
@@ -49,11 +70,11 @@ def run(case):
             # the cursor. Permit only that guard between prefix and scalar.
             wave = "🌊".encode()
             assert any(b"split-" + guard + wave in data for guard in (b"", b"\x1b[2X")), data
-            assert data.count(wave) == 1 and b"]2;injected" in data, data
+            assert data.count(wave) == 1 and b"injected" not in data, data
             assert b"\x1b]2;injected" not in data and b"\x07" not in data, data
             os.write(master, b"q")
         elif case == "long":
-            child.stdin.write(("prefix " + "海" * 60 + " ERROR reason\n").encode())
+            child.stdin.write(("prefix " + "海" * 60 + " ER\x1b[31mROR\x1b[m reason\n").encode())
             first = read("…".encode())
             assert b"ERROR" not in first
             os.write(master, b"e")
@@ -67,6 +88,39 @@ def run(case):
             child.stdin.close()
             read(b"DON")  # LIVE and DONE share the final E in a delta frame.
             os.write(master, b"q")
+        elif case == "focus":
+            # Synchronize on a full focus-in repaint before losing focus.
+            os.write(master, b"\x1b[I\x1b[O")
+            read(b"quit")
+            read(seconds=.05)
+            # More than a pipe, one read buffer and the UI queue together.
+            fd = child.stdin.fileno()
+            os.set_blocking(fd, False)
+            data = memoryview((b"x" * 255 + b"\n") * 8192 + b"last-record\n")
+            deadline = time.monotonic() + 10
+            while data:
+                timeout = max(0, deadline - time.monotonic())
+                assert select.select([], [fd], [], timeout)[1], len(data)
+                data = data[os.write(fd, data[:65536]):]
+            child.stdin.close()
+            # Data ingestion must not require any terminal writes.
+            check_idle()
+            os.write(master, b"\x1b[I")
+            result = read(b"last-record")
+            assert b"DONE" in result and b"8193 lines" in result, result[-500:]
+            os.write(master, b"q")
+        elif case == "resume":
+            os.write(master, b" ")
+            read(b"HOLD")
+            child.stdin.write(b"held\n" * 100 + b"last-record\n")
+            child.stdin.close()
+            read(seconds=.05)
+            check_idle()
+            # The producer has exited. Resume must deliver queued data
+            # even though no more notifications can come from it.
+            os.write(master, b" ")
+            read(b"last-record")
+            os.write(master, b"q")
         elif case == "pressure":
             os.write(master, b" ")
             read(b"HOLD")
@@ -79,23 +133,15 @@ def run(case):
             while sent < 4 * 1024 * 1024 and select.select([], [fd], [], .2)[1]:
                 sent += os.write(fd, b"x\n" * 2048)
             assert 256 < sent < 4 * 1024 * 1024, sent
-            assert not read(seconds=.1)
+            check_idle()
             os.write(master, b"\x03")
         else:
-            stat = Path(f"/proc/{child.pid}/stat")
-
-            def cpu_ticks():
-                return sum(map(int, stat.read_text().split()[13:15]))
-
-            start = cpu_ticks() if stat.exists() else None
-            assert not read(seconds=.5)
-            if start is not None:
-                used = cpu_ticks() - start
-                # Generous allowance for loaded debug builds, catches spinning.
-                assert used <= os.sysconf("SC_CLK_TCK") // 5 + 1, used
+            check_idle()
             os.write(master, b"\x03")
         read(b"\x1b[?1049l")
         assert child.wait(timeout=5) == 0
+        if direct:
+            assert termios.tcgetattr(slave) == before
         print("PASS stream", case)
     finally:
         if child.poll() is None:
@@ -134,5 +180,5 @@ def diagnostics():
 
 
 diagnostics()
-for name in ("idle", "pressure", "eof", "long"):
+for name in ("idle", "pressure", "resume", "focus", "eof", "long"):
     run(name)

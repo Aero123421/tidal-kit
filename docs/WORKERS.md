@@ -6,8 +6,8 @@ to stop a running command. When idle, the loop can wait for input and worker
 notifications together. Wakes keep working when the terminal loses focus.
 
 Use a tick for work with a regular cadence, such as updating a visible clock.
-Ticks pause while unfocused. The [stream viewer](STREAMING.md) uses that
-behavior to apply backpressure to a fast producer.
+Ticks pause while unfocused. The [stream viewer](STREAMING.md) uses wakes
+instead so a build keeps running when you switch tabs. Space pauses ingestion.
 
 ## Run it
 

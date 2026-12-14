@@ -1,10 +1,9 @@
 # Streaming into a Tidal Kit application
 
-For completion or cancellation independent of focus, use
-[a worker with wake notifications](WORKERS.md).
-
 [The stream example](../examples/stream.zig) follows a build log. A worker
 reads stdin while the UI owns the terminal, a bounded log and all drawing.
+In **this checkout**, switching tabs keeps the pipe flowing. Press **Space**
+to pause deliberately. The v2.0.0 viewer uses a timer that pauses on focus loss.
 
 ```sh
 zig build stream -- --sample
@@ -30,9 +29,11 @@ ASCII case folding and scrolls the first match on that line into view.
 **Left** and **Right** pan by up to eight display columns. Moving horizontally
 holds ingestion, and the header shows how far you have moved. Press **0** to
 return to the first column or **End** to follow the tail from the first column.
-An ellipsis can mean the screen is too narrow or the input exceeded 512
-bytes. The header’s clipping count includes only records shortened by
-the decoder. Panning reveals only the retained portion of each record.
+An ellipsis can mean the screen is too narrow or a record was shortened.
+The clipping count includes only shortened records. Panning reveals the
+retained portion. The viewer and summary search the same plain text in
+this checkout. A color change inside “ERROR” no longer splits the word,
+and “error” in a hidden link target no longer counts.
 
 Press **Q**, **Esc** or **Ctrl+C** to exit, even with a silent pipe or a full
 queue. The viewer stays open after EOF.
@@ -48,17 +49,20 @@ keys. The standalone viewer also handles SIGTERM. See [the POSIX notes](PLATFORM
 The example uses `ui.stream.Worker(ui.stream.Lines(512).Line, 128)` and
 `try job.startPipe(std.io.getStdIn())`. Only the worker waits on the pipe.
 It sleeps in `poll` until input, EOF or a private cancellation pipe wakes it.
-The UI does a bounded check on a 33 ms tick. Empty checks request no redraw.
-The runtime suspends ticks on focus loss. Holding the view or reaching the
-end of the queue after EOF also disables ticks. Reduced motion leaves data
-ticks active.
+A [worker notification](WORKERS.md) wakes the UI to drain up to 64 lines.
+A full batch schedules another wake. The UI can drain several batches
+between frames. While unfocused it processes incoming lines without asking
+for redraws, then repaints on focus return. Reduced motion leaves this path
+active. **HOLD** stops draining, so a full queue eventually blocks the
+writer. Resuming drains once immediately, even if EOF arrived while paused.
 
 | Resource | Limit and behavior |
 | --- | --- |
 | Pipe input | One 8 KiB read buffer. One reader until the worker joins. |
-| UTF-8 line | 512 output bytes. Discard excess through the next LF. |
+| UTF-8 line | 512 decoded bytes before ANSI processing. Discard excess through the next LF. |
+| Plain text | 512 bytes after removing controls and expanding tabs to four-cell stops. |
 | Waiting messages | 128 inline lines. A full queue blocks the worker and eventually the upstream writer. |
-| UI update | Up to 64 lines per tick, including after a long stall. |
+| UI update | Up to 64 lines per wake. Ordinary redraws capped at 30 frames per second. |
 | History | 1,024 records in `ui.data.LogView`. The oldest record is evicted first. |
 
 The cap applies before matching. An error beyond the retained prefix is
@@ -82,21 +86,20 @@ fn report(_: void, sender: *Job.Sender) !void {
 }
 
 // In main, before ui.run, with model.job declared as *Job
-var job = Job{};
+var waker = try ui.Waker.init();
+defer waker.deinit();
+var job = Job.initWithWaker(&waker);
 try job.start({}, report);
 defer job.deinit();
 model.job = &job;
+try ui.run(allocator, &model, .{ .waker = &waker, .max_redraw_fps = 30 });
 ```
 
-In the model, keep the last progress value of each batch and draw once.
-When consuming logs, append every value instead.
+In the model, keep the last progress value of each batch. For logs,
+append every value. The same waker must outlive the worker and UI loop.
 
 ```zig
-pub fn tickIntervalMs(self: *const Model) ?u32 {
-    return if (self.done) null else 33;
-}
-
-pub fn onTick(self: *Model, _: ui.app.Frame) ui.app.Action {
+pub fn onWake(self: *Model) ui.app.Action {
     var values: [4]u8 = undefined;
     const batch = self.job.drain(&values);
     if (batch.count != 0) self.percent = values[batch.count - 1];
@@ -151,8 +154,30 @@ remains data. Each malformed byte in the retained output becomes U+FFFD and
 sets `repaired`. A scalar that would cross the byte cap is omitted and sets
 `truncated`. This boundary can split a multi-scalar grapheme. An unbounded
 line takes bounded space and emits only at LF or EOF. `line.text()` borrows
-from that line and can include control characters. Use `Canvas.text` or
-`LogView.append` for display. Never echo raw content to the terminal.
+from that line and can include control characters. Never echo raw content
+to the terminal.
+
+### Extract the text you display
+
+Use the new [`ui.ansi.plainText`](../src/ansi.zig) in this checkout to
+index and display one line without styling. It follows the same rules as
+`ui.ansi.drawLine`. It stops at LF, drops bare CR and other controls, and
+discards an unfinished control string through the line end. This does
+not emulate a terminal that overwrites progress lines on CR.
+
+```zig
+var buffer: [512]u8 = undefined;
+const plain = ui.ansi.plainText(line.text(), &buffer, 4);
+view.appendRecord(plain.text, line.truncated or plain.truncated);
+```
+
+The input and destination must be disjoint. The result borrows the buffer.
+The third argument sets tab stops in display cells, with zero meaning one.
+When space runs out, the helper keeps whole display glyphs and any tab
+spaces that fit. Only omitted visible text sets `plain.truncated`. On raw
+input the ANSI reader treats standalone C1 bytes as controls and replaces
+other malformed UTF-8 with U+FFFD. Stream first runs the UTF-8 decoder above,
+so send UTF-8 or seven-bit escape sequences in the pipe.
 
 ## Ignore stale replies from a host worker pool
 

@@ -37,6 +37,28 @@ pub fn drawLine(c: core.Canvas, bytes: []const u8, options: Options) usize {
     return @min(painted, c.w);
 }
 
+/// Copy the unstyled text of one line into disjoint caller storage.
+/// Applies the same control, replacement and tab rules as drawLine. The
+/// returned slice borrows dest. A short buffer keeps whole display glyphs
+/// and as many expanded spaces as fit. Hidden bytes alone never truncate.
+pub fn plainText(bytes: []const u8, dest: []u8, tab_stop: u8) struct { text: []const u8, truncated: bool } {
+    const options = Options{ .tab_stop = tab_stop, .colors = .plain };
+    var reader = Reader{ .rest = bytes, .style = options.style };
+    var buf: [uni.max_glyph_bytes]u8 = undefined;
+    var col: usize = 0;
+    var used: usize = 0;
+    while (reader.next(&buf, options, col, 256)) |run| {
+        const out = dest[used..];
+        const size = if (run.kind == .spaces) run.size else run.text.len;
+        const n = if (run.kind == .glyph and size > out.len) 0 else @min(size, out.len);
+        if (run.kind == .spaces) @memset(out[0..n], ' ') else @memcpy(out[0..n], run.text[0..n]);
+        used += n;
+        if (n < size) return .{ .text = dest[0..used], .truncated = true };
+        col +|= run.size;
+    }
+    return .{ .text = dest[0..used], .truncated = false };
+}
+
 /// Measure the same line without clipping. Saturates at maxInt(usize).
 pub fn width(bytes: []const u8, tab_stop: u8) usize {
     return widthAtMost(bytes, tab_stop, std.math.maxInt(usize));
@@ -668,5 +690,34 @@ test "search agrees with rendered replacement cells in arbitrary input" {
             if (cell.cp == 0xfffd) break .{ .start = i, .end = i + 1 };
         } else null;
         try t.expectEqual(expected, find(&bytes, &q, 4));
+    }
+}
+
+test "plain text follows visible glyphs, control strings, C1, tabs and LF" {
+    var out: [128]u8 = undefined;
+    const line = "海\tERR\x1b[31mOR\x1b[0m\r\x1b]8;;hidden\x07 OK\xc2\x9dsecret\x9c\xff\nignored";
+    const plain = plainText(line, &out, 4);
+    try t.expect(!plain.truncated);
+    try t.expectEqualStrings("海  ERROR OK�", plain.text);
+    try t.expectEqual(width(line, 4), uni.width(plain.text));
+    try t.expectEqualStrings("a b", plainText("a\tb", &out, 0).text);
+    try t.expectEqualStrings("a  ", plainText("a\tb", out[0..3], 4).text);
+    try t.expect(plainText("a\tb", out[0..3], 4).truncated);
+    try t.expect(!plainText("a\x1b]unfinished", out[0..1], 4).truncated);
+    try t.expect(!plainText("\x1b[2J", out[0..0], 4).truncated);
+    try t.expect(plainText("x", out[0..0], 4).truncated);
+}
+
+test "plain text never splits a display glyph across style changes or the buffer edge" {
+    const input = "ab" ++ "e\x1b[31m\u{301}👩🏾\x1b[m‍💻海";
+    const expected = "abe\u{301}👩🏾‍💻海";
+    var out: [expected.len + 1]u8 = undefined;
+    for (0..out.len + 1) |n| {
+        @memset(&out, '#');
+        const plain = plainText(input, out[0..n], 4);
+        const end = uni.snap(expected, @min(expected.len, n), false);
+        try t.expectEqualStrings(expected[0..end], plain.text);
+        try t.expectEqual(n < expected.len, plain.truncated);
+        for (out[n..]) |b| try t.expectEqual('#', b);
     }
 }
