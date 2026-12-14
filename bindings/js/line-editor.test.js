@@ -422,3 +422,27 @@ test("tabbing to Run restores exact-width signs, flags and wide glyphs", async t
     assert.ok(ui.textCursor.x < 8);
   }
 });
+
+test("Persian half-spaces stay with their letter through typing, paste and selection", async t => {
+  const ui = await Tidal.create(12, 1);
+  t.after(() => ui.destroy());
+  const word = "می\u200cخواهم";
+  for (const events of [Array.from(word, text => key("char", { text })), [paste(word)]]) {
+    const editor = new LineEditor();
+    for (const event of events) {
+      editor.handle(event);
+      editor.draw(ui);
+    }
+    assert.equal(editor.value, word);
+    assert.equal(ui.snapshot().trimEnd(), word);
+    assert.deepEqual(ui.textCursor, { x: 7, y: 0 });
+    assert.equal(ui.cellAt(1, 0).text, "ی\u200c");
+    editor.select(3);
+    editor.handle(key("left", { shift: true }));
+    assert.equal(editor.selectedText, "ی\u200c");
+    editor.handle(key("backspace"));
+    assert.equal(editor.value, "مخواهم");
+    editor.undo();
+    assert.equal(editor.value, word);
+  }
+});
