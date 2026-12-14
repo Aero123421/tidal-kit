@@ -16,7 +16,7 @@ include = [
     # Generated --library dependencies bundle one target's SDK files.
     "/tidal-target.txt", "/tidal.h", "/tidal_pixels.h", "/LICENSE-Inter.txt",
     "/libtidal_static.a", "/libtidal_pixels_static.a",
-    "/tidal_static.lib", "/tidal_pixels_static.lib",
+    "/tidal_static.lib",
 ]
 publish = false
 links = "tidal"

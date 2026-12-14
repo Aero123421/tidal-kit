@@ -10,7 +10,7 @@ Keep one target’s static dependency with your source. Build and move your proj
 
 ### Choose a package
 
-**Standalone archives** require only your language toolchain and native build tools. The [packaging step](../CONTRIBUTING.md) writes eight packages beside the full SDK ZIP. Pick one column and one target. Each package includes the binding, core and pixel archives, headers, licenses, notices and a runnable README.
+**Standalone archives** require only your language toolchain and native build tools. The [packaging step](../CONTRIBUTING.md) writes eight packages beside the full SDK ZIP. Pick one column and one target. Each package includes the binding, static libraries, headers, licenses, notices and a runnable README. Windows bundles both APIs in `tidal_static.lib`. Linux and macOS ship separate core and pixel archives.
 
 | Target | Rust | Go |
 | --- | --- | --- |
