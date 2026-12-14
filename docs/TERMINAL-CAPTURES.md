@@ -41,10 +41,10 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 | `palette --mono --format python` | [Braille wheel](palette-mono.png) with a reversed cursor. Press **x**. | The three controls for input, cancel and apply remain available. |
 | `sheet --images=cells` | Shift+Right, Shift+Down. Inspect [statistics over four values](sheet-cells.png). | The range and active cell survive. |
 | `sheet --mono` | Shift+Down, Shift+Right. Check [selection without color](sheet-mono.png). | The cursor and selection remain distinct. |
-| [Logs](LOGS.md) | Press Ctrl+F, type `s19` and press Enter. The [first result](logs.png) crosses a change of text style. | [The file list moves](logs-narrow.png). The same line and match stay selected. |
+| [Logs](LOGS.md) | Press Ctrl+F, type `S19` and press Enter. The [second of six matches](logs.png) is the error on line 20. | [The file list moves](logs-narrow.png). The same line and match stay selected. |
 | [Go chart](PANES.md) | Run [the Go example](../bindings/go/cmd/pixels/main.go) with pixel support. Press Right to select 10:00. | [The point stays round](go-chart.png) as the scale changes. |
 
-The sample inputs are deterministic. [Inspect](../examples/inspect_map.zig) uses two generated maps, [Sheet](../examples/sheet_sun.zig) uses a solar model and [Logs](../examples/log_source.zig) reads its own fixtures when given no files. No server, external data, image generator or recording is involved.
+The sample inputs are deterministic. [Inspect](../examples/inspect_map.zig) uses two generated maps, [Sheet](../examples/sheet_sun.zig) uses a solar model and [Logs](../examples/log_source.zig) reads its own fixtures when given no files. [Timings](../examples/timings.zig) reads a [bundled recording](../examples/session.ms). All four examples run offline.
 
 At 96 × 24, the help panel covered 34 × 13 cells starting at column 31, row 5 (zero-based). On the Kitty run below, comparing the four surrounding strips with the initial frame found zero changed pixels. The help screen also matched pixel for pixel after resizing to 57 × 16 and back. The screenshot records this terminal and font combination.
 

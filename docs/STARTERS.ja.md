@@ -71,15 +71,21 @@ node bindings/js/cli.js init my-palette --typescript
 
 **C、Python、Rust、Go** の例では Python 3.9 以降とフル SDK ZIP を使います。生成ツールはまず `dist/<target>` を調べます。手元の環境用のコアライブラリが `dist/` にない場合だけ `zig-out` を探します。Windows では `python` を使い、コンパイラとシェルの設定は[開発環境の確認](DOCTOR.ja.md)に従ってください。
 
-**ソースからビルドする場合**は Zig 0.14.1 を使います。C、Rust、Go には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を実行します。`dist/` に古い SDK が残っていても今回のビルドを使うには、環境確認と生成の両方に `--prefix zig-out` を付けます。次の例では Python の下書きエディタを作ります。
+**ソースからビルドする場合**は Zig 0.14.1 を使います。C、Rust、Go には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を実行します。`dist/` に古い SDK が残っていても今回のビルドを使うには、環境確認と生成の両方に `--prefix zig-out` を付けます。
+
+既存のプロジェクトに依存ファイルだけを追加するには、`tools/new.py` で `--template NAME` の代わりに `--library` を使います。別の環境向けに準備するには、その環境用の SDK を用意し、`--target` に `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64` のいずれかを指定します。ビルドとテストは対象環境で行ってください。
+
+## Python で下書きを編集する
+
+フル SDK を展開したディレクトリで実行します。ソースからビルドした場合は、[SDK の選び方](#ネイティブ-sdk-を選ぶ)を確認してください。
 
 ```sh
-python3 tools/doctor.py python --template snippets --prefix zig-out
-python3 tools/new.py python my-notes --template snippets --prefix zig-out
+python3 tools/doctor.py python --template snippets
+python3 tools/new.py python my-notes --template snippets
 (cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
 ```
 
-既存のプロジェクトに依存ファイルだけを追加するには、`tools/new.py` で `--template NAME` の代わりに `--library` を使います。別の環境向けに準備するには、その環境用の SDK を用意し、`--target` に `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64` のいずれかを指定します。ビルドとテストは対象環境で行ってください。
+端末で `python3 my-notes/snippets.py` を起動し、`meeting` と入力して Enter で議事録のひな形を挿入します。編集して Ctrl+S を押すと、端末を元に戻してから下書きを標準出力に書き出します。Esc で取り消せます。
 
 ## C または Python で始める
 

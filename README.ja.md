@@ -21,7 +21,7 @@ zig build inspect -Doptimize=ReleaseSafe
 
 ## 使いたい言語から始める
 
-[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。別の OS でビルドする前に[開発環境を確認](docs/DOCTOR.md)できます。
+[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。別の OS でビルドする前に[開発環境を確認](docs/DOCTOR.ja.md)できます。
 
 | 言語 | 最初のアプリ | 次に読むもの |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ zig build inspect -Doptimize=ReleaseSafe
 | [Rust 1.74 以降](docs/RUST.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) | [画面の組み立て方](docs/RUST-COMPONENTS.md) |
 | [Go 1.20 以降と cgo](docs/GO.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) | [画面の組み立て方](docs/GO-COMPONENTS.md) |
 | [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) | [印刷キュー](examples/queue.c) · [実行ループ](include/tidal_app.h) |
-| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#ネイティブ-sdk-を選ぶ) | [非同期処理](bindings/python/async_dashboard.py) · [ラベルの計測](docs/LABELS.ja.md) |
+| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) | [非同期処理](bindings/python/async_dashboard.py) · [ラベルの計測](docs/LABELS.ja.md) |
 | [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [セッションの確認](docs/AGENT-UI.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) |
 | [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [既存 CLI に入力欄を追加](bindings/js/README.ja.md#既存の-typescript-cli-に入力欄を追加する) |
 
@@ -74,7 +74,7 @@ printf 'abc' | zig-out/bin/meter --label Index --total 3 | wc -c
 
 ## アプリを作ってテストする
 
-[Projects](examples/projects.zig) は絞り込み、詳細表示、確認ダイアログを備えたスターターです。幅が 59 列になると、一覧の下に詳細が移ります。[サイズを変えたときの動き](docs/tour.svg)も見られます。
+[Projects](examples/projects.zig) は絞り込み、詳細表示、確認ダイアログを備えたスターターです。幅が 59 列になると、一覧の下に詳細が移ります。[絞り込みから完了までの操作](docs/tour.svg)も見られます。
 
 ```sh
 zig build new -- review --template projects

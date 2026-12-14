@@ -71,15 +71,21 @@ Run `npm start` in `my-palette`. Type `coral` and press Enter to print `#ff8866`
 
 For **C, Python, Rust and Go**, the following examples use Python 3.9+ and the full SDK ZIP. The generator checks `dist/<target>` first. It tries `zig-out` only when the host’s core library is missing from `dist/`. On Windows, use `python` and follow the [setup check](DOCTOR.md) for compiler and shell commands.
 
-**Building from source?** Use Zig 0.14.1. Run `zig build native-static -Doptimize=ReleaseSafe` for C, Rust or Go, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Add `--prefix zig-out` to both the check and the generator to select your build even if `dist/` contains an older SDK. For example, this creates the Python draft editor.
+**Building from source?** Use Zig 0.14.1. Run `zig build native-static -Doptimize=ReleaseSafe` for C, Rust or Go, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Add `--prefix zig-out` to both the check and the generator to select your build even if `dist/` contains an older SDK.
+
+For an existing project, run `tools/new.py` with `--library` in place of `--template NAME`. To prepare files for another platform, supply the matching SDK and use `--target` with `linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64`. Build and test on that platform.
+
+## Edit a draft in Python
+
+Run these commands from the extracted SDK. For a source build, [choose the native SDK](#choose-the-native-sdk) first.
 
 ```sh
-python3 tools/doctor.py python --template snippets --prefix zig-out
-python3 tools/new.py python my-notes --template snippets --prefix zig-out
+python3 tools/doctor.py python --template snippets
+python3 tools/new.py python my-notes --template snippets
 (cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
 ```
 
-For an existing project, run `tools/new.py` with `--library` in place of `--template NAME`. To prepare files for another platform, supply the matching SDK and use `--target` with `linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64`. Build and test on that platform.
+Run `python3 my-notes/snippets.py` in a terminal. Type `meeting` and press Enter to insert the meeting notes. Edit the draft, then press Ctrl+S to restore the terminal and print your text. Esc cancels.
 
 ## Start with C or Python
 

@@ -29,7 +29,7 @@ Generate an app with tests from a [starter](docs/STARTERS.md), or [compare APIs 
 | [Rust 1.74+](bindings/rust/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) | [Compose a view](docs/RUST-COMPONENTS.md) |
 | [Go 1.20+ with cgo](bindings/go/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) | [Compose a view](docs/GO-COMPONENTS.md) |
 | [C11](docs/C.md) | [Run a counter](docs/STARTERS.md#start-with-c-or-python) | [Print queue](examples/queue.c) · [Callback runner](include/tidal_app.h) |
-| [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#choose-the-native-sdk) | [Async dashboard](bindings/python/async_dashboard.py) · [Measure labels](docs/LABELS.md) |
+| [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#edit-a-draft-in-python) | [Async dashboard](bindings/python/async_dashboard.py) · [Measure labels](docs/LABELS.md) |
 | [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) | [Review a session](docs/AGENT-UI.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) |
 | [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#start-with-javascript-or-typescript) | [Prompt from a CLI](bindings/js/README.md#add-a-prompt-to-a-typescript-cli) |
 
@@ -74,7 +74,7 @@ printf 'abc' | zig-out/bin/meter --label Index --total 3 | wc -c
 
 ## Build and test an app
 
-The [Projects starter](examples/projects.zig) has a filter, a detail pane and a confirmation dialog. At 59 columns the details move below the list. [Watch it resize](docs/tour.svg).
+The [Projects starter](examples/projects.zig) has a filter, a detail pane and a confirmation dialog. At 59 columns the details move below the list. [Watch the review workflow](docs/tour.svg).
 
 ```sh
 zig build new -- review --template projects
