@@ -2695,7 +2695,10 @@ class App:
     On the POSIX main thread, handle_signals=True temporarily takes over
     SIGTERM, SIGHUP and SIGWINCH. For a standalone command, "cli" also
     uses the POSIX signal wakeup fd to interrupt blocked output and leaves
-    Windows signal policy unchanged. Leave it off in embedded hosts and asyncio.
+    Windows signal policy unchanged. On all platforms "cli" also ends an
+    unfinished bracketed paste and exits when Ctrl+C arrives alone after
+    500 ms of silence, even with quit_on_ctrl_c=False. Use the matching
+    native library. Leave it off in embedded hosts and asyncio.
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
@@ -2850,6 +2853,8 @@ class App:
             flags = self._tty | (0x100 if self._hover else 0) | self._mouse_pixels
             if not self._quit_on_ctrl_c:
                 flags |= 0x10  # TIDAL_HANDLE_CTRL_C
+            if self._cli:
+                flags |= 0x40  # TIDAL_INTERRUPT_PASTE. Python owns signal handling.
             args = (self._mouse, self._tick_ms, flags, self._rows)
             open_into = getattr(self._lib, "tidal_app_open_into", None)
             if open_into is not None:
@@ -5331,8 +5336,9 @@ def pick(labels: Iterable[str], *, controlling_tty: bool = False, inline_rows: i
     Enter confirms. Esc, Ctrl+C or EOF returns None. Terminal failures raise
     OSError. Set controlling_tty=True to leave stdin and stdout free for pipes.
     Inline rows disable the mouse and require Linux or macOS. Signal handling
-    follows App. With True or "cli", handled SIGTERM and SIGHUP raise
-    SystemExit(128 + signum) after terminal restoration.
+    follows App. In "cli" mode an isolated Ctrl+C after 500 ms of silence
+    in an unfinished paste also cancels. With True or "cli", handled SIGTERM
+    and SIGHUP raise SystemExit(128 + signum) after terminal restoration.
     """
     with Picker(labels, library=library) as picker:
         if _run_pick(picker, controlling_tty, inline_rows, mode, handle_signals, library):

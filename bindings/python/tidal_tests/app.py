@@ -36,6 +36,10 @@ class TestApp(unittest.TestCase):
             App(handle_signals="yes")
         app = App(handle_signals="cli")
         self.assertEqual(app._signals is not None, os.name == "posix")
+        with legacy_app_api() as bind, patch.object(app, "_install_signals"), patch.object(app, "_watch_signals"):
+            with app:
+                # Python keeps signal ownership. Do not request native signal handlers.
+                bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, 0x40, 0)
 
     def test_native_open_owns_handles_even_on_interrupted_return(self):
         for interrupted in (False, True):
@@ -256,7 +260,7 @@ class TestApp(unittest.TestCase):
 
         # Give the child its own tiny terminal. Send bytes only after raw mode is active.
         script = r"""
-import asyncio, fcntl, os, struct, termios
+import asyncio, fcntl, os, struct, termios, time
 from tidal import Action, App, KeyEvent, PasteEvent
 master, slave = os.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 12, 0, 0))
@@ -266,7 +270,8 @@ before = termios.tcgetattr(slave)
 def session(**options):
     seen = []
     def draw(ui):
-        os.write(master, b"\x1b[200~\x03\x1b[201~\x03" + (b"q" if options else b""))
+        quit_key = b"" if options.get("quit_on_ctrl_c", True) else b"q"
+        os.write(master, b"\x1b[200~\x03\x1b[201~\x03" + quit_key)
     def receive(event):
         seen.append(event)
         if event == KeyEvent("char", "q"):
@@ -277,8 +282,34 @@ def session(**options):
     return seen
 paste = PasteEvent(b"\x03")
 assert session() == [paste]
+assert session(handle_signals="cli") == [paste]
 assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
     paste, KeyEvent("char", "c", ctrl=True), KeyEvent("char", "q")]
+
+def stalled(mode):
+    seen = []
+    sent = False
+    def draw(ui):
+        os.write(master, b"\x1b[200~partial")
+    def tick():
+        nonlocal sent
+        if not sent and app._events.paste == b"partial":
+            # Start the silence interval only once the partial paste arrived.
+            time.sleep(0.6)
+            os.write(master, b"\x03")
+            sent = True
+        elif app._events.paste == b"partial\x03":
+            os.write(master, b"\x1b[201~")
+    def receive(event):
+        seen.append(event)
+        return Action.QUIT
+    with App(tick_ms=10, handle_signals=mode, quit_on_ctrl_c=False) as app:
+        app.run(draw, receive, on_tick=tick)
+    assert sent and app.termination_signal is None and not app._events.paste
+    assert termios.tcgetattr(slave) == before
+    return seen
+assert stalled("cli") == []
+assert stalled(True) == [PasteEvent(b"partial\x03")]
 """
         flag = "-I" if sys.flags.isolated else "-E"
         subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,

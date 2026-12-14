@@ -93,7 +93,7 @@ if indices is not None:
         print(jobs[index][0])
 ```
 
-- Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc, Ctrl+C or EOF returns `None` and discards any checks.
+- Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc, Ctrl+C or EOF returns `None` and discards any checks. If a paste stalls in `"cli"` mode, wait at least 500 ms without input, then press Ctrl+C alone to cancel.
 - In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked, Enter selects the current row.
 - Pass 1–131,072 strings, at most 16 MiB of UTF-8 including a separator per label. An empty iterable or embedded NUL raises `ValueError` before terminal entry. The query fits 1,024 UTF-8 bytes. A pasted line may end in CR, LF or CRLF. After rejected input, edit or move before confirming.
 - Both helpers open and restore their own `App`. By default stdin and stdout must both be terminals. Use `controlling_tty=True` for pipes. A missing or busy terminal or failed restoration raises `OSError`. On Linux and macOS `inline_rows=4` reserves four rows and turns off the mouse.
@@ -349,7 +349,6 @@ with DiffView(patch, split=True) as review, Tidal(80, 6) as ui:
 Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
 
 ```python
-import os
 import sys
 from tidal import Action, App, KeyEvent, MouseEvent, Tidal
 
@@ -369,7 +368,7 @@ def on_event(event):
         return Action.REDRAW
 
 if sys.stdin.isatty() and sys.stdout.isatty():
-    with App(mouse=True, handle_signals=os.name == "posix") as app:
+    with App(mouse=True, handle_signals="cli") as app:
         app.run(draw, on_event)
     if app.termination_signal is not None:
         raise SystemExit(128 + app.termination_signal)
@@ -383,7 +382,7 @@ else:
 - `draw(ui)` receives a borrowed, automatically resized screen. Paint a full frame and return `None`. Closing or resizing it in `draw` raises `RuntimeError` in both `App` and `TestScreen`. The loop handles presentation and closes the screen on context exit. If terminal restoration also fails, the original callback exception remains catchable, with the cleanup failure attached as a note or chained exception.
 - `on_event` receives a `KeyEvent`, `MouseEvent`, `FocusEvent` or complete `PasteEvent`. It returns `Action.REDRAW`, `Action.QUIT`, `Action.IGNORE` or `None`. The default paste limit is 65,536 bytes. Set `max_paste_bytes` up to 1 MiB, check `event.truncated`, and treat pasted bytes as data. Exit discards an incomplete paste.
 - Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. The first tick runs before the first draw. Losing focus pauses ticks, and regaining it triggers an immediate tick before repainting. `update()` returns the same actions as the event handler.
-- Ctrl+C normally exits before `on_event`. To use it for copy, clear or cancel, pass `quit_on_ctrl_c=False` to both `App` and `TestScreen`. Handle `KeyEvent("char", "c", ctrl=True)` and keep another exit key, such as Esc. This works in an asyncio worker too. Pasted Ctrl+C stays in `PasteEvent`. The option does not intercept process signals or change task cancellation.
+- Ctrl+C normally exits before `on_event`. To use it for copy, clear or cancel, pass `quit_on_ctrl_c=False` to both `App` and `TestScreen`. Handle `KeyEvent("char", "c", ctrl=True)` and keep another exit key, such as Esc. This works in an asyncio worker too. Pasted Ctrl+C stays in `PasteEvent` except for the [stalled paste gesture](#exit-a-standalone-cli-on-posix-signals) in `"cli"` mode. The option does not intercept process signals or change task cancellation.
 - EOF ends the loop. A worker can call `app.stop()` to wake an idle session. By default `App` leaves process signals to the host. The native input wait returns to Python at least every 200 ms when idle.
 - `Mode.detect()` reads the default color hints. Nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` or nonempty `WT_SESSION` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
@@ -433,7 +432,8 @@ if app.termination_signal is not None:
     raise SystemExit(128 + app.termination_signal)
 ```
 
-- `SIGTERM` and `SIGHUP` request a normal return from `run()`. The first handled signal number remains in `app.termination_signal`, otherwise it is `None`. `SIGWINCH` requests a full repaint even if the terminal returns to its previous size during a callback. Ctrl+C and the process's `SIGINT` handler are unchanged.
+- On all supported platforms, `handle_signals="cli"` requires the matching native library. If a bracketed paste stalls, wait at least 500 ms without input and press Ctrl+C alone. Windows requires a native Ctrl+C key event. Even with `quit_on_ctrl_c=False`, the session ends and discards the unfinished paste. This leaves `app.termination_signal` at `None`. Keep the default if every Ctrl+C during a slow paste must remain data.
+- On POSIX, `SIGTERM` and `SIGHUP` request a normal return from `run()`. The first handled signal number remains in `app.termination_signal`, otherwise it is `None`. `SIGWINCH` requests a full repaint even if the terminal returns to its previous size during a callback. The process's `SIGINT` handler is unchanged.
 - Use the matching native library for interruption-safe startup. It stores the terminal and wake handles before returning to Python. If `KeyboardInterrupt` arrives at that boundary, `App` can still restore the terminal. Older libraries missing `tidal_app_open_into` have a brief interruption window during entry.
 - `"cli"` also reserves Python's signal wakeup fd while the session is open. With a matching library, a private nonblocking pipe lets a blocked terminal write see the signal while Python is outside the interpreter. No helper thread runs. Another owner of the wakeup fd prevents entry. On Windows `"cli"` leaves signals alone.
 - The existing `handle_signals=True` on POSIX installs the same handlers without touching the wakeup fd. It processes signals on return to Python, so an ongoing native write may delay exit.

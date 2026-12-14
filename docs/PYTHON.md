@@ -95,7 +95,7 @@ if indices is not None:
         print(jobs[index][0])
 ```
 
-- 同じラベルが複数あっても、元の順序に基づく 0 始まりのインデックスが返ります。先頭の 0 も有効なので `is not None` で判定します。Esc、Ctrl+C、EOF ではチェックを含めて選択を破棄し、`None` を返します。
+- 同じラベルが複数あっても、元の順序に基づく 0 始まりのインデックスが返ります。先頭の 0 も有効なので `is not None` で判定します。Esc、Ctrl+C、EOF ではチェックを含めて選択を破棄し、`None` を返します。`"cli"` で貼り付けが止まったときは、500 ミリ秒以上入力せずに待ち、Ctrl+C だけを押すと取り消せます。
 - `pick_many` では Tab でチェックを切り替えて次へ進み、F2 やクリックでその行を切り替えます。Ctrl+T は一致する全行の切り替え、Space は検索文字の入力です。Enter で非表示のチェックを含むインデックスを元の順序でタプルにして返します。チェックが 0 件なら現在の行を選びます。
 - ラベルは 1～131,072 件で、各ラベルの区切りを含め UTF-8 で合計 16 MiB 以内です。候補が空の場合や NUL を含む場合は端末を開く前に `ValueError` が発生します。検索文字列は UTF-8 で 1,024 バイト以内です。貼り付け時には末尾の改行 1 つ（CR、LF、CRLF）を取り除きます。入力が拒否されたら、編集するか選択を移動してから確定します。
 - いずれも `App` で端末を開き、復元してから結果を返します。既定では標準入力と標準出力の両方に端末が必要です。パイプを使う場合は `controlling_tty=True` を指定します。端末を確保または復元できない場合は `OSError` が発生します。Linux と macOS では `inline_rows=4` で 4 行を確保し、マウス入力を無効にできます。
@@ -195,8 +195,10 @@ def on_event(event):
         return Action.REDRAW
 
 if sys.stdin.isatty() and sys.stdout.isatty():
-    with App(mouse=True) as app:
+    with App(mouse=True, handle_signals="cli") as app:
         app.run(draw, on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 else:
     with Tidal(40, 1) as ui:
         draw(ui)
@@ -207,7 +209,7 @@ else:
 - `draw(ui)` は自動でサイズを調整した画面を受け取ります。画面全体を描いて `None` を返します。描画中に画面を閉じたりサイズを変えたりすると、`App` と `TestScreen` のどちらでも `RuntimeError` が発生します。表示と解放はループに任せます。コールバックで例外が発生し、端末の復元にも失敗した場合は、元の例外を捕捉できます。復元の失敗は例外の注記または例外チェーンで確認できます。
 - `on_event` は `KeyEvent`、`MouseEvent`、`FocusEvent`、完結した `PasteEvent` を受け取り、`Action.REDRAW`、`Action.QUIT`、`Action.IGNORE` または `None` を返します。貼り付けの保持上限は既定 65,536 バイト、`max_paste_bytes` で最大 1 MiB まで指定できます。`event.truncated` を確認し、貼り付けはデータとして扱います。未完の貼り付けは終了時に破棄します。
 - 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。初回は最初の描画前に呼びます。フォーカスを失うと停止し、復帰すると再描画前にすぐ呼びます。戻り値はイベント処理と同じです。
-- 既定では Ctrl+C を押すと `on_event` を呼ばずに終了します。コピーや入力の消去、操作の取り消しに使うには、`App` と `TestScreen` の両方に `quit_on_ctrl_c=False` を指定します。`KeyEvent("char", "c", ctrl=True)` を処理し、Esc など別の終了キーも用意します。asyncio のワーカースレッドでも同じです。貼り付けに含まれる Ctrl+C は `PasteEvent` のデータとして届きます。プロセスのシグナルやタスクのキャンセルには影響しません。
+- 既定では Ctrl+C を押すと `on_event` を呼ばずに終了します。コピーや入力の消去、操作の取り消しに使うには、`App` と `TestScreen` の両方に `quit_on_ctrl_c=False` を指定します。`KeyEvent("char", "c", ctrl=True)` を処理し、Esc など別の終了キーも用意します。asyncio のワーカースレッドでも同じです。貼り付けに含まれる Ctrl+C は、後述の `"cli"` での中断操作を除き、`PasteEvent` のデータとして届きます。プロセスのシグナルやタスクのキャンセルには影響しません。
 - EOF や別スレッドからの `app.stop()` で入力待ちを終了できます。既定ではシグナル処理をホストに任せます。入力待ちの間も最大 200 ミリ秒ごとに Python に制御が戻ります。
 - `Mode.detect()` で既定の配色を確認できます。空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit と、空でない `WT_SESSION` を確認して RGB を選びます。残りは `TERM` が -256color で終われば 256 色、それ以外は RGB です。`mode` で明示指定もできます。
 - 既定の `App()` は標準入力と標準出力の両方が端末である必要があります。`App(controlling_tty=True)` なら標準入出力をパイプに使えます。Linux と macOS ではフォアグラウンドの `/dev/tty`、Windows ではプロセスが接続しているコンソールの `CONIN$` と `CONOUT$` を開きます。制御端末やコンソールがない場合は、新規に作成せず `OSError` を送出します。
@@ -225,7 +227,8 @@ if app.termination_signal is not None:
     raise SystemExit(128 + app.termination_signal)
 ```
 
-- `SIGTERM` または `SIGHUP` を受けると `run()` が通常どおり戻ります。`app.termination_signal` は最初に処理した終了シグナルの番号で、受信していなければ `None` です。`SIGWINCH` は、コールバックの実行中に端末が元のサイズに戻っても、画面全体の再描画を要求します。Ctrl+C の動作も `SIGINT` のハンドラも変わりません。
+- すべての対応環境で `handle_signals="cli"` には同梱のネイティブライブラリが必要です。貼り付けが途中で止まったときは、500 ミリ秒以上入力せずに待ち、Ctrl+C だけを押します。Windows ではコンソールの Ctrl+C キーイベントが必要です。`quit_on_ctrl_c=False` でも未完の貼り付けを破棄して終了し、`app.termination_signal` は `None` のままです。時間がかかる貼り付けでも Ctrl+C を常にデータとして受け取る場合は、既定の設定を使います。
+- POSIX では `SIGTERM` または `SIGHUP` を受けると `run()` が通常どおり戻ります。`app.termination_signal` は最初に処理した終了シグナルの番号で、受信していなければ `None` です。`SIGWINCH` は、コールバックの実行中に端末が元のサイズに戻っても、画面全体の再描画を要求します。`SIGINT` のハンドラは変わりません。
 - 同梱のネイティブライブラリは、Python に処理を戻す前に端末と通知用のハンドルを書き込みます。この境界で `KeyboardInterrupt` が発生しても `App` は端末を復旧できます。`tidal_app_open_into` を持たない旧ライブラリでは、起動中の一瞬だけ復旧に必要なハンドルを受け取れない場合があります。
 - `"cli"` は Python のシグナル通知用ファイル記述子を利用します。同梱のライブラリでは専用のパイプを通して、端末への書き込みが詰まったときにも終了通知を受け取れます。専用スレッドは不要です。通知先を別のライブラリが使用している場合は起動を中止します。Windows では既存のシグナル処理を変えません。
 - POSIX の `handle_signals=True` は通知先を変更せず、同じハンドラを登録します。シグナルの処理は Python に制御が戻ってからなので、端末への書き込み中は終了までに時間がかかる場合があります。

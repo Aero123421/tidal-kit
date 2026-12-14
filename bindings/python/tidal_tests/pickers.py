@@ -67,7 +67,7 @@ class TestPick(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "Requires a Linux controlling PTY")
 class TestPickTerminal(unittest.TestCase):
-    def prompt(self, name, keys, expected, *, cli=True, redirected=True, rows=0):
+    def prompt(self, name, keys, expected, *, cli=True, redirected=True, rows=0, interrupt=False):
         import fcntl
         import select
         import signal
@@ -114,6 +114,15 @@ if result is not None:
                 child.send_signal(signal.SIGTERM)
             else:
                 os.write(master, keys)
+                if interrupt:
+                    # Wait for the child to read the paste before timing the
+                    # 500 ms silence needed for a separate Ctrl+C to cancel.
+                    while fcntl.ioctl(slave, termios.FIONREAD, bytes(4)) != bytes(4):
+                        if time.monotonic() >= deadline:
+                            self.fail("Picker did not read the unfinished paste")
+                        time.sleep(0.01)
+                    time.sleep(0.6)
+                    os.write(master, b"\x03")
             out, err = child.communicate(timeout=5)
             self.assertEqual(child.returncode, 128 + signal.SIGTERM if keys is None else 0, err)
             self.assertIn(b"Build", frame)
@@ -133,6 +142,9 @@ if result is not None:
         self.prompt("pick_many", b"\t\x1b", b"")
         self.prompt("pick_many", b"\t\x1b[200~bad\nline\x1b[201~\r\x03", b"")
         self.prompt("pick", None, b"")
+
+    def test_stalled_paste_discards_checks_and_preserves_stdout(self):
+        self.prompt("pick_many", b"\t\x1b[200~Test", b"", interrupt=True)
 
 
 class TestMultiPicker(unittest.TestCase):
