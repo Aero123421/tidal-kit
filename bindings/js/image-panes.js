@@ -5,13 +5,15 @@ import { KittyPresenter } from "./pixels.js";
 
 const start = Buffer.from("\x1b[?2026h\x1b7");
 const finish = Buffer.from("\x1b8\x1b[?2026l");
+// An interrupted DCS must end before cursor restoration or a text repaint.
+const cancelSixel = Buffer.from("\x18\x1b\\\x1b8\x1b[?2026l");
 const maxPanes = 8, maxClips = 16;
 
 // Save the cursor only when an image or deletion actually reaches the
 // writer. Idle frames emit neither graphics nor synchronization sequences.
 export { imageFrame as kittyFrame };
 export async function imageFrame(write, render, protocol = "Kitty") {
-  let bytes = 0;
+  let bytes = 0, completed = false;
   async function emit(chunk) {
     if (await write(chunk) === false) throw new Error(protocol + " writer returned false: await drain before resolving");
     bytes += chunk.length;
@@ -21,8 +23,9 @@ export async function imageFrame(write, render, protocol = "Kitty") {
       if (!bytes) await emit(start);
       await emit(chunk);
     });
+    completed = true;
   } finally {
-    if (bytes) await emit(finish);
+    if (bytes) await emit(!completed && protocol === "SIXEL" ? cancelSixel : finish);
   }
   return bytes;
 }
@@ -61,9 +64,10 @@ export function deckPanes(deck, wasm, ctx, mono, live) {
 }
 
 // One owner per frame. Stage synchronously before the next allocation
-// or draw can invalidate a borrowed view. Exact-size SIXEL has no crops.
+// or draw can invalidate borrowed RGB and visibility metadata. Older Wasm
+// falls back to cells for partially covered panes.
 export function paneBatch(wasm, ctx, { live, exact = false }, stage) {
-  const clipped = !exact && typeof wasm._tidal_images_visible === "function";
+  const clipped = typeof wasm._tidal_images_visible === "function";
   const start = exact ? wasm._tidal_images_begin_exact : wasm._tidal_images_begin;
   const take = clipped ? wasm._tidal_images_visible : wasm._tidal_images_at;
   const infoSize = (clipped ? 7 + 4 * maxClips : 6) * 4;
@@ -98,7 +102,9 @@ export function paneBatch(wasm, ctx, { live, exact = false }, stage) {
           x: info.getUint32(0, true), y: info.getUint32(4, true),
           cols: info.getUint32(8, true), rows: info.getUint32(12, true),
         };
-        stage(i, box, width, height, new Uint8Array(memory, ptr, width * height * 3), clipped ? info : null);
+        const count = clipped ? info.getUint32(24, true) : 0;
+        if (count > maxClips) throw new RangeError("Invalid Wasm image clip count");
+        stage(i, box, width, height, new Uint8Array(memory, ptr, width * height * 3), info, count);
       }
     } finally {
       if (out) wasm.tidal_free(out, infoSize);
@@ -112,15 +118,13 @@ export function paneBatch(wasm, ctx, { live, exact = false }, stage) {
 export function imagePanes(wasm, ctx, { compression = true, stats, live } = {}) {
   const slots = [];
   let pending;
-  const batch = paneBatch(wasm, ctx, { live }, (i, box, width, height, rgb, info) => {
+  const batch = paneBatch(wasm, ctx, { live }, (i, box, width, height, rgb, info, count) => {
     const slot = slots[i] ??= {
       presenter: new KittyPresenter({ compression, synchronized: false }),
     };
     slot.box = box;
     slot.width = width;
     slot.height = height;
-    const count = info ? info.getUint32(24, true) : 0;
-    if (count > maxClips) throw new RangeError("Invalid Wasm image clip count");
     if (count) {
       slot.clips ??= new Uint32Array(4 * maxClips);
       for (let j = 0; j < count * 4; j++) slot.clips[j] = info.getUint32(28 + 4 * j, true);

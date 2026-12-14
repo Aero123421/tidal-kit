@@ -1,12 +1,14 @@
 // SIXEL overlay for a known compatible terminal. Nothing in auto mode probes
-// the terminal or selects this protocol. One DCS per changed, disjoint pane.
+// the terminal or selects this protocol. One DCS per visible region.
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import { imageFrame, paneBatch } from "./image-panes.js";
 
 const ST = "\x1b\\";
 const maxArea = 1536 * 1024;
 const cup = (x, y) => "\x1b[" + (y + 1) + ";" + (x + 1) + "H";
-const same = (a, b) => b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+const sameRect = (a, b) => b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+const same = (a, b) => sameRect(a, b) && a.regions?.length === b.regions?.length &&
+  (!a.regions || a.regions.every((r, i) => sameRect(r, b.regions[i])));
 const overlap = (a, b) => a.x < b.x + b.cols && b.x < a.x + a.cols &&
   a.y < b.y + b.rows && b.y < a.y + a.rows;
 
@@ -143,24 +145,34 @@ function run(bits, length) {
   return out + (length < 4 ? char.repeat(length) : "!" + length + char);
 }
 
-// Organize each six-row band into sparse per-color column lists. Both
-// storage and visits are bounded independently of the number of bands.
-async function encode({ item, x, y, w, h }, emit) {
-  const { palette, indices } = await quantize(await resize(item, w, h));
-  const masks = new Uint8Array(w * palette.length);
-  const next = new Uint16Array(masks.length);
-  const first = new Uint16Array(palette.length), last = new Uint16Array(palette.length);
-  let out = cup(x, y) + '\x1bP0;1;0q"1;1;' + w + ";" + h;
+// Quantize once, including the covered parts of the original pane. Moving
+// an overlay must not change the palette of the pixels that remain visible.
+async function encode(pane, emit) {
+  const { palette, indices } = await quantize(await resize(pane.item, pane.w, pane.h));
+  let colors = "";
   for (let k = 0; k < palette.length; k++)
-    out += "#" + k + ";2;" + palette[k].map(c => Math.round(c * 100 / 255)).join(";");
-  let deadline = performance.now() + 5;
+    colors += "#" + k + ";2;" + palette[k].map(c => Math.round(c * 100 / 255)).join(";");
+  const work = {
+    colors, indices, stride: pane.w, deadline: performance.now() + 5,
+    masks: new Uint8Array(pane.w * palette.length),
+    next: new Uint16Array(pane.w * palette.length),
+    first: new Uint16Array(palette.length), last: new Uint16Array(palette.length),
+  };
+  for (const region of pane.regions ?? [pane]) await encodeRegion(region, work, emit);
+}
+
+// Sparse per-color column lists for one six-row band. Draining a band
+// clears its masks, so even disjoint cuts can reuse the same workspace.
+async function encodeRegion({ x, y, w, h, offset = 0 }, work, emit) {
+  const { colors, indices, stride, masks, next, first, last } = work;
+  let out = cup(x, y) + '\x1bP0;1;0q"1;1;' + w + ";" + h + colors;
   for (let row = 0; row < h; row += 6) {
     if (row) out += "-";
     const height = Math.min(6, h - row);
     first.fill(0);
     for (let col = 0; col < w; col++) {
       for (let j = 0; j < height; j++) {
-        const k = indices[(row + j) * w + col], p = k * w + col;
+        const k = indices[offset + (row + j) * stride + col], p = k * w + col;
         if (!masks[p]) {
           if (first[k]) next[k * w + last[k]] = col + 1;
           else first[k] = col + 1;
@@ -171,7 +183,7 @@ async function encode({ item, x, y, w, h }, emit) {
       }
     }
     let start = true;
-    for (let k = 0; k < palette.length; k++) {
+    for (let k = 0; k < first.length; k++) {
       if (!first[k]) continue;
       out += (start ? "#" : "$#") + k;
       start = false;
@@ -191,9 +203,9 @@ async function encode({ item, x, y, w, h }, emit) {
       out += run(bits, length);
     }
     if (out.length >= 8192) { await emit(out); out = ""; }
-    if (performance.now() > deadline) {
+    if (performance.now() > work.deadline) {
       await yieldLoop();
-      deadline = performance.now() + 5;
+      work.deadline = performance.now() + 5;
     }
   }
   await emit(out + ST);
@@ -231,7 +243,7 @@ export class SixelPresenter {
     return this.#last.some((old, i) => !same(old, desired[i]));
   }
   prepare(ui, desired, dirty) {
-    if (this.#last.length && (dirty || this.#moved(desired))) {
+    if (this.#last.length && (dirty || this.#repair || this.#moved(desired))) {
       ui.invalidate();
       this.#prepared = true;
     }
@@ -249,7 +261,7 @@ export class SixelPresenter {
       if (this.#repair) await emit(ST);
       if (redraw && this.#last.length) {
         if (!this.#prepared) {
-          for (const { x, y, rows, cols } of this.#last) {
+          for (const pane of this.#last) for (const { x, y, rows, cols } of pane.regions ?? [pane]) {
             let erase = "";
             for (let j = 0; j < rows; j++) erase += cup(x, y + j) + "\x1b[" + cols + "X";
             await emit(erase);
@@ -259,8 +271,8 @@ export class SixelPresenter {
         this.#last.length = 0;
       }
       for (let i = 0; i < desired.length; i++) {
+        if (!redraw && !repainted && desired[i].seq === this.#last[i]?.seq) continue;
         const { item, ...placement } = desired[i];
-        if (!redraw && !repainted && placement.seq === this.#last[i]?.seq) continue;
         this.#last[i] = placement;
         await encode(desired[i], emit);
         stats.sent++;
@@ -276,15 +288,39 @@ export class SixelPresenter {
   }
 }
 
-// runApp serializes draws and writes. The core already fitted each whole
-// opaque pane to physical pixels, so skip the standalone thumbnail layout.
+// Wasm supplies disjoint cell rectangles local to the logical picture.
+// Snapshot both the absolute cursor positions and the source pixel offsets
+// before the shared metadata buffer is reused for another picture.
+function visibleRegions(box, cell, info, count) {
+  if (!count) return; // Fully visible.
+  const regions = [];
+  for (let i = 0; i < count; i++) {
+    const p = 28 + 16 * i;
+    const left = info.getUint32(p, true), top = info.getUint32(p + 4, true);
+    const cols = info.getUint32(p + 8, true), rows = info.getUint32(p + 12, true);
+    if (!cols || !rows || left + cols > box.cols || top + rows > box.rows)
+      throw new RangeError("Invalid SIXEL clip");
+    const region = {
+      x: box.x + left, y: box.y + top, cols, rows,
+      w: cols * cell.width, h: rows * cell.height,
+      offset: (top * cell.height * box.cols + left) * cell.width,
+    };
+    if (regions.some(other => overlap(region, other))) throw new RangeError("Overlapping SIXEL clips");
+    regions.push(region);
+  }
+  return regions;
+}
+
+// runApp serializes draws and writes. The core already fitted each pane
+// to physical pixels, so skip the standalone thumbnail layout.
 export function sixelPanes(wasm, ctx, cell, live) {
   const presenter = new SixelPresenter(cell.width, cell.height);
   const desired = [];
   let used = 0, dirty = false;
-  const batch = paneBatch(wasm, ctx, { live, exact: true }, (_, box, w, h, rgb) => {
+  const batch = paneBatch(wasm, ctx, { live, exact: true }, (_, box, w, h, rgb, info, count) => {
     if (w !== box.cols * cell.width || h !== box.rows * cell.height)
       throw new RangeError("SIXEL pane does not match the cell dimensions");
+    const regions = visibleRegions(box, cell, info, count);
     const prev = desired[used];
     // A caller may reuse and mutate the same source between frames. Compare
     // the final pixels and retain only owned copies for asynchronous writes.
@@ -295,7 +331,7 @@ export function sixelPanes(wasm, ctx, cell, live) {
       item.rgb.set(rgb);
       item = { width: w, height: h, rgb: item.rgb, seq: Symbol() };
     }
-    desired[used++] = { ...box, w, h, item, seq: item.seq };
+    desired[used++] = { ...box, w, h, item, seq: item.seq, regions };
   });
 
   function send(write, repainted) {

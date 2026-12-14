@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ImageDeck } from "tidal-kit/attachments";
 import { Tidal } from "tidal-kit";
+import { sixelPanes } from "./sixel.js";
 
 // Independent parsing, including raster attributes, palette selection,
 // plane carriage returns, band advancement, RLE and partial last bands.
@@ -217,8 +218,7 @@ test("SIXEL replaces a single image in place and replays all on invalidate", asy
   assert.equal((await send(d)).stats.sent, 2);
 });
 
-test("exact panes own fitted bytes, retire covered images and repair interrupted or overwritten graphics", async t => {
-  const { sixelPanes } = await import("./sixel.js");
+async function exactPanes(t, cell = { width: 8, height: 6 }) {
   const instantiate = WebAssembly.instantiate;
   let wasm, ctx;
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
@@ -227,7 +227,17 @@ test("exact panes own fitted bytes, retire covered images and repair interrupted
   });
   const ui = await Tidal.create(20, 8);
   t.after(() => ui.destroy());
-  const bridge = sixelPanes(wasm, ctx, { width: 8, height: 6 }, () => ui.sizeRevision !== undefined);
+  const bridge = sixelPanes(wasm, ctx, cell, () => ui.sizeRevision !== undefined);
+  const flush = async () => {
+    const chunks = [];
+    await bridge.present(chunk => { chunks.push(chunk); });
+    return Buffer.concat(chunks).toString("ascii");
+  };
+  return { wasm, ctx, ui, bridge, flush };
+}
+
+test("exact panes own fitted bytes, retire covered images and repair interrupted or overwritten graphics", async t => {
+  const { wasm, ui, bridge, flush } = await exactPanes(t);
   const rgb = Uint8Array.of(255, 0, 0), second = Uint8Array.of(0, 0, 255);
   const draw = ({ x = 3, y = 5, overlay, hide, bg = 0, wide = 160 } = {}) => {
     bridge.begin(wide, 48);
@@ -238,11 +248,6 @@ test("exact panes own fitted bytes, retire covered images and repair interrupted
     overlay?.();
     bridge.prepare(ui);
     return Buffer.from(ui.render()).toString();
-  };
-  const flush = async () => {
-    const chunks = [];
-    await bridge.present(chunk => { chunks.push(chunk); });
-    return Buffer.concat(chunks).toString("ascii");
   };
   draw();
   rgb.fill(255);
@@ -264,8 +269,8 @@ test("exact panes own fitted bytes, retire covered images and repair interrupted
   const moved = draw({ x: 4 });
   assert.match(moved, /Title/); // A full repaint restores the vacated cells.
   assert.equal(decode(await flush())[0].x, 4);
-  const covered = draw({ overlay: () => ui.text(4, 5, "X") });
-  assert.match(covered.replace(/\x1b\[[0-9;]*m/g, ""), /▀X▀/);
+  const covered = draw({ overlay: () => ui.fill(3, 5, 3, 2, "X") });
+  assert.match(covered, /XXX/);
   const remaining = decode(await flush());
   assert.deepEqual(remaining.map(p => p.x), [10]);
   draw({ hide: true });
@@ -286,4 +291,114 @@ test("exact panes own fitted bytes, retire covered images and repair interrupted
   assert.equal(await flush(), "");
   assert.equal(ui.cellAt(3, 5).text, "▀");
   await bridge.close(assert.fail);
+});
+
+test("SIXEL cuts share the original palette and replay only when the cut moves", async t => {
+  const { wasm, ui, bridge, flush } = await exactPanes(t, { width: 7, height: 5 });
+  const rgb = Uint8Array.from({ length: 70 * 25 * 3 }, (_, i) =>
+    (Math.floor(i / 3) % 70 * (3 + i % 3) + Math.floor(i / 210) * 19) & 255);
+  function draw(left, label) {
+    bridge.begin(140, 40);
+    ui.clear();
+    ui.text(0, 0, "Title");
+    ui.drawRGB(70, 25, rgb, { x: 2, y: 1, width: 10, height: 5, fit: "stretch" });
+    if (left !== undefined) {
+      ui.fill(left, 2, 4, 2, " ");
+      ui.text(left, 2, label);
+    }
+    bridge.prepare(ui);
+    return Buffer.from(ui.render()).toString();
+  }
+  draw();
+  const [whole] = decode(await flush());
+  assert.equal(whole.palette.length, 256);
+  async function checkCut(left) {
+    const frames = decode(await flush());
+    assert.deepEqual(frames.map(p => [p.x, p.y, p.w, p.h]), [
+      [2, 1, 70, 5], [2, 2, (left - 2) * 7, 10], [left + 4, 2, (8 - left) * 7, 10], [2, 4, 70, 10],
+    ]);
+    for (const part of frames) {
+      assert.deepEqual(part.palette, whole.palette);
+      for (let y = 0; y < part.h; y++) {
+        const from = ((part.y - whole.y) * 5 + y) * whole.w + (part.x - whole.x) * 7;
+        assert.deepEqual(part.rgb.subarray(y * part.w * 3, (y + 1) * part.w * 3),
+          whole.rgb.subarray(from * 3, (from + part.w) * 3));
+      }
+    }
+  }
+  assert.match(draw(5, "A"), /Title/);
+  wasm.memory.grow(1);
+  await checkCut(5);
+  const label = draw(5, "B");
+  assert.match(label, /B/);
+  assert.doesNotMatch(label, /Title/);
+  assert.equal(await flush(), "");
+  assert.match(draw(6, "B"), /Title/); // Same number of cuts, different blank cells.
+  await checkCut(6);
+  assert.match(draw(), /Title/);
+  assert.deepEqual(decode(await flush()), [whole]);
+});
+
+test("SIXEL overlapping images send disjoint pixels and repair a cancelled crop", async t => {
+  const { ui, bridge, flush } = await exactPanes(t);
+  function draw() {
+    bridge.begin(160, 48);
+    ui.clear();
+    ui.text(0, 0, "Title");
+    ui.drawRGB(1, 1, Uint8Array.of(255, 0, 0), { x: 1, y: 1, width: 6, height: 2, fit: "stretch" });
+    ui.drawRGB(1, 1, Uint8Array.of(0, 0, 255), { x: 3, y: 1, width: 2, height: 2, fit: "stretch" });
+    ui.text(4, 1, "X");
+    bridge.prepare(ui);
+    return Buffer.from(ui.render()).toString();
+  }
+  draw();
+  let sent = 0, last;
+  await assert.rejects(bridge.present(chunk => {
+    last = chunk.toString("ascii");
+    if (last.includes("\x1bP") && ++sent === 2) throw new Error("cancelled");
+  }), /cancelled/);
+  assert.equal(last, "\x18\x1b\\\x1b8\x1b[?2026l");
+  assert.match(draw(), /Title/);
+  const frames = decode(await flush());
+  assert.deepEqual(frames.map(p => [p.x, p.y, p.w, p.h]), [
+    [1, 1, 16, 12], [5, 1, 16, 12], [3, 1, 8, 6], [3, 2, 16, 6],
+  ]);
+  for (const [i, part] of frames.entries())
+    assert.ok(part.rgb.every((c, n) => c === (n % 3 === (i < 2 ? 0 : 2) ? 255 : 0)));
+  assert.equal(draw(), "");
+  assert.equal(await flush(), "");
+  let cleanup = "";
+  await bridge.close(chunk => { cleanup += chunk.toString("ascii"); });
+  // Erase only the visible pieces, preserving the label at (4, 1).
+  const erased = [...cleanup.matchAll(/\x1b\[(\d+);(\d+)H\x1b\[(\d+)X/g)];
+  assert.deepEqual(erased.map(([, row, col, n]) => [+col - 1, +row - 1, +n]), [
+    [1, 1, 2], [1, 2, 2], [5, 1, 2], [5, 2, 2], [3, 1, 1], [3, 2, 2],
+  ]);
+});
+
+test("SIXEL accepts sixteen visible regions and falls back to cells on overflow or legacy Wasm", async t => {
+  const { wasm, ctx, ui, bridge, flush } = await exactPanes(t);
+  const legacy = sixelPanes({ ...wasm, _tidal_images_visible: undefined }, ctx,
+    { width: 8, height: 6 }, () => true);
+  function draw(panes, rows) {
+    panes.begin(160, 48);
+    ui.clear();
+    ui.text(0, 0, "Title");
+    ui.drawRGB(1, 1, Uint8Array.of(255, 0, 0), { y: 1, width: 16, height: rows, fit: "stretch", mode: "half" });
+    for (let y = 0; y < rows; y++) {
+      for (let x = y % 2; x < 16; x += 2) ui.text(x, y + 1, "*");
+    }
+    panes.prepare(ui);
+    return Buffer.from(ui.render()).toString();
+  }
+  draw(bridge, 2);
+  assert.equal(decode(await flush()).length, 16);
+  assert.equal(ui.cellAt(1, 1).text, " ");
+  assert.match(draw(bridge, 3), /Title/);
+  assert.equal(ui.cellAt(1, 1).text, "▀");
+  assert.equal(await flush(), "");
+  draw(legacy, 2);
+  assert.equal(ui.cellAt(1, 1).text, "▀");
+  await legacy.present(assert.fail);
+  await legacy.close(assert.fail);
 });
