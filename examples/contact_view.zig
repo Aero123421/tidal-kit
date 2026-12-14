@@ -8,6 +8,7 @@ const View = @This();
 const Tiles = ui.layout.Tiles;
 const Action = ui.app.Action;
 const Allocator = std.mem.Allocator;
+const page_capacity = 8;
 
 pub const Command = enum { move, mark, preview, accept, quit, page };
 const Hit = union(enum) { card: usize, hint: Command };
@@ -16,7 +17,7 @@ allocator: Allocator,
 list: *const ui.records.List,
 worker: ?*Loader,
 clock: std.time.Timer,
-cache: [8]?Loader.Result = @splat(null),
+cache: [page_capacity]?Loader.Result = @splat(null),
 loading: ?usize = null,
 marked: [ui.records.max_records]bool = @splat(false),
 marks: usize = 0,
@@ -27,7 +28,8 @@ accepted: bool = false,
 focused: bool = true,
 tiles: ?Tiles = null,
 shown: ?usize = null,
-seen_image: bool = false,
+painted: [page_capacity]bool = @splat(false),
+missed: ?usize = null,
 hints: ui.hints.Layout = .{ .count = 0 },
 hint_y: usize = 0,
 gesture: ui.Gesture = .{},
@@ -96,7 +98,6 @@ fn retire(self: *View) void {
     self.held = null;
     _ = self.gesture.cancel();
     self.shown = null;
-    self.seen_image = false;
 }
 
 fn select(self: *View, index: usize) Action {
@@ -116,9 +117,13 @@ fn step(self: *View, code: ui.input.Code) Action {
     return self.select(page.step(self.index, direction) orelse return .ignore);
 }
 
+pub fn visible(self: *const View) bool {
+    const page = self.tiles orelse return false;
+    return page.rect(self.index) != null and self.painted[self.index - page.first];
+}
+
 fn command(self: *View, cmd: Command) Action {
     if (cmd == .quit) return .quit;
-    if (self.shown != self.index and cmd != .preview) return .ignore;
     switch (cmd) {
         .preview => {
             // Escape may follow Tab in the very same input packet.
@@ -128,13 +133,32 @@ fn command(self: *View, cmd: Command) Action {
             self.tiles = null;
         },
         .mark => {
-            if (!self.marked[self.index] and !self.seen_image) return .ignore;
+            // Right and Space can arrive together. A thumbnail from the
+            // last painted grid is safe even before its focus ring moves.
+            if (self.tiles == null) return .ignore;
+            if (!self.visible() and !(self.shown == self.index and self.marked[self.index])) {
+                if (self.shown == self.index) {
+                    if (self.find(self.index)) |item| if (item.bitmap == null) return .ignore;
+                }
+                if (self.missed == null) self.missed = self.index;
+                return .redraw;
+            }
+            if (self.missed == self.index) self.missed = null;
             const mark = !self.marked[self.index];
             self.marked[self.index] = mark;
             if (mark) self.marks += 1 else self.marks -= 1;
         },
         .accept => {
-            if (self.marks == 0 and !self.seen_image) return .ignore;
+            if (self.shown != self.index) return .ignore;
+            // A skipped Space must never silently print a different path.
+            // Return to the card for review without applying a delayed mark.
+            if (self.missed) |index| {
+                self.missed = null;
+                self.retire();
+                self.index = index;
+                return .redraw;
+            }
+            if (self.marks == 0 and !self.visible()) return .ignore;
             self.accepted = true;
             return .quit;
         },
@@ -197,7 +221,6 @@ pub fn eventAt(self: *View, ev: ui.input.Event, now_ms: u64) Action {
                     if (self.index != i) {
                         self.index = i;
                         self.shown = null;
-                        self.seen_image = false;
                     }
                     break :blk Action.redraw;
                 },
@@ -243,6 +266,6 @@ pub fn draw(self: *View, c: ui.Canvas, frame: ui.app.Frame) void {
     self.request(self.index);
     for (page.first..page.end) |i| self.request(i);
     self.shown = self.index;
-    self.seen_image = if (self.find(self.index)) |loaded| loaded.bitmap != null else false;
+    self.painted = @splat(false);
     paint.draw(self, c, frame);
 }

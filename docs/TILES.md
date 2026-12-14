@@ -15,7 +15,9 @@ zig build contact-sheet -- docs/inspect.png docs/easing.png docs/palette.png \
   docs/inspect-difference.png
 ```
 
-Press **Right**, **Space**, **Right**. The plus sign marks `easing.png`. The cursor and the dimensions follow `palette.png`. Now shrink the window. Item 3 moves below the first card, and **Enter** still prints only `docs/easing.png`.
+Press **Right**. Once the thumbnail for `easing.png` appears, press **Space** and check for the plus sign. Press **Right** again. The cursor and the dimensions follow `palette.png`. Now shrink the window. Item 3 moves below the first card, and **Enter** still prints only `docs/easing.png`.
+
+You can press an arrow and **Space** together for a thumbnail already on screen. If you move to another page or the image is still loading, look for **Mark skipped** and a card number. **Enter** returns to that card for review before printing anything. Press **Space** when the image appears to mark it.
 
 | Action | Keys | Pointer |
 | --- | --- | --- |

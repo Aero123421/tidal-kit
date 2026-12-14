@@ -65,6 +65,17 @@ fn heading(view: *View, c: Canvas) void {
     const margin: usize = if (c.w >= 80) 2 else 1;
     const space = c.w - counter.len - margin;
     _ = c.text(space, 0, counter, bold(ink, paper));
+    if (view.missed) |index| {
+        const room = space - margin - 1;
+        const message = if (room >= 18)
+            std.fmt.bufPrint(&buf, "Mark skipped  #{d}", .{index + 1}) catch unreachable
+        else if (room >= 10)
+            std.fmt.bufPrint(&buf, "Skip #{d}", .{index + 1}) catch unreachable
+        else
+            std.fmt.bufPrint(&buf, "! #{d}", .{index + 1}) catch unreachable;
+        _ = c.text(margin, 0, message, bold(orange, paper));
+        return;
+    }
     var mark_buf: [30]u8 = undefined;
     var limit = space;
     if (view.marks != 0 or c.w >= 37) {
@@ -124,6 +135,7 @@ fn picture(view: *View, c: Canvas, frame: ui.app.Frame, index: usize) void {
     if (result) |item| {
         if (item.bitmap) |bitmap| {
             frame.image(image, bitmap.image(), .{ .fit = .contain, .background = dark });
+            view.painted[index - view.tiles.?.first] = true;
             return;
         }
         message = problem(item.failure orelse error.InvalidPng);
@@ -155,13 +167,13 @@ fn details(view: *View, c: Canvas) void {
 fn footer(view: *View, c: Canvas) void {
     // Empty keys suppress unavailable actions while preserving command
     // indices. A click cannot start on an image that has not loaded yet.
-    const mark = view.marked[view.index] or view.seen_image;
-    const accept = view.marks != 0 or view.seen_image;
+    const mark = view.marked[view.index] or view.visible();
+    const accept = view.missed != null or view.marks != 0 or view.visible();
     const items = [_]ui.hints.Item{
         .{ .key = if (view.preview) "←→" else "↑↓←→", .label = "Move", .compact = "", .priority = 3 },
         .{ .key = if (mark) "Space" else "", .label = if (view.marked[view.index]) "Unmark" else "Mark", .compact = "", .priority = 6 },
         .{ .key = "Tab", .label = if (view.preview) "Grid" else "Preview", .compact = "", .priority = 4 },
-        .{ .key = if (accept) "Enter" else "", .label = "Print", .compact = "", .priority = 7 },
+        .{ .key = if (accept) "Enter" else "", .label = if (view.missed != null) "Review" else "Print", .compact = "", .priority = 7 },
         .{ .key = "q", .label = "Quit", .compact = "", .priority = 5 },
         .{ .key = if (view.tiles.?.end - view.tiles.?.first < view.list.values.len and c.w >= 70) "PgUp/PgDn" else "", .priority = 1 },
     };

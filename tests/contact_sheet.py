@@ -103,9 +103,9 @@ class Browser(TerminalTest):
         self.assertEqual(frame.returncode, 0, frame.stderr)
         return frame.stdout.decode()
 
-    def launch(self, *args, paths=None):
+    def launch(self, *args, paths=None, size=(96, 20)):
         from tty_session import attached
-        self.resize(96, 20)
+        self.resize(*size)
         source = subprocess.DEVNULL if paths is None else subprocess.PIPE
         # The session leader compares termios before and after the browser,
         # before Darwin revokes the slave on session exit.
@@ -144,6 +144,30 @@ class Browser(TerminalTest):
         self.command(b"\x1b[H", "10×5")
         self.command(b" ", "2 marked")
         self.result(b"\r", os.fsencode(names[0]) + b"\0" + os.fsencode(SPECIAL) + b"\0")
+
+    def test_move_and_mark_in_one_packet_use_a_visible_thumbnail(self):
+        names = ["first.png", "mark.png", "last.png"]
+        for width, name in enumerate(names, 10):
+            png(self.cwd / name, width)
+        self.launch(*names)
+        self.expect("10×5")
+        self.command(b"\x1b[C", "11×5")  # Wait for the second decoder result.
+        self.command(b"\x1b[D", "10×5")
+        self.command(b"\x1b[C ", "1 marked")
+        self.command(b"\x1b[C", "12×5")
+        self.result(b"\r", b"mark.png\n")
+
+    def test_skipped_mark_requires_review_on_a_single_card_page(self):
+        names = ["first.png", "review.png", "last.png"]
+        for width, name in enumerate(names, 10):
+            png(self.cwd / name, width)
+        self.launch(*names, size=(40, 10))
+        self.expect("10×5")
+        self.command(b"\x1b[C ", "Mark skipped  #2")
+        self.command(b"\x1b[C", "12×5")
+        self.command(b"\r", "11×5")
+        self.command(b" ", "1 marked")
+        self.result(b"\r", b"review.png\n")
 
     def test_default_line_escapes_controls(self):
         png(self.cwd / SPECIAL, 16)

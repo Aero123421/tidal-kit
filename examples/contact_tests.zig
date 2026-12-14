@@ -42,9 +42,10 @@ test "only confirm a visible image or an explicit mark" {
     try t.expect(v.event(enter) == .ignore);
     v.draw(c, frame);
     try t.expect(v.event(key(.right)) == .redraw and v.index == 1);
-    try t.expect(v.event(mark) == .ignore and v.event(enter) == .ignore);
-    v.draw(c, frame);
     try t.expect(v.event(mark) == .redraw and v.marks == 1 and v.marked[1]);
+    try t.expect(v.event(enter) == .ignore);
+    v.draw(c, frame);
+    try t.expect(v.missed == null and v.marked[1]);
     try t.expect(v.event(key(.end)) == .redraw and v.index == 7);
     v.draw(c.view(.{ .w = 19, .h = 5 }), frame);
     try t.expect(v.tiles == null and v.event(enter) == .ignore);
@@ -52,6 +53,29 @@ test "only confirm a visible image or an explicit mark" {
     try t.expect(v.tiles.?.rect(7) != null and v.event(mark) == .redraw and v.marks == 2);
     try t.expect(v.event(mark) == .redraw and v.marks == 1 and !v.marked[7]);
     try t.expect(v.event(enter) == .quit and v.accepted);
+}
+
+test "Space on an unseen page returns for review instead of printing another path" {
+    var list = try ui.records.parse(t.allocator, paths, .nul);
+    defer list.deinit();
+    var v = try setup(&list);
+    defer v.deinit();
+    var grid = try ui.Grid.init(t.allocator, 40, 10);
+    defer grid.deinit();
+    const c = grid.canvas();
+    v.draw(c, frame);
+    try t.expect(v.event(key(.right)) == .redraw);
+    try t.expect(v.event(key(.char)) == .redraw and v.missed == 1);
+    v.draw(c, frame);
+    try t.expect(v.marks == 0 and v.visible());
+    _ = v.event(key(.right));
+    v.draw(c, frame);
+    try t.expect(v.index == 2 and v.event(key(.enter)) == .redraw);
+    try t.expect(!v.accepted and v.index == 1 and v.marks == 0);
+    try t.expect(v.event(key(.enter)) == .ignore);
+    v.draw(c, frame);
+    try t.expect(v.event(key(.char)) == .redraw and v.marked[1]);
+    try t.expect(v.event(key(.enter)) == .quit and v.accepted);
 }
 
 test "keep a single click on focus gain and allow a double-click in one input burst" {
