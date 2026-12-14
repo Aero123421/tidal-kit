@@ -4,7 +4,8 @@ import { Tidal } from "../../bindings/js/index.js";
 import { PixelSurface, Transform } from "../../bindings/js/pixels.js";
 
 const core = readFileSync(process.argv[2]);
-const p = await PixelSurface.create(48, 32, readFileSync(process.argv[3]));
+const wasm = readFileSync(process.argv[3]);
+const p = await PixelSurface.create(48, 32, wasm);
 const path = p.path([
   ["move", 3, 3], ["line", 17, 3], ["quadratic", 23, 4, 19, 13],
   ["cubic", 17, 18, 2, 19, 3, 3], ["close"],
@@ -44,8 +45,10 @@ try {
   dest.destroy();
 }
 
-const { traceScene } = await import(process.argv[4]);
-process.stdout.write(await traceScene(readFileSync(process.argv[3])));
+const { gradientScene } = await import(process.argv[4]);
+const { traceScene } = await import(process.argv[5]);
+process.stdout.write(await gradientScene(wasm));
+process.stdout.write(await traceScene(wasm));
 
 p.resize(13, 7);
 p.gradient(0, 0, 13, 7, { top: 0x123456, bottom: 0x341142 })

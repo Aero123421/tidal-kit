@@ -91,6 +91,33 @@ func pathScene() {
 		return dst.DrawView(p, view, 39, 13, t.SampleLinear, 197)
 	}))
 	emit(dst.RGB())
+
+	stops := []t.GradientStop{
+		{Offset: 0, Color: 0x123456, Alpha: 255},
+		{Offset: 0.5, Color: 0xd34e73, Alpha: 192},
+		{Offset: 0.5, Color: 0x34dda0, Alpha: 240},
+		{Offset: 1, Color: 0xff0022, Alpha: 0},
+	}
+	linear, err := t.NewGradient(t.GradientLinear, t.GradientRepeat, 20, 14, 28, 14, stops)
+	check(err)
+	radial, err := t.NewGradient(t.GradientRadial, t.GradientReflect, 20, 14, 28, 14, stops)
+	check(err)
+	sweep, err := t.NewGradient(t.GradientSweep, t.GradientPad, 20, 14, 28, 14, stops)
+	check(err)
+	points := [][2]float32{{20, 14}, {24, 14}, {14, 14}, {20, 4}, {30, 14}}
+	for _, paint := range []t.Gradient{linear, radial, sweep} {
+		for _, xy := range points {
+			c, a, err := paint.Sample(xy[0], xy[1])
+			emit([]byte{byte(c >> 16), byte(c >> 8), byte(c), a}, err)
+		}
+	}
+	check(p.Clear(0x0e1624))
+	check(p.Clip(t.PixelRect{10, 3, 29, 19}, func() error {
+		check(p.PaintRect(t.PixelRect{2, 4, 34, 23}, 7, linear, 205))
+		check(p.FillGradient(path, m, t.NonZero, radial, 183))
+		return p.StrokeGradient(path, m, 2.25, sweep, 229)
+	}))
+	emit(p.RGB())
 }
 
 func traceScene() {

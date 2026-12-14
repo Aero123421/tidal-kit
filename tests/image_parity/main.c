@@ -72,6 +72,34 @@ static int path_scene(void) {
     CHECK(tidal_pixels_pop_clip(dest));
     CHECK(fwrite(tidal_pixels_data(dest), 50 * 26 * 3, 1, stdout) == 1);
     tidal_pixels_destroy(dest);
+
+    const tidal_gradient linear = {
+        TIDAL_GRADIENT_LINEAR, TIDAL_GRADIENT_REPEAT, 4, 20, 14, 28, 14,
+        {{0, 0x123456, 255}, {0.5f, 0xd34e73, 192}, {0.5f, 0x34dda0, 240}, {1, 0xff0022, 0}}
+    };
+    tidal_gradient radial = linear, sweep = linear;
+    radial.kind = TIDAL_GRADIENT_RADIAL;
+    radial.spread = TIDAL_GRADIENT_REFLECT;
+    sweep.kind = TIDAL_GRADIENT_SWEEP;
+    sweep.spread = TIDAL_GRADIENT_PAD;
+    const tidal_gradient *paints[] = {&linear, &radial, &sweep};
+    const float points[][2] = {{20, 14}, {24, 14}, {14, 14}, {20, 4}, {30, 14}};
+    for (size_t i = 0; i < 3; i++) {
+        for (size_t j = 0; j < 5; j++) {
+            uint32_t sample[2];
+            CHECK(tidal_pixels_sample_gradient(paints[i], points[j][0], points[j][1], sample));
+            CHECK(sample[0] <= 0xffffff && sample[1] <= 255);
+            CHECK(putchar(sample[0] >> 16) != EOF && putchar((sample[0] >> 8) & 255) != EOF);
+            CHECK(putchar(sample[0] & 255) != EOF && putchar(sample[1]) != EOF);
+        }
+    }
+    CHECK(tidal_pixels_clear(p, 0x0e1624));
+    CHECK(tidal_pixels_push_clip(p, 10, 3, 29, 19));
+    CHECK(tidal_pixels_paint_rect(p, 2, 4, 34, 23, 7, &linear, 205));
+    CHECK(tidal_pixels_fill_gradient(p, path, &t, TIDAL_NON_ZERO, &radial, 183));
+    CHECK(tidal_pixels_stroke_gradient(p, path, &t, 2.25f, &sweep, 229));
+    CHECK(tidal_pixels_pop_clip(p));
+    CHECK(fwrite(tidal_pixels_data(p), 48 * 32 * 3, 1, stdout) == 1);
     tidal_pixels_path_destroy(path);
     tidal_pixels_destroy(p);
     return 0;

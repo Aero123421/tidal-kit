@@ -57,6 +57,32 @@ fn pathScene(out: anytype) !void {
     const clip = dest.clip(.{ .x = 42, .y = 15, .w = 7, .h = 9 });
     try clip.drawView(surface.image(), view, 39, 13, .linear, 197);
     try out.writeAll(&bytes);
+
+    const stops = [_]t.Gradient.Stop{
+        .{ .offset = 0, .color = 0x123456 },
+        .{ .offset = 0.5, .color = 0xd34e73, .alpha = 192 },
+        .{ .offset = 0.5, .color = 0x34dda0, .alpha = 240 },
+        .{ .offset = 1, .color = 0xff0022, .alpha = 0 },
+    };
+    const from = t.Gradient.Point{ .x = 20, .y = 14 };
+    const to = t.Gradient.Point{ .x = 28, .y = 14 };
+    const linear = try t.Gradient.init(.linear, .repeat, from, to, &stops);
+    const radial = try t.Gradient.init(.radial, .reflect, from, to, &stops);
+    const sweep = try t.Gradient.init(.sweep, .pad, from, to, &stops);
+    const points = [_][2]f32{ .{ 20, 14 }, .{ 24, 14 }, .{ 14, 14 }, .{ 20, 4 }, .{ 30, 14 } };
+    for ([_]*const t.Gradient{ &linear, &radial, &sweep }) |paint| {
+        for (points) |xy| {
+            const value = paint.sample(xy[0], xy[1]);
+            try out.writeInt(u24, @intCast(value.color), .big);
+            try out.writeByte(value.alpha);
+        }
+    }
+    p.clear(0x0e1624);
+    const layer = p.clip(.{ .x = 10, .y = 3, .w = 29, .h = 19 });
+    layer.paintRect(.{ .x = 2, .y = 4, .w = 34, .h = 23 }, 7, &linear, 205);
+    try path.fill(layer, .{ .transform = m, .rule = .non_zero, .gradient = &radial, .alpha = 183 });
+    try path.stroke(layer, .{ .transform = m, .width = 2.25, .gradient = &sweep, .alpha = 229 });
+    try out.writeAll(&rgb);
 }
 
 fn traceScene(out: anytype) !void {

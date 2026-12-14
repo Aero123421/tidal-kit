@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 use tidal_kit::{
     FillRule::{EvenOdd, NonZero},
+    Gradient, GradientKind, GradientSpread, GradientStop,
     ImageFit::*,
     ImageMode::*,
     ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, PixelTraceOptions, Rect,
@@ -62,6 +63,37 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
         c.draw_view(&image, &view, (39, 13), Sampling::Linear, 197)
     })?;
     out.write_all(dest.rgb())?;
+
+    let stop = |offset, color, alpha| GradientStop {
+        offset,
+        color,
+        alpha,
+    };
+    let stops = [
+        stop(0., 0x123456, 255),
+        stop(0.5, 0xd34e73, 192),
+        stop(0.5, 0x34dda0, 240),
+        stop(1., 0xff0022, 0),
+    ];
+    let paint = |kind, spread| Gradient::new(kind, spread, (20., 14.), (28., 14.), &stops);
+    let linear = paint(GradientKind::Linear, GradientSpread::Repeat)?;
+    let radial = paint(GradientKind::Radial, GradientSpread::Reflect)?;
+    let sweep = paint(GradientKind::Sweep, GradientSpread::Pad)?;
+    for gradient in [&linear, &radial, &sweep] {
+        for (x, y) in [(20., 14.), (24., 14.), (14., 14.), (20., 4.), (30., 14.)] {
+            let (color, alpha) = gradient.sample(x, y)?;
+            out.write_all(&color.to_be_bytes()[1..])?;
+            out.write_all(&[alpha])?;
+        }
+    }
+    let mut p = image.canvas();
+    p.clear(0x0e1624)?;
+    p.with_clip(PixelRect::new(10., 3., 29., 19.), |c| {
+        c.paint_rect(PixelRect::new(2., 4., 34., 23.).rounded(7.), &linear, 205)?;
+        c.fill_gradient(&path, t, NonZero, &radial, 183)?;
+        c.stroke_gradient(&path, t, 2.25, &sweep, 229)
+    })?;
+    out.write_all(image.rgb())?;
     Ok(())
 }
 
