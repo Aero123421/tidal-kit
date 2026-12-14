@@ -74,7 +74,9 @@ replace {module} => ./third_party/tidal
 The bundled library links statically by default. From the **app root**,
 run `go test ./...` and `go build ./...`. Use `go doc {module}` to read the API.
 If you use `go mod vendor`, run it again after adding the import or
-updating the dependency. Keep `link.go` with the matching archive.
+updating the dependency. Commit the whole vendor tree including
+`vendor/modules.txt`, or regenerate it after checkout.
+Keep `link.go` with the matching archive.
 Use a relative path without spaces after `=>`. Parent directories outside
 the replacement path can contain spaces.
 
@@ -186,6 +188,14 @@ import "C"
 """.encode()
 
 
+def keep_inputs(names, *, optional_dirs=()):
+    """Keep exactly these generated files even under a parent's Git ignore rules."""
+    paths = set(names) | {".gitignore"}
+    # Git skips ignored directories before it sees any rules inside them.
+    parents = {p.as_posix() + "/" for name in paths for p in Path(name).parents if p != Path(".")}
+    return "".join(f"!/{name}\n" for name in sorted(paths | parents) if name not in optional_dirs).encode()
+
+
 def portable_library(lang, prefix, target):
     """C headers and archives or a Python package with adjacent shared libraries."""
     version = python_binding_version(ROOT) if lang == "python" else sdk_version()
@@ -193,12 +203,14 @@ def portable_library(lang, prefix, target):
     notices["LICENSE-Inter.txt"] = require_file(ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes()
     if lang == "python":
         files, tag = starter_inputs(lang, prefix, target)
-        keep = list(files)
         files["tidal/__init__.py"] = (ROOT / "bindings/python/tidal.py").read_bytes()
         files["tidal/py.typed"] = b""
         files.update({f"tidal/{name}": data for name, data in notices.items()})
-        ignore = "__pycache__/\n"
-        description = f"""Copy the [tidal package](tidal/__init__.py) and its directory contents
+        # This directory can also be copied into an existing Python project.
+        package = keep_inputs(name.removeprefix("tidal/") for name in files)
+        files["tidal/.gitignore"] = package + b"__pycache__/\n"
+        files[".gitignore"] = b"!/tidal/\n__pycache__/\n"
+        description = f"""Copy the [tidal package](tidal/__init__.py) including its `.gitignore`
 beside your program. Import it with `from tidal import App, TestScreen`.
 Python 3.9+ can run it offline. The native libraries match `{tag}`.
 Keep `py.typed` for type discovery in editors and static checks.
@@ -210,9 +222,7 @@ To update, replace the whole `tidal` folder with the one for your target."""
                  for name, data in dependency.items()}
         files.update(notices)
         core, pixels = archive_names(target)
-        keep = ["lib/" + core, "lib/" + pixels]
-        # Git cannot re-include individual archives under an ignored directory.
-        ignore = "!/lib/\n"
+        files[".gitignore"] = keep_inputs([*files, "README.md"])
         description = f"""Add `include` to the compiler search path and link [the core archive](lib/{core}).
 [tidal_app.h](include/tidal_app.h) supplies a callback loop over [tidal.h](include/tidal.h).
 For raster drawing, also include [tidal_pixels.h](include/tidal_pixels.h) and
@@ -224,7 +234,6 @@ Keep the headers and archives together when replacing the SDK."""
 
 Keep the license and notices with redistributed copies.
 """.encode()
-    files[".gitignore"] = (ignore + "".join(f"!/{name}\n" for name in keep)).encode()
     return files
 
 
@@ -238,6 +247,7 @@ def portable_starter(lang, template, target, prefix):
         library = "tidal/__init__.py"
         for name in (entry, test):
             files[name] = require_file(ROOT / "bindings/python" / name).read_bytes()
+        files[".gitignore"] += keep_inputs([entry, test])
         usage = f"""Use Python 3.9+. The [local package]({library}) includes native libraries
 for {target}. Run the [screen test]({test}) without a terminal, print a
 snapshot, then open the interactive app. Python uses the local `tidal` folder.
@@ -247,7 +257,8 @@ Keep it beside the program when moving this project."""
         entry = template + ".c"
         files = {"sdk/" + name: data for name, data in dep.items()}
         files[entry] = require_file(ROOT / "examples" / entry).read_bytes()
-        files[".gitignore"] = f"!/sdk/\n/{template}\n/{template}.exe\n/{template}.obj\n".encode()
+        outputs = f"/{template}\n/{template}.exe\n/{template}.obj\n"
+        files[".gitignore"] = keep_inputs([entry, "sdk/.gitignore"]) + outputs.encode()
         compiler = ("a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK"
                     if target == "windows-x64" else "a C11 compiler and the system linker")
         usage = f"""Use {compiler}. Compile with the
@@ -313,8 +324,7 @@ def library_files(lang, prefix, target):
     else:
         files["link.go"] = go_link(files, target)
     files["README.md"] = library_guide(lang, target, sdk_version())
-    keep = "".join(f"!/{name}\n" for name in archive_names(target))
-    files[".gitignore"] = (keep + ("/target/\n" if lang == "rust" else "")).encode()
+    files[".gitignore"] = keep_inputs(files) + (b"/target/\n" if lang == "rust" else b"")
     return files
 
 
@@ -331,7 +341,7 @@ def starter_files(lang, template, target, prefix):
         "sdk/NOTICE": (ROOT / "NOTICE").read_bytes(),
         "skills/tidal-kit/SKILL.md": (ROOT / "skills/tidal-kit/SKILL.md").read_bytes(),
     }
-    files.update({f"sdk/bindings/{lang}/{name}": data for name, data in dependency.items()})
+    nested = [f"sdk/bindings/{lang}/.gitignore"]
     if lang == "rust":
         files["Cargo.toml"] = b"""[package]
 name = "tidal-app"
@@ -345,7 +355,7 @@ tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
 """
         entry = "src/main.rs"
         files[entry] = (binding / f"examples/{template}.rs").read_bytes()
-        files[".gitignore"] = b"!/sdk/\n/target/\n"
+        ignore = b"/target/\n"
         commands = ("cargo test --offline", SNAPSHOT_COMMANDS[lang], "cargo run --offline")
         requires = "Rust 1.74 or later with Cargo and a native linker"
     else:
@@ -361,17 +371,20 @@ replace {module} => ./sdk/bindings/go
         entry = "main.go"
         for name in (entry, "main_test.go"):
             files[name] = (binding / "cmd" / template / name).read_bytes()
-        files[".gitignore"] = b"!/sdk/\n/tidalapp\n/tidalapp.exe\n"
+        # Keep vendor metadata and source together if Git tracks vendor/ at all.
+        nested.extend(["vendor/modules.txt", f"vendor/{module}/.gitignore"])
+        ignore = b"/tidalapp\n/tidalapp.exe\n"
         commands = ("go test ./...", SNAPSHOT_COMMANDS[lang], "go run .")
         requires = "Go 1.20 or later with cgo enabled and a C compiler"
     if target == "windows-x64":
         requires += " (MSVC x64 and Windows SDK)" if lang == "rust" else " (MinGW-w64 x64)"
     usage = ("Browse the API with `cargo doc --offline --open`." if lang == "rust" else
              "Run `go mod vendor` from the app root to vendor the binding, header and archive. "
-             "Repeat after upgrading. Test the copy with `go test -mod=vendor ./...`.")
-    files[f"sdk/bindings/{lang}/README.md"] = f"""# Tidal Kit {version} for {lang.title()}
+             "Repeat after upgrading or after checkout if Git ignores `vendor/`. "
+             "Test the copy with `go test -mod=vendor ./...`.")
+    dependency["README.md"] = f"""# Tidal Kit {version} for {lang.title()}
 
-This dependency powers the [{template.title()} app](../../../README.md).
+This dependency powers the {template.title()} app.
 Run `{commands[0]}` from the app root. {usage}
 
 Keep both archives and headers for `{target}` with these sources.
@@ -382,9 +395,10 @@ retain the [Inter font license](LICENSE-Inter.txt).
     if template == "jobs":
         preview = (f"\nTo preview your own UTF-8 rows (tab-separated ID, name and status, no header), "
                    f"run `{commands[1]} --tsv < jobs.tsv`.\n")
+    setup = " If you set `TIDAL_LIB_DIR` for another SDK, unset it before building." if lang == "rust" else ""
     files["README.md"] = f"""# {template.title()}
 
-Use {requires} on `{target}`. Start in this directory. If you set\n`TIDAL_LIB_DIR` for another SDK, unset it before building.
+Use {requires} on `{target}`. Start in this directory.{setup}
 Run the tests and print a plain preview without opening a terminal.
 
 ```sh
@@ -395,12 +409,14 @@ Run the tests and print a plain preview without opening a terminal.
 Run `{commands[2]}` in a terminal to interact. {TEMPLATES[template]}
 {preview}
 Edit [`{entry}`]({entry}) and its tests. Keep `sdk/` with the sources.
-It contains Tidal Kit {version}, a static library for `{target}` and the
+It contains [Tidal Kit {version}](sdk/bindings/{lang}/README.md), a static library for `{target}` and the
 [license](sdk/LICENSE) and [notices](sdk/NOTICE). The generated project
 selects the bundled static library automatically.
 The built executable can run separately on a compatible host.
 See the [coding skill](skills/tidal-kit/SKILL.md) for development guidance.
 """.encode()
+    files[".gitignore"] = keep_inputs([*files, *nested], optional_dirs=("vendor/",)) + ignore
+    files.update({f"sdk/bindings/{lang}/{name}": data for name, data in dependency.items()})
     return files, commands
 
 

@@ -87,7 +87,7 @@ Each cell occupies 10 × 20 SVG units. The viewer supplies text fonts. `vector_d
 
 ## Show progress without reading input
 
-Use `present_live` in a CLI that already owns its output stream. This example writes to stderr, leaving stdout available for data. Save it as `src/main.rs` in a generated app and run `cargo run --offline --quiet`. With stderr redirected, only `Linked API` and `Build 2/2` appear, each on its own line.
+Use `present_live` in a CLI that already owns its output stream. This example writes to stderr, leaving stdout available for data. In a generated app, save it as `examples/progress.rs` and run `cargo run --offline --quiet --example progress`. With stderr redirected, only `Linked API` and `Build 2/2` appear, each on its own line.
 
 ```rust
 use std::io;

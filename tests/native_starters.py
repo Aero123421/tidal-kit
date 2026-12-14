@@ -177,10 +177,14 @@ class NativeStarters(unittest.TestCase):
         skill = Path("skills/tidal-kit/SKILL.md")
         self.assertEqual((app / skill).read_bytes(), (ROOT / skill).read_bytes())
         self.assertFalse(any(p.is_symlink() for p in app.rglob("*")))
+        readme = (app / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"](sdk/bindings/{language}/README.md)", readme)
+        self.assertEqual("TIDAL_LIB_DIR" in readme, language == "rust")
         for guide in app.rglob("README.md"):
             for link in re.findall(r"\]\(([^)]+)\)", guide.read_text(encoding="utf-8")):
                 target = (guide.parent / link).resolve()
-                self.assertTrue(target.is_relative_to(app) and target.is_file(), (guide, link))
+                # The binding must also make sense outside its parent app.
+                self.assertTrue(target.is_relative_to(guide.parent) and target.is_file(), (guide, link))
 
         for command in ("test", "build"):
             if language == "rust":
@@ -197,7 +201,7 @@ class NativeStarters(unittest.TestCase):
             module = (local / "go.mod").read_text(encoding="utf-8").split()[1]
             vendor = app / "vendor" / module
             for name in ("tidal.h", ARCHIVE.name, "link.go", "LICENSE", "NOTICE", ".gitignore",
-                         "LICENSE-Inter.txt", "tidal_pixels.h", pixels.name):
+                         "LICENSE-Inter.txt", "tidal_pixels.h", pixels.name, "README.md"):
                 self.assertEqual((vendor / name).read_bytes(), (local / name).read_bytes())
             shutil.rmtree(app / "sdk")
             binary.unlink()
@@ -225,50 +229,59 @@ class NativeStarters(unittest.TestCase):
             self.assertIn("日本語".encode(), run.stdout)
         return run.stdout
 
+    def checkout(self, repo, *unrelated):
+        inputs = [path.relative_to(repo) for path in repo.rglob("*") if path.is_file()]
+        for path in unrelated:
+            (repo / path).write_bytes(b"ignored")
+        self.invoke(repo, "git", "init", "-q")
+        (repo / ".gitignore").write_text("lib/\ninclude/\nsdk/\n**/sdk/**\nexamples/\n**/vendor/**\n"
+                                         "*.a\n*.lib\n*.so\n*.h\n*.txt\n*.py\n", encoding="ascii")
+        self.invoke(repo, "git", "add", ".")
+        checkout = self.work / "clean checkout"
+        self.invoke(repo, "git", "checkout-index", "--all", f"--prefix={checkout}/")
+        for path in inputs:
+            self.assertEqual((checkout / path).read_bytes(), (repo / path).read_bytes(), path)
+        for path in unrelated:
+            self.assertFalse((checkout / path).exists(), path)
+        return checkout
+
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_c_checkout_keeps_the_bundled_archives(self):
         repo = self.work / "new repo"
         repo.mkdir()
-        self.invoke(repo, "git", "init", "-q")
-        (repo / ".gitignore").write_text("lib/\nsdk/\n*.a\n", encoding="ascii")
         self.generate("c", repo / "app", "--prefix", PREFIX)
         self.generate("c", repo / "dependency", "--library", "--prefix", PREFIX)
-        (repo / "app/sdk/lib/unrelated.a").write_bytes(b"ignored")
-        self.invoke(repo, "git", "add", ".")
-        checkout = self.work / "clean checkout"
-        self.invoke(repo, "git", "checkout-index", "--all", f"--prefix={checkout}/")
-        for base in ("app/sdk", "dependency"):
-            for name in ("libtidal_static.a", "libtidal_pixels_static.a"):
-                self.assertEqual((checkout / base / "lib" / name).read_bytes(), (PREFIX / "lib" / name).read_bytes())
-        self.assertFalse((checkout / "app/sdk/lib/unrelated.a").exists())
+        checkout = self.checkout(repo, "app/sdk/lib/unrelated.a", "dependency/include/unrelated.h")
         self.invoke(checkout / "app", "cc", "-std=c11", "-Isdk/include", "counter.c",
                     "sdk/lib/libtidal_static.a", "-o", "counter")
         self.assertIn(b"Count", self.invoke(checkout / "app", "./counter", "--snapshot"))
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_python_checkout_keeps_a_copied_package(self):
+        repo = self.work / "new repo"
+        repo.mkdir()
+        self.generate("python", repo / "app", "--prefix", PREFIX)
+        self.generate("python", self.work / "dependency", "--library", "--prefix", PREFIX)
+        shutil.copytree(self.work / "dependency/tidal", repo / "client/tidal")
+        checkout = self.checkout(repo, "app/other.py", "client/tidal/unrelated.so")
+        self.invoke(checkout / "app", sys.executable, "-S", "-m", "unittest", "test_counter")
+        self.invoke(checkout / "client", sys.executable, "-S", "-c",
+                    "from tidal import Tidal, PixelSurface; Tidal(4, 2).close(); PixelSurface(4, 4).close()")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_static_archive_is_a_source_input(self):
-        # A nested .gitignore cannot restore archives if Git skips sdk/ itself.
-        subprocess.run(["git", "init", "-q"], cwd=self.work, check=True, env=self.env)
-        (self.work / ".gitignore").write_text("dist/\nsdk/\n*.a\n", encoding="ascii")
+        repo = self.work / "new repo"
+        repo.mkdir()
         for lang in ("rust", "go"):
-            self.generate(lang, self.work / lang, "--prefix", PREFIX)
-            app = self.work / lang
-            archives = sorted((app / "sdk/bindings" / lang).glob("*.a"))
-            self.assertEqual(len(archives), 2)
-            unrelated = archives[0].with_name("other.a")
-            unrelated.write_bytes(b"ignored")
-            self.invoke(self.work, "git", "check-ignore", "--", unrelated.relative_to(self.work))
-            unrelated.unlink()
-            if lang == "go":
-                subprocess.run(["go", "mod", "vendor"], cwd=app, env=self.env, check=True, timeout=60)
-                vendor = list((app / "vendor").rglob("*.a"))
-                self.assertEqual(len(vendor), 2)
-                archives.extend(vendor)
-            for archive in archives:
-                self.assertTrue(archive.is_file(), archive)
-                status = subprocess.run(["git", "check-ignore", "--", archive.relative_to(self.work)],
-                                        cwd=self.work, env=self.env, capture_output=True)
-                self.assertEqual(status.returncode, 1, status)
+            self.generate(lang, repo / lang, "--prefix", PREFIX)
+        self.invoke(repo / "go", "go", "mod", "vendor")
+        checkout = self.checkout(repo, "rust/sdk/bindings/rust/other.a", "go/sdk/bindings/go/other.h",
+                                 "go/vendor/unrelated.txt")
+        self.assertEqual(len(list((checkout / "go/vendor").rglob("*.a"))), 2)
+        self.invoke(checkout / "go", "go", "list", "-mod=vendor", "./...")
+        # A parent that ignores the directory itself can still omit vendor/.
+        (repo / ".gitignore").write_text("vendor/\n", encoding="ascii")
+        self.invoke(repo, "git", "check-ignore", "--no-index", "go/vendor/modules.txt")
 
     def test_offline_apps(self):
         for template in ("counter", "projects", "compose", "jobs"):

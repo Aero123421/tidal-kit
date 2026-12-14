@@ -60,7 +60,7 @@ Each cell occupies 10 × 20 SVG units. The viewer supplies text fonts. `VectorDo
 
 ## Show progress without reading input
 
-Use `PresentLive` to write progress to stderr while leaving stdout available for data. Try this in a generated app by replacing `main.go` and running `go run .`. Redirect stderr to see just `Linked API` and `Build 2/2`, each on its own line.
+Use `PresentLive` to write progress to stderr while leaving stdout available for data. In a generated app, save this as `cmd/progress/main.go` and run `go run ./cmd/progress`. This keeps the starter and its tests intact. Redirect stderr to see just `Linked API` and `Build 2/2`, each on its own line.
 
 ```go
 package main
@@ -178,6 +178,8 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 Import `"github.com/Aero123421/tidal-kit/bindings/go/v2"` as `tidal`. Keep the `/v2` suffix. For a first program, see `third_party/tidal/README.md`. Run `go test ./...` and `go build ./...` from your app root. For a single main package use `go run .`.
 
 Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. On Windows the archives are `tidal_static.lib` and `tidal_pixels_static.lib`. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
+
+Keep the dependency's `.gitignore` so Git can track its native inputs. If you commit `vendor/`, include `vendor/modules.txt`. If Git ignores `vendor/`, keep the original dependency in a tracked location such as `third_party/tidal` or the starter’s `sdk/` and run `go mod vendor` after checkout to restore the copy.
 
 ## Build with an installed or copied package
 
