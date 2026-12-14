@@ -16,11 +16,11 @@ while (( $# )); do
     esac
 done
 tools=(xvfb-run Xvfb xauth mcookie xterm xdotool timeout)
-if [[ -n $captures ]]; then tools+=(import); fi
+if [[ -n $captures ]]; then tools+=(import compare); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. See docs/XTERM.md." >&2; exit 2; }
 done
-for app in projects compose editor; do
+for app in projects changes compose editor; do
     [[ -x $prefix/bin/$app ]] || { echo "Missing $prefix/bin/$app. Run zig build apps or set --prefix." >&2; exit 2; }
 done
 
@@ -71,7 +71,7 @@ expect() {
         for pattern in "$@"; do
             grep -Fq -- "$pattern" frame || continue 2
         done
-        if [[ -n $captures ]]; then
+        if [[ -n $captures && -n $name ]]; then
             import -window "$window" "$captures/$name.png"
         fi
         return 0
@@ -105,8 +105,44 @@ for mode in color mono; do
     expect tiny-$mode 'Resize to'
     resize 98 24
     expect restored-$mode '1 of 6 projects' 'Activity' 'Complete  100%'
-    finish shift+q
+    # The filter still has focus. Uppercase Q belongs to the query.
+    xdotool key shift+q
+    expect '' 'rankQ' 'Ctrl+Q Quit'
+    finish ctrl+q
     echo "PASS Projects ($mode)"
+
+    start changes "$BIN/changes" --sample --split
+    expect changes-$mode 'prompt.zig' 'Split' 'Old' 'New'
+    cp frame wide
+    resize 60 17
+    expect changes-narrow-$mode 'prompt.zig' 'Unified (narrow)' 'q quit'
+    cp frame narrow
+
+    # Like dragging a window edge, change the size many times without waiting
+    # for the app. Only compare the settled display at the end of each burst.
+    for i in {1..16}; do
+        batch=()
+        for hop in {1..17}; do
+            w=$((1 + (i * 23 + hop * 31) % 129))
+            h=$((1 + (i * 11 + hop * 7) % 32))
+            batch+=(windowsize --usehints "$window" "$w" "$h")
+        done
+        if (( i % 2 )); then
+            w=60 rows=17 reference=narrow label='Unified (narrow)'
+        else
+            w=110 rows=28 reference=wide label=Split
+        fi
+        xdotool "${batch[@]}" windowsize --usehints "$window" "$w" "$rows"
+        expect '' 'prompt.zig' "$label"
+        cmp frame "$reference"
+    done
+    expect changes-restored-$mode 'prompt.zig' 'Split'
+    if [[ -n $captures ]]; then
+        compare -metric AE "$captures/changes-$mode.png" "$captures/changes-restored-$mode.png" null: 2>delta ||
+            { echo "Changes ($mode) differs by $(cat delta) pixels" >&2; exit 1; }
+    fi
+    finish q
+    echo "PASS Changes ($mode)"
 done
 unset NO_COLOR
 
