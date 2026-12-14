@@ -345,7 +345,7 @@ tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
 """
         entry = "src/main.rs"
         files[entry] = (binding / f"examples/{template}.rs").read_bytes()
-        files[".gitignore"] = b"/target/\n"
+        files[".gitignore"] = b"!/sdk/\n/target/\n"
         commands = ("cargo test --offline", SNAPSHOT_COMMANDS[lang], "cargo run --offline")
         requires = "Rust 1.74 or later with Cargo and a native linker"
     else:
@@ -361,7 +361,7 @@ replace {module} => ./sdk/bindings/go
         entry = "main.go"
         for name in (entry, "main_test.go"):
             files[name] = (binding / "cmd" / template / name).read_bytes()
-        files[".gitignore"] = b"/tidalapp\n/tidalapp.exe\n"
+        files[".gitignore"] = b"!/sdk/\n/tidalapp\n/tidalapp.exe\n"
         commands = ("go test ./...", SNAPSHOT_COMMANDS[lang], "go run .")
         requires = "Go 1.20 or later with cgo enabled and a C compiler"
     if target == "windows-x64":

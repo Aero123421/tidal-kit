@@ -243,15 +243,18 @@ class NativeStarters(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_static_archive_is_a_source_input(self):
-        # Generating under a project that ignores dist/ and *.a should
-        # still leave the selected native archive visible to version control.
+        # A nested .gitignore cannot restore archives if Git skips sdk/ itself.
         subprocess.run(["git", "init", "-q"], cwd=self.work, check=True, env=self.env)
-        (self.work / ".gitignore").write_text("dist/\n*.a\n", encoding="ascii")
+        (self.work / ".gitignore").write_text("dist/\nsdk/\n*.a\n", encoding="ascii")
         for lang in ("rust", "go"):
-            self.generate(lang, self.work / lang)
+            self.generate(lang, self.work / lang, "--prefix", PREFIX)
             app = self.work / lang
             archives = sorted((app / "sdk/bindings" / lang).glob("*.a"))
             self.assertEqual(len(archives), 2)
+            unrelated = archives[0].with_name("other.a")
+            unrelated.write_bytes(b"ignored")
+            self.invoke(self.work, "git", "check-ignore", "--", unrelated.relative_to(self.work))
+            unrelated.unlink()
             if lang == "go":
                 subprocess.run(["go", "mod", "vendor"], cwd=app, env=self.env, check=True, timeout=60)
                 vendor = list((app / "vendor").rglob("*.a"))
