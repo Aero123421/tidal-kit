@@ -639,6 +639,7 @@ drawLoad(83, 1);
 ```
 
 - `colorScale(stops, size)` samples 1–256 evenly spaced OKLab stops into a reusable `Uint32Array` of 1–65,536 RGB values. `ink(bg, dark, light)` chooses the higher contrast foreground, defaulting to black and white. Check `contrastRatio(fg, bg)` for the ratio from 1 to 21. Both use the current mode, or accept a final `"rgb"`, `"indexed"` or `"mono"` argument. Indexed uses the standard xterm palette. Mono returns the dark choice and an unknown ratio (`null`).
+- To vary a hue, start with `const tone = ui.oklchFromRGB(0x69e1e5)` and use `ui.oklchToRGB({ ...tone, h: tone.h + 30 })`. Hue wraps in degrees. Conversion reduces chroma if needed to fit sRGB. For a slider, use `ui.oklchMaxChroma(tone.l, tone.h)` for the continuous range from gray. Near blue, a stronger color can re-enter the gamut, so check an arbitrary tone with `ui.oklchInGamut(tone)`. Preview a 256-color terminal with `const { index, color } = ui.indexedColor(0x69e1e5)`. It returns the fixed xterm index and mapped RGB in every mode.
 - `wrappedHeight(text, width, { maxRows, wrap })` counts rows. Width defaults to the pane width. `wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` returns the rows painted, including blank lines. Unused cells stay untouched. Default `"word"` drops spaces at soft breaks. Use `"glyph"` in both calls to keep indentation. CR, LF and CRLF break lines. A final break adds no extra row. A glyph too wide for the pane becomes `…`.
 
 ### Clip a custom painter

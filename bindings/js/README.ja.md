@@ -691,6 +691,7 @@ drawLoad(83, 1);
 ```
 
 - `colorScale(stops, size)` は 1～256 色を OKLab で等間隔に補間し、1～65,536 個の RGB 値を `Uint32Array` で返します。`ink(bg, dark, light)` は背景とコントラストが高い方の文字色を選びます。既定の候補は黒と白です。`contrastRatio(fg, bg)` で 1～21 の比を確認できます。どちらも現在の色モードを使い、末尾に `"rgb"`、`"indexed"`、`"mono"` を指定することもできます。インデックス色では標準の xterm 配色で計算します。モノクロでは暗い候補を選び、比は不明のため `null` です。
+- 色相を変えるには `const tone = ui.oklchFromRGB(0x69e1e5)` で変換し、`ui.oklchToRGB({ ...tone, h: tone.h + 30 })` で 30 度回転させます。色相は 360 度で一周し、sRGB に収まらない場合は彩度を下げます。スライダーには `ui.oklchMaxChroma(tone.l, tone.h)` で無彩色から連続する彩度の上限を求めます。青の付近ではさらに彩度を上げると再び色域内に入る場合があるため、任意の色の判定には `ui.oklchInGamut(tone)` を使います。`const { index, color } = ui.indexedColor(0x69e1e5)` で表示モードに関係なく xterm の固定パレット番号と対応する RGB 値を確認できます。
 - `wrappedHeight(text, width, { maxRows, wrap })` は折り返し後の行数を数えます。幅の既定値は領域の幅です。`wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` は空行を含む描画行数を返し、余ったセルは変更しません。既定の `"word"` は折り返し位置の空白を省きます。字下げを維持するには両方に `"glyph"` を指定します。CR・LF・CRLF で改行し、末尾の改行による余分な行は加えません。領域より幅の広い文字は `…` になります。
 
 ## モーダルとフォーカス

@@ -34,6 +34,13 @@ function popupEnum(value, choices) {
   return i;
 }
 
+// OKLCH's conversion and gamut helpers define nonfinite behavior in Zig.
+// Reject JS coercion but preserve all numeric inputs for the shared core.
+function oklchNumber(value) {
+  if (typeof value !== "number") throw new TypeError("Expected a numeric OKLCH component");
+  return value;
+}
+
 function colorMode(mode) {
   const value = ["rgb", "indexed", "mono"].indexOf(mode);
   if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
@@ -748,6 +755,44 @@ export class Tidal {
     });
   }
 
+  oklchFromRGB(color) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_oklch_from_rgb) throw new Error("oklchFromRGB requires a matching tidal.wasm");
+    const ptr = Math.ceil(this.#words(7) / 8) * 8;
+    if (!w.tidal_oklch_from_rgb(rgb(color), ptr)) throw new Error("Tidal OKLCH conversion failed");
+    const out = new DataView(w.memory.buffer, ptr, 24);
+    return { l: out.getFloat64(0, true), c: out.getFloat64(8, true), h: out.getFloat64(16, true) };
+  }
+
+  oklchToRGB({ l, c, h }) {
+    this.#open();
+    if (!this.#wasm.tidal_oklch_to_rgb) throw new Error("oklchToRGB requires a matching tidal.wasm");
+    return this.#wasm.tidal_oklch_to_rgb(oklchNumber(l), oklchNumber(c), oklchNumber(h));
+  }
+
+  oklchInGamut({ l, c, h }) {
+    this.#open();
+    if (!this.#wasm.tidal_oklch_in_gamut) throw new Error("oklchInGamut requires a matching tidal.wasm");
+    return !!this.#wasm.tidal_oklch_in_gamut(oklchNumber(l), oklchNumber(c), oklchNumber(h));
+  }
+
+  oklchMaxChroma(l, h) {
+    this.#open();
+    if (!this.#wasm.tidal_oklch_max_chroma) throw new Error("oklchMaxChroma requires a matching tidal.wasm");
+    return this.#wasm.tidal_oklch_max_chroma(oklchNumber(l), oklchNumber(h));
+  }
+
+  indexedColor(color) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_indexed_color) throw new Error("indexedColor requires a matching tidal.wasm");
+    const ptr = this.#words(2);
+    if (!w.tidal_indexed_color(rgb(color), ptr)) throw new Error("Tidal indexed color lookup failed");
+    const out = new DataView(w.memory.buffer, ptr, 8);
+    return { index: out.getUint32(0, true), color: out.getUint32(4, true) };
+  }
+
   contrastRatio(a, b, mode = this.#mode) {
     this.#open();
     if (!this.#wasm.tidal_contrast_ratio) throw new Error("contrastRatio requires a matching tidal.wasm");
@@ -933,6 +978,11 @@ export class Region {
   trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
   themeFromColors(options) { return this.#ui.themeFromColors(options); }
+  oklchFromRGB(color) { return this.#ui.oklchFromRGB(color); }
+  oklchToRGB(color) { return this.#ui.oklchToRGB(color); }
+  oklchInGamut(color) { return this.#ui.oklchInGamut(color); }
+  oklchMaxChroma(l, h) { return this.#ui.oklchMaxChroma(l, h); }
+  indexedColor(color) { return this.#ui.indexedColor(color); }
   contrastRatio(a, b, mode) { return this.#ui.contrastRatio(a, b, mode); }
   ink(bg, dark, light, mode) { return this.#ui.ink(bg, dark, light, mode); }
   wrappedHeight(value, width = this.width, options) { return this.#ui.wrappedHeight(value, width, options); }

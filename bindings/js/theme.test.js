@@ -189,12 +189,15 @@ test("legacy modules keep preset disabled cues without palette or contrast expor
   const instantiate = WebAssembly.instantiate;
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
     const { exports } = await instantiate(...args);
-    return { exports: { ...exports, tidal_theme_from_colors: undefined, tidal_contrast_ratio: undefined } };
+    return { exports: { ...exports, tidal_theme_from_colors: undefined, tidal_contrast_ratio: undefined,
+      tidal_oklch_from_rgb: undefined, tidal_indexed_color: undefined } };
   });
   const ui = await Tidal.create(12, 1);
   t.after(() => ui.destroy());
   const off = button("Off", { id: "off", disabled: true });
   assert.throws(() => ui.themeFromColors({ bg: 0, fg: 1, accent: 2 }), /matching/);
+  assert.throws(() => ui.oklchFromRGB(0), /matching/);
+  assert.throws(() => ui.indexedColor(0), /matching/);
   ui.draw(off, { theme: themes.highContrastLight });
   assert.equal(ui.cellAt(5, 0).attrs, Attr.italic);
   ui.draw(off);
@@ -245,4 +248,81 @@ test("palette validation leaves the diff intact and returns independent styles",
   assert.deepEqual(theme, saved);
   assert.equal(ui.render().length, 0);
   assert.throws(() => ui.region().themeFromColors({ ...colors, get accent() { ui.destroy(); return 0; } }), /closed/);
+});
+
+test("OKLCH round trips, wraps hue and distinguishes the blue gamut gap from its outer edge", async t => {
+  const ui = await Tidal.create(8, 1), pane = ui.region();
+  t.after(() => ui.destroy());
+  for (let i = 0; i < 256; i++) {
+    const gray = pane.oklchFromRGB(i * 0x010101);
+    assert.equal(gray.c, 0);
+    assert.equal(gray.h, 0);
+    assert.equal(ui.oklchToRGB(gray), i * 0x010101);
+  }
+  for (const color of [0xff0000, 0x00ff00, 0x0000ff, 0x0100ff, 0x69e1e5, 0xffc447]) {
+    const tone = ui.oklchFromRGB(color);
+    assert.ok(pane.oklchInGamut(tone));
+    assert.equal(pane.oklchToRGB(tone), color);
+  }
+  const blue = ui.oklchFromRGB(0x0000ff);
+  assert.ok(Math.abs(blue.h - 264.052021) < 1e-5);
+  assert.ok(Math.abs(pane.oklchMaxChroma(blue.l, blue.h) - 0.26559161) < 1e-7);
+  assert.equal(ui.oklchInGamut({ ...blue, c: 0.28 }), false);
+  assert.equal(ui.oklchToRGB({ ...blue, c: 0.28 }), 0x0031e5);
+  assert.equal(ui.oklchToRGB({ ...blue, c: 0.33 }), 0x0000ff);
+  for (const h of [-630, 90, 450]) {
+    const c = ui.oklchMaxChroma(0.6, h);
+    assert.ok(Math.abs(c - 0.12261436) < 1e-7);
+    assert.equal(ui.oklchInGamut({ l: 0.6, c, h }), true);
+    assert.equal(ui.oklchInGamut({ l: 0.6, c: c + 1e-6, h }), false);
+    assert.equal(ui.oklchToRGB({ l: 0.6, c: 0.2, h }), 0x9d7c00);
+  }
+});
+
+test("indexedColor matches the emitted xterm colors and reports stable tie breaks in every mode", async t => {
+  const ui = await Tidal.create(8, 1), pane = ui.region({ width: 0 });
+  t.after(() => ui.destroy());
+  const nearest = pane.indexedColor(0x0d0d0d);
+  assert.deepEqual(nearest, { index: 232, color: 0x080808 });
+  ui.setMode("indexed");
+  for (const fg of [0, 0xffffff, 0xff0000, 0x0d0d0d, 0x69e1e5, 0xffc447]) {
+    const { index, color } = ui.indexedColor(fg);
+    ui.text(0, 0, "x", { fg });
+    assert.deepEqual(runs(ui).x.fg, rgb(color));
+    assert.deepEqual(readColor([5, index]), rgb(color));
+  }
+  ui.setMode("mono");
+  assert.deepEqual(ui.indexedColor(0xff0000), { index: 196, color: 0xff0000 });
+  ui.measure("x".repeat(1 << 20));
+  assert.deepEqual(pane.indexedColor(0x0d0d0d), nearest);
+});
+
+test("color inspection preserves numeric edge semantics, rejects coercion and leaves the frame alone", async t => {
+  const ui = await Tidal.create(4, 1);
+  t.after(() => ui.destroy());
+  ui.text(0, 0, "keep");
+  ui.render();
+  const tone = ui.oklchFromRGB(0x69e1e5);
+  for (const n of [NaN, Infinity, -Infinity]) {
+    assert.equal(ui.oklchToRGB({ ...tone, l: n }), 0);
+    assert.equal(ui.oklchToRGB({ l: 0.5, c: n, h: 120 }), 0x636363);
+    assert.equal(ui.oklchToRGB({ ...tone, h: n }), ui.oklchToRGB({ ...tone, h: 0 }));
+    assert.equal(ui.oklchMaxChroma(n, 90), 0);
+    assert.equal(ui.oklchMaxChroma(0.5, n), ui.oklchMaxChroma(0.5, 0));
+    for (const key of ["l", "c", "h"]) assert.equal(ui.oklchInGamut({ ...tone, [key]: n }), false);
+  }
+  for (const value of [null, "0.5", true, undefined, 1n]) {
+    assert.throws(() => ui.oklchToRGB({ ...tone, l: value }), TypeError);
+    assert.throws(() => ui.oklchInGamut({ ...tone, c: value }), TypeError);
+    assert.throws(() => ui.oklchMaxChroma(0.6, value), TypeError);
+  }
+  for (const bad of [-1, 1.5, NaN, 0x1000000]) {
+    assert.throws(() => ui.oklchFromRGB(bad), RangeError);
+    assert.throws(() => ui.indexedColor(bad), RangeError);
+  }
+  ui.measure("x".repeat(1 << 20));
+  assert.equal(ui.oklchToRGB(tone), 0x69e1e5);
+  assert.equal(ui.render().length, 0);
+  assert.throws(() => ui.region().oklchToRGB({ ...tone, get h() { ui.destroy(); return 0; } }), /closed/);
+  assert.throws(() => ui.indexedColor(0), /closed/);
 });

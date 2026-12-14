@@ -7,6 +7,10 @@ type WasmSource = ArrayBuffer | Uint8Array | (typeof globalThis extends {
 
 /** RGB integer 0x000000–0xffffff. */
 export type Color = number;
+/** Lightness (0..1), chroma (nonnegative OKLab units) and hue in degrees. */
+export interface Oklch { l: number; c: number; h: number }
+/** Fixed xterm palette index (16..255) and the corresponding RGB color. */
+export interface IndexedColor { index: number; color: Color }
 export declare const Attr: Readonly<{
   bold: 1; dim: 2; italic: 4; underline: 8; reverse: 16; strike: 32;
 }>;
@@ -390,6 +394,18 @@ export declare class Tidal {
   /** Keep the background and adjust inks for RGB and xterm indexed color.
    * Throws RangeError if the requested contrast cannot be met. */
   themeFromColors(colors: ThemeColors): Readonly<Required<Theme>>;
+  /** Convert sRGB to OKLCH. Grays have zero chroma and hue. */
+  oklchFromRGB(rgb: Color): Oklch;
+  /** Map to sRGB by reducing chroma. Nonfinite components become zero,
+   * lightness and negative chroma are clamped, and hue wraps. */
+  oklchToRGB(color: Oklch): Color;
+  /** True for in-gamut sRGB colors. Nonfinite components fail. */
+  oklchInGamut(color: Oklch): boolean;
+  /** End of the contiguous sRGB range from neutral. Zero unless 0 < l < 1.
+   * Nonfinite hue means zero degrees. */
+  oklchMaxChroma(l: number, h: number): number;
+  /** Preview indexed rendering independently of the active color mode. */
+  indexedColor(rgb: Color): IndexedColor;
   /** Contrast from 1 to 21 in the current or supplied mode. Null in monochrome. */
   contrastRatio(a: Color, b: Color, mode?: Mode): number | null;
   /** Pick a foreground in the current or supplied mode. Defaults to black and white.
@@ -487,6 +503,7 @@ export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
+  "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
