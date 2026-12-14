@@ -97,6 +97,28 @@ def check_png(pixels, surface):
     print("PASS native PNG to RGB24")
 
 
+def check_help(directory, work, runner=()):
+    """All examples can explain themselves on pipes, outside a checkout."""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    # The native Git reviewer must not need Git to print its own help.
+    env = None if runner else dict(os.environ, PATH=str(work))
+    for stem in APPS:
+        command = [*runner, directory / (stem + suffix)]
+        text = None
+        for flag in ("--help", "-h"):
+            result = subprocess.run([*command, flag], stdin=subprocess.DEVNULL, capture_output=True,
+                                    cwd=work, timeout=10, env=env)
+            if (result.returncode or result.stderr or b"\x1b" in result.stdout or
+                    not result.stdout.endswith(b"\n") or not result.stdout.decode("utf-8").strip()):
+                raise ValueError(f"Unexpected help for {stem} {flag}: {result.stderr[:256]!r}")
+            if text is not None and result.stdout != text:
+                raise ValueError(f"{stem} -h differs from --help")
+            text = result.stdout
+        if stem == "tidal-review" and (b"tidal-review" not in text or b"--repo" not in text):
+            raise ValueError("Unexpected output from tidal-review --help")
+    print(f"PASS {len(APPS)} applications with --help and -h on redirected streams")
+
+
 def smoke(build=None, expect=None):
     import ctypes
 
@@ -121,13 +143,16 @@ def smoke(build=None, expect=None):
         with ui.commands() as draw:
             draw.text(2, 1, "海と月")
             draw.progress(2, 3, 36, 0.75)
+        svg = ui.snapshot_svg()
+        if not svg.startswith("<svg ") or "海" not in svg or not svg.endswith("</svg>\n"):
+            raise ValueError("Unexpected SVG snapshot")
         if "海と月".encode() not in ui.render() or ui.render() != b"":
             raise ValueError("Unexpected render diff")
         ui.set_mode("mono")
         mono = ui.render()
         if not mono or b"38;2;" in mono:
             raise ValueError("Unexpected output in mono mode")
-    print("PASS native ABI 1, UTF-8, batch and idle output")
+    print("PASS native ABI 1, UTF-8, batch, SVG and idle output")
     pixels = ctypes.CDLL(str(dist / shared.replace("tidal.", "tidal_pixels.")))
     ctx = ctypes.c_void_p
     u32 = ctypes.c_uint32
@@ -155,111 +180,96 @@ def smoke(build=None, expect=None):
         pixels.tidal_pixels_destroy(surface)
     print("PASS native pixel ABI 1, RGB24")
     with TemporaryDirectory() as tmp:
-        studio = dist / "bin" / ("studio.exe" if sys.platform == "win32" else "studio")
-        capture = subprocess.run([str(studio), "--frame", "400", "280", "0"],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, cwd=tmp,
-                                 check=True, timeout=10).stdout
-        header = b"P6\n400 280\n255\n"
-        if not capture.startswith(header) or len(capture) != len(header) + 400 * 280 * 3:
-            raise ValueError("Unexpected Studio output")
-        print(f"PASS {name} studio --frame")
-        binary = dist / "bin" / ("logs.exe" if sys.platform == "win32" else "logs")
-        output = subprocess.check_output([str(binary), "--once"], stdin=subprocess.DEVNULL,
-                                         stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if b"file=2 lines=3 error_lines=1" not in output or b"\x1b" in output:
-            raise ValueError("Unexpected output from logs")
-        print(f"PASS {name} logs --once")
-        binary = dist / "bin" / ("sheet.exe" if sys.platform == "win32" else "sheet")
-        selected = subprocess.check_output([str(binary), "--print", "--sort", "B", "--range", "A1", "-"],
-                                           input='key,count\n"b,c",10\n"海",2\n'.encode(),
-                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if selected != '"海"\n'.encode():
-            raise ValueError(f"Unexpected range from sheet: {selected!r}")
-        print(f"PASS {name} sheet --sort --range")
-        binary = dist / "bin" / ("timings.exe" if sys.platform == "win32" else "timings")
-        result = subprocess.run([str(binary), "--range", "2:4", "--budget", "6", "-"],
-                                input=b"5\n-\n6\n10\n", capture_output=True, cwd=tmp, timeout=10, check=True)
-        if result.stderr or json.loads(result.stdout) != {
-                "first": 2, "last": 4, "count": 2, "missing": 1, "min_ms": 6, "mean_ms": 8, "p95_ms": 10,
-                "max_ms": 10, "peak": 4, "over": 1, "budget_ms": 6}:
-            raise ValueError(f"Unexpected timing summary: {result!r}")
-        print(f"PASS {name} timings --range --budget")
-        binary = dist / "bin" / ("plot.exe" if sys.platform == "win32" else "plot")
-        result = subprocess.run([str(binary), "--snapshot", "--mono", "--log-y", "-"],
-                                input=b"time,volts\n1,1\n2,\n5,100\n", capture_output=True,
-                                cwd=tmp, timeout=10, check=True)
-        if result.stderr or any(s not in result.stdout for s in (b"time", b"volts", b"Log Y")):
-            raise ValueError(f"Unexpected plot snapshot: {result!r}")
-        print(f"PASS {name} plot --log-y")
-        binary = dist / "bin" / ("meter.exe" if sys.platform == "win32" else "meter")
-        sample = bytes(range(256)) * 257
-        result = subprocess.run([str(binary), "--total", str(len(sample))], input=sample,
-                                capture_output=True, cwd=tmp, timeout=10, check=True)
-        if result.stdout != sample or result.stderr != b"Transfer  65792 bytes\n":
-            raise ValueError(f"Unexpected meter byte count {len(result.stdout)} or status {result.stderr!r}")
-        print(f"PASS {name} meter binary stdout and plain stderr")
-        binary = dist / "bin" / ("easing.exe" if sys.platform == "win32" else "easing")
-        result = subprocess.run([str(binary), "--curve", ".42, 0, .58, 1", "--duration", "275", "--css"],
-                                capture_output=True, cwd=tmp, timeout=10, check=True)
-        if result.stderr or result.stdout != b"275ms cubic-bezier(0.42, 0, 0.58, 1)\n":
-            raise ValueError(f"Unexpected timing curve: {result!r}")
-        print(f"PASS {name} easing --css")
-        binary = dist / "bin" / ("palette.exe" if sys.platform == "win32" else "palette")
-        result = subprocess.run([str(binary), "--bg", "000", "--accent", "444", "--high"],
-                                input=b"", capture_output=True, cwd=tmp, timeout=10, check=True)
-        if result.stderr or json.loads(result.stdout) != {
-                "bg": "#000000", "fg": "#f5f1e7", "muted": "#a9a7a1", "edge": "#5c5c5c",
-                "accent": "#b2b2b2", "selected": "#161616"}:
-            raise ValueError(f"Unexpected theme from palette: {result!r}")
-        print(f"PASS {name} palette --high")
-        binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
-        summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
-                                          stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if summary != b"lines=3 errors=1 clipped=0 repaired=0\n":
-            raise ValueError(f"Unexpected output from stream: {summary!r}")
-        print(f"PASS {name} stream --once")
-        binary = dist / "bin" / ("changes.exe" if sys.platform == "win32" else "changes")
-        summary = subprocess.check_output([str(binary), "--once", "--sample"], stdin=subprocess.DEVNULL,
-                                          stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if summary != b"files=2 hunks=3 additions=4 deletions=2\n":
-            raise ValueError(f"Unexpected output from changes: {summary!r}")
-        for image, flags in (("changes.svg", ["--height", "13"]),
-                             ("changes-narrow.svg", ["--width", "48", "--height", "15"])):
-            svg = subprocess.check_output([str(binary), "--sample", "--split", "--svg", *flags],
-                                          stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-            if svg != (BASE / "docs" / image).read_bytes():
-                raise ValueError(f"Review rendering differs from docs/{image}")
-        print(f"PASS {name} changes --once and wide and narrow SVG previews")
-        binary = dist / "bin" / ("tidal-review.exe" if sys.platform == "win32" else "tidal-review")
-        # Help must work outside a repository without Git on PATH.
-        help_text = subprocess.check_output([str(binary), "--help"], stdin=subprocess.DEVNULL,
-                                            stderr=subprocess.PIPE, cwd=tmp, timeout=10,
-                                            env=dict(os.environ, PATH=tmp))
-        if b"tidal-review" not in help_text or b"--repo" not in help_text or b"\x1b" in help_text:
-            raise ValueError("Unexpected output from tidal-review --help")
-        print(f"PASS {name} tidal-review --help")
-        binary = dist / "bin" / ("compose.exe" if sys.platform == "win32" else "compose")
-        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        check_compose(frame)
-        print(f"PASS {name} compose --snapshot")
-        binary = dist / "bin" / ("jobs.exe" if sys.platform == "win32" else "jobs")
-        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        check_jobs(frame)
-        print(f"PASS {name} jobs --snapshot")
-        binary = dist / "bin" / ("worker.exe" if sys.platform == "win32" else "worker")
-        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if frame != b"Ready   Enter hash   Esc cancel".ljust(60):
-            raise ValueError("Unexpected worker start screen")
-        print(f"PASS {name} worker --snapshot")
-        binary = dist / "bin" / ("commands.exe" if sys.platform == "win32" else "commands")
-        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        check_commands(frame)
-        print(f"PASS {name} commands --snapshot")
+        check_applications(dist / "bin", Path(tmp))
     return dist
+
+
+def check_applications(directory, work, runner=()):
+    """Run the same CLI contracts on a host and under an optional emulator."""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    check_help(directory, work, runner)
+
+    def run(app, *args, data=None, stderr=b""):
+        result = subprocess.run([*runner, directory / (app + suffix), *args],
+                                input=data, stdin=subprocess.DEVNULL if data is None else None,
+                                capture_output=True, cwd=work, timeout=15)
+        if result.returncode or result.stderr != stderr:
+            raise ValueError(f"{app} {args} exited {result.returncode}, stderr {result.stderr[:256]!r}")
+        return result.stdout
+
+    capture = run("studio", "--frame", "400", "280", "0")
+    header = b"P6\n400 280\n255\n"
+    if not capture.startswith(header) or len(capture) != len(header) + 400 * 280 * 3:
+        raise ValueError("Unexpected Studio output")
+
+    mobile = BASE / "examples/review/mobile.png"
+    desktop = BASE / "examples/review/desktop.png"
+    same = json.loads(run("inspect", "--check", mobile, mobile))
+    if same != {"before": {"width": 390, "height": 790}, "after": {"width": 390, "height": 790},
+                "threshold": 0, "pixels": 308100, "changed": 0, "unpaired": 0,
+                "max_delta": 0, "bounds": None}:
+        raise ValueError(f"Unexpected result for identical screenshots: {same!r}")
+    contact = run("contact-sheet", "--snapshot", "68", "12", "--mono", mobile, desktop)
+    if any(label not in contact for label in (b"01 mobile.png", b"02 desktop.png", "390×790".encode())):
+        raise ValueError("Unexpected contact sheet")
+    print("PASS Studio frame, Inspect PNG comparison and Contact Sheet thumbnails")
+
+    output = run("logs", "--once")
+    if b"file=2 lines=3 error_lines=1" not in output or b"\x1b" in output:
+        raise ValueError("Unexpected output from logs")
+    selected = run("sheet", "--print", "--sort", "B", "--range", "A1", "-",
+                   data='key,count\n"b,c",10\n"海",2\n'.encode())
+    if selected != '"海"\n'.encode():
+        raise ValueError(f"Unexpected range from sheet: {selected!r}")
+    stats = json.loads(run("timings", "--range", "2:4", "--budget", "6", "-", data=b"5\n-\n6\n10\n"))
+    if stats != {"first": 2, "last": 4, "count": 2, "missing": 1, "min_ms": 6, "mean_ms": 8,
+                 "p95_ms": 10, "max_ms": 10, "peak": 4, "over": 1, "budget_ms": 6}:
+        raise ValueError(f"Unexpected timing summary: {stats!r}")
+    chart = run("plot", "--snapshot", "--mono", "--log-y", "-", data=b"time,volts\n1,1\n2,\n5,100\n")
+    if any(label not in chart for label in (b"time", b"volts", b"Log Y")):
+        raise ValueError("Unexpected plot snapshot")
+    print("PASS log counts, sorted CSV selection, timing statistics and logarithmic plot")
+
+    sample = bytes(range(256)) * 257
+    status = f"Transfer  {len(sample)} bytes\n".encode()
+    if run("meter", "--total", str(len(sample)), data=sample, stderr=status) != sample:
+        raise ValueError("Meter changed binary stdout")
+    rows = "鹿児島\n新大阪\n東京\n".encode()
+    if run("choose", "--filter", "新大阪", data=rows) != "新大阪\n".encode():
+        raise ValueError("Unexpected filter result from choose")
+    summary = run("stream", "--once", data="海\r\nERROR\nend".encode())
+    if summary != b"lines=3 errors=1 clipped=0 repaired=0\n":
+        raise ValueError(f"Unexpected output from stream: {summary!r}")
+    print("PASS binary transfer and status, multilingual filtering and streamed records")
+
+    curve = run("easing", "--curve", ".42, 0, .58, 1", "--duration", "275", "--css")
+    if curve != b"275ms cubic-bezier(0.42, 0, 0.58, 1)\n":
+        raise ValueError(f"Unexpected timing curve: {curve!r}")
+    colors = json.loads(run("palette", "--bg", "000", "--accent", "444", "--high"))
+    if colors != {"bg": "#000000", "fg": "#f5f1e7", "muted": "#a9a7a1",
+                  "edge": "#5c5c5c", "accent": "#b2b2b2", "selected": "#161616"}:
+        raise ValueError(f"Unexpected theme from palette: {colors!r}")
+    print("PASS timing curve CSS and high contrast palette")
+
+    summary = run("changes", "--once", "--sample")
+    if summary != b"files=2 hunks=3 additions=4 deletions=2\n":
+        raise ValueError(f"Unexpected output from changes: {summary!r}")
+    for image, flags in (("changes.svg", ["--height", "13"]),
+                         ("changes-narrow.svg", ["--width", "48", "--height", "15"])):
+        svg = run("changes", "--sample", "--split", "--svg", *flags)
+        if svg != (BASE / "docs" / image).read_bytes():
+            raise ValueError(f"Review rendering differs from docs/{image}")
+    print("PASS changes summary and wide and narrow SVG previews")
+
+    check_compose(run("compose", "--snapshot"))
+    check_jobs(run("jobs", "--snapshot"))
+    check_commands(run("commands", "--snapshot"))
+    if run("worker", "--snapshot") != b"Ready   Enter hash   Esc cancel".ljust(60):
+        raise ValueError("Unexpected worker start screen")
+    form = run("scroll-form", "--snapshot")
+    if b"[x] Direct mentions" not in form or b"Cancel  Esc" not in form:
+        raise ValueError("Unexpected scrollable settings")
+    print("PASS Compose, Jobs, Commands, Worker and scrollable form snapshots")
 
 
 def check_jobs(frame):

@@ -16,7 +16,7 @@ import projects
 import showcase
 from integration import ROOT, TerminalTest
 from link_clients import baseline
-from verify import check_commands, check_compose, check_jobs
+from verify import check_applications
 
 TARGET = "aarch64-linux-gnu"
 TESTS = ROOT / "tests"
@@ -32,13 +32,11 @@ def packaged_tests(runner, work, apps):
         return path
 
     print(f"Testing packaged apps in {apps}", flush=True)
+    check_applications(apps, work, runner)
     showcase.demo_frames(launcher("demo"))
     projects.check(launcher("projects"))
     changes.check(launcher("changes"))
-    check_compose(projects.export(launcher("compose"), "--snapshot"))
-    check_commands(projects.export(launcher("commands"), "--snapshot"))
     jobs = launcher("jobs")
-    check_jobs(projects.export(jobs, "--snapshot"))
     valid = "ci.84\tTest 東京\t待機\r\n".encode()
     result = subprocess.run([jobs, "--tsv", "--snapshot"], input=valid, capture_output=True,
                             cwd=work, timeout=10, check=True)
@@ -49,9 +47,7 @@ def packaged_tests(runner, work, apps):
     if (result.returncode != 1 or result.stdout or
             result.stderr != b"jobs: TSV row 2: expected ID of 1-64 ASCII letters, digits or #._:/-\n"):
         raise AssertionError("jobs --tsv validation")
-    if projects.export(launcher("worker"), "--snapshot") != b"Ready   Enter hash   Esc cancel".ljust(60):
-        raise AssertionError("worker --snapshot")
-    print("PASS packaged Compose, Commands, Jobs and Worker snapshots", flush=True)
+    print("PASS packaged Jobs TSV and diagnostics", flush=True)
 
     def summary(name, data, expected, *paths):
         result = subprocess.run([*runner, apps / name, "--once", *paths], cwd=work,
@@ -167,7 +163,7 @@ def check(work, sdk, sysroot, go, require_apps):
         sdk = work / "sdk"
         zig("build", "-j1", "-Dtarget=" + TARGET, "-Doptimize=ReleaseSafe",
             "native", "pixels", "--prefix", sdk)
-    for name in ("tidal.h", "tidal_pixels.h"):
+    for name in ("tidal.h", "tidal_app.h", "tidal_pixels.h"):
         if (sdk / "include" / name).read_bytes() != (ROOT / "include" / name).read_bytes():
             raise ValueError(f"stale SDK header: {name}")
     base = ["qemu-aarch64", "-L", sysroot]
