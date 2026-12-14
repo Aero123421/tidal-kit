@@ -148,7 +148,7 @@ async function init(args) {
   let guide = "Edit main.js to customize this example.";
   if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
 
-Use Node 22.18+ with type stripping or install TypeScript 5.5+ on PATH. With tsc available, run npm run typecheck or npm run build.`;
+Use Node 22.18+ with type stripping or install TypeScript 5.5+ in this project or on PATH. With tsc available, run npm run typecheck or npm run build.`;
   if (dashboard) guide = `The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
 
 The viewer reads visible rows on demand from regular files up to 4 GiB. Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
@@ -170,7 +170,7 @@ Tests run without a terminal. Start the app in an interactive terminal.
 ${args[2] ? "Keep the local dependency referenced by package.json available." : "Keep vendor/tidal-kit with the project for offline installs."}
 `);
   await createProject(target, files, !args[2]);
-  if (typescript) console.log("Edit main.mts. Use Node 22.18+ or TypeScript 5.5+ (tsc on PATH).");
+  if (typescript) console.log("Edit main.mts. Use Node 22.18+ or TypeScript 5.5+ (local dependency or tsc on PATH).");
   console.log(`Created a new project. In its directory run:\n  ${install}\n  npm test\n  npm start`);
 }
 

@@ -146,6 +146,14 @@ test("TypeScript init vendors the SDK and the runner explains a missing compiler
     const disable = process.features.typescript ? ["--no-experimental-strip-types"] : [];
     assert.throws(() => check(...disable), err => err.status === 1 && err.stderr.includes("tsc on PATH"));
 
+    // Direct "node run.mjs" lacks the PATH that npm scripts inject.
+    // Simulate a local compiler with an error written to stdout.
+    const bin = join(cwd, "node_modules", "typescript", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "tsc"), 'console.log("diagnostic from local tsc"); process.exitCode = 2;');
+    assert.throws(() => check(...disable),
+      err => err.status === 1 && !err.stdout && err.stderr.includes("diagnostic from local tsc"));
+
     const local = join(scratch, "linked");
     run("init", local, "--typescript", "--local", join(cwd, "vendor", "tidal-kit"));
     const linked = JSON.parse(readFileSync(join(local, "package.json"), "utf8"));

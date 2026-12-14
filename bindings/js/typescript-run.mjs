@@ -1,13 +1,20 @@
 // Node 22.18+ strips types. Older Node versions use an installed tsc.
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { runApp } from "tidal-kit";
 
 if (!process.features.typescript) {
-  const result = spawnSync("tsc", {
-    cwd: new URL(".", import.meta.url), stdio: "inherit", shell: process.platform === "win32",
+  // Direct launches do not inherit npm's node_modules/.bin PATH. Resolve
+  // from the generated project even when launched from another directory.
+  let compiler;
+  try { compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc"); }
+  catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; }
+  const result = spawnSync(compiler ? process.execPath : "tsc", compiler ? [compiler] : [], {
+    cwd: new URL(".", import.meta.url), shell: !compiler && process.platform === "win32",
+    stdio: ["ignore", 2, 2], // Keep compiler diagnostics out of redirected color output.
   });
   if (result.error || result.status !== 0) {
-    console.error("Could not build main.mts. Check the errors above and install TypeScript 5.5+ (tsc on PATH), or use Node 22.18+ with type stripping.");
+    console.error("Could not build main.mts. Check the errors above and install TypeScript 5.5+ (local dependency or tsc on PATH), or use Node 22.18+ with type stripping.");
     process.exit(1);
   }
 }
