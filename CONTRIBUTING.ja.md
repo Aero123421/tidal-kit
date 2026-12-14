@@ -107,10 +107,12 @@ unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
 sdk=/absolute/path/to/extracted/tidal-kit
 fresh=$(mktemp -d)
 ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
-python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
+python3 -I "$sdk/tools/verify.py" --compare-build "$PWD" --report "$fresh/rebuild.json"
 ```
 
 配布版のマニフェストを照合してから、4 環境のアプリ、ライブラリ、ヘッダーと Wasm 2 本、オフライン HTML 4 本のハッシュを比較します。再ビルドしたコードは実行せず、差があればファイル名を列挙します。ツールチェーンが違うと結果も変わり得ます。言語ごとのパッケージは別途 [アーカイブ検査](tests/bundles.py) で確認します。
+
+`--report` を付けると、すべて一致したときだけ JSON を新規作成します。出力先は未使用のファイル名にしてください。再ビルドした各ファイルについて、配布物側のパスと共通の SHA-256 を記録します。`manifest_sha256` を配布物の `SHA256SUMS` 自体の SHA-256 と照合すれば、対象の SDK を特定できます。
 
 梱包工程も照合する場合は、最初の配布物を作ったときと同じバージョンの Python、Node.js、npm を使います。`original` には SDK の ZIP とネイティブ依存パッケージ 8 本を置いたディレクトリを指定します。
 

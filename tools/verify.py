@@ -39,7 +39,7 @@ def native_outputs():
                 yield f"{root}/lib/lib{library}_static.a"
 
 
-def compare_build(root, checksums):
+def compare_build(root, checksums, report=None):
     """Compare outputs of build_dist.sh. Never execute the other tree's code."""
     root = root.resolve(strict=True)
     if root == BASE:
@@ -59,6 +59,18 @@ def compare_build(root, checksums):
             failures.append(f"{name} (different bytes)")
     if failures:
         raise ValueError(f"{len(failures)} of {len(outputs)} rebuild outputs failed:\n" + "\n".join(failures))
+    if report is not None:
+        # A passing comparison has one common digest per output. Keep paths
+        # relative so a build machine's directory names stay private.
+        data = {
+            "schema": 1,
+            "status": "pass",
+            "manifest_sha256": hashlib.sha256((BASE / "SHA256SUMS").read_bytes()).hexdigest(),
+            "outputs": {name: {"sdk_path": ref, "sha256": checksums[ref]} for name, ref in outputs.items()},
+        }
+        with report.open("x", encoding="utf-8", newline="\n") as out:
+            json.dump(data, out, indent=2, sort_keys=True)
+            out.write("\n")
     print(f"PASS {len(outputs)} native, Wasm and HTML outputs match the SDK")
 
 
@@ -360,17 +372,21 @@ if __name__ == "__main__":
     mode.add_argument("--compare-build", type=Path, metavar="TREE",
                       help="check SDK hashes and compare a separate build_dist.sh tree without running it")
     mode.add_argument("--build", type=Path, help="test a fresh Zig install prefix without ZIP checks")
+    parser.add_argument("--report", type=Path, metavar="FILE",
+                        help="save matching hashes to a new JSON file after --compare-build succeeds")
     parser.add_argument("--expect-host", help="fail if the detected platform differs from this target")
     parser.add_argument("--terminal", action="store_true",
                         help="also check session restoration, plus pipes, inline UI and images on POSIX")
     args = parser.parse_args()
     try:
+        if args.report is not None and args.compare_build is None:
+            parser.error("--report requires --compare-build")
         if (args.files_only or args.compare_build is not None) and (args.expect_host or args.terminal):
             parser.error("--expect-host and --terminal require native tests")
         if args.build is None:
             checksums = verify_files()
         if args.compare_build is not None:
-            compare_build(args.compare_build, checksums)
+            compare_build(args.compare_build, checksums, args.report)
         elif not args.files_only:
             dist = smoke(args.build, args.expect_host)
             if args.terminal:

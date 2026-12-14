@@ -114,10 +114,15 @@ The manual [release rehearsal](.github/workflows/ci.yml) builds twice. The secon
 sdk=/absolute/path/to/extracted/tidal-kit
 fresh=$(mktemp -d)
 ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
-python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
+python3 -I "$sdk/tools/verify.py" --compare-build "$PWD" --report "$fresh/rebuild.json"
 ```
 
 The verifier checks the distribution manifest, then compares the applications, libraries and headers for all four targets, both Wasm modules and all four offline pages. It reads these files without running the rebuilt programs. A mismatch lists the affected paths. Different toolchains may produce different bytes. The result describes the selected build outputs. Use the [archive checks](tests/bundles.py) for the language packages.
+
+The optional `--report` writes a new JSON file only when every hash matches.
+It lists each build output, the corresponding SDK path and their shared
+SHA-256. Match `manifest_sha256` to the digest of the SDK's `SHA256SUMS`
+file to identify the exact distribution. Choose an unused filename.
 
 To check the packaging step too, use the same versions of Python, Node.js
 and npm that created the first archives. Set `original` to the directory

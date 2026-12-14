@@ -329,7 +329,7 @@ jobs:
           git archive HEAD | tar -xf - -C "$fresh/source" --exclude='bindings/js/*.wasm' --exclude='Tidal*.html'
           cd "$fresh/source"
           ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
-          python -I "$RUNNER_TEMP/rehearsal/tidal-kit/tools/verify.py" --compare-build "$PWD"
+          python -I "$RUNNER_TEMP/rehearsal/tidal-kit/tools/verify.py" --compare-build "$PWD" --report "$fresh/rebuild.json"
           python -I tools/package.py --out "$fresh/repacked"
           for original in "$GITHUB_WORKSPACE"/release/*.zip "$GITHUB_WORKSPACE"/release/*.tar.gz; do
             cmp "$original" "$fresh/repacked/${original##*/}"
