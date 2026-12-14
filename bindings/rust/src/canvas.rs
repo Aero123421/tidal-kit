@@ -1,7 +1,7 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
-    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Hint, HintLayout, HintStyle,
-    Layer, LayerOptions, Rect, Result, Style, Theme, Tidal,
+    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, FormLayout, FormRow, Hint,
+    HintLayout, HintStyle, Layer, LayerOptions, Rect, Result, Style, Theme, Tidal,
 };
 
 impl Rect {
@@ -271,6 +271,12 @@ impl Canvas<'_> {
     ) -> Result<()> {
         self.ui
             .checkbox(self.absolute(area), text, checked, state, theme)
+    }
+
+    /// Like [Tidal::form_row], within this canvas. Use
+    /// `canvas.view(area).view(layout.input).bounds()` for absolute input cells.
+    pub fn form_row(&mut self, area: Rect, row: FormRow<'_>, theme: Theme) -> Result<FormLayout> {
+        self.ui.form_row(self.absolute(area), row, theme)
     }
 
     /// Like [Tidal::hints], with local coordinates. Span positions are

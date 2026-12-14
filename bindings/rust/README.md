@@ -138,6 +138,44 @@ Use `row.area()` for the local rectangle starting at zero. `row.bounds()` gives 
 
 `restyle` preserves text, skips split glyphs and leaves the text cursor in place. Provide RGB colors, set `opacity` from 0 to 255 for color blending and use `remove` and `add` for attributes. Removal happens first. Repaint the base before repeating a translucent overlay. Overwriting half of an existing wide glyph clears the other half to a space in its original style, even across a pane boundary.
 
+## Align labelled inputs
+
+Give related rows the same `label_width` in cells, at least as wide as the longest label. A row stacks the label above the field when fewer than `min_input` cells would remain. Zero selects 12. Measure with height zero to plan the space, then draw with the available height. All returned rectangles are local to the row. Convert the input to screen coordinates once for both focus and painting.
+
+```rust
+use tidal_kit::{layout_form_row, Button, Event, Field, FocusRegion, FocusRouter,
+                FormRow, FormStatus, MouseKind, Rect, Result, Theme, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(24, 5)?;
+    let mut name = Field::new("Ada", 64)?;
+    let mut focus = FocusRouter::new(1)?;
+    let theme = Theme::HIGH_CONTRAST_LIGHT;
+    let row = FormRow {
+        label: "Name", label_width: 6, message: "Checking",
+        status: FormStatus::Pending, reserve_message: true, ..Default::default()
+    };
+    let height = layout_form_row(16, 0, row)?.height;
+    let area = Rect::new(2, 1, 16, height);
+    let layout = ui.form_row(area, row, theme)?;
+    let input = ui.view(area).view(layout.input).bounds();
+    focus.sync(&ui, &[FocusRegion::new(1, input)], false)?;
+    name.draw(&mut ui, input, "", focus.current() == Some(1), theme)?;
+
+    let click = Event::Mouse {
+        kind: MouseKind::Press, button: Button::Left,
+        x: input.x + 1, y: input.y, mods: Default::default(),
+    };
+    if focus.route(click).unwrap().target == Some(1) {
+        name.handle(click)?;
+    }
+    assert_eq!(name.state()?.cursor, 1);
+    Ok(())
+}
+```
+
+Keep the field and router across draws. Recompute the layout on resize and register all controls together. `reserve_message` keeps the input steady while a marker (`~` pending, `+` valid, `!` invalid) or message changes. For asynchronous checks, send the worker `name.revision()` and the accepted value from `name.submission()?`. Use its reply only if the same field still has that revision and `name.can_submit()` is true.
+
 ## Fit shortcuts to a footer
 
 Use `Hint::new("F1", "Help")` when the caption is required. Set `compact: Some("Save")` for a shorter caption or `Some("")` to allow just the key. Higher priorities fit first and visible hints keep their original order. Measure without drawing with `layout_hints(width, &items, style)?`.

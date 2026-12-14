@@ -49,6 +49,27 @@ pub struct DiffInfo {
 pub type Context = *mut c_void;
 
 #[repr(C)]
+pub struct FormOptions {
+    pub label_width: u32,
+    pub min_input: u32,
+    pub status: u32,
+    pub reserve_message: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct FormLayout {
+    pub label: Rect,
+    pub input: Rect,
+    pub message: Rect,
+    pub marker: Rect,
+    pub height: u32,
+    pub stacked: u32,
+    pub label_clipped: u32,
+    pub message_clipped: u32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Hint {
     pub key: *const u8,
@@ -179,6 +200,17 @@ pub struct GridFrame {
 }
 
 extern "C" {
+    pub fn tidal_form_row(
+        ctx: Context,
+        area: *const Rect,
+        label: *const u8,
+        label_len: u32,
+        message: *const u8,
+        message_len: u32,
+        options: *const FormOptions,
+        theme: *const Theme,
+        out: *mut FormLayout,
+    ) -> u32;
     pub fn tidal_hints(
         ctx: Context,
         area: *const Rect,

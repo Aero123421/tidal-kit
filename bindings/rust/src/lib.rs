@@ -27,6 +27,7 @@ mod ffi;
 mod field;
 mod filter;
 mod focus;
+mod form;
 mod grid;
 mod hints;
 mod input;
@@ -69,6 +70,7 @@ pub use focus::{
     place_popup, FocusRegion, FocusResult, FocusRouter, Popup, PopupAlign, PopupOptions,
     PopupPolicy, PopupSide,
 };
+pub use form::{layout_form_row, FormLayout, FormRow, FormStatus};
 pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
@@ -150,6 +152,7 @@ pub enum Error {
     InvalidPopup,
     InvalidGrid,
     InvalidHints,
+    InvalidForm,
     GridBatchFull,
     InvalidBars,
     InvalidTrace,
@@ -202,6 +205,7 @@ impl fmt::Display for Error {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
             Self::InvalidHints => "invalid shortcut hint count, text length, style or width",
+            Self::InvalidForm => "expected form dimensions of 0..8192 and at most 1 MiB of text",
             Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
