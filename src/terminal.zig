@@ -232,6 +232,7 @@ const PosixTerminal = struct {
     private_output: ?posix.fd_t = null,
     external_stop: std.atomic.Value(bool) = .init(false),
     ctrl_c_during_output: bool = false,
+    frame_pressure_since: ?u64 = null,
     cancel_output: ?*Waker = null,
     signals: ?SignalPipe = null,
     last_window: ?Size = null,
@@ -465,7 +466,11 @@ const PosixTerminal = struct {
                         if (stalled_since == null) stalled_since = now;
                         const stalled = now -| stalled_since.?;
                         if (self.guard == null and stalled >= 2 * std.time.ns_per_s) return error.OutputStalled;
-                        try self.waitOutput(fd, stalled);
+                        // A slow reader can make progress every few milliseconds
+                        // for an entire multi-megabyte frame. Progress restarts
+                        // the no-output timeout but not the Ctrl+C grace period.
+                        if (self.frame_pressure_since == null) self.frame_pressure_since = now;
+                        try self.waitOutput(fd, now -| self.frame_pressure_since.?);
                     }
                     continue;
                 },
@@ -476,7 +481,7 @@ const PosixTerminal = struct {
 
     // Only read ahead for models with unconditional quit keys. Do not run
     // application callbacks recursively in the middle of a presentation.
-    fn waitOutput(self: *Self, fd: posix.fd_t, stalled: u64) !void {
+    fn waitOutput(self: *Self, fd: posix.fd_t, pressure: u64) !void {
         try self.drainSignals();
         // Only a one-shot picker's waker signals cancellation. Worker
         // notifications must remain available to the next event batch.
@@ -485,7 +490,7 @@ const PosixTerminal = struct {
             return error.TerminalStopped;
         };
         const viewer = self.options.quit_during_output;
-        const inspect = (viewer or (self.ctrl_c_during_output and stalled >= 64 * ms)) and !self.pending.full();
+        const inspect = (viewer or (self.ctrl_c_during_output and pressure >= 64 * ms)) and !self.pending.full();
         var fds = [_]posix.pollfd{
             .{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 },
             .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
@@ -767,6 +772,7 @@ pub fn present(tty: *Terminal, r: *render.Renderer) !render.Stats {
 /// Output used by the built-in loops. Raw writer() keeps its original type.
 pub fn frameWriter(tty: *Terminal) if (builtin.os.tag == .windows) std.fs.File.Writer else PosixTerminal.FrameWriter {
     if (builtin.os.tag == .windows) return tty.writer();
+    tty.frame_pressure_since = null;
     return .{ .context = tty };
 }
 

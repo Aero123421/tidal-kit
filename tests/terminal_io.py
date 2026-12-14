@@ -44,7 +44,7 @@ def restored(control):
 def stop_worker(lib, slave, case, control):
     # Use both /dev/tty and real stdin/stdout. Only the private session
     # leader redirects its streams, never the test driver.
-    stdio = case in ("stalled", "reset", "wake")
+    stdio = case in ("stalled", "reset", "wake", "trickle")
     if stdio:
         os.dup2(slave, 0)
         os.dup2(slave, 1)
@@ -76,7 +76,7 @@ def stop_worker(lib, slave, case, control):
             os.write(control, b"w")
         sent.append(True)
 
-    if case not in ("reset", "routed"):
+    if case not in ("reset", "routed", "trickle"):
         if case != "idle":
             wake = lib.tidal_waker_create()
             assert wake
@@ -102,11 +102,19 @@ def stop_worker(lib, slave, case, control):
         width, height = words[:2]
         ctx = lib.tidal_create(width, height)
         assert ctx
+        if case == "trickle":
+            lib.tidal_app_prepare_sixel_frame.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32, c.c_uint32]
+            assert lib.tidal_app_prepare_sixel_frame(app, ctx, 2, 4) == 1
         row = b"START".ljust(width, b"x")
         for y in range(height):
             if y == height - 1:
                 row = b"END".rjust(width, b"x")
             assert lib.tidal_text(ctx, 0, y, width, row, width, 0xffffff, 0, 0) == width
+        if case == "trickle":
+            # A long packet with many small flushes and no intervening poll.
+            data = bytes(range(256)) * (512 * 512 * 3 // 256)
+            lib.tidal_draw_rgb.argtypes = [c.c_void_p] + [c.c_uint32] * 4 + [c.c_char_p] + [c.c_uint32] * 6
+            assert lib.tidal_draw_rgb(ctx, 0, 1, 256, 128, data, len(data), 512, 512, 1, 0, 0) == 1
         if sender:
             sender.start()
         assert lib.tidal_app_present(app, ctx) == 1
@@ -130,8 +138,9 @@ def stop_worker(lib, slave, case, control):
             assert events == expected and woke == bool(wake), (events, woke)
             lib.tidal_app_request_stop(app)
         assert step() == 0
-        assert step() == 0
-        if case == "stalled":
+        if case != "trickle":
+            assert step() == 0
+        if case in ("stalled", "trickle"):
             os.write(control, b"d")
             assert os.read(control, 1) == b"c"
         lib.tidal_destroy(ctx)
@@ -461,6 +470,27 @@ class TerminalIO(unittest.TestCase):
         self.control.sendall(b"s")
         self.assertEqual(self.control.recv(1), b"d")
         self.finish(inline=False, tail=None, stalled=True)
+
+    def test_ctrl_c_during_slow_progress(self):
+        self.stopping("trickle")
+        self.expect(b"\x1bP")
+        os.write(self.master, b"\x03")
+        # Keep freeing output space in small increments. A successful write
+        # must not indefinitely postpone checking for the interrupt.
+        deadline = time.monotonic() + LIMIT
+        while True:
+            ready = select.select([self.master, self.control], [], [], max(0, deadline - time.monotonic()))[0]
+            self.assertTrue(ready and time.monotonic() < deadline)
+            if self.control in ready:
+                break
+            self.raw.extend(os.read(self.master, 4096))
+            time.sleep(.006)
+        self.assertEqual(self.control.recv(1), b"d")
+        self.control.sendall(b"c")
+        self.finish(inline=False, tail=None)
+        # A cancelled DCS goes directly to ST and sync end. A completed
+        # picture would instead reposition the cursor between the two.
+        self.assertTrue(b"\x1b\\\x1b[?2026l" in self.raw, self.raw[-128:])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux TCOOFF blocks even short PTY writes")
     def test_stalled_ctrl_c_reports_failed_reset(self):
