@@ -15,7 +15,7 @@ from tidal import (
     Attr, Choice, DataGrid, DiffView, Field, FillRule, FilterIndex, Focus, Gesture, Gradient,
     GradientStop, Hint, ImageMetrics, ImageViewport, KeyEvent, Mode, MultiPicker, Oklch,
     PaneMap, PathBounds, PathCommand as P, PathNearest, Picker, PixelSurface, PngError,
-    PngStatus, Region, Sampling, Scale, Slider, Split, TextArea, Theme, Tidal, TrackSpec,
+    PngStatus, Region, Sampling, Scale, Slider, Split, TextArea, TextMetrics, Theme, Tidal, TrackSpec,
     Transform, VectorPath, arrange, contrast_ratio, graphemes, indexed_color, measure_form_row,
     measure_hints,
 )
@@ -31,6 +31,12 @@ def rgba_png(width, height, pixels):
     rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def atlas(scalar="海"):
+    # One 3×2 mask, with a negative left bearing and an 8.25 px advance.
+    return (struct.pack("<4sHHIIHHhhHH", b"TKA1", 0, 1, ord(scalar), 28, 3, 2, -1, 2, 528, 16)
+            + bytes.fromhex("ff80000040ff"))
 
 
 class TestPixels(unittest.TestCase):
@@ -145,6 +151,85 @@ class TestPixels(unittest.TestCase):
             self.assertGreater(width, 0)
             self.assertEqual(p.text(0, 0, b"Sea", **style), width)
             self.assertTrue(any(p.rgb()))
+
+    def test_pixel_text_metrics(self):
+        with PixelSurface(64, 24) as image:
+            m = image.metrics("AV ", size=18, bold=True, tracking=0.25)
+            self.assertIsInstance(m, TextMetrics)
+            self.assertAlmostEqual(m.baseline, 0.864 * 18, places=5)
+            self.assertLess(m.left, m.right)
+            self.assertLess(m.top, m.bottom)
+            self.assertEqual((m.fallback, m.missing), (0, 0))
+            with self.assertRaises(AttributeError):
+                m.left = 0
+            with image.clip(0, 0, 1, 1):
+                self.assertEqual(m, image.metrics(b"AV ", size=18, bold=True, tracking=0.25))
+                self.assertEqual(image.text(2, 2, "AV ", size=18, bold=True, tracking=0.25), m.advance)
+            self.assertFalse(any(image.rgb()))
+            spaces = image.metrics("   ")
+            self.assertGreater(spaces.advance, 0)
+            self.assertEqual((spaces.left, spaces.top, spaces.right, spaces.bottom), (0, 0, 0, 0))
+            self.assertEqual(image.metrics("AA", tracking=-64).advance, 0)
+            self.assertGreater(image.metrics("海" * 1365 + "A").advance, 0)
+            for bad in (b"\xff", "海" * 1366):
+                with self.assertRaises(ValueError):
+                    image.metrics(bad)
+            with self.assertRaises(TypeError):
+                image.metrics("abc", bold=1)
+            with self.assertRaises(ValueError):
+                image.metrics("abc", tracking=float("nan"))
+
+    def test_atlas_copy_isolation_and_resize(self):
+        with PixelSurface(8, 6) as image, PixelSurface(8, 6) as other:
+            builtin = image.metrics("海")
+            self.assertEqual((builtin.fallback, builtin.missing), (0, 1))
+            data = bytearray(atlas())
+            image.set_atlas(memoryview(data))
+            data[:] = bytes(len(data))
+            self.assertEqual(other.metrics("海"), builtin)
+            self.assertEqual(image.metrics("海", size=17), other.metrics("海", size=17))
+            self.assertFalse(any(image.rgb()))
+            image.resize(12, 8)
+            m = image.metrics("海", bold=True)
+            self.assertEqual(m, image.metrics("海"))
+            self.assertEqual((m.left, m.top, m.right, m.bottom), (-1, 2, 2, 4))
+            self.assertEqual(m.advance, 8.25)
+            self.assertEqual(image.measure("海"), m.advance)
+            self.assertEqual(image.text(3, 0, "海", bold=True), m.advance)
+            self.assertEqual(image.color_at(2, 2), 0xFFFFFF)
+            self.assertEqual(image.color_at(4, 3), 0xFFFFFF)
+            self.assertEqual(image.color_at(4, 2), 0)
+            mixed = image.metrics("A海月", tracking=1)
+            self.assertEqual((mixed.fallback, mixed.missing), (1, 1))
+            self.assertEqual(mixed.advance, image.measure("A海月", tracking=1))
+            self.assertEqual(mixed.advance, image.text(0, 0, "A海月", tracking=1))
+            image.load_png_exact(rgba_png(1, 1, b"abc\xff"))
+            self.assertEqual(image.metrics("海"), m)
+            pixels = image.rgb()
+            image.set_atlas(atlas("月"))
+            self.assertEqual(image.metrics("海"), builtin)
+            self.assertEqual(image.metrics("月"), m)
+            image.clear_atlas()
+            self.assertEqual(image.metrics("月"), other.metrics("月"))
+            self.assertEqual(image.rgb(), pixels)
+
+    def test_atlas_validation_and_lifetime(self):
+        data = atlas()
+        with PixelSurface(8, 6) as image, ThreadPoolExecutor(1) as pool:
+            image.set_atlas(data)
+            for bad in (b"", data[:-1], data + b"\0", bytes(16 * 1024 * 1024 + 1)):
+                with self.assertRaises(ValueError):
+                    image.set_atlas(bad)
+                self.assertEqual(image.metrics("海").fallback, 1)
+            with self.assertRaises(TypeError):
+                image.set_atlas(None)
+            calls = (image.clear_atlas, lambda: image.set_atlas(data), lambda: image.metrics("海"))
+            for call in calls:
+                with self.assertRaisesRegex(RuntimeError, "thread"):
+                    pool.submit(call).result()
+        for call in calls:
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                call()
 
     def test_limits_do_not_wrap_or_mutate(self):
         for dims in ((0, 1), (1, 8193), (4096, 2049), (2**32 + 1, 1)):
@@ -625,6 +710,7 @@ class TestCellImages(unittest.TestCase):
                 if name == "tidal_field_create" and not self.has_field:
                     raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
+                            "tidal_pixels_set_atlas", "tidal_pixels_metrics",
                             "tidal_pixels_color_at", "tidal_pixels_path_bounds", "tidal_pixels_transform_point",
                             "tidal_pixels_sample_gradient", "tidal_pixels_paint_rect",
                             "tidal_pixels_fill_gradient", "tidal_pixels_stroke_gradient",
@@ -753,6 +839,13 @@ class TestCellImages(unittest.TestCase):
                 self.assertEqual("old!", editor.text)
             with Tidal(2, 1) as ui, PixelSurface(1, 1) as p:
                 ui.text(0, 0, "OK")
+                self.assertEqual(p.measure("AV"), p.text(0, 0, "AV"))
+                with self.assertRaisesRegex(NotImplementedError, "metrics"):
+                    p.metrics("AV")
+                with self.assertRaisesRegex(NotImplementedError, "atlas"):
+                    p.set_atlas(atlas())
+                with self.assertRaisesRegex(NotImplementedError, "atlas"):
+                    p.clear_atlas()
                 g = Gradient((0, 0), (1, 1), [GradientStop(0, 0), GradientStop(1, 1)])
                 p.gradient(0, 0, 1, 1, 0, 1)
                 with self.assertRaisesRegex(NotImplementedError, "gradient paints"):

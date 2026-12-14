@@ -1154,10 +1154,38 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - Placement uses cells. Omitted dimensions extend to the grid edge. Tidal clips the rectangle before fitting. Use `fit="contain"` (default, black padding or set `background`), `"cover"` (crop), or `"stretch"`.
 - The default `mode="quadrants"` uses up to four regions per cell. Use `"half"` for upper half blocks or `"mono"` for ASCII shading. Choose the screen's color mode before drawing. A monochrome screen always uses shading.
 - Surface dimensions are 1–8,192 with up to 8,388,608 pixels. Drawing coordinates stay absolute inside `clip()`, which intersects up to 32 nested rectangles and restores on exit. Finish clips before `resize()`, `write_rgb()` or `load_png()`.
-- Colors are `0xRRGGBB`. Set `alpha` from 0 to 255. Combine `pixel`, `rect`, `border`, `gradient`, `shadow`, `glass`, `circle`, `glow` and `line`. `text` and `measure` use the bundled font and return pixels of advance. Pass up to 4,096 UTF-8 bytes, `size=1..256`, `bold=True` or `False` and `tracking=-64..64`. Use `mask(data, width, height, x, y, color)` with one coverage byte per pixel for externally shaped glyphs.
+- Colors are `0xRRGGBB`. Set `alpha` from 0 to 255. Combine `pixel`, `rect`, `border`, `gradient`, `shadow`, `glass`, `circle`, `glow` and `line`. `text` and `measure` return the advance in pixels. Pass up to 4,096 UTF-8 bytes, `size=1..256`, `bold=True` or `False` and `tracking=-64..64`. Use `mask(data, width, height, x, y, color)` with one coverage byte per pixel for externally shaped glyphs.
 - `rgb()` returns owned bytes. Reuse a contiguous `bytearray(3 * width * height)` with `copy_rgb(output)` or replace all pixels with `write_rgb(data)`. Scale another surface with `composite(source, x, y, width, height)`, or use `composite_rgb(data, src_width, src_height, x, y, width, height)`.
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
+
+### Center a pixel label and check glyph coverage
+
+This example centers the ink horizontally with the baseline at pixel 24. It uses the English label when the Japanese glyph is missing. Try it first without an atlas.
+
+```python
+from pathlib import Path
+from tidal import PixelSurface
+
+with PixelSurface(96, 32) as image:
+    atlas = Path("labels.tka")
+    if atlas.is_file():
+        image.set_atlas(atlas.read_bytes())
+    label = "海"
+    m = image.metrics(label, size=16)
+    if m.missing:
+        label = "Sea"
+        m = image.metrics(label, size=16)
+    x = (image.width - m.left - m.right) / 2
+    advance = image.text(x, 24 - m.baseline, label, size=16)
+    assert advance == m.advance == image.measure(label, size=16)
+```
+
+To add the Japanese glyph, generate an atlas from a font that includes it. Run `python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --chars "海" --out labels.tka` from the SDK root with Pillow installed. Run the example again from that directory. Check the font license before distributing masks. Only the generator needs Pillow.
+
+- `metrics()` returns immutable `TextMetrics`. The baseline and conservative bounds (`left`, `top`, `right`, `bottom`) are offsets from the drawing origin. Bounds can extend past the advance and are all zero for text without ink. `fallback` counts atlas glyphs and `missing` counts substitutions.
+- `set_atlas(data)` copies up to 16 MiB of TKA1 bytes for one surface. The bundled font takes priority. Masks match their exact size and work with either weight. The atlas survives resizing. Invalid data raises `ValueError` and keeps the previous atlas. `clear_atlas()` restores the bundled font alone. Redraw after either change.
+- With an older pixel library, `measure()` still measures the bundled font. The new methods raise `NotImplementedError` if the required exports are missing.
 
 ### Share a gradient across shapes
 

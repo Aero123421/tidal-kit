@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Optional
 
 from tidal import (
     Action, Brush, Cell, Event, Field, FieldResult, KeyEvent, PixelSurface, PixelTrace,
-    SampleRange, TestScreen, Tidal, TracePlot,
+    SampleRange, TestScreen, TextMetrics, Tidal, TracePlot,
 )
 
 if sys.version_info >= (3, 11):
@@ -52,6 +52,11 @@ def check() -> None:
 
     with PixelSurface(32, 16) as pixels:
         assert_type(pixels, PixelSurface)
+        label = pixels.metrics("A海", size=12)
+        assert_type(label, TextMetrics)
+        assert_type(label.missing, int)
+        assert_type(label.advance, float)
+        assert label.missing == 1
         lane = pixels.trace(data, 0, 0, 32, 16, extent=(0, 8), columns=16)
         assert_type(lane, PixelTrace)
         assert_type(lane.point(1, 8), Optional[tuple[float, float]])

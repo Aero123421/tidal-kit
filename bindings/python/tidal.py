@@ -32,7 +32,8 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "Gesture", "GestureResult",
-           "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
+           "PixelSurface", "TextMetrics", "ImageViewport", "Sampling", "PngError", "PngStatus",
+           "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Gradient", "GradientStop",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
@@ -239,12 +240,12 @@ def _attrs(n):
     return _uint(int(n) if isinstance(n, Attr) else n, 63)
 
 
-def _encode(value, limit=_MAX):
+def _encode(value: _Text, limit: int = _MAX) -> bytes:
     if type(value) not in (str, bytes):
         raise TypeError("Expected str or bytes")
     if len(value) > limit:
         raise ValueError(f"Text exceeds {limit:,} bytes")
-    data = value.encode("utf-8") if type(value) is str else value
+    data = value.encode("utf-8") if isinstance(value, str) else value
     if len(data) > limit:
         raise ValueError(f"UTF-8 text exceeds {limit:,} bytes")
     return data
@@ -1532,6 +1533,12 @@ class Decoder:
             action = 256
 
 
+class _TextMetricsData(C.Structure):
+    _fields_ = [("advance", C.c_float), ("baseline", C.c_float),
+                ("left", C.c_float), ("top", C.c_float), ("right", C.c_float), ("bottom", C.c_float),
+                ("fallback", C.c_uint32), ("missing", C.c_uint32)]
+
+
 def _pixels_binder(lib):
     def bind(name, result, *args):
         fn = getattr(lib, "tidal_pixels_" + name)
@@ -1571,6 +1578,10 @@ def _load_pixels(path):
     bind("composite", u, p, p, u, u, u, f, f, f, f, f, u)
     bind("mask", u, p, b, u, u, u, i, i, u, u)
     bind("measure", f, b, u, f, u, f)
+    if hasattr(lib, "tidal_pixels_metrics"):
+        bind("metrics", u, p, b, u, f, u, f, C.POINTER(_TextMetricsData))
+    if hasattr(lib, "tidal_pixels_set_atlas"):
+        bind("set_atlas", u, p, b, u)
     bind("text", f, p, f, f, b, u, f, u, f, u, u)
     bind("kitty", u, p, u, u, u)
     bind("remove_kitty", u, p, u)
@@ -1605,7 +1616,7 @@ def _pixel_size(width, height, limit=8 * _MAX):
         raise ValueError(f"Expected a nonempty image of at most {limit:,} pixels")
 
 
-def _number(value, low=-_MAX, high=_MAX):
+def _number(value: float, low: float = -_MAX, high: float = _MAX) -> float:
     if type(value) not in (int, float):
         raise TypeError("Expected a number")
     if not low <= value <= high:
@@ -1825,7 +1836,24 @@ def _gradient_data(gradient):
     return C.byref(gradient._data)
 
 
-def _font(value, size, bold, tracking):
+@dataclass(frozen=True)
+class TextMetrics:
+    """Single-line pixel measurements relative to the pen and em box top.
+
+    The four conservative bounds are zero for a run without ink. Fallback
+    counts atlas masks and missing counts substitution glyphs.
+    """
+    advance: float
+    baseline: float
+    left: float
+    top: float
+    right: float
+    bottom: float
+    fallback: int
+    missing: int
+
+
+def _font(value: _Text, size: float, bold: bool, tracking: float) -> tuple[bytes, int, float, int, float]:
     if type(bold) is not bool:
         raise TypeError("Expected bold to be a bool")
     data = _encode(value)
@@ -2534,11 +2562,57 @@ class PixelSurface(_Owned):
         self._draw(self._lib.tidal_pixels_composite, data, size, w, h,
                    *box, radius, alpha)
 
+    def _set_atlas(self, data: Optional[bytes]) -> None:
+        ctx = self._ctx
+        replace = getattr(self._lib, "tidal_pixels_set_atlas", None)
+        if replace is None:
+            raise NotImplementedError("Rebuild Tidal Pixels for text atlases")
+        if not replace(ctx, data, 0 if data is None else len(data)):
+            raise ValueError("Invalid TKA1 atlas or insufficient memory")
+
+    def set_atlas(self, data: _Buffer) -> None:
+        """Copy a TKA1 fallback atlas for this surface. Existing pixels stay unchanged.
+
+        Masks apply at their exact size, for either weight. The atlas survives
+        resize. Invalid data leaves the previous atlas in place.
+        """
+        self._ctx
+        with memoryview(data) as view:
+            if not 1 <= view.nbytes <= 16 * _MAX:
+                raise ValueError("Expected a nonempty atlas of at most 16 MiB")
+            # Native validation releases the GIL. Snapshot mutable buffers first.
+            snapshot = data if type(data) is bytes else view.tobytes()
+        self._set_atlas(snapshot)
+
+    def clear_atlas(self) -> None:
+        """Use only the bundled font for future drawing and measurement."""
+        self._set_atlas(None)
+
+    def _metrics(self, value: _Text, size: float, bold: bool, tracking: float) -> _TextMetricsData:
+        ctx = self._ctx
+        query = getattr(self._lib, "tidal_pixels_metrics", None)
+        if query is None:
+            raise NotImplementedError("Rebuild Tidal Pixels for text metrics")
+        out = _TextMetricsData()
+        if not query(ctx, *_font(value, size, bold, tracking), C.byref(out)):
+            raise ValueError("Expected valid UTF-8 pixel text")
+        return out
+
+    def metrics(self, value: _Text, *, size: float = 16, bold: bool = False,
+                tracking: float = 0) -> TextMetrics:
+        """Measure a single line using this surface's atlas, independent of clipping."""
+        m = self._metrics(value, size, bold, tracking)
+        return TextMetrics(m.advance, m.baseline, m.left, m.top, m.right, m.bottom, m.fallback, m.missing)
+
     def measure(self, value: _Text, *, size: float = 16, bold: bool = False,
                 tracking: float = 0) -> float:
-        """Return the built-in font's advance in pixels."""
-        self._ctx
-        advance = self._lib.tidal_pixels_measure(*_font(value, size, bold, tracking))
+        """Return the advance in pixels using the same glyphs as text()."""
+        if hasattr(self._lib, "tidal_pixels_metrics"):
+            advance: float = self._metrics(value, size, bold, tracking).advance
+        else:
+            # ABI 1 libraries predating atlases expose only the built-in measurement.
+            self._ctx
+            advance = self._lib.tidal_pixels_measure(*_font(value, size, bold, tracking))
         if advance < 0:
             raise ValueError("Expected valid UTF-8 pixel text")
         return advance

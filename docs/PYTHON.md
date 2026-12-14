@@ -671,10 +671,38 @@ with Tidal(40, 11) as ui:
 - 配置はセル単位です。幅と高さを省略すると画面の端まで使います。画面内に収まる領域を求めてから、`fit="contain"`（全体を表示し、余白を `background` で塗る。既定は黒）、`"cover"`（切り抜き）、`"stretch"`（引き伸ばし）で合わせます。
 - 既定の `mode="quadrants"` はセルを 4 分割して近似します。`"half"` は上下 2 分割、`"mono"` は明度を ASCII 文字で表します。画面の色モードは描画前に選びます。モノクロ画面では常に明度表示です。
 - `PixelSurface` は各辺 1〜8,192、合計 8,388,608 画素以内です。作成したスレッドで使い、`with` または `close()` で解放します。`clip()` は 32 段まで重ねられ、座標は常に画像左上が原点です。例外時も範囲を復元します。`resize()`、`write_rgb()`、`load_png()` はクリップの外で呼びます。
-- 色は `0xRRGGBB`、`alpha` は 0〜255 です。`pixel`、`rect`、`border`、`gradient`、`shadow`、`glass`、`circle`、`glow`、`line` を組み合わせられます。`text` と `measure` は内蔵フォントの送り幅を画素単位で返します。文字列は UTF-8 で 4,096 バイト以内、`size` は 1〜256、`tracking` は −64〜64 です。外部で整形した文字は `mask(data, width, height, x, y, color)` に画素ごとに 1 バイトの濃度を渡せます。
+- 色は `0xRRGGBB`、`alpha` は 0〜255 です。`pixel`、`rect`、`border`、`gradient`、`shadow`、`glass`、`circle`、`glow`、`line` を組み合わせられます。`text` と `measure` は送り幅を画素単位で返します。文字列は UTF-8 で 4,096 バイト以内、`size` は 1〜256、`tracking` は −64〜64 です。外部で整形した文字は `mask(data, width, height, x, y, color)` に画素ごとに 1 バイトの濃度を渡せます。
 - `rgb()` は独立したバイト列を返します。`copy_rgb(output)` なら `bytearray(3 * width * height)` を再利用できます。`write_rgb(data)` は全画素を置き換えます。別の画像を拡大縮小して重ねるには `composite(source, x, y, width, height)`、RGB24 データには `composite_rgb(data, src_width, src_height, x, y, width, height)` を使います。
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` は 8 ビット、非インターレースの静止 PNG を読み込みます。縦横比を保ち、必要な場合だけ縮小し、透過部分を背景色と合成して寸法を更新します。入力は 16 MiB、16,777,216 画素以内で各辺 8,192 以下です。`allow_tall=True` では入力の高さだけ 32,768 まで許可します。出力の上限には画像の寸法制限が適用されます。失敗時は元の画像が残ります。`PngError` の `status` を `PngStatus` と比較して原因を判定できます。
 - `kitty(image_id, cols, rows)` と `remove_kitty(image_id)` は Kitty Graphics 用の独立したバイト列を返します。対応を確認済みの端末だけに送り、アプリが所有する重複しない 1〜4,294,967,295 の ID を使います。自動送信や端末の検出は行いません。
+
+### ラベルを中央に置き、足りない文字を確認する
+
+字形の範囲を使って左右の中央に配置し、ベースラインを上から 24 画素の位置にそろえます。「海」の字形がなければ英語のラベルを使います。まずはアトラスなしで試せます。
+
+```python
+from pathlib import Path
+from tidal import PixelSurface
+
+with PixelSurface(96, 32) as image:
+    atlas = Path("labels.tka")
+    if atlas.is_file():
+        image.set_atlas(atlas.read_bytes())
+    label = "海"
+    m = image.metrics(label, size=16)
+    if m.missing:
+        label = "Sea"
+        m = image.metrics(label, size=16)
+    x = (image.width - m.left - m.right) / 2
+    advance = image.text(x, 24 - m.baseline, label, size=16)
+    assert advance == m.advance == image.measure(label, size=16)
+```
+
+「海」を含むフォントと Pillow を用意し、SDK のルートで `python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --chars "海" --out labels.tka` を実行します。同じディレクトリでもう一度例を実行してください。配布前にフォントの利用条件を確認します。Pillow が必要なのは生成時だけです。
+
+- `metrics()` は変更不可の `TextMetrics` を返します。ベースラインと字形を囲む矩形の各辺（`left`、`top`、`right`、`bottom`）は描画原点からの距離です。矩形は送り幅を超える場合があり、空白だけなら各辺の値は 0 です。`fallback` はアトラスから補った文字数、`missing` は代替記号になった文字数です。
+- `set_atlas(data)` は 16 MiB 以内の TKA1 データをその画像用にコピーします。内蔵フォントを優先し、指定サイズと一致するマスクを両ウェイトで使います。リサイズ後も有効です。不正なデータでは `ValueError` が発生し、既存のアトラスが残ります。`clear_atlas()` で内蔵フォントだけに戻ります。変更後は再描画します。
+- 旧ライブラリでも `measure()` は内蔵フォントの送り幅を返します。新しいメソッドに必要な関数がなければ `NotImplementedError` が発生します。
 
 ### 複数の図形に同じグラデーションを使う
 
