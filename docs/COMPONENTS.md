@@ -32,6 +32,8 @@ This is the first frame at 60 × 17. Below 60 columns the queue and details stac
 
 ## Start with a form
 
+For a persistent caption and a validation message use [`V.formRow`](FORM-ROWS.md). It measures the translated label before deciding whether to stack.
+
 Give each control a stable enum tag. Pass your state to `draw` and `handle`. A field, text area, checkbox, list, tabs or picker looks up a struct field with the same name as its tag. A button only needs a tag. In this example `.name` edits `self.name`, and `.greet` runs an action.
 
 ```zig

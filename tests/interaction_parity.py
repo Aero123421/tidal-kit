@@ -5,7 +5,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Hint, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal
+from tidal import Attr, Hint, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal, measure_form_row
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
@@ -14,6 +14,7 @@ RECORDS += ["nested snapshot", "nested ANSI", "restyled ANSI", "clipped half idl
 RECORDS += ["derived colors", "high-contrast colors"]
 RECORDS += ["shortcut row", "held shortcut ANSI"]
 RECORDS += ["layer crops", "replayed ANSI"]
+RECORDS += ["responsive form", "validation ANSI"]
 
 
 def python_client(library):
@@ -107,8 +108,20 @@ def python_client(library):
         assert rows[5] == " 👩‍💻x        "
         yield ui.snapshot().encode()
         yield ui.render()
+        ui.clear(0x101820)
+        validation = dict(message="重複", status="invalid", min_input=6)
+        for x, y, width in ((2, 1, 10), (1, 4, 11)):
+            form = ui.form_row(x, y, width, 2, "名", **validation)
+            assert form == measure_form_row("名", width, 2, library=library, **validation)
+            assert form.stacked == (width == 10) and not form.message_clipped
+            ui.text(x + form.input[0], y + form.input[1], "Ada", **colors)
+        rows = ui.snapshot().splitlines()
+        assert rows[1:3] == ["  ! 名  重複", "  Ada       "]
+        assert rows[4:6] == [" 名 ! Ada   ", "      重複  "]
+        yield ui.snapshot().encode()
+        yield ui.render()
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints, layers")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints, layers, forms")

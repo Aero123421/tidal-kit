@@ -424,6 +424,32 @@ typedef struct tidal_hint_span { uint32_t x, width, compact; } tidal_hint_span;
 uint32_t tidal_hints(tidal_ctx *ctx, const tidal_rect *area, const tidal_hint *items,
                      uint32_t count, const tidal_hint_style *style, tidal_hint_span *out);
 
+/* Label, status and one line of supporting text around a single-row control.
+ * Measure with ctx=NULL and set area->w and area->h to the available cells
+ * (0..8192). With a live ctx, clip to the screen and draw the surroundings.
+ * Draw your control into tidal_subrect(*area, out->input). All four output
+ * rectangles are LOCAL to area. Empty parts have zero width. Height is the
+ * number of rows wanted at this width, even when area->h is smaller or 0.
+ * The control keeps its own text cursor. A null theme or options uses defaults.
+ * Combined label and message at most 1 MiB UTF-8, disjoint from out. Returns
+ * 1 on success or 0 without touching output or screen on invalid arguments. */
+enum tidal_form_status {
+    TIDAL_FORM_NORMAL = 0, TIDAL_FORM_PENDING, TIDAL_FORM_VALID, TIDAL_FORM_INVALID
+};
+typedef struct tidal_form_options {
+    uint32_t label_width;     /* Minimum label column for aligned inputs. */
+    uint32_t min_input;       /* Stack below this width. 0 selects 12. */
+    uint32_t status;          /* normal, ~ pending, + valid or ! invalid */
+    uint32_t reserve_message; /* 1 keeps geometry stable as status changes. */
+} tidal_form_options;
+typedef struct tidal_form_layout {
+    tidal_rect label, input, message, marker;
+    uint32_t height, stacked, label_clipped, message_clipped;
+} tidal_form_layout;
+uint32_t tidal_form_row(tidal_ctx *ctx, const tidal_rect *area, const uint8_t *label, uint32_t label_len,
+                        const uint8_t *message, uint32_t message_len, const tidal_form_options *options,
+                        const tidal_theme *theme, tidal_form_layout *out);
+
 /* Virtual data grid, native and WebAssembly. The host owns all records,
  * source IDs and sort order. The controller copies 1..256 widths in cells
  * (each 1..8192, excluding separators). The first frozen columns stay on

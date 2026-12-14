@@ -15,6 +15,7 @@ const Picker = @import("picker.zig").Picker;
 const MultiPicker = @import("multi_picker.zig");
 const Slider = @import("slider.zig");
 pub const Field = @import("field.zig");
+const FormRow = @import("form.zig").Row;
 const Action = @import("app.zig").Action;
 const Canvas = core.Canvas;
 const Theme = widgets.Theme;
@@ -166,6 +167,7 @@ pub fn UI(comptime Id: type) type {
             content: union(enum) {
                 group: struct { axis: layout.Axis, options: Box, children: []const Node, title: ?Text = null },
                 flow: Flow,
+                form_row: struct { row: FormRow, control: *const Node },
                 scroll_column: struct { column: forms.Column, children: []const Node },
                 label: Text,
                 paragraph: Text,
@@ -290,6 +292,7 @@ pub fn UI(comptime Id: type) type {
             fn findPath(node: *const Node, target: Id, path: *forms.Path, level: usize) bool {
                 const children = switch (node.content) {
                     .group => |box| box.children,
+                    .form_row => |entry| return entry.control.findPath(target, path, level + 1),
                     .flow => |box| box.children,
                     .scroll_column => |box| box.children,
                     .label, .paragraph, .progress, .sparkline, .spacer => return false,
@@ -356,6 +359,7 @@ pub fn UI(comptime Id: type) type {
                     }
                 }
                 if (axis == .vertical) switch (node.content) {
+                    .form_row => return .{ .fixed = try sizing.height(node, parent) },
                     .label, .button, .checkbox, .field, .progress, .sparkline, .tabs => return .{ .fixed = 1 },
                     else => {},
                 };
@@ -374,6 +378,8 @@ pub fn UI(comptime Id: type) type {
             // has already been spent on width, never reuse it as a height.
             fn height(self: *Sizing, node: *const Node, c: Canvas) DrawError!usize {
                 const y = node.pad_y *| 2;
+                if (node.content == .form_row)
+                    return y +| node.content.form_row.row.height(c.w -| node.pad_x *| 2);
                 if (node.content == .paragraph)
                     return y +| widgets.paragraphHeight(node.content.paragraph, c.w -| node.pad_x *| 2, c.h -| y);
                 if (!node.intrinsic or (node.content != .group and node.content != .flow)) return y +| 1;
@@ -565,6 +571,12 @@ pub fn UI(comptime Id: type) type {
         }
         pub fn checkbox(id: Id, label: Text) Node {
             return .{ .id = id, .content = .{ .checkbox = label } };
+        }
+        /// Label and supporting text around a single-row control. The
+        /// original child owns keyboard focus, hit testing and the caret.
+        /// Keep the child alive through draw, as with a row's children.
+        pub fn formRow(row_spec: FormRow, control: *const Node) Node {
+            return .{ .content = .{ .form_row = .{ .row = row_spec, .control = control } } };
         }
         pub fn field(id: Id, placeholder: Text) Node {
             return .{ .id = id, .content = .{ .field = placeholder } };
@@ -834,6 +846,11 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
+            if (node.content == .form_row) {
+                const entry = node.content.form_row;
+                const parts = if (pass.painting) entry.row.draw(c, t) else entry.row.layout(c.w, c.h);
+                return self.walk(model, pass, c.view(parts.input), entry.control, t, inactive, depth + 1);
+            }
             if (node.content == .group or node.content == .scroll_column or node.content == .flow) {
                 const scrolling = node.content == .scroll_column;
                 const children = switch (node.content) {
@@ -996,7 +1013,7 @@ pub fn UI(comptime Id: type) type {
                 .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
             };
             switch (node.content) {
-                .group, .scroll_column, .flow => unreachable,
+                .group, .scroll_column, .flow, .form_row => unreachable,
                 .spacer => {},
                 .label => |label| widgets.label(c, label, node.alignment, style),
                 .paragraph => |label| _ = widgets.paragraph(c, label, style),

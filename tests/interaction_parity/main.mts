@@ -61,6 +61,15 @@ export async function run(wasm = new Uint8Array()) {
   ui.drawLayer(layer, { x: 1, y: 4, width: 4, height: 2, sourceX: 2, skipSpaces: true });
   layer.destroy();
   frames.push(ui.snapshot(), ui.render());
+  ui.clear(0x101820);
+  const validation = { message: "重複", minInput: 6 };
+  for (const [x, y, width] of [[2, 1, 10], [1, 4, 11]]) {
+    const form = ui.formRow("名", { ...validation, status: "invalid", x, y, width, height: 2 });
+    const measured = ui.measureFormRow(width, 2, "名", { ...validation, status: "invalid" });
+    if (JSON.stringify(form) !== JSON.stringify(measured) || form.stacked !== (width === 10)) throw new Error("Bad form layout");
+    ui.text(x + form.input.x, y + form.input.y, "Ada", style);
+  }
+  frames.push(ui.snapshot(), ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }

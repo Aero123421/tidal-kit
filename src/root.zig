@@ -21,6 +21,7 @@ pub const renderer = @import("renderer.zig");
 pub const Renderer = renderer.Renderer;
 pub const widgets = @import("widgets.zig");
 pub const hints = @import("hints.zig");
+pub const form = @import("form.zig");
 pub const graphics = @import("graphics.zig");
 test {
     _ = core;
@@ -31,6 +32,7 @@ test {
     _ = renderer;
     _ = widgets;
     _ = hints;
+    _ = form;
     _ = graphics;
     _ = unicode;
 }

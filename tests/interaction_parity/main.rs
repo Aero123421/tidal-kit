@@ -170,5 +170,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write!(out, "{}\0", ui.snapshot()?)?;
     ui.present(&mut out)?;
     out.write_all(&[0])?;
+    ui.clear(0x101820);
+    let row = tidal_kit::FormRow {
+        label: "名",
+        message: "重複",
+        status: tidal_kit::FormStatus::Invalid,
+        min_input: 6,
+        ..Default::default()
+    };
+    for (i, rect) in [Rect::new(2, 1, 10, 2), Rect::new(1, 4, 11, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        let form = ui.form_row(rect, row, Theme::default())?;
+        assert_eq!(form, tidal_kit::layout_form_row(rect.w, rect.h, row)?);
+        assert_eq!(form.stacked, i == 0);
+        ui.text(rect.x + form.input.x, rect.y + form.input.y, "Ada", style)?;
+    }
+    write!(out, "{}\0", ui.snapshot()?)?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
     Ok(())
 }

@@ -98,4 +98,16 @@ pub fn main() !void {
     try out.writeByte(0);
     _ = try ui.present(out);
     try out.writeByte(0);
+    c.clear(.{ .bg = 0x101820 });
+    const row = t.form.Row{ .label = "名", .message = "重複", .status = .invalid, .min_input = 6 };
+    for ([_]t.Rect{ .{ .x = 2, .y = 1, .w = 10, .h = 2 }, .{ .x = 1, .y = 4, .w = 11, .h = 2 } }, 0..) |rect, i| {
+        const view = c.view(rect);
+        const form = row.draw(view, .{});
+        if (form.stacked != (i == 0) or form.height != 3 - i or form.label_clipped or form.message_clipped) return error.BadForm;
+        _ = view.view(form.input).text(0, 0, "Ada", style);
+    }
+    try t.snapshot.write(&ui.grid, out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

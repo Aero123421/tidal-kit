@@ -69,7 +69,7 @@ Map the key to the same action in your handler when you use these lower-level op
 
 ### Make input errors visible
 
-Give the field a persistent label. Placeholder text disappears as soon as the user types. Leave room for an error next to the input, even in a narrow window.
+Give the field a persistent label. Placeholder text disappears as soon as the user types. [Form rows](FORM-ROWS.md) can reserve space for an error while the user is typing.
 
 - In a native `Field`, a rejected edit preserves the previous value and blocks Enter. Check the rejection flag after each event. Show a message such as “Input rejected. Edit or press Esc.” Clear it after a successful edit, replacement or cancellation. Only a submitted result accepts the value. In Python these checks are `field.state.rejected` and `result is FieldResult.SUBMITTED`.
 - In Node, `LineEditor` reports a rejected edit in `lastError`. Read it immediately after `handle(event)`. Later events can clear the error. Check `canSubmit` before accepting Enter. It stays false through cursor movement after rejection. A successful edit, undo, redo or explicit assignment can restore it. The host decides when Enter submits.

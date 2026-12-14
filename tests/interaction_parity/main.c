@@ -146,6 +146,21 @@ int main(void) {
     size = tidal_render(ui);
     CHECK(size && size != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, size, stdout) == size);
     CHECK(putchar(0) != EOF);
+    tidal_clear(ui, 0x101820);
+    const tidal_form_options options = {0, 6, TIDAL_FORM_INVALID, 0};
+    const tidal_rect rows[2] = {{2, 1, 10, 2}, {1, 4, 11, 2}};
+    for (unsigned i = 0; i < 2; ++i) {
+        tidal_form_layout form;
+        CHECK(tidal_form_row(ui, rows + i, (const uint8_t *)"名", 3, (const uint8_t *)"重複", 6, &options, NULL, &form));
+        CHECK(form.stacked == 1 - i && form.height == 3 - i && !form.label_clipped && !form.message_clipped);
+        tidal_rect input = tidal_subrect(rows[i], form.input);
+        CHECK(tidal_text_in(ui, input, 0, 0, "Ada", 3, 0x90abc0, 0x101820, TIDAL_DIM) == 3);
+    }
+    size = tidal_snapshot(ui, snap, sizeof snap);
+    CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);
+    size = tidal_render(ui);
+    CHECK(size && size != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, size, stdout) == size);
+    CHECK(putchar(0) != EOF);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

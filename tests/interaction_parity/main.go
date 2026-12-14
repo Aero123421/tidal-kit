@@ -104,4 +104,14 @@ func main() {
 	check(screen.DrawLayer(ui.Rect{X: 3, Y: 1, Width: 6, Height: 2}, layer, ui.LayerOptions{}))
 	check(screen.DrawLayer(ui.Rect{X: 1, Y: 4, Width: 4, Height: 2}, layer, ui.LayerOptions{SourceX: 2, SkipSpaces: true}))
 	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
+	check(screen.Clear(0x101820))
+	validation := ui.FormRow{Label: "名", Message: "重複", Status: ui.FormInvalid, MinInput: 6}
+	for i, area := range []ui.Rect{{X: 2, Y: 1, Width: 10, Height: 2}, {X: 1, Y: 4, Width: 11, Height: 2}} {
+		form := must(screen.FormRow(area, validation))
+		if form != must(ui.MeasureFormRow(area.Width, area.Height, validation)) || form.Stacked != (i == 0) || form.Height != 3-i {
+			panic("bad form layout")
+		}
+		must(screen.Text(area.X+form.Input.X, area.Y+form.Input.Y, "Ada", style))
+	}
+	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
 }
