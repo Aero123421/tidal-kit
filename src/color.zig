@@ -85,10 +85,7 @@ pub fn ramp(stops: []const u32, t: f32) u32 {
     const l = interpolate(start[0], end[0], fraction);
     const m = interpolate(start[1], end[1], fraction);
     const s = interpolate(start[2], end[2], fraction);
-    const r = encode(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
-    const g = encode(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
-    const blue = encode(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
-    return (r << 16) | (g << 8) | blue;
+    return packRgb(linearRgb(l, m, s));
 }
 
 // Björn Ottosson's OKLab matrices (https://bottosson.github.io/posts/oklab/).
@@ -108,6 +105,187 @@ fn roots(rgb: u32) [3]f64 {
 fn interpolate(a: f64, b: f64, t: f64) f64 {
     const x = a + (b - a) * t;
     return x * x * x;
+}
+
+const Triple = [3]f64;
+
+inline fn linearRgb(l: f64, m: f64, s: f64) Triple {
+    return .{
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    };
+}
+
+inline fn packRgb(rgb: Triple) u32 {
+    return (encode(rgb[0]) << 16) | (encode(rgb[1]) << 8) | encode(rgb[2]);
+}
+
+inline fn cube(x: f64) f64 {
+    return x * x * x;
+}
+
+inline fn finite(x: f64) f64 {
+    return if (std.math.isFinite(x)) x else 0;
+}
+
+// Inverse of the neutral-preserving transform in fromRgb. At fixed
+// lightness these are the changes in cube-root LMS per unit chroma.
+inline fn direction(a: f64, b: f64) Triple {
+    return .{
+        0.3963377920102026 * a + 0.2158037579618179 * b,
+        -0.1055613413860858 * a - 0.0638541742045684 * b,
+        -0.0894841763236727 * a - 1.2914855343730300 * b,
+    };
+}
+
+inline fn at(l: f64, d: Triple, c: f64) Triple {
+    return linearRgb(cube(l + c * d[0]), cube(l + c * d[1]), cube(l + c * d[2]));
+}
+
+/// Cartesian OKLab to packed sRGB, clipping individual channels. Use for
+/// known in-gamut colors or fast rasterization. For hue-preserving mapping
+/// use Oklch.toRgb. Nonfinite components become zero. L is clamped to [0,1].
+pub fn oklab(l: f64, a: f64, b: f64) u32 {
+    return packRgb(at(std.math.clamp(finite(l), 0, 1), direction(finite(a), finite(b)), 1));
+}
+
+/// Cylindrical OKLab. Lightness l is in [0,1], chroma c is nonnegative
+/// in OKLab units, and hue h is in degrees (zero along the positive a axis).
+pub const Oklch = struct {
+    l: f64,
+    c: f64,
+    h: f64,
+
+    /// Convert the low 24 bits from sRGB. Hue is in [0,360). Grays have
+    /// exactly zero chroma and hue, including black and white.
+    pub fn fromRgb(rgb: u32) Oklch {
+        const color = rgb & 0xffffff;
+        if (color == (color & 255) * 0x010101)
+            return .{ .l = std.math.cbrt(linear[color & 255]), .c = 0, .h = 0 };
+        const p, const q, const s = roots(color);
+        // Write the rounded OKLab rows as differences from q to enforce
+        // row sums of 1, 0 and 0. This removes residual chroma near gray.
+        const u = p - q;
+        const v = s - q;
+        const a = 1.9779984951 * u + 0.4505937099 * v;
+        const b = 0.0259040371 * u - 0.8086757660 * v;
+        const angle = std.math.atan2(b, a) * (180.0 / std.math.pi);
+        return .{
+            .l = q + 0.2104542553 * u - 0.0040720468 * v,
+            .c = @sqrt(a * a + b * b),
+            .h = if (angle < 0) angle + 360 else angle,
+        };
+    }
+
+    fn ray(h: f64) Triple {
+        const angle = @mod(finite(h), 360.0) * (std.math.pi / 180.0);
+        return direction(@cos(angle), @sin(angle));
+    }
+
+    /// Test the linear sRGB channels, including the outer blue lobe.
+    /// Allow for rounding in the conversion matrices. Nonfinite components
+    /// and invalid lightness or chroma fail.
+    pub fn inGamut(self: Oklch) bool {
+        if (!std.math.isFinite(self.h) or !(self.l >= 0 and self.l <= 1 and self.c >= 0)) return false;
+        if (self.c == 0) return true;
+        if (self.l == 0 or self.l == 1 or self.c > 2 * self.l) return false;
+        return fits(at(1, ray(self.h), self.c / self.l), cube(self.l));
+    }
+
+    /// Map to packed sRGB by reducing chroma only as far as needed at
+    /// fixed lightness and hue. Nonfinite components become zero. Clamp
+    /// lightness to [0,1] and negative chroma to zero. Hue wraps.
+    pub fn toRgb(self: Oklch) u32 {
+        const l = std.math.clamp(finite(self.l), 0, 1);
+        if (l == 0) return 0;
+        if (l == 1) return 0xffffff;
+        const c = finite(self.c);
+        if (c <= 0) return encode(cube(l)) * 0x010101;
+        const d = ray(self.h);
+        const t = @min(2 * l, c) / l;
+        if (fits(at(1, d, t), cube(l))) return packRgb(at(l, d, c));
+        return packRgb(at(l, d, l * boundary(l, d, t, .inward)));
+    }
+
+    /// End of the contiguous sRGB interval starting at neutral. Near blue
+    /// a ray can leave and re-enter the gamut. Use inGamut for arbitrary
+    /// colors. Returns zero outside 0 < l < 1. Nonfinite hue means zero.
+    pub fn maxChroma(l: f64, h: f64) f64 {
+        if (!(l > 0 and l < 1)) return 0;
+        return l * boundary(l, ray(h), 2, .outward);
+    }
+};
+
+// Parameterize a ray by t = C/L. For nonnegative RGB, the cube-root LMS
+// ratios p/q and s/q lie between their extrema at the three primaries:
+// [0.78, 1.25] and [0.74, 1.81]. Substituting into fromRgb gives L > 0.94q,
+// |a| < 0.86q, |b| < 0.67q away from black, so t = 2 is safely outside.
+// Compare after removing L^3 so the tolerance for the rounded RGB matrices
+// never admits a negative primary just because a color is dark.
+fn fits(rgb: Triple, l3: f64) bool {
+    for (rgb) |v| if (v < -2e-9 or v * l3 > 1 + 2e-9) return false;
+    return true;
+}
+
+const Search = enum { outward, inward };
+
+// Each linear RGB channel divided by L^3 is 1 + 3p*t + 3q*t^2 + r*t^3.
+// A plain bisection can jump across a narrow out-of-gamut interval. Use
+// stationary points to bracket the first crossing in the search direction.
+const Channel = struct {
+    p: f64,
+    q: f64,
+    r: f64,
+
+    fn side(self: Channel, t: f64, l3: f64) i8 {
+        const v = 1 + t * (3 * self.p + t * (3 * self.q + t * self.r));
+        return if (v < 0) -1 else if (v * l3 > 1) 1 else 0;
+    }
+
+    fn limit(self: Channel, end: f64, l3: f64, comptime search: Search) f64 {
+        const side_end = self.side(end, l3);
+        if (search == .inward and side_end == 0) return end;
+        var lo: f64 = 0;
+        var hi = end;
+        const delta = self.q * self.q - self.p * self.r;
+        if (delta > 0) {
+            const u = -self.q - std.math.copysign(@sqrt(delta), self.q);
+            for ([_]f64{ if (self.r == 0) 0 else u / self.r, self.p / u }) |turn| {
+                if (turn <= 0 or turn >= end) continue;
+                const side_turn = self.side(turn, l3);
+                if (search == .outward) {
+                    if (side_turn != 0) hi = @min(hi, turn);
+                } else if (side_turn != side_end) lo = @max(lo, turn);
+            }
+        }
+        if (search == .outward and hi == end and side_end == 0) return end;
+        for (0..40) |_| {
+            const mid = (lo + hi) * 0.5;
+            const side_mid = self.side(mid, l3);
+            const outside = if (search == .outward) side_mid != 0 else side_mid == side_end;
+            if (outside) hi = mid else lo = mid;
+        }
+        return lo;
+    }
+};
+
+fn boundary(l: f64, d: Triple, end: f64, comptime search: Search) f64 {
+    const p = linearRgb(d[0], d[1], d[2]);
+    const q = linearRgb(d[0] * d[0], d[1] * d[1], d[2] * d[2]);
+    const r = linearRgb(cube(d[0]), cube(d[1]), cube(d[2]));
+    var t = end;
+    // Reducing chroma may push an earlier channel through another boundary.
+    // Each change crosses at least one root of six cubic constraints.
+    for (0..18) |_| {
+        const previous = t;
+        for (p, q, r) |a, b, c| {
+            const channel = Channel{ .p = a, .q = b, .r = c };
+            t = channel.limit(t, cube(l), search);
+        }
+        if (search == .outward or previous == t) break;
+    }
+    return t;
 }
 
 test "WCAG luminance, transfer curve and palette-dependent foreground" {
@@ -155,4 +333,92 @@ test "empty, single, repeated, exact and clamped stops" {
     for (stops, 0..) |rgb, i| {
         try t.expectEqual(rgb & 0xffffff, ramp(&stops, @as(f32, @floatFromInt(i)) / 3));
     }
+}
+
+test "OKLCH matches published OKLab primaries and preserves sRGB edges" {
+    const t = std.testing;
+    const primaries = [_]Oklch{
+        .{ .l = 0.62795536, .c = 0.25768331, .h = 29.233885 },
+        .{ .l = 0.86643961, .c = 0.29482724, .h = 142.495339 },
+        .{ .l = 0.45201372, .c = 0.31321437, .h = 264.052021 },
+    };
+    for (primaries, [_]u32{ 0xff0000, 0x00ff00, 0x0000ff }) |ref, rgb| {
+        const x = Oklch.fromRgb(rgb);
+        try t.expectApproxEqAbs(ref.l, x.l, 1e-7);
+        try t.expectApproxEqAbs(ref.c, x.c, 1e-7);
+        try t.expectApproxEqAbs(ref.h, x.h, 1e-5);
+        const angle = x.h * (std.math.pi / 180.0);
+        try t.expectEqual(rgb, oklab(x.l, x.c * @cos(angle), x.c * @sin(angle)));
+    }
+    for (0..256) |i| {
+        const rgb = @as(u32, @intCast(i)) * 0x010101;
+        const gray = Oklch.fromRgb(rgb);
+        try t.expect(gray.c == 0 and gray.h == 0 and gray.inGamut());
+        try t.expectEqual(rgb, gray.toRgb());
+        try t.expectEqual(rgb, oklab(gray.l, 0, 0));
+    }
+    const bytes = [_]u32{ 0, 1, 2, 127, 128, 253, 254, 255 };
+    for (bytes) |r| {
+        for (bytes) |g| {
+            for (bytes) |b| {
+                const rgb = (r << 16) | (g << 8) | b;
+                const x = Oklch.fromRgb(0xaa000000 | rgb);
+                try t.expect(x.inGamut() and x.h >= 0 and x.h < 360);
+                try t.expectEqual(rgb, x.toRgb());
+            }
+        }
+    }
+}
+
+test "OKLCH radial limits bracket the sRGB edge from near black to near white" {
+    const t = std.testing;
+    for ([_]f64{ 0.000001, 0.2, 0.6, 0.9, 0.999999 }) |l| {
+        for (0..360) |i| {
+            const h: f64 = @floatFromInt(i);
+            var x = Oklch{ .l = l, .h = h, .c = Oklch.maxChroma(l, h) };
+            try t.expect(x.c > 0 and x.inGamut());
+            x.c += l * 1e-6;
+            try t.expect(!x.inGamut());
+        }
+    }
+    try t.expectApproxEqAbs(@as(f64, 0.12261436), Oklch.maxChroma(0.6, 90), 1e-7);
+    // The Cartesian helper just clips the channels of the same yellow.
+    try t.expectEqual(0xae7500, oklab(0.6, 0, 0.2));
+    for ([_]f64{ -630, 90, 450, 1170 }) |h| {
+        const x = Oklch{ .l = 0.6, .h = h, .c = 0.2 };
+        try t.expectEqual(0x9d7c00, x.toRgb());
+    }
+}
+
+test "OKLCH gap and outer lobe on the blue ray" {
+    const t = std.testing;
+    var x = Oklch.fromRgb(0x0000ff);
+    try t.expectApproxEqAbs(@as(f64, 0.26559161), Oklch.maxChroma(x.l, x.h), 1e-7);
+    x.c = 0.28;
+    try t.expect(!x.inGamut());
+    try t.expectEqual(0x0031e5, x.toRgb());
+    x.c = 0.33;
+    try t.expect(!x.inGamut());
+    try t.expectEqual(0x0000ff, x.toRgb());
+}
+
+test "OKLCH handles extremes and invalid components deterministically" {
+    const t = std.testing;
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    for ([_]f64{ -1, 0, 1, 2, nan, inf }) |l| {
+        const x = Oklch{ .l = l, .c = 0.1, .h = 120 };
+        try t.expectEqual(0, Oklch.maxChroma(l, x.h));
+        try t.expect(!x.inGamut());
+        try t.expectEqual(if (std.math.isFinite(l) and l >= 1) @as(u32, 0xffffff) else 0, x.toRgb());
+    }
+    for ([_]f64{ -1, -inf, inf, nan }) |c| {
+        const x = Oklch{ .l = 0.5, .c = c, .h = 90 };
+        try t.expect(!x.inGamut());
+        try t.expectEqual(0x636363, x.toRgb());
+    }
+    const x = Oklch{ .l = 0.6, .c = std.math.floatMax(f64), .h = nan };
+    try t.expect(!x.inGamut());
+    try t.expectEqual(0xe6007a, x.toRgb());
+    try t.expectEqual(0x636363, oklab(0.5, nan, inf));
 }
