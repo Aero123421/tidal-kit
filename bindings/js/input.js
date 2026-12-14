@@ -104,6 +104,12 @@ export function disposeScreen(ui, onDispose, completed) {
   }
 }
 
+// A draw may precede queued focus events or belong to an app that only
+// forwards keys. Suppress focus visuals without reordering input.
+export const blurredFrames = new WeakSet();
+// Preserve the keyboard owner's viewport while its caret is hidden.
+export const retainCaretSpace = Symbol("retainCaretSpace");
+
 // The host owns the clock. A draw can request just one continuation, shared
 // by all animated controls. A saved callback cannot restart an idle session.
 export function drawFrame(ui, draw, frame, running) {
@@ -118,9 +124,11 @@ export function drawFrame(ui, draw, frame, running) {
     return true;
   };
   try {
+    if (!focused) blurredFrames.add(ui);
     syncResult(draw(ui, frame), "draw");
     return running() ? requested : 0;
   } finally {
+    if (!focused) blurredFrames.delete(ui);
     running = undefined;
   }
 }

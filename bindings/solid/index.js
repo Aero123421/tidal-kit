@@ -152,7 +152,7 @@ function attach(ui, setup, { stop = noop, redraw = noop, recorder }, initialFram
         let handled;
         batch(() => {
           handled = controls.handle(event);
-          if (handled || pressed !== focus.pressedId || captured !== focus.capturedId) invalidate();
+          if (handled || event.type === "focus" || pressed !== focus.pressedId || captured !== focus.capturedId) invalidate();
           if (handled || !bubble) return;
           for (const fn of [...listeners]) {
             if (listeners.has(fn)) sync(fn(event), "onInput callbacks");

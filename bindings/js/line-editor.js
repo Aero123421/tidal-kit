@@ -1,7 +1,7 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
 import { Attr, Region, defaultTheme } from "./index.js";
-import { inputSequence, inputStarts } from "./input.js";
+import { inputSequence, inputStarts, retainCaretSpace } from "./input.js";
 
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
@@ -327,7 +327,7 @@ export class LineEditor {
   draw(ui, { x = 0, y = 0, width = Math.max(0, ui.width - x), focused = true,
     theme = defaultTheme, style, fg = style?.fg ?? theme.fg ?? defaultTheme.fg,
     bg = style?.bg ?? theme.bg ?? defaultTheme.bg, selectionFg, selectionBg,
-    cursorFg, cursorBg, placeholder = "", placeholderFg } = {}) {
+    cursorFg, cursorBg, placeholder = "", placeholderFg, [retainCaretSpace]: retained = false } = {}) {
     limit(x, "x", 8192);
     limit(y, "y", 8192);
     limit(width, "width", 8192);
@@ -347,13 +347,14 @@ export class LineEditor {
     const box = this.#bounds;
     if (box && (box.x !== left || box.y !== top || box.width !== width || (row.focus && !focused)))
       this.cancelPointer();
-    if (!row || row.owner.deref() !== ui || row.width !== width || row.focus !== focused ||
+    // Tab gives the caret cell back to the text. Terminal blur only hides
+    // the caret so the visible range stays put, including on focus return.
+    const focus = focused || retained;
+    if (!row || row.owner.deref() !== ui || row.width !== width || row.focus !== focus ||
         row.s !== s || row.cursor !== this.#cursor) {
-      // On blur the caret gives its cell back to the text. Refit from
-      // the beginning so an exact-width value never loses its first glyph.
-      const left = row?.width === width && row.focus === focused ? this.#left : 0;
-      row = layout(ui, s, empty ? segments(s) : this.#parts, this.#cursor, left, width, focused);
-      Object.assign(row, { owner: new WeakRef(ui), width, focus: focused, s, cursor: this.#cursor });
+      const left = row?.width === width && row.focus === focus ? this.#left : 0;
+      row = layout(ui, s, empty ? segments(s) : this.#parts, this.#cursor, left, width, focus);
+      Object.assign(row, { owner: new WeakRef(ui), width, focus, s, cursor: this.#cursor });
       this.#layout = row;
       this.#left = row.start;
     }

@@ -934,7 +934,7 @@ test("blur through events or frames cannot move confirmation to a different butt
   const actions = [];
   const cancel = { id: "cancel", height: 1, onActivate() { actions.push("cancel"); } };
   const remove = { id: "delete", height: 1, activateOn: "release", onActivate() { actions.push("delete"); } };
-  const { root } = await harness(t);
+  const { ui, root } = await harness(t);
   root.render(h(Column, {}, h(Button, cancel, "Cancel"), h(Button, remove, "Delete")));
   const press = { type: "mouse", kind: "press", button: "left", x: 1, y: 1 };
   const dispatch = root.focus.dispatch;
@@ -942,6 +942,7 @@ test("blur through events or frames cannot move confirmation to a different butt
     if (event) root.dispatch({ type: "focus", focused: false });
     else root.draw({ focused: false });
     root.draw();
+    assert.equal(ui.cellAt(1, 0).attrs & Attr.reverse, 0);
     root.dispatch(press);
     dispatch(key("tab"));
     dispatch(key("enter"));
@@ -949,6 +950,8 @@ test("blur through events or frames cannot move confirmation to a different butt
     assert.equal(root.focus.capturedId, undefined);
     if (event) root.dispatch({ type: "focus", focused: true });
     else root.draw({ focused: true });
+    root.draw();
+    assert.ok(ui.cellAt(1, 0).attrs & Attr.reverse);
     dispatch({ ...press, kind: "release" });
     root.dispatch(key("enter"));
   }

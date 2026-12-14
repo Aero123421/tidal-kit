@@ -3,7 +3,8 @@ import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, 
   prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
   workspaceOptions, workspaceHeading, workspaceRow } from "./abi.js";
 export { defaultTheme };
-import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
+import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts,
+  blurredFrames, retainCaretSpace, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
@@ -3013,7 +3014,7 @@ export class Focus {
         if (!target) continue;
         if (!target.unreadable && !staleArea(target)) item.target = byNode.get(target)?.index;
         if (rec !== target) continue;
-        item.focused = rec === focus.#active;
+        item.focused = rec === ctx.focused;
         item.captured = rec === focus.#capture?.target;
         item.pressed = item.captured && !!rec.armed;
         item.control = true;
@@ -3263,9 +3264,12 @@ export class Focus {
     if (focused === undefined || focused === this.#windowFocused) return false;
     this.#windowFocused = focused;
     this.#changed = inputSequence();
-    if (focused) return false;
-    this.#lastBlur = this.#changed;
-    return this.#cancelPointer();
+    if (!focused) {
+      this.#lastBlur = this.#changed;
+      this.#cancelPointer();
+    }
+    // Retained hosts must repaint both transitions, even without capture.
+    return true;
   }
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
@@ -3638,6 +3642,12 @@ export class Focus {
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const sameOwner = sameScope && previousLayout?.screen.deref() === ui && sameControl(prior, this.#active);
     if (!sameOwner) this.#replaced = this.#changed = inputSequence();
+    // Preserve the keyboard owner and its dialog history while inactive.
+    if (!this.#windowFocused || blurredFrames.has(ui)) {
+      if (this.#active?.inputKey) this.#active.retainCaretSpace = true;
+      this.#cancelPointer();
+      return;
+    }
     if (this.#capture) {
       const old = this.#capture.target;
       // A pointer-only action has an independent target. Both it and
@@ -3775,11 +3785,11 @@ function paintTree(ui, node, options, trace) {
     visit(ctx, node, x, y, w, h, parent, 0);
   } else if (!trace) clipped(ctx, node, {}, 0);
   if (ctx.records) {
-    const selected = focus._sync(ctx.records, ui, {
+    ctx.focused = focus._sync(ctx.records, ui, {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
       layout: ctx.layout,
     }, ctx.clippedIds, recording);
-    for (const rec of ctx.records) if (rec.w && rec.h) paint(ctx, rec, rec === selected);
+    for (const rec of ctx.records) if (rec.w && rec.h) paint(ctx, rec, rec === ctx.focused);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
   if (ctx.layout) ctx.layout.painted = inputSequence();
@@ -3869,6 +3879,7 @@ function paint(ctx, rec, focused) {
   if (node.kind === "view") {
     const bounds = { x, y, width: w, height: h, focused, disabled: rec.disabled, theme, style };
     if (rec.system) bounds.system = rec.system;
+    if (rec.retainCaretSpace) bounds[retainCaretSpace] = true;
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");

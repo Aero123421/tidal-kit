@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Attr, button, column, Focus, Tidal, view } from "./index.js";
+import { Attr, button, column, Focus, modal, stack, Tidal, view, ViewRecorder } from "./index.js";
 import { LineEditor } from "./line-editor.js";
 import { TestScreen } from "./testing.js";
 import { ImageDeck } from "./attachments.js";
@@ -293,6 +293,8 @@ test("headless assertions follow a wide caret across selection, focus and remova
   assert.equal(screen.cellAt(4, 1).width, 0);
   assert.equal((await screen.render()).ansi.length, 0);
   screen.dispatch({ type: "focus", focused: false });
+  assert.ok((await screen.render()).ansi.length);
+  assert.equal(screen.cellAt(3, 1).attrs, Attr.underline);
   assert.equal((await screen.render()).ansi.length, 0);
   assert.equal(screen.textCursor, null);
   screen.dispatch({ type: "focus", focused: true });
@@ -550,4 +552,95 @@ test("focusedInput tracks each mouse button separately across focus changes", as
   app.resize(12, 2);
   mouse("release", "left");
   assert.deepEqual(events, ["press middle", "move none", "press left"]);
+});
+
+test("blur removes focus and press cues without changing modal history or arming a late release", async t => {
+  const focus = new Focus(), recorder = new ViewRecorder(), actions = [];
+  const action = id => button(id, { id, height: 1, activateOn: "release", onActivate() { actions.push(id); } });
+  let open = false;
+  const screen = await TestScreen.create({ width: 22, height: 6, mode: "mono",
+    draw(ui) {
+      const base = column({}, action("First"), action("Open"));
+      ui.draw(open ? stack({}, base, modal({ id: "dialog", width: 16, height: 5 },
+        action("Save"), action("Cancel"))) : base, { focus, recorder });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  });
+  t.after(() => screen.close());
+  await screen.render();
+  screen.press("tab");
+  open = true;
+  await screen.render();
+  for (const id of ["Save", "Cancel"]) {
+    const { x, y } = focus.bounds(id);
+    const pointer = { type: "mouse", button: "left", x, y };
+    screen.dispatch({ ...pointer, kind: "press" });
+    await screen.render();
+    assert.equal(focus.pressedId, id);
+    assert.ok(screen.cellAt(x, y).attrs & Attr.underline);
+    screen.dispatch({ type: "focus", focused: false });
+    screen.press("tab");
+    screen.press("enter");
+    assert.ok((await screen.render()).ansi.length);
+    assert.equal(focus.id, id);
+    assert.equal(focus.modalId, "dialog");
+    assert.equal(focus.capturedId, undefined);
+    assert.equal(screen.cellAt(x, y).attrs, 0);
+    assert.ok(recorder.records.every(r => !r.focused && !r.captured && !r.pressed));
+    screen.dispatch({ type: "focus", focused: true });
+    screen.dispatch({ ...pointer, kind: "release" });
+    await screen.render();
+    assert.equal(screen.cellAt(x, y).attrs, Attr.bold | Attr.reverse);
+    assert.equal(recorder.records[recorder.find(id)].focused, true);
+    assert.deepEqual(actions, []);
+  }
+  screen.press("enter");
+  assert.deepEqual(actions, ["Cancel"]);
+  open = false;
+  await screen.render();
+  assert.equal(focus.id, "Open");
+});
+
+test("blur keeps scrolled editors in place and hides their carets even with a key-only router", async t => {
+  const focus = new Focus(), line = new LineEditor({ value: "abcdefghij" });
+  let area, custom;
+  const screen = await TestScreen.create({ width: 6, height: 3, focusedInput: true,
+    draw(ui) {
+      area ??= ui.textArea({ value: "a\nb\nabcdefghij" });
+      ui.draw(column({},
+        view(line, { id: "line", height: 1 }),
+        view(area, { id: "area", height: 1 }),
+        view((_, bounds) => { custom = bounds.focused; }, { id: "custom", focusable: true, height: 1 })),
+      { focus });
+    },
+    onEvent(e) { if (e.type !== "focus") focus.dispatch(e); },
+  });
+  t.after(() => screen.close());
+  await screen.render();
+  for (const editor of [line, area]) {
+    screen.press("left");
+    screen.paste("cut", true);
+    const before = await screen.render(), cursor = screen.textCursor;
+    assert.ok(cursor);
+    assert.ok(screen.cellAt(cursor.x, cursor.y).attrs & Attr.reverse);
+    screen.dispatch({ type: "focus", focused: false });
+    screen.press("x");
+    assert.equal((await screen.render()).text, before.text);
+    assert.equal(screen.textCursor, null);
+    assert.equal(screen.cellAt(cursor.x, cursor.y).attrs & Attr.reverse, 0);
+    screen.dispatch({ type: "focus", focused: true });
+    assert.equal((await screen.render()).text, before.text);
+    assert.deepEqual(screen.textCursor, cursor);
+    assert.equal(editor.canSubmit, false);
+    screen.press("z");
+    assert.ok(editor.value.endsWith("izj"));
+    screen.press("tab");
+    await screen.render();
+  }
+  for (const focused of [false, true]) {
+    screen.dispatch({ type: "focus", focused });
+    await screen.render();
+    assert.equal(custom, focused);
+    assert.equal(focus.id, "custom");
+  }
 });

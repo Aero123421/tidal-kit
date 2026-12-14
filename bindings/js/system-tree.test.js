@@ -173,3 +173,34 @@ test("scoped system styling does not shadow a sibling's events", async t => {
   assert.equal(style(ui, 1, 2).bg, defaultTheme.surface);
   assert.equal(ui.cellAt(0, 0).fg, ui.designSystem().style("success").fg);
 });
+
+test("terminal blur retains picker selection, scroll and warnings without active styling", async t => {
+  const ui = await screen(t), focus = new Focus();
+  for (const preset of ["harbor", "paper"]) {
+    const picker = ui.picker(["Bee", "Crow", "Dove", "Eagle", "Fox", "Goat"]);
+    const system = ui.designSystem({ theme: ui.themePreset(preset) });
+    const draw = () => ui.draw(view(picker, { id: "animal", height: 4 }), { focus, system });
+    draw();
+    for (let i = 0; i < 5; i++) focus.dispatch({ type: "key", code: "down" });
+    draw();
+    const rows = ui.snapshot().split("\n").slice(1);
+    assert.match(rows[2], /Goat/);
+    for (const rejected of [false, true]) {
+      if (rejected) focus.dispatch({ type: "paste", text: "", truncated: true });
+      for (const focused of [false, true]) {
+        focus.dispatch({ type: "focus", focused });
+        draw();
+        assert.equal(focus.id, "animal");
+        assert.equal(picker.selected, 5);
+        assert.deepEqual(ui.snapshot().split("\n").slice(1), rows);
+        assert.equal(!!(ui.cellAt(0, 3).attrs & Attr.reverse), focused);
+        assert.equal(!!ui.textCursor, focused && !rejected);
+        if (rejected) {
+          assert.equal(picker.confirmation, "rejected");
+          assert.equal(ui.cellAt(0, 0).text, "!");
+          assert.equal(!!(ui.cellAt(0, 0).attrs & Attr.reverse), focused);
+        }
+      }
+    }
+  }
+});

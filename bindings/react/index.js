@@ -252,7 +252,7 @@ function attach(ui, { stop = noop, redraw = noop, recorder }) {
     host.sync(() => {
       handled = controls.handle(event);
       // An unrelated shortcut can disarm a held button and still belong to the app.
-      if (handled || pressed !== focus.pressedId || captured !== focus.capturedId) requestPaint();
+      if (handled || event.type === "focus" || pressed !== focus.pressedId || captured !== focus.capturedId) requestPaint();
       if (handled || !bubble) return;
       for (const listener of [...listeners]) {
         if (!listeners.has(listener)) continue;
