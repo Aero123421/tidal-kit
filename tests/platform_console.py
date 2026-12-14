@@ -419,7 +419,7 @@ def windows_worker(exe, queue_preview=False):
             require(path.read_bytes() == b"x!" + START.encode(), "Paste recovery lost the draft")
         require(before == state(), "Paste recovery changed console settings")
 
-    def check_pipeline(command, data, keys, expected):
+    def check_pipeline(command, data, keys, expected, *, mouse=False):
         before = state()
         source = subprocess.PIPE if data is None or isinstance(data, bytes) else data
         destination = handles[1] if expected is None else subprocess.PIPE
@@ -429,9 +429,9 @@ def windows_worker(exe, queue_preview=False):
                     proc.stdin.write(data)
                     proc.stdin.close()
                     proc.stdin = None
-                deliver(proc, keys, mouse=callable(keys))
+                deliver(proc, keys, mouse=mouse)
                 if data is None:
-                    # Keep Compose's input pipe open and empty during the entire interaction.
+                    # Keep the input pipe open and empty during the entire interaction.
                     proc.wait(timeout=TIMEOUT)
                 result, errors = proc.communicate(timeout=TIMEOUT)
                 require((proc.returncode, result, errors) == (0, expected, b""),
@@ -526,9 +526,19 @@ def windows_worker(exe, queue_preview=False):
         select_second = key(0, vk=0x28) + key(13, vk=13)
         check_pipeline(choose, lines, select_second, "東京\n".encode())
         check_pipeline(choose, lines, key(27, vk=27), b"")
+        # Files reads the console with both standard streams redirected.
+        # CP437 cannot represent this filename, including its surrogate pair.
+        with TemporaryDirectory(prefix="tidal files ") as folder:
+            picked = Path(folder, "東京 🌊.txt")
+            picked.write_bytes(b"preview")
+            files = str(exe.with_name("files.exe"))
+            expected = str(picked.resolve()).encode("utf-8")
+            for flags, end in (([], b"\n"), (["--print0"], b"\0")):
+                check_pipeline([files, *flags, folder], None, key(13, vk=13), expected + end, mouse=True)
+            check_pipeline([files, folder], None, key(27, vk=27, scan=1), b"", mouse=True)
         jobs = [str(exe.with_name("jobs.exe")), "--tsv"]
         check_pipeline(jobs, b"api/17\tAPI\trunning\ndocs/18\tDocs\tqueued\n", select_second, b"docs/18\n")
-        check_pipeline(jobs[:1], b"", scroll_jobs, b"#000010\n")
+        check_pipeline(jobs[:1], b"", scroll_jobs, b"#000010\n", mouse=True)
         patch = b"--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n"
         check_pipeline([str(exe.with_name("changes.exe"))], patch, key(ord("q")), None)
         with TemporaryFile() as source:
@@ -566,7 +576,7 @@ def main():
         windows_session(exe)
         print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, CP437, "
               "paste recovery, Escape typeahead, "
-              "Compose, Choose, Jobs, Changes, Worker, redirected I/O, typeahead, mode and CP restore")
+              "Compose, Choose, Files, Jobs, Changes, Worker, redirected I/O, typeahead, mode and CP restore")
     elif os.name == "posix":
         for keycode in (b"\x11", b"\x03", None, signal.SIGTERM, signal.SIGHUP, signal.SIGINT,
                         "delimiter", "gesture", "oversize"):
