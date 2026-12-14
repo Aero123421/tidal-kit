@@ -589,6 +589,30 @@ Keep a `Slider::new(100, 40)?` in your app. Draw it with `volume.draw(ui, track,
 
 Register the track with `FocusRegion::capture()` so a drag can finish outside. Forward mouse input with `volume.handle_with_pixels(event, pixels)?` and redraw on any result except `SliderResult::Ignored`. Show `volume.value()` during `Preview` and save it on `Changed`. Escape, focus loss and track changes restore the previous value. Call `volume.cancel()?` if the router drops capture.
 
+## Keep the editor visible on narrow screens
+
+Call `arrange` with an absolute rectangle on every resize. Here a 24-column editor is required. The action pane has higher priority than the sidebar. At 35 columns, only the editor, a one-cell gap and the action pane fit.
+
+```rust
+use tidal_kit::{arrange, Axis, Rect, Result, TrackSpec};
+
+fn main() -> Result<()> {
+    let panes = [
+        TrackSpec { min: 12, max: 16, priority: 1, ..Default::default() },
+        TrackSpec { min: 24, ..Default::default() },
+        TrackSpec { priority: 2, ..TrackSpec::fixed(10) },
+    ];
+    let plan = arrange(Rect::new(0, 0, 35, 8), Axis::Columns, 2, &panes)?;
+    assert!(plan.fits);
+    assert_eq!(plan.rects[0], Rect::default());
+    assert_eq!(plan.rects[1], Rect::new(0, 0, 24, 8));
+    assert_eq!(plan.gap, 1);
+    Ok(())
+}
+```
+
+Use the same rectangles for drawing and mouse input. Hidden panes keep their indices. If `fits` is false, all rectangles are empty and you can draw a compact fallback. Use `Axis::Rows` to stack panes. No screen is needed.
+
 ## Resize two panes
 
 Keep a `Split` for each divider. It returns three rectangles in absolute cells. Your app paints them. Try this in a binary crate with the local dependency. Run `cargo run --offline` in a terminal.

@@ -348,6 +348,22 @@ even outside the track. Redraw on `SliderPreview`, `SliderChanged` or
 can return `SliderCancelled` from `Draw` itself, restoring the pre-drag value.
 Call `gain.Cancel()` on focus transfer.
 
+## Keep the editor visible on narrow screens
+
+Call `tidal.Arrange` with an absolute rectangle on every resize. Here a 24-column editor is required. The action pane has higher priority than the sidebar.
+
+```go
+func editorLayout(bounds tidal.Rect) (tidal.Arrangement, error) {
+    return tidal.Arrange(bounds, tidal.SplitColumns, 2,
+        tidal.TrackSpec{Min: 12, Max: 16, Priority: 1},
+        tidal.TrackSpec{Min: 24},
+        tidal.TrackSpec{Min: 10, Max: 10, Priority: 2},
+    )
+}
+```
+
+At 35 columns, `Rects[0]` is empty. The editor and action pane keep their indices and `Gap` shrinks to one cell. Check the error, then use the same rectangles for drawing and mouse input. If `Fits` is false, all rectangles are empty and you can draw a compact fallback. Use `tidal.SplitRows` to stack panes. No surface is needed.
+
 ## Resize two panes
 
 Keep a [Split](split.go) on your app model. Its zero value works immediately, copies are independent and there is no `Close`. Call `Layout` in every `Draw`. This example gives the list 40% of the usable width. Below 21 columns only the preview remains visible.

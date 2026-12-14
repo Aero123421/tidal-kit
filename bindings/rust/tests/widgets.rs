@@ -1,6 +1,7 @@
 use tidal_kit::{
-    Align, Button, Error, Event, Key, Modifiers, MouseKind, MultiPickResult, MultiPicker,
-    PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal, Track::*,
+    arrange, Align, Axis, Button, Error, Event, Key, Modifiers, MouseKind, MultiPickResult,
+    MultiPicker, PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal, Track::*,
+    TrackSpec,
 };
 
 fn key(k: Key) -> Event {
@@ -8,6 +9,102 @@ fn key(k: Key) -> Event {
         key: k,
         mods: Default::default(),
     }
+}
+
+#[test]
+fn arrange_preserves_track_indices_across_resizes() -> Result<()> {
+    let tracks = [
+        TrackSpec {
+            min: 12,
+            max: 16,
+            priority: 1,
+            ..Default::default()
+        },
+        TrackSpec {
+            min: 24,
+            ..Default::default()
+        },
+        TrackSpec {
+            priority: 2,
+            ..TrackSpec::fixed(10)
+        },
+    ];
+    let layout = |w| arrange(Rect::new(3, 5, w, 8), Axis::Columns, 2, &tracks);
+    let wide = layout(66)?;
+    assert!(wide.fits);
+    assert_eq!((wide.shown, wide.gap, wide.spare), (3, 2, 0));
+    assert_eq!(
+        wide.rects,
+        [
+            Rect::new(3, 5, 16, 8),
+            Rect::new(21, 5, 36, 8),
+            Rect::new(59, 5, 10, 8)
+        ]
+    );
+    let compact = layout(35)?;
+    assert_eq!((compact.shown, compact.gap), (2, 1));
+    assert_eq!(
+        compact.rects,
+        [
+            Rect::default(),
+            Rect::new(3, 5, 24, 8),
+            Rect::new(28, 5, 10, 8)
+        ]
+    );
+    let single = layout(33)?;
+    assert_eq!((single.shown, single.gap, single.rects[1].w), (1, 0, 33));
+    let tiny = layout(23)?;
+    assert!(!tiny.fits);
+    assert_eq!((tiny.shown, tiny.gap, tiny.spare), (0, 0, 23));
+    assert_eq!(tiny.rects, [Rect::default(); 3]);
+    Ok(())
+}
+
+#[test]
+fn arrange_rows_and_bounds_are_checked_without_a_grid() -> Result<()> {
+    let bounds = Rect::new(2, 3, 5, 9);
+    let unit = TrackSpec::default();
+    let rows = arrange(
+        bounds,
+        Axis::Rows,
+        1,
+        &[unit, TrackSpec { weight: 2, ..unit }],
+    )?;
+    assert_eq!(rows.rects, [Rect::new(2, 3, 5, 3), Rect::new(2, 7, 5, 5)]);
+    let capped = arrange(bounds, Axis::Rows, 1, &[TrackSpec::fixed(2); 2])?;
+    assert_eq!(capped.spare, 4);
+    for spec in [
+        TrackSpec {
+            min: 2,
+            max: 1,
+            ..unit
+        },
+        TrackSpec { min: 8193, ..unit },
+        TrackSpec {
+            weight: 65536,
+            ..unit
+        },
+        TrackSpec {
+            priority: 256,
+            ..unit
+        },
+    ] {
+        assert_eq!(
+            arrange(bounds, Axis::Columns, 0, &[spec]),
+            Err(Error::InvalidLayout)
+        );
+    }
+    assert_eq!(
+        arrange(bounds, Axis::Rows, 0, &[]),
+        Err(Error::InvalidLayout)
+    );
+    assert_eq!(
+        arrange(bounds, Axis::Rows, 0, &[unit; 65]),
+        Err(Error::InvalidLayout)
+    );
+    assert!(arrange(Rect::new(8192, 0, 1, 1), Axis::Rows, 0, &[unit]).is_err());
+    assert!(arrange(bounds, Axis::Rows, 8193, &[unit]).is_err());
+    Ok(())
 }
 
 #[test]

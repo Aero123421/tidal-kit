@@ -3,7 +3,7 @@
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
     FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, SeriesPoint, Split, Theme,
-    TracePlot, Transition,
+    TracePlot, TrackSpec, Transition,
 };
 use std::ffi::c_void;
 
@@ -19,6 +19,15 @@ pub struct Frame {
 pub struct Track {
     pub kind: u32,
     pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Arrangement {
+    pub fits: u32,
+    pub shown: u32,
+    pub gap: u32,
+    pub spare: u32,
 }
 
 #[repr(C)]
@@ -479,6 +488,15 @@ extern "C" {
         axis: u32,
         focused: u32,
         theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_arrange(
+        bounds: *const Rect,
+        axis: u32,
+        gap: u32,
+        tracks: *const TrackSpec,
+        count: u32,
+        rects: *mut Rect,
+        out: *mut Arrangement,
     ) -> u32;
     pub fn tidal_layout_split(
         ctx: Context,

@@ -22,6 +22,101 @@ impl From<Track> for ffi::Track {
     }
 }
 
+/// A row or column for [arrange]. The default is a required, flexible cell.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackSpec {
+    /// Minimum size in cells, up to 8192. Zero means one.
+    pub min: u32,
+    /// Maximum size in cells, up to 8192. Zero means unlimited.
+    pub max: u32,
+    /// Share of extra cells, up to 65535. Zero means one.
+    pub weight: u32,
+    /// Zero is required. Optional tracks use 1..=255, highest first.
+    pub priority: u32,
+}
+
+impl TrackSpec {
+    /// Set both bounds to the same size. Use 1..=8192 for a fixed track.
+    /// Zero selects the flexible default.
+    pub const fn fixed(cells: u32) -> Self {
+        Self {
+            min: cells,
+            max: cells,
+            weight: 0,
+            priority: 0,
+        }
+    }
+}
+
+/// Absolute positions in original track order, independent of any screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrangement {
+    /// One rectangle per input. Hidden tracks have a zero rectangle.
+    pub rects: Vec<Rect>,
+    /// False when nothing fits or any required minimum cannot fit.
+    pub fits: bool,
+    /// Number of visible tracks.
+    pub shown: u32,
+    /// Actual uniform gap between visible tracks.
+    pub gap: u32,
+    /// Unassigned cells at the trailing edge.
+    pub spare: u32,
+}
+
+/// Fit 1..=64 columns or rows without a screen. Bounds endpoints and gap
+/// must be at most 8192. After required minima, try optional tracks by
+/// descending priority, skipping those that cannot fit. Earlier ties win.
+/// Restore as much gap as fits, then share extra space by weight up to caps.
+/// Insufficient space yields `fits == false` with all rectangles empty.
+///
+/// ```
+/// use tidal_kit::{arrange, Axis, Rect, TrackSpec};
+/// let panes = [
+///     TrackSpec { priority: 1, ..TrackSpec::fixed(12) },
+///     TrackSpec { min: 24, ..Default::default() },
+/// ];
+/// let plan = arrange(Rect::new(2, 1, 30, 8), Axis::Columns, 1, &panes)?;
+/// assert!(plan.fits);
+/// assert_eq!(plan.rects, [Rect::default(), Rect::new(2, 1, 30, 8)]);
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn arrange(bounds: Rect, axis: Axis, gap: u32, tracks: &[TrackSpec]) -> Result<Arrangement> {
+    if !(1..=64).contains(&tracks.len()) {
+        return Err(Error::InvalidLayout);
+    }
+    check_abi()?;
+    let mut out = ffi::Arrangement::default();
+    let mut rects = Vec::new();
+    rects
+        .try_reserve_exact(tracks.len())
+        .map_err(|_| Error::Allocation)?;
+    rects.resize(tracks.len(), Rect::default());
+    // SAFETY: both C-layout arrays have count entries. The output is exclusive
+    // and native layout retains no pointers.
+    let ok = unsafe {
+        ffi::tidal_arrange(
+            &bounds,
+            axis as u32,
+            gap,
+            tracks.as_ptr(),
+            tracks.len() as u32,
+            rects.as_mut_ptr(),
+            &mut out,
+        )
+    };
+    if ok != 1 {
+        return Err(Error::InvalidLayout);
+    }
+    Ok(Arrangement {
+        rects,
+        fits: out.fits != 0,
+        shown: out.shown,
+        gap: out.gap,
+        spare: out.spare,
+    })
+}
+
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {

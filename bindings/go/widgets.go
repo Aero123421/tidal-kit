@@ -18,6 +18,16 @@ static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tida
     return out;
 }
 
+// Pass bounded arrays by value. Only the returned Go slice needs heap storage.
+typedef struct { tidal_track_spec items[64]; } go_track_specs;
+typedef struct { tidal_rect rects[64]; tidal_arrangement layout; uint32_t ok; } go_arrangement;
+static go_arrangement go_arrange(tidal_rect bounds, uint32_t axis, uint32_t gap,
+        go_track_specs tracks, uint32_t count) {
+    go_arrangement out = {0};
+    out.ok = tidal_arrange(&bounds, axis, gap, tracks.items, count, out.rects, &out.layout);
+    return out;
+}
+
 typedef struct { tidal_tiles tiles; uint32_t ok; } go_tiles_result;
 static go_tiles_result go_tiles_layout(tidal_rect area, uint32_t count, tidal_tile_options opts,
         uint32_t first, uint32_t reveal) {
@@ -345,6 +355,58 @@ func (t Theme) valid() bool {
 func (t Theme) native() C.tidal_theme {
 	return C.tidal_theme{bg: C.uint32_t(t.BG), fg: C.uint32_t(t.FG), muted: C.uint32_t(t.Muted),
 		edge: C.uint32_t(t.Edge), accent: C.uint32_t(t.Accent), selected: C.uint32_t(t.Selected)}
+}
+
+// TrackSpec describes one row or column for Arrange. The zero value requests
+// a required, flexible cell. Set Min and Max equal for a fixed size.
+type TrackSpec struct {
+	Min      int // Minimum size in cells, up to MaxAxis. Zero means one.
+	Max      int // Maximum size in cells, up to MaxAxis. Zero means unlimited.
+	Weight   int // Share of extra cells, up to 65535. Zero means one.
+	Priority int // Zero is required. Optional tracks use 1..255, highest first.
+}
+
+// Arrangement holds absolute positions in the original track order.
+type Arrangement struct {
+	Rects []Rect // One per input. Hidden tracks have a zero rectangle.
+	Fits  bool   // False when nothing fits or a required minimum cannot fit.
+	Shown int    // Number of visible tracks.
+	Gap   int    // Actual uniform gap between visible tracks.
+	Spare int    // Unassigned cells at the trailing edge.
+}
+
+// Arrange fits 1..64 tracks without a Surface. Use SplitColumns for left to
+// right or SplitRows for top to bottom. Bounds endpoints and gap must be in
+// 0..MaxAxis. After required minima, try optional tracks by descending priority,
+// skipping those that cannot fit. Earlier ties win. Restore as much gap as
+// fits, then share extra space by weight up to caps. Insufficient space yields
+// Fits=false with all rectangles empty. Invalid input returns ErrRange.
+func Arrange(bounds Rect, axis SplitAxis, gap int, tracks ...TrackSpec) (Arrangement, error) {
+	if !bounds.valid() || !valid(gap) || len(tracks) == 0 || len(tracks) > 64 {
+		return Arrangement{}, ErrRange
+	}
+	var in C.go_track_specs
+	for i, t := range tracks {
+		if !valid(t.Min, t.Max, t.Weight, t.Priority) {
+			return Arrangement{}, ErrRange
+		}
+		in.items[i] = C.tidal_track_spec{
+			min_cells: C.uint32_t(t.Min), max_cells: C.uint32_t(t.Max),
+			weight: C.uint32_t(t.Weight), priority: C.uint32_t(t.Priority),
+		}
+	}
+	out := C.go_arrange(bounds.native(), C.uint32_t(axis), C.uint32_t(gap), in, C.uint32_t(len(tracks)))
+	if out.ok != 1 {
+		return Arrangement{}, ErrRange
+	}
+	rects := make([]Rect, len(tracks))
+	for i := range rects {
+		rects[i] = rectFrom(out.rects[i])
+	}
+	return Arrangement{
+		Rects: rects, Fits: out.layout.fits != 0, Shown: int(out.layout.shown),
+		Gap: int(out.layout.gap), Spare: int(out.layout.spare),
+	}, nil
 }
 
 // Track describes a row or column. Invalid values are rejected at layout time.

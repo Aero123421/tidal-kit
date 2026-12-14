@@ -24,6 +24,71 @@ func sendEvent(t *testing.T, p *Picker, e Event) PickResult {
 	return r
 }
 
+func TestArrangeResponsiveColumns(t *testing.T) {
+	tracks := []TrackSpec{{Min: 12, Max: 16, Priority: 1}, {Min: 24}, {Min: 10, Max: 10, Priority: 2}}
+	for _, tc := range []struct {
+		width int
+		want  Arrangement
+	}{
+		{66, Arrangement{Rects: []Rect{{3, 5, 16, 8}, {21, 5, 36, 8}, {59, 5, 10, 8}}, Fits: true, Shown: 3, Gap: 2}},
+		{35, Arrangement{Rects: []Rect{{}, {3, 5, 24, 8}, {28, 5, 10, 8}}, Fits: true, Shown: 2, Gap: 1}},
+		{33, Arrangement{Rects: []Rect{{}, {3, 5, 33, 8}, {}}, Fits: true, Shown: 1}},
+		{23, Arrangement{Rects: []Rect{{}, {}, {}}, Spare: 23}},
+	} {
+		got, err := Arrange(Rect{3, 5, tc.width, 8}, SplitColumns, 2, tracks...)
+		check(t, err)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("width %d: got %+v, want %+v", tc.width, got, tc.want)
+		}
+	}
+}
+
+func TestArrangeRows(t *testing.T) {
+	bounds := Rect{2, 3, 5, 9}
+	rows, err := Arrange(bounds, SplitRows, 1, TrackSpec{}, TrackSpec{Weight: 2})
+	check(t, err)
+	if !reflect.DeepEqual(rows.Rects, []Rect{{2, 3, 5, 3}, {2, 7, 5, 5}}) {
+		t.Fatal(rows)
+	}
+	// Skip a large optional track, then take the earlier equal-priority one.
+	plan, err := Arrange(bounds, SplitRows, 1,
+		TrackSpec{Min: 10, Priority: 3}, TrackSpec{Min: 6, Max: 6, Priority: 1}, TrackSpec{Min: 6, Priority: 1})
+	check(t, err)
+	if plan.Shown != 1 || plan.Rects[1].Height != 6 || plan.Gap != 0 || plan.Spare != 3 {
+		t.Fatal(plan)
+	}
+	max, err := Arrange(Rect{Width: 64, Height: 1}, SplitColumns, 1, make([]TrackSpec, 64)...)
+	check(t, err)
+	if max.Shown != 64 || max.Rects[63].X != 63 {
+		t.Fatal(max)
+	}
+}
+
+func TestArrangeRejectsInvalidInputs(t *testing.T) {
+	bounds := Rect{Width: 20, Height: 6}
+	for _, spec := range []TrackSpec{
+		{Min: -1}, {Max: -1}, {Priority: -1}, {Weight: -1}, {Min: 4, Max: 3},
+		{Min: MaxAxis + 1}, {Max: MaxAxis + 1}, {Priority: 256}, {Weight: 65536},
+	} {
+		if _, err := Arrange(bounds, SplitColumns, 0, spec); err != ErrRange {
+			t.Fatal(spec, err)
+		}
+	}
+	for _, tc := range []struct {
+		area       Rect
+		axis       SplitAxis
+		gap, count int
+	}{
+		{bounds, SplitRows, 1, 0}, {bounds, SplitRows, 1, 65}, {bounds, SplitAxis(2), 1, 1},
+		{bounds, SplitRows, -1, 1}, {bounds, SplitRows, MaxAxis + 1, 1},
+		{Rect{-1, 0, 1, 1}, SplitRows, 0, 1}, {Rect{0, MaxAxis, 1, 1}, SplitRows, 0, 1},
+	} {
+		if _, err := Arrange(tc.area, tc.axis, tc.gap, make([]TrackSpec, tc.count)...); err != ErrRange {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func TestProjectComposition(t *testing.T) {
 	s := surface(t)
 	p := newTestPicker(t, []string{"Archive", "海 Project", "Tide"})
