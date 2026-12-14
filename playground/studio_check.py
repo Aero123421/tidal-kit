@@ -50,9 +50,15 @@ def check(browser, reduce):
     if not reduce:
         # Startup can already have painted five frames by the first sample.
         # Compare against later frames even on a slow test host.
-        sampled = page.evaluate('nFrames')
+        sampled = page.evaluate("""() => {
+            window.announcements = 0;
+            new MutationObserver(() => ++window.announcements).observe(
+                document.querySelector('#state'), {childList:true, subtree:true, characterData:true});
+            return nFrames;
+        }""")
         wait(f'nFrames >= {sampled + 4}')
         assert fp != fingerprint(page)
+        assert page.evaluate('announcements') == 0
         page.mouse.click(490, 520)
         wait('s & 4')
     wait('!(s & 32)')
@@ -63,6 +69,55 @@ def check(browser, reduce):
         page.keyboard.press('Space')
         wait(f'nFrames>{frame}')
         assert fp != fingerprint(page)
+    def focused(en, ja):
+        expect(page.locator("canvas")).to_be_focused()
+        expect(page.locator("#state")).to_contain_text("フォーカス " + ja if reduce else "Focus on " + en)
+
+    # A preceding tab stop stands in for the browser chrome in headless runs.
+    page.evaluate("""() => {
+        const before = document.createElement('button');
+        before.id = 'before';
+        before.style.position = 'fixed';
+        document.body.prepend(before);
+    }""")
+    page.keyboard.press("Tab")
+    focused("Hide controls", "操作を隠す")
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#before")).to_be_focused()
+    page.keyboard.press("Tab")
+    focused("Hide controls", "操作を隠す")
+    page.evaluate("document.querySelector('#before').remove()")
+    for _ in range(8):
+        page.keyboard.press("Tab")
+    focused("Speed 1×", "速度 1倍")
+    page.keyboard.press("Tab")
+    expect(page.locator("#guide")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#guide")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    focused("Speed 1×", "速度 1倍")
+    page.keyboard.press("a")
+    wait('(s & 8) && !(s & 32)')
+    page.keyboard.press("Shift+Tab")
+    focused("Reset settings", "設定をリセット")
+    page.keyboard.press("Shift+Tab")
+    focused("Brightness 100%", "明るさ 100%")
+    page.keyboard.press("n")
+    focused("Brightness 95%", "明るさ 95%")
+    page.keyboard.press("Shift+Tab")
+    focused("Intensity 60%", "強さ 60%")
+    page.keyboard.press("ArrowDown")
+    focused("Intensity 55%", "強さ 55%")
+    page.keyboard.press("?")
+    expect(page.locator("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    focused("Intensity 55%", "強さ 55%")
+    page.keyboard.press("r")
+    focused("Intensity 60%", "強さ 60%")
+    page.keyboard.press("Escape")
+    wait('!(s & 8) && !(s & 32)')
     page.mouse.click(195,520)
     wait('(s & 3) === 1 && !(s & 32)')
     page.mouse.click(823,43)
@@ -111,6 +166,18 @@ def check(browser, reduce):
             # The canvas wordmark ends at y=18 and the STUDY caption starts near y=70.
             guide = page.locator("#guide").bounding_box()
             assert guide["y"] > 18 and guide["y"] + guide["height"] < 70
+    # The portrait deck omits Previous and Next. At a smaller size the
+    # canvas has no interactive targets and must pass Tab straight through.
+    page.keyboard.press("Shift+Tab")
+    focused("Speed 1×", "速度 1倍")
+    page.keyboard.press("Shift+Tab")
+    focused("Next frame" if reduce else "Play", "次のコマ" if reduce else "再生")
+    page.set_viewport_size(dict(width=240,height=300))
+    wait("studio.width === 240")
+    page.keyboard.press("Tab")
+    expect(page.locator("#guide")).to_be_focused()
+    page.set_viewport_size(dict(width=360,height=720))
+    wait("studio.width === 360")
     page.tap("#guide")
     expect(page.locator("dialog")).to_be_visible()
     page.click("#language")
@@ -140,7 +207,7 @@ def check(browser, reduce):
     check_export(lambda: page.tap('#save'))
     expect(page.locator('#saveError')).to_be_hidden()
     page.keyboard.press('Escape')
-    expect(page.locator('#studio')).to_be_focused()
+    expect(page.locator('#guide')).to_be_focused()
     # The title must describe the pixels on screen when S was pressed,
     # even if another scene is already queued for the next animation frame.
     check_export(lambda: page.evaluate("""() => {

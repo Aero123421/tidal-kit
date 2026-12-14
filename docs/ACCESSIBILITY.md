@@ -37,6 +37,12 @@ List and picker rows reserve space for a marker only when at least four content 
 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
 
+### Leave a browser canvas with Tab
+
+Open [Studio](../TidalStudio.html) and press Tab through the canvas controls. Tab after **Speed** reaches **Help** when the adjustment panel is closed. Shift+Tab from **Help** returns to the last visible control. Shift+Tab from the first control leaves the canvas. Open Help with Enter on the button or with **?** on the canvas. Esc returns to the opener.
+
+Press **A** on the canvas and wait for the adjustment panel to open. Shift+Tab twice reaches **Brightness**. Use the arrows to change its value. The [browser host](../playground/studio.js) updates a polite live region with the focused control, scene, playback state and settings. It uses the percentages shown in the panel and skips animation frames with unchanged text. The [offline checks](../playground/studio_check.py) verify focus and live region updates in English and Japanese. Check spoken feedback separately with your screen reader.
+
 ### Allow a click to be cancelled
 
 In a [shortcut bar](HINT_BARS.md), keep the key and caption in one hit area. Let a user drag off the label to cancel. Keep help reachable when lower-priority items disappear, and check that a click leaves the text caret in the editor.

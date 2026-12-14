@@ -7,6 +7,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:#070c17;color:#eff9ff;color-scheme:dark;font:15px/1.7 system-ui,sans-serif}
 body{overflow:hidden}canvas{display:block;width:100%;height:100%;outline:0;touch-action:none;user-select:none}
+canvas:focus-visible{outline:2px solid #71e9ee;outline-offset:-2px}
 #msg{position:fixed;top:45%;left:8%;right:8%;text-align:center;color:#bde9ff;pointer-events:none}
 .sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 dialog{width:min(90%,450px);border:1px solid #ffffff36;background:#0e172be8;color:inherit;border-radius:24px;padding:24px 28px;box-shadow:0 16px 70px #0008;max-height:86dvh}
@@ -27,8 +28,8 @@ dialog{overflow:auto}dialog button{font:500 14px system-ui,sans-serif}
 <canvas tabindex="0" role="application" aria-label="Tidal Studio" aria-describedby="keys" id="studio"></canvas>
 <button type="button" id="guide" aria-haspopup="dialog" aria-controls="help" aria-keyshortcuts="?" title="操作と言語" data-en-title="Help and language" data-en="Help · ?">操作 · ?</button>
 <div id="msg" role="alert" data-en="Starting Tidal Studio…">Tidal Studio を起動中…</div>
-<div id="keys" class="sr" data-en="Press 1 to 3 to select a scene, Space to play or pause, A for adjustments, H to hide controls and ? for help and language.">1から3でシーンを選択、スペースで再生と停止、Aで調整、Hで表示切替、はてなキーで操作一覧。</div>
-<div aria-live="polite" class="sr" id="state"></div>
+<div id="keys" class="sr" data-en="Tab and Shift+Tab move through the controls and out of Studio. Enter activates a control. Press 1 to 3 to select a scene, Space to play or pause, A for adjustments, H to hide controls and ? for help and language.">TabとShift+Tabで操作を順に移動し、端まで進むと画面の外へ移ります。Enterで決定します。1から3でシーンを選択、スペースで再生と停止、Aで調整、Hで表示切替、はてなキーで操作一覧。</div>
+<div aria-live="polite" aria-atomic="true" class="sr" id="state"></div>
 <dialog aria-labelledby="heading" id="help">
 <button type="button" autofocus data-en="Close">閉じる</button>
 <button type="button" id="language">English</button>
@@ -41,7 +42,8 @@ dialog{overflow:auto}dialog button{font:500 14px system-ui,sans-serif}
 <dt>I / K　B / N</dt><dd data-en="Intensity / brightness">強さ・明るさ</dd>
 <dt>R</dt><dd data-en="Reset settings">設定をリセット</dd>
 <dt>H</dt><dd data-en="Hide or show controls">作品だけを表示</dd>
-<dt>Tab / Enter</dt><dd data-en="Move / activate">移動・決定</dd>
+<dt>Tab / Shift+Tab</dt><dd data-en="Next / previous control">次・前の操作へ</dd>
+<dt>Enter</dt><dd data-en="Activate">決定</dd>
 <dt>S</dt><dd><button type="button" id="save" aria-keyshortcuts="S" disabled data-en="Save PNG">PNGを保存</button></dd>
 <dt>? / Esc</dt><dd data-en="Help / close">操作一覧・閉じる</dd>
 </dl>

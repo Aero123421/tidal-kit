@@ -9,7 +9,7 @@ const save = document.querySelector('#save');
 const saveError = document.querySelector('#saveError');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const titles = ['Orbit', 'Silk', 'Alpine'];
-const keys = new Map(Object.entries({ArrowLeft:8,Tab:9,ArrowRight:10,ArrowUp:11,ArrowDown:12,Enter:13,Escape:27}));
+const keys = new Map(Object.entries({ArrowLeft:8,ArrowRight:10,ArrowUp:11,ArrowDown:12,Enter:13,Escape:27}));
 const fail = error => {
   msg.hidden = false;
   msg.textContent = language('描画を開始できませんでした。保存したHTMLをWebAssembly対応ブラウザで開いてください。', 'Could not start Studio. Open the saved HTML file in a browser that supports WebAssembly.');
@@ -33,9 +33,19 @@ async function start() {
     const name = titles[flag & 3];
     const status = reduced.matches ? language('コマ送り','Step mode') :
       flag & 4 ? language('一時停止','Paused') : language('再生中','Playing');
-    const text = [name, status, (flag >>> 8) / 100 + language('倍','×'),
+    const speed = language('速度 ', 'Speed ') + (flag >>> 8) / 100 + language('倍','×');
+    const intensity = language('強さ ', 'Intensity ') + api.intensity() + '%';
+    const brightness = language('明るさ ', 'Brightness ') + api.brightness() + '%';
+    const play = reduced.matches ? language('次のコマ','Next frame') :
+      flag & 4 ? language('再生','Play') : language('一時停止','Pause');
+    const control = ['', ...titles, language('前のシーン','Previous scene'), play,
+      language('次のシーン','Next scene'), speed, language('調整','Adjust'),
+      language('操作を隠す','Hide controls'), intensity, brightness,
+      language('設定をリセット','Reset settings')][api.focusedControl()];
+    const text = [control && language('フォーカス ', 'Focus on ') + control,
+      name, status, ...[speed, intensity, brightness].filter(value => value !== control),
       flag & 8 ? language('調整中','Adjusting') : '',
-      flag & 16 ? language('作品のみ','Artwork only') : ''].join(' ');
+      flag & 16 ? language('作品のみ','Artwork only') : ''].filter(Boolean).join(language('、', ', '));
     if (text !== description) {
       description = text;
       state.textContent = text;
@@ -146,7 +156,15 @@ async function start() {
   save.onclick = saveFrame;
   guide.onclick = () => { cancel(); help.showModal(); };
   help.querySelector('button').onclick = () => help.close();
-  help.addEventListener('close', () => { api.sleep(); canvas.focus(); schedule(); });
+  // The native dialog returns focus to its opener, including the Help
+  // button. Keep the previously selected canvas control on a shortcut return.
+  help.addEventListener('close', () => { api.sleep(); schedule(); });
+  canvas.addEventListener('focus', event => {
+    const from = event.relatedTarget;
+    if (!from || help.contains(from) || api.focusedControl()) return;
+    api.traverse(Number(from === guide));
+    schedule();
+  });
   window.addEventListener('keydown', event => {
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
     if (event.key === '?') {
@@ -156,6 +174,12 @@ async function start() {
       return;
     }
     if (help.open || event.target === guide) return;
+    if (event.key === 'Tab') {
+      if (event.target !== canvas) return;
+      if (api.traverse(Number(event.shiftKey))) event.preventDefault();
+      schedule();
+      return;
+    }
     if (event.key.toLowerCase() === 's') {
       event.preventDefault();
       if (!event.repeat) saveFrame();
