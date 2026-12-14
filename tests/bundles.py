@@ -135,6 +135,49 @@ def editing(report, seconds, rate, *, packaged):
     print(f"PASS {seconds}s of interaction at a target of {rate} cycles per second")
 
 
+def last_counters(lines, pattern):
+    previous = ()
+    for line in lines:
+        match = re.fullmatch(pattern, line)
+        if not match:
+            raise ValueError(f"Malformed endurance sample: {line}")
+        current = tuple(float(x) if "." in x else int(x) for x in match.groups())
+        if any(a > b for a, b in zip(previous, current)):
+            raise ValueError(f"Endurance counters moved backwards at {line}")
+        previous = current
+    return previous
+
+
+def endurance(reports, version, seconds):
+    """Reject a smoke test, a truncated log or a cache limit violation."""
+    cells = (reports / f"soak-{version}.txt").read_text(encoding="utf-8").splitlines()
+    if len(cells) < seconds // 120 or cells[-1] != f"PASS requested_seconds={seconds}":
+        raise ValueError("Missing grid soak samples or completion marker")
+    elapsed, frames, written, epochs, peak = last_counters(
+        cells[:-1], r"elapsed_ms=(\d+) frames=(\d+) bytes=(\d+) epochs=(\d+) peak_arena=(\d+)")
+    if elapsed < seconds * 1000 or not 0 < epochs <= frames <= written or not 0 < peak <= 768 * 1024:
+        raise ValueError("Invalid grid soak totals")
+    images = (reports / f"images-pty-{version}.txt").read_text(encoding="utf-8").splitlines()
+    if len(images) < seconds // 120 or not re.fullmatch(r"scaled_frames=[1-9]\d*", images[-2]):
+        raise ValueError("Incomplete image output or missing scale change")
+    counters = r"(\d+\.\d+)s frames=(\d+) tiles=(\d+) zlib=(\d+) wire_bytes=(\d+) resizes=(\d+)"
+    prior = last_counters(images[:-2], "elapsed=" + counters)
+    final = last_counters(images[-1:], "PASS " + counters + r" removed=(\d+)")
+    if final[0] < seconds or min(final[1:]) <= 0 or any(a > b for a, b in zip(prior, final)):
+        raise ValueError("Invalid image test totals")
+    session = json.loads((reports / f"session-{version}.json").read_bytes())
+    setup, run = session["setup"], session["run"]
+    transcript, deck, traffic = session["transcript"], session["imageDeck"], session["traffic"]
+    if (session["version"] != version or setup["requestedSeconds"] != seconds or run["seconds"] < seconds
+            or run["frames"] <= 0 or run["frames"] != session["workMs"]["all"]["count"]
+            or not 0 < transcript["peakBytes"] <= setup["transcriptLimits"]["maxBytes"]
+            or not 0 < transcript["peakEntries"] <= setup["transcriptLimits"]["maxEntries"]
+            or not 0 < deck["peakCachedBytes"] <= setup["imageLimits"]["maxBytes"]
+            or deck["cachedBytesAfterDestroy"] or not traffic["stableFrames"] or traffic["stableImageBytes"]):
+        raise ValueError("Incomplete session replay or cache limits exceeded")
+    print(f"PASS {seconds}s each of grid rendering, image output and session replay")
+
+
 def evidence(version):
     # A locally rebuilt SDK may have valid binaries with different hashes.
     # Only request this comparison for the exact build under review.
@@ -223,19 +266,16 @@ def evidence(version):
     for name, markers in (
         ("bench", ("idle", "one_cell", "redraw_same", "change_all", "waves")),
         ("bench-data", ("table", "tree", "tree setup")),
-        ("soak", ("elapsed_ms=", "PASS requested_seconds=")),
-        ("images-pty", ("elapsed=", "PASS ")),
     ):
         data = (reports / f"{name}-{version}.txt").read_text(encoding="utf-8")
         if any(not any(line.startswith(marker) for line in data.splitlines()) for marker in markers):
             raise ValueError(f"Incomplete benchmark output for {name}")
-    session = json.loads((reports / f"session-{version}.json").read_bytes())
-    if (session["run"]["frames"] <= 0 or session["run"]["frames"] != session["workMs"]["all"]["count"]
-            or len(comparison["trials"]) != 2 * comparison["settings"]["pairs"]
+    endurance(reports, version, 14400)
+    if (len(comparison["trials"]) != 2 * comparison["settings"]["pairs"]
             or not comparison["trials"]
             or any(set(typing["latencyUs"][lang]) != {"short", "many_lines", "single_line"}
                    for lang in ("zig", "rust", "go"))):
-        raise ValueError("Incomplete session, comparison or typing results")
+        raise ValueError("Incomplete comparison or typing results")
     print("PASS recorded workloads, paired trials and typing cases")
 
 
