@@ -158,4 +158,6 @@ At native pixel resolution the presenter can send changed tiles only. If the ter
 
 For frequent updates try `.compress = true` or set `.bytes_per_second` as a soft budget. A single frame can exceed it. Lower `.limit` and `.max_pixel_fps` to reduce bandwidth further. Studio exposes `--compress`, `--budget`, `--fps` and `--eco`. Use `zig build studio -- --help` for the exact options.
 
-For lower-level control see the [presenter implementation](../src/presenter.zig), [C pixel header](../include/tidal_pixels.h) and the Japanese guides to [raster drawing](RASTER.md), [paths](VECTOR.md), [fonts](TYPEFACE.md) and [placement](PRESENTER.md).
+To build a custom control, try [drawing and selecting paths](VECTOR.md) or [sharing a gradient across a gauge and legend](PAINTS.md).
+
+For lower-level control see the [presenter implementation](../src/presenter.zig), [C pixel header](../include/tidal_pixels.h) and the Japanese guides to [raster drawing](RASTER.md), [fonts](TYPEFACE.md) and [placement](PRESENTER.md).

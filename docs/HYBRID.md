@@ -1,6 +1,6 @@
 # 1つのアプリで文字セルとピクセルを使い分ける
 
-[English guide and sample app](GRAPHICS.md)
+[English guide and sample app](GRAPHICS.md) · [グラデーションと円弧](PAINTS.ja.md)
 
 [Paper Tide](../examples/hybrid.zig) は波に浮かぶ紙のヨットを動かすサンプルです。風の強さ、一時停止、波の位相は同じモデルに保持します。文字セルでは点字と端末の文字で、ピクセルでは半透明の操作パネル、ベクターの帆、比例幅フォントで同じ状態を描きます。
 

@@ -100,7 +100,7 @@ zig run -j1 --dep tidal -Mroot=pins.zig -Mtidal=src/root.zig > pins.png
 
 ## Keep drawing and input aligned
 
-- **Contours.** Start each contour with `moveTo`. Use `lineTo` for a straight edge. Pass one control point to `quadraticTo` or two to `cubicTo`, followed by the endpoint. Fills close open contours. Use `close()` to join the ends of a stroke, then begin the next contour with `moveTo`.
+- **Contours.** Start a contour with `moveTo` or [an arc](PAINTS.md). Use `lineTo` for a straight edge. Pass one control point to `quadraticTo` or two to `cubicTo`, followed by the endpoint. Fills close open contours. Use `close()` to join the ends of a stroke.
 - **Holes.** The default `.even_odd` rule leaves the square empty regardless of its direction. With `.non_zero`, trace the square in the opposite direction to the outer contour. Keep the rule on the `Fill` passed to `contains`.
 - **Transforms.** The hole is centered at the local origin. The first pin scales about that point, then moves it to (20, 20). Operations apply in written order. Positive angles in `rotated` turn clockwise in radians, with x increasing rightward and y downward. Strokes have round caps and joins. Width stays constant in surface pixels when the path scales.
 - **Visibility.** `contains` tests the fill. `containsStroke` tests the stroke, including its boundary. Both ignore clips, alpha and antialiasing. Skip hidden objects and reject clicks outside the visible clip before calling `pick`. For translucent objects, decide whether a click should pass through.

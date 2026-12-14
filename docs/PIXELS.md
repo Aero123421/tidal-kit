@@ -10,7 +10,7 @@
 | ブラウザの Canvas 2D | `pixels.blit(ctx)` | ピクセル等倍で表示する |
 | ほかの表示エンジン | `pixels.rgb()` | RGB24 のコピーを渡す。WebGL などへの転送はホストが担当 |
 
-[PNG の読み込みとエージェントの画像表示](ATTACHMENTS.md) では、同期処理とワーカーを使う方法を紹介しています。
+[PNG の読み込みとエージェントの画像表示](ATTACHMENTS.md) では、同期処理とワーカーを使う方法を紹介しています。[ゲージと凡例の色をそろえる](PAINTS.ja.md) では円弧の描き方と各 SDK のグラデーション API を比較できます。
 
 ## JavaScript と TypeScript
 
