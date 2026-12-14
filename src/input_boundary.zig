@@ -33,6 +33,15 @@ pub const Boundary = struct {
         }
     }
 
+    /// A real delimiter can be followed by a submit from the same read.
+    /// An isolated recovery gesture has no such suffix.
+    pub fn finishPaste(self: *Boundary, end: enum { delimiter, gesture }) bool {
+        const dropped = self.dropping;
+        self.dropping = false;
+        self.skip_enter = dropped and end == .delimiter;
+        return !dropped;
+    }
+
     pub fn deliver(self: *Boundary, ev: input.Event) bool {
         if (self.skip_enter) {
             // An adjacent submit in the same read belongs to the lost paste.
@@ -42,11 +51,7 @@ pub const Boundary = struct {
         switch (ev) {
             .paste_begin => self.dropping = self.paste,
             .paste_byte => {},
-            .paste_end => {
-                self.skip_enter = self.dropping;
-                defer self.dropping = false;
-                return !self.dropping;
-            },
+            .paste_end => return self.finishPaste(.delimiter),
             .mouse => |m| return self.pointer(m, self.mouse or (self.stale_press and m.kind == .press)),
             else => return true,
         }

@@ -458,6 +458,7 @@ const Decoder = struct {
             self.parser.reset();
             self.paste = false;
             self.discarding = false;
+            _ = self.boundary.finishPaste(.gesture);
             return error.PasteResumed;
         }
         self.parser.restartPaste();
@@ -476,6 +477,7 @@ const Decoder = struct {
         }
         if (ev == .paste_end) {
             self.discarding = false;
+            _ = self.boundary.finishPaste(.delimiter);
             return error.PasteResumed;
         }
         return false;
@@ -844,6 +846,33 @@ test "Windows interrupted paste quarantines shortcuts and permits either recover
         }
         const save = d.key(keyRecord('S', 19, 8)).?;
         try t.expect(save.key.isCtrl('s') and try d.deliver(save));
+    }
+}
+
+test "Windows recovery after a paste loses its owner ignores adjacent submit" {
+    const t = std.testing;
+    const boundary = @import("input_boundary.zig");
+    for ([_]bool{ true, false }) |gesture| {
+        var d: Decoder = .{};
+        boundary.resized(&d);
+        boundary.observe(&d, .{ .owner = 2 });
+        boundary.finishResize(&d);
+        for ("\x1b[200~x") |c| {
+            if (d.key(keyRecord(0xe7, c, 0))) |ev| try t.expect(!try d.deliver(ev));
+        }
+        try t.expect(d.boundary.dropping);
+        try t.expect(d.interrupt() == error.PasteInterrupted);
+        d.boundary.beginRead();
+        if (gesture) {
+            try t.expect(d.interrupt() == error.PasteResumed);
+            try t.expect(!d.boundary.dropping);
+            try t.expect(try d.deliver(d.key(keyRecord(13, 13, 0)).?));
+        } else {
+            for ("\x1b[201") |c| try t.expect(d.key(keyRecord(0xe7, c, 0)) == null);
+            try t.expectError(error.PasteResumed, d.deliver(d.key(keyRecord(0xe7, '~', 0)).?));
+            try t.expect(!try d.deliver(d.key(keyRecord(13, 13, 0)).?));
+        }
+        try t.expect(try d.deliver(d.key(keyRecord('S', 19, 8)).?));
     }
 }
 

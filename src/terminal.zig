@@ -735,6 +735,7 @@ const PosixTerminal = struct {
                 }
                 if (e == .paste_end) {
                     self.discarding_paste = false;
+                    _ = self.boundary.finishPaste(.delimiter);
                     return error.PasteResumed;
                 }
                 continue;
@@ -806,6 +807,7 @@ const PosixTerminal = struct {
                 if (self.discarding_paste) {
                     self.parser.reset();
                     self.discarding_paste = false;
+                    _ = self.boundary.finishPaste(.gesture);
                     return error.PasteResumed;
                 }
                 // Keep discarding through the terminator or a second,
@@ -1040,6 +1042,30 @@ test "buffered input, drain order and closed state" {
     terminal.deinit();
     try std.testing.expectError(error.TerminalClosed, terminal.next(0));
     try std.testing.expectError(error.TerminalClosed, terminal.size());
+}
+
+test "recovery after a paste loses its owner ignores adjacent submit" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const t = std.testing;
+    const boundary = @import("input_boundary.zig");
+    var tty = Terminal{
+        .options = .{ .interrupt_paste = true },
+        .saved = std.mem.zeroes(posix.termios),
+        .clock = try std.time.Timer.start(),
+    };
+    const packet = "\x1b[200~x\x1b[201~\r\x13";
+    @memcpy(tty.bytes[0..packet.len], packet);
+    tty.used = packet.len;
+    const opener = tty.buffered().?;
+    try t.expect(boundary.hold(&tty, opener));
+    boundary.retire(&tty, false, true);
+    try t.expect(!boundary.resumeHeld(&tty, opener));
+    // An isolated Ctrl+C restarts the parser in quarantine.
+    tty.parser.restartPaste();
+    tty.discarding_paste = true;
+    try t.expectError(error.PasteResumed, tty.next(0));
+    // The adjacent submit still belongs to the discarded paste.
+    try t.expect((try tty.next(0)).?.key.isCtrl('s'));
 }
 
 test "a split scalar gets its own grace period from the end of buffered input" {
