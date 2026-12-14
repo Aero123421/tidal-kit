@@ -231,7 +231,7 @@ pub const Picker = struct {
         }
         if (ev == .mouse) {
             const m = ev.mouse;
-            if (m.kind == .press) self.thumb_offset = null;
+            if (m.kind == .press or (m.kind == .move and m.button == .none)) self.thumb_offset = null;
             if (self.query_pointer.handle(&self.editor, m)) return .changed;
             const a = self.painted.area;
             if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return self.handleScrollbar(m);
@@ -712,6 +712,10 @@ test "standalone query drag uses painted cells and leaves the result alone" {
     p.draw(c, .{});
     const press = input.Event{ .mouse = .{ .x = 3, .y = 1, .kind = .press, .button = .left } };
     const release = input.Event{ .mouse = .{ .x = 12, .y = 3, .kind = .release, .button = .none } };
+    try t.expect(p.handle(press) == .changed);
+    try t.expect(p.handle(.{ .mouse = .{ .x = 5, .y = 1, .kind = .move, .button = .none } }) == .ignored);
+    try t.expect(p.handle(release) == .ignored);
+    try t.expectEqualStrings("", p.editor.selected());
     try t.expect(p.handle(press) == .changed);
     try t.expect(p.handle(release) == .changed);
     try t.expectEqualStrings("海", p.editor.selected());

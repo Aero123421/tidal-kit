@@ -182,7 +182,7 @@ test "multi picker bit packing, short output and empty storage" {
     }
 }
 
-test "scrollbar tracks the thumb without checking rows and cancels on keyboard, blur or resize" {
+test "scrollbar tracks the thumb without checking rows and cancels on hover, keyboard, blur or resize" {
     var storage = Fixture{};
     var m = try storage.init(&labels);
     var g = try core.Grid.init(t.allocator, 48, 12);
@@ -199,6 +199,15 @@ test "scrollbar tracks the thumb without checking rows and cancels on keyboard, 
     try t.expectEqual(R.changed, m.handle(end));
     try t.expectEqual(2, m.picker.selected().?);
     try t.expectEqual(R.ignored, m.handle(slide));
+    try verify(&m, &.{}, 0);
+
+    m.reset();
+    m.draw(c, .{});
+    _ = m.handle(thumb);
+    _ = m.handle(slide);
+    try t.expectEqual(R.ignored, m.handle(.{ .mouse = .{ .kind = .move, .button = .none, .x = 42, .y = 3 } }));
+    try t.expectEqual(R.ignored, m.handle(end));
+    try t.expectEqual(1, m.picker.selected().?);
     try verify(&m, &.{}, 0);
 
     m.reset();

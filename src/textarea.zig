@@ -347,7 +347,7 @@ test "only a live drag may extend the selection on release" {
     const c = g.canvas().view(.{ .w = 10, .h = 2 });
     const press = input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = 1, .y = 0 } };
     const release = input.Event{ .mouse = .{ .kind = .release, .button = .left, .x = 4, .y = 0 } };
-    const Change = enum { key, paste, undo, reposition, resize, gutter, scroll, blur, outside };
+    const Change = enum { key, paste, undo, reposition, resize, gutter, scroll, blur, outside, hover };
     for (std.enums.values(Change)) |change| {
         var a = try init(t.allocator, "abcdef", 24);
         defer a.deinit();
@@ -364,8 +364,14 @@ test "only a live drag may extend the selection on release" {
             .scroll => a.model.scroll(1),
             .blur => a.draw(c, false, .{}),
             .outside => _ = try a.handle(.{ .mouse = .{ .kind = .press, .button = .left, .x = 12, .y = 0 } }),
+            .hover => {
+                _ = try a.handle(.{ .mouse = .{ .kind = .move, .button = .left, .x = 3, .y = 0 } });
+                try t.expectEqual(Result.ignored, try a.handle(.{ .mouse = .{ .kind = .move, .button = .none, .x = 14, .y = 2 } }));
+                try t.expectEqualStrings("bc", a.model.selected());
+            },
         }
         const before = a.state();
+        try t.expectEqual(Result.ignored, try a.handle(.{ .mouse = .{ .kind = .move, .button = .left, .x = 5, .y = 0 } }));
         try t.expectEqual(Result.ignored, try a.handle(release));
         try t.expectEqualDeep(before, a.state());
     }

@@ -595,6 +595,10 @@ pub const Editor = struct {
             }
         } else {
             const prev = v.drag_at orelse return false;
+            if (m.kind == .move and m.button == .none) {
+                e.cancelDrag();
+                return false;
+            }
             if (m.button != .left and !(m.kind == .release and m.button == .none)) return false;
             if (m.kind == .release) e.cancelDrag();
             // Following the caret can move text under a stationary pointer

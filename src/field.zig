@@ -324,6 +324,23 @@ test "nested canvas caret, wide glyph clipping and absolute Shift drag" {
     try t.expectEqual(Result.ignored, f.handle(.{ .mouse = press }));
 }
 
+test "a buttonless hover ends the drag at the last held glyph" {
+    var g = try core.Grid.init(t.allocator, 8, 1);
+    defer g.deinit();
+    var buf: [32]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("a海bc"));
+    f.draw(g.canvas(), "", true, .{});
+    try t.expectEqual(Result.moved, f.handle(.{ .mouse = .{ .kind = .press, .button = .left, .x = 1, .y = 0 } }));
+    try t.expectEqual(Result.moved, f.handle(.{ .mouse = .{ .kind = .move, .button = .left, .x = 3, .y = 0 } }));
+    try t.expect(f.dragging());
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = .{ .kind = .move, .button = .none, .x = 3, .y = 0 } }));
+    try t.expect(!f.dragging());
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = .{ .kind = .move, .button = .left, .x = 4, .y = 0 } }));
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = .{ .kind = .release, .button = .none, .x = 5, .y = 0 } }));
+    try t.expectEqualStrings("海", f.editor.selected());
+}
+
 test "host paste and explicit rejection share selection and submission rules" {
     var buf: [10]u8 = undefined;
     var f = init(&buf);

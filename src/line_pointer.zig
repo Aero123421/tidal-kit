@@ -31,7 +31,9 @@ pub fn handle(self: *LinePointer, editor: *Editor, m: Mouse) bool {
         if (r.h == 0 or m.y != r.y or !inside) return false;
     } else {
         const last = self.drag orelse return false;
-        if (editor.revision != last.revision) {
+        // A buttonless move means we missed the release. Keep the last
+        // selection, without extending it to the hover position.
+        if (editor.revision != last.revision or (m.kind == .move and m.button == .none)) {
             self.cancel();
             return false;
         }
