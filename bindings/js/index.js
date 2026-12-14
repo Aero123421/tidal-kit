@@ -452,6 +452,21 @@ export class Tidal {
     return area.width && area.height ? new PaneMap(key, this, area, width, height) : null;
   }
 
+  scale(domainStart, domainEnd, rangeStart, rangeEnd, kind = "linear") {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_scale_init || !w.tidal_scale_project || !w.tidal_scale_invert ||
+        !w.tidal_scale_ticks || !w.tidal_scale_map)
+      throw new Error("Scale requires a matching tidal.wasm");
+    const endpoints = [domainStart, domainEnd, rangeStart, rangeEnd];
+    if (!endpoints.every(Number.isFinite)) throw new RangeError("Expected finite scale endpoints");
+    const ptr = Math.ceil(this.#words(11) / 8) * 8;
+    const mode = ["linear", "log"].indexOf(kind);
+    if (mode < 0 || !w.tidal_scale_init(ptr, mode, ...endpoints))
+      throw new RangeError("Expected distinct endpoints and a linear or positive-domain log scale");
+    return new Scale(key, this, ptr);
+  }
+
   trace(values, options) { return drawTrace(this, this, values, options); }
 
   document(text, width = this.width, { wrap = "word" } = {}) {
@@ -1002,6 +1017,7 @@ export class Region {
   measure(value) { return this.#ui.measure(value); }
   fittedWidth(value, limit = this.width) { return this.#ui.fittedWidth(value, limit); }
   paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
+  scale(...args) { return this.#ui.scale(...args); }
   trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
   themeFromColors(options) { return this.#ui.themeFromColors(options); }
@@ -1807,15 +1823,16 @@ function traceStyle(style) {
   return [rgb(fg), rgb(bg), flags(attrs)];
 }
 
-function traceSamples(values) {
-  if (values instanceof Float32Array && ArrayBuffer.isView(values)) {
+function numericSamples(values, Type) {
+  if (ArrayBuffer.isView(values) && (values instanceof Float32Array || values instanceof Type)) {
+    const Source = values instanceof Float32Array ? Float32Array : Type;
     const count = uint(values.length, "samples", MAX);
-    return new Float32Array(values.buffer, values.byteOffset, count);
+    return new Source(values.buffer, values.byteOffset, count);
   }
-  if (!Array.isArray(values)) throw new TypeError("Expected number[] or Float32Array");
-  // Resolve array getters before borrowing Wasm memory. For repeated draws
-  // pass a Float32Array to avoid this intermediate copy.
-  const samples = new Float32Array(uint(values.length, "samples", MAX));
+  if (!Array.isArray(values)) throw new TypeError(Type === Float32Array
+    ? "Expected number[] or Float32Array" : "Expected number[], Float32Array or Float64Array");
+  // Resolve array getters before borrowing Wasm memory. Typed arrays avoid this copy.
+  const samples = new Type(uint(values.length, "samples", MAX));
   for (let i = 0; i < samples.length; i++) {
     const value = values[i];
     if (typeof value !== "number") throw new TypeError("Expected numeric samples");
@@ -1825,6 +1842,69 @@ function traceSamples(values) {
   return samples;
 }
 
+function scaleOutput(w, ptr, count) {
+  if (littleEndian) return new Float64Array(w.memory.buffer, ptr, count).slice();
+  const output = new Float64Array(count), data = new DataView(w.memory.buffer, ptr, count * 8);
+  for (let i = 0; i < count; i++) output[i] = data.getFloat64(i * 8, true);
+  return output;
+}
+
+/** Pure axis geometry. Store only the 40-byte ABI record across calls. */
+export class Scale {
+  #screen;
+  #state;
+  constructor(token, ui, ptr) {
+    if (token !== key) throw new TypeError("Use ui.scale(domainStart, domainEnd, rangeStart, rangeEnd)");
+    this.#screen = ui;
+    this.#state = new Uint8Array(inputCore(ui).memory.buffer, ptr, 40).slice();
+    Object.freeze(this);
+  }
+
+  #stage(count) {
+    // One aligned record followed by the output doubles. Amortize growth
+    // above the screen's usual 1 MiB scratch buffer for streaming data.
+    const capacity = count > MAX / 8 ? 2 ** Math.ceil(Math.log2(count)) : count;
+    const ptr = Math.ceil(screenScratch(this.#screen, 11 + 2 * capacity) / 8) * 8;
+    new Uint8Array(inputCore(this.#screen).memory.buffer, ptr, 40).set(this.#state);
+    return ptr;
+  }
+
+  #scalar(value, inverse) {
+    if (typeof value !== "number") throw new TypeError("Expected a numeric scale input");
+    const ptr = this.#stage(1), w = inputCore(this.#screen);
+    const map = inverse ? w.tidal_scale_invert : w.tidal_scale_project;
+    if (!map(ptr, value, ptr + 40)) return null;
+    return new DataView(w.memory.buffer, ptr + 40, 8).getFloat64(0, true);
+  }
+
+  project(value) { return this.#scalar(value, false); }
+  invert(position) { return this.#scalar(position, true); }
+
+  ticks(capacity = 6) {
+    const cap = Math.min(256, uint(capacity, "capacity", 0xffffffff));
+    const ptr = this.#stage(cap), w = inputCore(this.#screen);
+    const n = w.tidal_scale_ticks(ptr, ptr + 40, cap) >>> 0;
+    if (n > cap) throw new Error("Scale tick generation failed");
+    return scaleOutput(w, ptr + 40, n);
+  }
+
+  #many(values, inverse) {
+    const samples = numericSamples(values, Float64Array), count = samples.length;
+    const ptr = this.#stage(count), data = ptr + 40, w = inputCore(this.#screen);
+    // The native map may overwrite its input. Only pass our private copy.
+    if (littleEndian) new Float64Array(w.memory.buffer, data, count).set(samples);
+    else {
+      const view = new DataView(w.memory.buffer, data, count * 8);
+      for (let i = 0; i < count; i++) view.setFloat64(8 * i, samples[i], true);
+    }
+    if (!w.tidal_scale_map(ptr, data, data, count, inverse)) throw new Error("Scale mapping failed");
+    return scaleOutput(w, data, count);
+  }
+
+  projectMany(values) { return this.#many(values, 0); }
+  invertMany(positions) { return this.#many(positions, 1); }
+}
+
 function drawTrace(ui, area, values, { x, y, width, height, extent = null, style = {},
   selected = { attrs: Attr.reverse }, highlight = null, brush } = {}) {
   const options = [...traceStyle(style), ...traceStyle(selected), ...traceRange(highlight), Number(extent !== null)];
@@ -1832,7 +1912,7 @@ function drawTrace(ui, area, values, { x, y, width, height, extent = null, style
   if (extent !== null && (!Number.isFinite(min) || !Number.isFinite(max) || min > max ||
       !Number.isFinite(Math.fround(min)) || !Number.isFinite(Math.fround(max))))
     throw new RangeError("Expected finite float32 trace bounds with min <= max");
-  const samples = traceSamples(values);
+  const samples = numericSamples(values, Float32Array);
   const r = cellRect(area, { x, y, width, height });
   const w = inputCore(ui);
   if (traceOps.some(op => !w?.["tidal_trace_" + op]))

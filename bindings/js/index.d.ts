@@ -493,6 +493,8 @@ export declare class Tidal {
   ease(progress: number, curve?: Bezier): number;
   /** A scalar timeline driven by your clock. Initial value defaults to 0. */
   transition(initial?: number): Transition;
+  /** Both intervals may descend. Use distinct finite endpoints and a positive log domain. */
+  scale(domainStart: number, domainEnd: number, rangeStart: number, rangeEnd: number, kind?: ScaleKind): Scale;
   /** Replace the clipped area with a chronological Braille trace. Up to
    * 1,048,576 float32 samples. NaN and infinities leave gaps. */
   trace(values: Float32Array | readonly number[], options?: TraceOptions): TracePlot;
@@ -549,11 +551,26 @@ export declare class Region {
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
-  "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
+  "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
+
+export type ScaleKind = "linear" | "log";
+export type ScaleValues = Float64Array | Float32Array | readonly number[];
+/** Immutable axis, usable while the screen is open. Values outside the
+ * corresponding interval and non-finite values return null, or NaN in a batch. */
+export declare class Scale {
+  private constructor();
+  project(value: number): number | null;
+  invert(position: number): number | null;
+  /** Domain values in axis order. Default capacity 6, at most 256. */
+  ticks(capacity?: number): Float64Array;
+  /** Up to 1,048,576 inputs. Returns a new array and preserves indices. */
+  projectMany(values: ScaleValues): Float64Array;
+  invertMany(positions: ScaleValues): Float64Array;
+}
 
 export interface DocumentOptions {
   /** Default word for a new document. Reflow keeps the previous mode by default. */

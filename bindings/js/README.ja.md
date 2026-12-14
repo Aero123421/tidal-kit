@@ -710,6 +710,33 @@ drawLoad(83, 1);
 - 色相を変えるには `const tone = ui.oklchFromRGB(0x69e1e5)` で変換し、`ui.oklchToRGB({ ...tone, h: tone.h + 30 })` で 30 度回転させます。色相は 360 度で一周し、sRGB に収まらない場合は彩度を下げます。スライダーには `ui.oklchMaxChroma(tone.l, tone.h)` で無彩色から連続する彩度の上限を求めます。青の付近ではさらに彩度を上げると再び色域内に入る場合があるため、任意の色の判定には `ui.oklchInGamut(tone)` を使います。`const { index, color } = ui.indexedColor(0x69e1e5)` で表示モードに関係なく xterm の固定パレット番号と対応する RGB 値を確認できます。
 - `wrappedHeight(text, width, { maxRows, wrap })` は折り返し後の行数を数えます。幅の既定値は領域の幅です。`wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` は空行を含む描画行数を返し、余ったセルは変更しません。既定の `"word"` は折り返し位置の空白を省きます。字下げを維持するには両方に `"glyph"` を指定します。CR・LF・CRLF で改行し、末尾の改行による余分な行は加えません。領域より幅の広い文字は `…` になります。
 
+### 不規則な間隔の測定値を描く
+
+`draw(ui)` で実際の測定時刻（秒）を横軸に取ります。縦軸は描画範囲を降順にして大きな信号ほど上に置き、欠測時は線を切ります。点字の座標は 1 セルあたり横 2 点、縦 4 点です。
+
+```js
+ui.clear();
+const plot = ui.region({ x: 4 });
+if (plot.width && plot.height >= 3) {
+  const time = plot.scale(0, 60, 0, 2 * plot.width - 1);
+  const signal = plot.scale(1, 100, 4 * plot.height - 1, 0, "log");
+  const x = time.projectMany([0, 4, 8, 19, 23, 41, 60]).map(Math.round);
+  const y = signal.projectMany([2, 70, 22, NaN, 4, 32, 9]).map(Math.round);
+  for (let i = 1; i < x.length; i++) {
+    if (Number.isFinite(y[i - 1]) && Number.isFinite(y[i]))
+      plot.line(x[i - 1], y[i - 1], x[i], y[i]);
+  }
+  for (const tick of signal.ticks(3)) {
+    const dot = signal.project(tick);
+    if (dot !== null) ui.text(0, Math.floor(dot / 4), String(tick));
+  }
+}
+```
+
+直近の描画で作った `time` を保持すると、`time.invert(2 * (event.x - 4) + 0.5)` でクリックした列の中心を秒に戻せます。表示サイズが変わったら軸を作り直します。入力と出力の各区間には異なる有限の端点が必要です。既定は線形で、対数軸では入力区間の両端を正にします。
+
+`project` と `invert` は範囲外や非有限の値に対して `null` を返します。`projectMany` と `invertMany` は配列、`Float32Array`、`Float64Array` のいずれかで最大 1,048,576 個の数値を受け取り、該当する位置を `NaN` にした新しい `Float64Array` を返します。`ticks(capacity)` は入力区間の向きに沿って目盛りの値を返します。既定は 6 個まで、最大 256 個です。
+
 ## モーダルとフォーカス
 
 ```js

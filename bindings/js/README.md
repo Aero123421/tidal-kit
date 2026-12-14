@@ -714,6 +714,33 @@ drawLoad(83, 1);
 - To vary a hue, start with `const tone = ui.oklchFromRGB(0x69e1e5)` and use `ui.oklchToRGB({ ...tone, h: tone.h + 30 })`. Hue wraps in degrees. Conversion reduces chroma if needed to fit sRGB. For a slider, use `ui.oklchMaxChroma(tone.l, tone.h)` for the continuous range from gray. Near blue, a stronger color can re-enter the gamut, so check an arbitrary tone with `ui.oklchInGamut(tone)`. Preview a 256-color terminal with `const { index, color } = ui.indexedColor(0x69e1e5)`. It returns the fixed xterm index and mapped RGB in every mode.
 - `wrappedHeight(text, width, { maxRows, wrap })` counts rows. Width defaults to the pane width. `wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` returns the rows painted, including blank lines. Unused cells stay untouched. Default `"word"` drops spaces at soft breaks. Use `"glyph"` in both calls to keep indentation. CR, LF and CRLF break lines. A final break adds no extra row. A glyph too wide for the pane becomes `…`.
 
+### Plot irregular measurements
+
+In `draw(ui)`, place each sample at its actual time in seconds. A descending range puts larger signals at the top. A missing reading breaks the line. The axes use Braille dots, two across and four down per cell.
+
+```js
+ui.clear();
+const plot = ui.region({ x: 4 });
+if (plot.width && plot.height >= 3) {
+  const time = plot.scale(0, 60, 0, 2 * plot.width - 1);
+  const signal = plot.scale(1, 100, 4 * plot.height - 1, 0, "log");
+  const x = time.projectMany([0, 4, 8, 19, 23, 41, 60]).map(Math.round);
+  const y = signal.projectMany([2, 70, 22, NaN, 4, 32, 9]).map(Math.round);
+  for (let i = 1; i < x.length; i++) {
+    if (Number.isFinite(y[i - 1]) && Number.isFinite(y[i]))
+      plot.line(x[i - 1], y[i - 1], x[i], y[i]);
+  }
+  for (const tick of signal.ticks(3)) {
+    const dot = signal.project(tick);
+    if (dot !== null) ui.text(0, Math.floor(dot / 4), String(tick));
+  }
+}
+```
+
+Keep the latest `time` axis for picking. For example, `time.invert(2 * (event.x - 4) + 0.5)` maps a screen column’s center to seconds. Rebuild the axes when the plot size changes. Both intervals need distinct finite endpoints. The default scale is linear. Log domains must be positive.
+
+`project` and `invert` return `null` for nonfinite or out-of-bounds inputs. `projectMany` and `invertMany` accept up to 1,048,576 numbers in an array, `Float32Array` or `Float64Array` and return a new `Float64Array` with `NaN` at missing positions. `ticks(capacity)` returns domain values in axis order, up to six by default and never more than 256.
+
 ### Clip a custom painter
 
 Use `ui.region(bounds)` when a long label, chart or image should stop at a widget's edge. Its drawing methods start at the region's own `(0, 0)`. The outer screen owns rendering and cleanup.
