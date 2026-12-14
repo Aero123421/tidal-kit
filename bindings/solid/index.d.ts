@@ -7,7 +7,7 @@ export {
   Attr, Viewport, box, button, column, defaultTheme, grid, modal, progress, row, spacer, stack, text, themes, view, virtualList,
 } from "tidal-kit";
 
-export type { Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
+export type { DesignPart, DesignState, DesignSystem, DesignSystemOptions, PartPatch, Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
 
 export interface Clock extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> {
   time: number;

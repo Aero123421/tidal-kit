@@ -106,6 +106,75 @@ export interface DesignOptions {
   pressed?: boolean;
   disabled?: boolean;
 }
+export type DesignState = Omit<DesignOptions, "theme">;
+export type DesignPart = "body" | "title" | "secondary" | "accent" | "rule" |
+  "row" | "marker" | "lineNumber" | "match" | "success" | "warning" | "danger" |
+  "field" | "button" | "tab" | "header" | "footer";
+export interface PartPatch extends Colors {
+  /** Blend the supplied colors over the resolved state. 0..255, default 255. */
+  opacity?: number;
+  /** Attribute bits to clear before adding new bits. */
+  remove?: number;
+  add?: number;
+}
+export interface DesignSystemOptions {
+  /** Omit for Harbor. */
+  theme?: Theme;
+  density?: "regular" | "compact" | "spacious";
+  /** Override automatic spacing, in cells. Zero is explicit. */
+  insetCells?: number;
+  gapCells?: number;
+  styles?: Partial<Record<DesignPart, PartPatch>>;
+}
+export interface WorkspaceOptions {
+  /** Default 80. Below this width one pane fills the area. */
+  breakpoint?: number;
+  /** Bounds for the list width, default 30..52. */
+  minimum?: number;
+  maximum?: number;
+  /** List width percentage, default 40. */
+  percent?: number;
+  /** On a single pane, show detail and give the list zero width. */
+  detailOnly?: boolean;
+}
+export interface WorkspaceHeading {
+  title: string;
+  context?: string;
+  meta?: string;
+  inset?: number;
+}
+export interface WorkspaceRow extends DesignState {
+  label: string;
+  meta?: string;
+  strong?: boolean;
+  /** Cells to reserve for the label before showing meta. Default 12. */
+  minimum?: number;
+  /** Half-open UTF-8 byte range in label. Accepts the result of ui.find(). */
+  match?: MatchRange | null;
+}
+export interface WorkspaceRowLayout {
+  label: Required<Bounds>;
+  meta: Required<Bounds>;
+  /** Full label width, even when clipped. */
+  labelCells: number;
+  clipped: boolean;
+}
+/** Immutable configuration. Measurements use the creating screen's Wasm
+ * module and work on any absolute cell rectangle within 0..8192. */
+export declare class DesignSystem {
+  private constructor();
+  readonly theme: Readonly<Required<Theme>>;
+  readonly density: NonNullable<DesignSystemOptions["density"]>;
+  readonly insetCells?: number;
+  readonly gapCells?: number;
+  readonly styles: Readonly<Partial<Record<DesignPart, Readonly<PartPatch>>>>;
+  style(part: DesignPart, state?: DesignState): Required<Style>;
+  spacing(width: number): { inset: number; gap: number };
+  split(area: Required<Bounds>, options?: WorkspaceOptions): {
+    list: Required<Bounds>; detail: Required<Bounds> | null;
+  };
+  measureRow(area: Required<Bounds>, row: WorkspaceRow): WorkspaceRowLayout;
+}
 export type HintVariant = "minimal" | "keycaps" | "segmented" | "floating" | "toolbar";
 export interface HintBarOptions extends HintStyle {
   /** Defaults to minimal. Floating needs three rows, toolbar two. */
@@ -304,7 +373,10 @@ export interface Layout extends Style, Bounds {
   id?: string;
   flex?: number;
   basis?: number;
+  /** A theme alone returns this subtree to legacy painting. */
   theme?: Theme;
+  /** Opt in for this subtree. Combining system and theme here throws TypeError. */
+  system?: DesignSystem | DesignSystemOptions;
   focusable?: boolean;
   disabled?: boolean;
   /** Route left drag and release to this control. Defaults to automatic for
@@ -327,7 +399,11 @@ export interface ViewLayout extends Layout {
   /** Plain Enter on a single-line editor. A rejected edit blocks submission until recovery. */
   onSubmit?(): void;
 }
-export interface TextLayout extends Layout { align?: "left" | "center" | "right" }
+export interface TextLayout extends Layout {
+  align?: "left" | "center" | "right";
+  /** Resolve a semantic part when a system is active. Defaults to body. */
+  part?: DesignPart;
+}
 export interface Container extends Layout {
   padding?: number;
   paddingX?: number;
@@ -339,7 +415,11 @@ export interface Container extends Layout {
   justify?: "start" | "center" | "end";
   alignItems?: "start" | "center" | "end";
 }
-export interface Box extends Container { border?: Color }
+export interface Box extends Container {
+  border?: Color;
+  /** Draw in the top border when a system is active. */
+  title?: string;
+}
 export interface Grid extends Container {
   columns?: number;
   minColumnWidth?: number;
@@ -381,6 +461,8 @@ export interface ViewBounds extends Readonly<Required<Bounds>> {
   readonly disabled: boolean;
   readonly style: Readonly<Required<Style>>;
   readonly theme: Readonly<Required<Theme>>;
+  /** Resolved inherited system, absent for legacy views. */
+  readonly system?: DesignSystem;
 }
 /** Drawing and input handling must finish synchronously. */
 export interface ViewController {
@@ -474,7 +556,12 @@ export declare class Viewport {
   place(index: number, row: number): void;
   handle(event: InputEvent): boolean;
 }
-export interface DrawOptions extends Bounds { theme?: Theme; focus?: Focus }
+export interface DrawOptions extends Bounds {
+  theme?: Theme;
+  /** Optionally style the whole tree. Passing theme as well throws TypeError. */
+  system?: DesignSystem | DesignSystemOptions;
+  focus?: Focus;
+}
 export interface Geometry extends Required<Bounds> {
   kind: Tree["kind"];
   id?: string;
@@ -557,6 +644,12 @@ export declare class Tidal {
   readonly supportsDesign: boolean;
   themePreset(name: ThemePreset): Readonly<Required<Theme>>;
   designStyle(role: DesignRole, options?: DesignOptions): Required<Style>;
+  readonly supportsWorkspace: boolean;
+  designSystem(options?: DesignSystem | DesignSystemOptions): DesignSystem;
+  /** Bounds are local to a region. Returned positions are absolute. */
+  workspacePanel(bounds: Bounds, title: string, system?: DesignSystem | DesignSystemOptions): Required<Bounds>;
+  workspaceHeading(bounds: Bounds, heading: WorkspaceHeading, system?: DesignSystem | DesignSystemOptions): void;
+  workspaceRow(bounds: Bounds, row: WorkspaceRow, system?: DesignSystem | DesignSystemOptions): WorkspaceRowLayout;
   /** Convert sRGB to OKLCH. Grays have zero chroma and hue. */
   oklchFromRGB(rgb: Color): Oklch;
   /** Map to sRGB by reducing chroma. Nonfinite components become zero,
@@ -685,6 +778,7 @@ export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |
+  "supportsWorkspace" | "designSystem" | "workspacePanel" | "workspaceHeading" | "workspaceRow" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |

@@ -882,3 +882,22 @@ test("direct focus and cancelled pointer capture repaint an otherwise idle butto
   root.dispatch(key("escape"));
   assert.equal(unhandled, 1);
 });
+
+test("React system changes preserve the editor and semantic gradient attributes", async t => {
+  const { ui, root } = await harness(t);
+  const line = new LineEditor({ value: "Ada" });
+  const form = system => h(Box, { system, title: "Profile" },
+    h(Text, { part: "title", gradient: [0x00ff00, 0xff0000] }, "Name"),
+    h(View, { painter: line, height: 1, id: "name" }));
+  root.render(form({ styles: { title: { add: Attr.italic } } }));
+  const bounds = root.focus.bounds("name");
+  assert.equal(ui.cellAt(1, 1).fg, 0x00ff00);
+  assert.ok(ui.cellAt(1, 1).attrs & Attr.italic);
+  root.dispatch({ ...key("char"), text: "!" });
+  const paper = ui.designSystem({ theme: ui.themePreset("paper") });
+  root.render(form(paper));
+  assert.equal(ui.cellAt(3, 0).fg, paper.style("title").fg);
+  assert.equal(root.focus.id, "name");
+  assert.deepEqual(root.focus.bounds(), bounds);
+  assert.equal(line.value, "Ada!");
+});

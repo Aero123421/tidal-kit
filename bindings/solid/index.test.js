@@ -791,3 +791,21 @@ test("direct focus and cancelled pointer capture repaint an otherwise idle butto
   root.dispatch(key("escape"));
   assert.equal(unhandled, 1);
 });
+
+test("Solid signals replace a scoped system without replacing the editor", async t => {
+  const { ui, attach } = await surface(t);
+  const line = new LineEditor({ value: "Ada" });
+  const [system, replace] = createSignal({ styles: { title: { fg: 0x123456 } } });
+  const root = attach(() => () => column({ system: system() },
+    text("Name", { part: "title" }), view(line, { id: "name", height: 1 })));
+  const bounds = root.focus.bounds("name");
+  assert.equal(ui.cellAt(0, 0).fg, 0x123456);
+  root.dispatch({ ...key("char"), text: "!" });
+  const paper = ui.designSystem({ theme: ui.themePreset("paper") });
+  replace(paper);
+  root.draw();
+  assert.equal(ui.cellAt(0, 0).fg, paper.style("title").fg);
+  assert.equal(root.focus.id, "name");
+  assert.deepEqual(root.focus.bounds(), bounds);
+  assert.equal(line.value, "Ada!");
+});

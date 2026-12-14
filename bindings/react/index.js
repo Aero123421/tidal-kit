@@ -78,7 +78,7 @@ function GradientText({ children, gradient, align, ...options }) {
   if (options.width === undefined && options.flex === undefined && (!align || align === "left"))
     props.width = cells;
   return h(Row, props, parts.map((glyph, key) =>
-    h("tk-text", { key, fg: interpolate(gradient, key / Math.max(1, parts.length - 1)) }, glyph)));
+    h("tk-text", { key, part: options.part, fg: interpolate(gradient, key / Math.max(1, parts.length - 1)) }, glyph)));
 }
 export function useApp() {
   return useSession().controls;

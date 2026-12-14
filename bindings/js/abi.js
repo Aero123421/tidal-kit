@@ -189,3 +189,110 @@ export function readHintBar(memory, rect, bar, shown) {
   const data = new DataView(memory.buffer, rect + bar.inputBytes, bar.resultBytes);
   return new HintBarLayout(data, bar.count, shown);
 }
+
+// Optional workspace ABI. Normalize before borrowing scratch space so a
+// getter that draws, resizes, or closes a screen cannot invalidate a view.
+const designParts = ["body", "title", "secondary", "accent", "rule", "row", "marker",
+  "lineNumber", "match", "success", "warning", "danger", "field", "button", "tab", "header", "footer"];
+const designStates = ["hovered", "selected", "focused", "pressed", "disabled"];
+const densities = ["regular", "compact", "spacious"];
+const automatic = 0xffffffff;
+const axis = 8192;
+
+function record(value, name) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Expected " + name);
+  return value;
+}
+
+function bit(value, name) {
+  if (value === undefined) return 0;
+  if (typeof value !== "boolean") throw new TypeError("Expected boolean " + name);
+  return Number(value);
+}
+
+export function designState(options) {
+  record(options, "design state");
+  let result = 0;
+  for (let i = 0; i < designStates.length; i++) result |= bit(options[designStates[i]], designStates[i]) << i;
+  return result;
+}
+
+export function designPart(part) { return popupEnum(part, designParts); }
+
+export function prepareSystem(options, defaultColors) {
+  const { theme, density = "regular", insetCells, gapCells, styles = {} } = record(options, "design system options");
+  const [bg, fg, muted, edge, accent, surface] = designTheme(theme === undefined ? defaultColors() : theme);
+  const resolved = Object.freeze({ bg, fg, muted, edge, accent, surface, attrs: 0 });
+  const mask = 1 | ((insetCells !== undefined) << 1) | ((gapCells !== undefined) << 2);
+  const header = [popupEnum(density, densities), mask, bg, fg, muted, edge, accent, surface,
+    insetCells === undefined ? 0 : uint(insetCells, "insetCells", axis),
+    gapCells === undefined ? 0 : uint(gapCells, "gapCells", axis)];
+  const patches = [], copy = {};
+  for (const [name, patch] of Object.entries(record(styles, "styles by part"))) {
+    const part = designPart(name);
+    const { fg, bg, opacity = 255, add = 0, remove = 0 } = record(patch, "part patch");
+    patches.push(part, fg === undefined ? automatic : rgb(fg), bg === undefined ? automatic : rgb(bg),
+      uint(opacity, "opacity", 255), flags(add), flags(remove));
+    copy[name] = Object.freeze({ fg, bg, opacity, add, remove });
+  }
+  return { header, patches, values: { theme: resolved, density, insetCells, gapCells, styles: Object.freeze(copy) } };
+}
+
+export function workspaceBounds(area) {
+  const { x, y, width, height } = record(area, "absolute workspace bounds");
+  return { x: uint(x, "x", axis), y: uint(y, "y", axis), width: uint(width, "width", axis - x),
+    height: uint(height, "height", axis - y) };
+}
+
+export function workspaceOptions(options) {
+  const { breakpoint = 80, minimum = 30, maximum = 52, percent = 40, detailOnly } =
+    record(options, "workspace options");
+  return [uint(breakpoint, "breakpoint", axis), uint(minimum, "minimum", axis),
+    uint(maximum, "maximum", axis), uint(percent, "percent", 100), bit(detailOnly, "detailOnly")];
+}
+
+export function workspaceHeading(heading) {
+  const { title, context = "", meta = "", inset } = record(heading, "workspace heading");
+  return { strings: [title, context, meta], words: [inset === undefined ? automatic : uint(inset, "inset", axis)] };
+}
+
+export function workspaceRow(row) {
+  const { label, meta = "", strong, minimum = 12, match } = record(row, "workspace row");
+  const { start, end } = match == null ? { start: 0, end: 0 } : record(match, "UTF-8 match range");
+  return { strings: [label, meta], words: [designState(row), bit(strong, "strong"),
+    uint(minimum, "minimum", axis), uint(start, "match.start", MAX), uint(end, "match.end", MAX)] };
+}
+
+// One aligned frame: system (48 bytes), rect (16), arguments (up to 36),
+// output (up to 40), patches, then the UTF-8 string pool.
+export function packWorkspace({ header, patches }, memory, reserve, area, { strings = [], words = [] } = {}) {
+  let units = 0;
+  for (const value of strings) {
+    if (typeof value !== "string") throw new TypeError("Expected workspace text");
+    units += value.length;
+    if (units > MAX) throw new RangeError("Workspace text exceeds 1 MiB");
+  }
+  const poolStart = 140 + 4 * patches.length;
+  const capacity = Math.min(MAX, units * 3);
+  const system = reserve(Math.ceil((poolStart + capacity) / 4));
+  const box = system + 48, options = box + 16, out = options + 36, table = out + 40;
+  const data = new DataView(memory.buffer);
+  writeWords(data, system, header);
+  writeWords(data, system + 40, [patches.length ? table : 0, patches.length / 6]);
+  writeWords(data, table, patches);
+  if (area) writeWords(data, box, [area.x, area.y, area.width, area.height]);
+  let offset = options;
+  if (strings.length) {
+    const pool = new Uint8Array(memory.buffer, system + poolStart, capacity);
+    let used = 0;
+    for (const value of strings) {
+      const { read, written } = encoder.encodeInto(value, pool.subarray(used));
+      if (read !== value.length) throw new RangeError("Workspace text exceeds 1 MiB of UTF-8");
+      writeWords(data, offset, [pool.byteOffset + used, written]);
+      offset += 8;
+      used += written;
+    }
+  }
+  writeWords(data, offset, words);
+  return { system, data, box, options, out };
+}

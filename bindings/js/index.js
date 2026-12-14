@@ -1,5 +1,7 @@
 import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect, defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge, prepareHintBar, packHintBar, readHintBar } from "./abi.js";
 export { defaultTheme };
+import { designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
+  workspaceOptions, workspaceHeading, workspaceRow } from "./abi.js";
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
@@ -64,9 +66,11 @@ async function instantiateCore(wasm) {
 }
 
 let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints, regionHintBar, regionForm;
+let paintWorkspace;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
+    paintWorkspace = (ui, ...args) => ui.#paintWorkspace(...args);
     regionForm = (ui, area, label, options) => ui.#formRow(area, label, options);
     regionHintBar = (ui, area, items, options = {}) => ui.#hintBar(area, prepareHintBar(items, options), options);
     regionHints = (ui, area, items, options) => ui.#hints(area, items, options);
@@ -114,6 +118,11 @@ export class Tidal {
   get supportsHintBar() { return typeof this.#wasm?.tidal_hint_bar === "function"; }
   get supportsDesign() {
     return typeof this.#wasm?.tidal_theme_preset === "function" && typeof this.#wasm?.tidal_design_style === "function";
+  }
+  get supportsWorkspace() {
+    const w = this.#wasm;
+    return !!(w?.tidal_theme_preset && w.tidal_system_style && w.tidal_system_spacing &&
+      w.tidal_workspace_split && w.tidal_workspace_panel && w.tidal_workspace_heading && w.tidal_workspace_row);
   }
   get supportsLayers() {
     const w = this.#wasm;
@@ -893,13 +902,7 @@ export class Tidal {
     if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("Expected design options");
     const id = popupEnum(role, designRoles);
     const colors = designTheme(options.theme);
-    let state = 0;
-    for (const [i, name] of designStates.entries()) {
-      const value = options[name];
-      if (value === undefined) continue;
-      if (typeof value !== "boolean") throw new TypeError("Expected boolean " + name);
-      if (value) state |= 1 << i;
-    }
+    const state = designState(options);
     this.#open();
     const w = this.#wasm;
     if (!w.tidal_design_style) throw new Error("designStyle requires a matching tidal.wasm");
@@ -908,6 +911,48 @@ export class Tidal {
     if (!w.tidal_design_style(colors ? ptr : 0, id, state, ptr + 24)) throw new Error("Tidal design style failed");
     const data = new DataView(w.memory.buffer, ptr + 24, 12);
     return { fg: data.getUint32(0, true), bg: data.getUint32(4, true), attrs: data.getUint32(8, true) };
+  }
+
+  #defaultSystem;
+  designSystem(options) {
+    this.#open();
+    if (!this.supportsWorkspace) throw new Error("designSystem requires a matching tidal.wasm");
+    if (options === undefined) return this.#defaultSystem ??= new DesignSystem(key, this, {});
+    if (systemConfig.get(options)?.ui === this) return options;
+    const system = new DesignSystem(key, this, options);
+    this.#open();
+    return system;
+  }
+
+  workspacePanel(bounds, title, system) {
+    return this.#paintWorkspace(this, bounds, "panel", { strings: [title] }, system);
+  }
+  workspaceHeading(bounds, heading, system) {
+    this.#paintWorkspace(this, bounds, "heading", workspaceHeading(heading), system);
+  }
+  workspaceRow(bounds, row, system) {
+    return this.#paintWorkspace(this, bounds, "row", workspaceRow(row), system);
+  }
+  #paintWorkspace(parent, bounds, kind, args, config) {
+    const system = this.designSystem(config);
+    const area = cellRect(parent, bounds);
+    this.#open();
+    const frame = workspaceFrame(system, area, args);
+    const { box, system: ptr, options, data, out } = frame;
+    let result;
+    if (kind === "panel") {
+      const text = data.getUint32(options, true), len = data.getUint32(options + 4, true);
+      if (!this.#wasm.tidal_workspace_panel(this.#ptr, box, ptr, text, len, out))
+        throw new RangeError("Invalid workspace panel title");
+      result = readRect(data, out);
+    } else if (kind === "heading") {
+      if (!this.#wasm.tidal_workspace_heading(this.#ptr, box, ptr, options))
+        throw new RangeError("Invalid workspace heading");
+    } else {
+      result = runWorkspaceRow(frame, this.#ptr);
+    }
+    this.#coverEditor(area.x, area.y, area.width, kind === "panel" ? area.height : Math.min(area.height, 1));
+    return result;
   }
 
   oklchFromRGB(color) {
@@ -1085,7 +1130,52 @@ export class Tidal {
 
 const themePresets = ["default", "dusk", "highContrastDark", "highContrastLight", "paper", "harbor"];
 const designRoles = ["text", "muted", "accent", "border", "surface", "control", "keycap", "selection", "progress"];
-const designStates = ["hovered", "selected", "focused", "pressed", "disabled"];
+const systemConfig = new WeakMap();
+
+function workspaceFrame(system, area, args) {
+  const config = systemConfig.get(system);
+  const wasm = inputCore(config.ui);
+  if (!wasm) throw new Error("Tidal screen is closed");
+  return { wasm, ...packWorkspace(config, wasm.memory, count => screenScratch(config.ui, count), area, args) };
+}
+
+function runWorkspaceRow({ wasm, system, box, options, out, data }, ctx) {
+  if (!wasm.tidal_workspace_row(ctx, box, system, options, out))
+    throw new RangeError("Invalid workspace row or UTF-8 match range");
+  return { label: readRect(data, out), meta: readRect(data, out + 16),
+    labelCells: data.getUint32(out + 32, true), clipped: !!data.getUint32(out + 36, true) };
+}
+
+export class DesignSystem {
+  constructor(token, ui, options) {
+    if (token !== key) throw new TypeError("Use ui.designSystem(options)");
+    const { header, patches, values } = prepareSystem(options, () => ui.themePreset("harbor"));
+    systemConfig.set(this, { ui, header, patches });
+    Object.assign(this, values);
+    Object.freeze(this);
+  }
+  style(part, state = {}) {
+    const id = designPart(part), bits = designState(state);
+    const { wasm, system, data, out } = workspaceFrame(this);
+    if (!wasm.tidal_system_style(system, id, bits, out)) throw new Error("Tidal system style failed");
+    return { fg: data.getUint32(out, true), bg: data.getUint32(out + 4, true), attrs: data.getUint32(out + 8, true) };
+  }
+  spacing(width) {
+    uint(width, "width", 8192);
+    const { wasm, system, data, out } = workspaceFrame(this);
+    if (!wasm.tidal_system_spacing(system, width, out)) throw new Error("Tidal system spacing failed");
+    return { inset: data.getUint32(out, true), gap: data.getUint32(out + 4, true) };
+  }
+  split(area, options = {}) {
+    const { wasm, system, box, options: args, data, out } =
+      workspaceFrame(this, workspaceBounds(area), { words: workspaceOptions(options) });
+    if (!wasm.tidal_workspace_split(box, system, args, out)) throw new RangeError("Invalid workspace split bounds");
+    return { list: readRect(data, out), detail: data.getUint32(out + 32, true) ? readRect(data, out + 16) : null };
+  }
+  measureRow(area, row) {
+    return runWorkspaceRow(workspaceFrame(this, workspaceBounds(area), workspaceRow(row)), 0);
+  }
+}
 
 function readTheme(w, ptr) {
   const out = new DataView(w.memory.buffer, ptr, 24);
@@ -1166,6 +1256,17 @@ export class Region {
   get supportsRestyle() { return this.#ui.supportsRestyle; }
   get supportsHintBar() { return this.#ui.supportsHintBar; }
   get supportsDesign() { return this.#ui.supportsDesign; }
+  get supportsWorkspace() { return this.#ui.supportsWorkspace; }
+  designSystem(options) { return this.#ui.designSystem(options); }
+  workspacePanel(bounds, title, system) {
+    return paintWorkspace(this.#ui, this, bounds, "panel", { strings: [title] }, system);
+  }
+  workspaceHeading(bounds, heading, system) {
+    paintWorkspace(this.#ui, this, bounds, "heading", workspaceHeading(heading), system);
+  }
+  workspaceRow(bounds, row, system) {
+    return paintWorkspace(this.#ui, this, bounds, "row", workspaceRow(row), system);
+  }
   get supportsLayers() { return this.#ui.supportsLayers; }
   captureLayer(bounds) { return this.#ui.captureLayer(cellRect(this, bounds)); }
   drawLayer(layer, options) { paintLayer(layer, this, options); }
@@ -3333,19 +3434,40 @@ export class Viewport {
   }
 }
 
+function checkPalette(options) {
+  if (options.system !== undefined && options.theme !== undefined)
+    throw new TypeError("Use either system or theme at each level");
+}
+
 function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.height,
-                              theme, focus } = {}, trace) {
+                              theme, system, focus } = {}, trace) {
   uint(x,"x"); uint(y,"y"); uint(width,"width"); uint(height,"height");
   const w = Math.min(width, ui.width - x), h = Math.min(height, ui.height - y);
-  const base = palette(defaultTheme, theme);
+  if (system !== undefined) {
+    checkPalette({ system, theme });
+    system = ui.designSystem(system);
+  }
+  const base = system?.theme ?? palette(defaultTheme, theme);
   if (focus && !(focus instanceof Focus)) throw new TypeError("Expected a Focus controller");
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
   if (ctx.records) ctx.layout = layoutFrame(ui);
   const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
+  if (system) {
+    parent.system = system;
+    parent.style = system.style("body");
+    parent.edge = base.edge;
+  }
   if (w > 0 && h > 0) {
-    if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
+    // Clear the full allocation even if the root requests a smaller size.
+    let bg = parent.style.bg;
+    if (node.options.system !== undefined) {
+      checkPalette(node.options);
+      ctx.rootSystem = ui.designSystem(node.options.system);
+      bg = ctx.rootSystem.style("body").bg;
+    }
+    if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? bg });
     visit(ctx, node, x, y, w, h, parent, 0);
   } else if (!trace) clipped(ctx, node, {}, 0);
   if (ctx.records) {
@@ -3374,21 +3496,64 @@ function disabledAttrs(ui, { bg, surface, muted }) {
   return Attr.italic;
 }
 
+// Preserve separate title, surface and border patches. An explicit background
+// or border replaces the final color, including after translucent patches.
+function panelSystem(ui, rec, focused) {
+  const { system, theme, node, disabled, overrides } = rec;
+  const border = focused ? theme.accent : node.options.border;
+  const bg = overrides?.bg;
+  if (bg === undefined && border === undefined && !disabled) return system;
+  const styles = { ...system.styles };
+  if (bg !== undefined) {
+    const body = system.style("body");
+    styles.body = { ...styles.body, fg: body.fg, bg, opacity: 255 };
+  }
+  if (bg !== undefined || border !== undefined) {
+    const rule = system.style("rule");
+    styles.rule = { ...styles.rule, fg: border ?? rule.fg, bg: bg ?? rule.bg, opacity: 255 };
+  }
+  if (bg !== undefined || disabled) {
+    const title = system.style("title", { disabled });
+    styles.title = { fg: title.fg, bg: bg ?? title.bg, add: title.attrs, remove: 63 };
+  }
+  return ui.designSystem({ theme, density: system.density, styles });
+}
+
+function systemButton(rec, focused) {
+  const { system, disabled, overrides } = rec;
+  const pressed = !!rec.armed;
+  const base = system.style("button", { disabled, focused, pressed });
+  if (!overrides) return base;
+  // Match legacy button overrides while retaining the interaction cues.
+  const active = focused || disabled || pressed;
+  return {
+    fg: active ? base.fg : overrides.fg ?? base.fg,
+    bg: rec.node.options.bg ?? base.bg,
+    attrs: active ? base.attrs | flags(overrides.attrs ?? 0) : overrides.attrs ?? base.attrs,
+  };
+}
+
 function paint(ui, rec, focused) {
   const { node, x, y, w, h, style, theme } = rec;
   const o = node.options;
   if (node.kind === "modal" || node.kind === "box") {
-    ui.panel(x, y, w, h, { fg: focused ? theme.accent : o.border ?? rec.edge ?? theme.accent, bg: style.bg });
+    if (rec.system)
+      ui.workspacePanel({ x, y, width: w, height: h }, o.title ?? "", panelSystem(ui, rec, focused));
+    else ui.panel(x, y, w, h, { fg: focused ? theme.accent : o.border ?? rec.edge ?? theme.accent, bg: style.bg });
     return;
   }
   if (node.kind === "button") {
-    const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
-    const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
-    // Reverse also leaves a visible cursor on terminals without color.
-    let attrs = focused ? Attr.reverse | Attr.bold
-      : rec.disabled ? flags(style.attrs) | disabledAttrs(ui, theme) : style.attrs;
-    if (rec.armed) attrs = flags(attrs) | Attr.underline;
-    const label = { fg, bg, attrs };
+    let label;
+    if (rec.system) label = systemButton(rec, focused);
+    else {
+      const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
+      const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
+      // Reverse also leaves a visible cursor on terminals without color.
+      let attrs = focused ? Attr.reverse | Attr.bold
+        : rec.disabled ? flags(style.attrs) | disabledAttrs(ui, theme) : style.attrs;
+      if (rec.armed) attrs = flags(attrs) | Attr.underline;
+      label = { fg, bg, attrs };
+    }
     ui.fill(x, y, w, h, " ", label);
     const span = textSpan(ui, rec);
     ui.text(span.x, span.y, node.value, { ...label, maxWidth: span.w });
@@ -3397,6 +3562,7 @@ function paint(ui, rec, focused) {
   if (rec.fill || node.kind === "view") ui.fill(x, y, w, h, " ", style);
   if (node.kind === "view") {
     const bounds = { x, y, width: w, height: h, focused, disabled: rec.disabled, theme, style };
+    if (rec.system) bounds.system = rec.system;
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");
@@ -3405,6 +3571,11 @@ function paint(ui, rec, focused) {
     if (rec.disabled && ui.supportsRestyle &&
         (typeof painter.inputKey === "symbol" || painter instanceof Picker || painter instanceof Slider))
       ui.restyle({ x, y, width: w, height: h, add: disabledAttrs(ui, theme) });
+    // Apply only the requested patch. The editor owns caret and selection.
+    const field = rec.system?.styles.field;
+    if (field && (painter instanceof TextArea ||
+        (typeof painter.inputKey === "symbol" && typeof painter.canSubmit === "boolean")))
+      ui.restyle({ ...field, x, y, width: w, height: painter instanceof TextArea ? h : 1 });
     return;
   }
   if (node.kind === "text") {
@@ -3429,6 +3600,7 @@ function registerDialog(ctx, rec) {
 // static children in paint order, without measuring, painting or creating rows.
 function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
+  checkPalette(node.options);
   disabled ||= node.options.disabled;
   if (node.kind === "virtual" && !ctx.trace && !ctx.probe && node.options.viewport instanceof Viewport)
     listBindings.set(node.options.viewport, null);
@@ -3462,17 +3634,41 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   if (!w || !h) return clipped(ctx, node, parent, depth);
   if (ctx.trace) ctx.trace.push({ kind: node.kind, id: o.id, depth, x, y, width: w, height: h });
   if (node.kind === "spacer") return;
-  const theme = palette(parent.theme, o.theme);
-  const style = { fg: o.fg ?? o.theme?.fg ?? parent.style.fg,
-                  bg: o.bg ?? o.theme?.bg ?? parent.style.bg,
-                  attrs: o.attrs ?? o.theme?.attrs ?? parent.style.attrs };
-  const rec = { node, x, y, w, h, style, theme, disabled: !!(parent.disabled || o.disabled),
+  checkPalette(o);
+  let system;
+  if (o.system !== undefined)
+    system = depth === 0 && ctx.rootSystem ? ctx.rootSystem : ctx.ui.designSystem(o.system);
+  else if (o.theme === undefined) system = parent.system;
+  const theme = system?.theme ?? palette(parent.theme, o.theme);
+  const disabled = !!(parent.disabled || o.disabled);
+  let inherited = parent.style;
+  let overrides;
+  if (system) {
+    if (o.system !== undefined) inherited = system.style("body");
+    else overrides = parent.overrides;
+    // Track only explicit inks. A semantic part replaces the inherited body
+    // defaults while respecting local and ancestor style overrides.
+    if (o.fg !== undefined || o.bg !== undefined || o.attrs !== undefined)
+      overrides = { fg: o.fg ?? overrides?.fg, bg: o.bg ?? overrides?.bg, attrs: o.attrs ?? overrides?.attrs };
+    if (node.kind === "text" && (o.part !== undefined || disabled))
+      inherited = system.style(o.part ?? "body", { disabled });
+  } else if (parent.system) inherited = theme;
+  const style = { fg: overrides?.fg ?? o.fg ?? o.theme?.fg ?? inherited.fg,
+                  bg: overrides?.bg ?? o.bg ?? o.theme?.bg ?? inherited.bg,
+                  attrs: overrides?.attrs ?? o.attrs ?? o.theme?.attrs ?? inherited.attrs };
+  const rec = { node, x, y, w, h, style, theme, disabled,
     // An explicit edge opts into the widget palette. Keep legacy layouts
     // with only fg/bg overrides and the default theme byte-for-byte stable.
     edge: o.theme === defaultTheme ? undefined : o.theme?.edge ?? parent.edge,
     fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
     parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog,
     rowList: node.kind === "modal" ? undefined : parent.rowList };
+  if (system) {
+    rec.system = system;
+    rec.overrides = overrides;
+    rec.edge = theme.edge;
+    if (o.system !== undefined) rec.fill = true;
+  }
   if (node.kind === "modal") registerDialog(ctx, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {

@@ -2,8 +2,8 @@
 import type { Tidal } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { TestScreen } from "tidal-kit/testing";
-import { View, useApp } from "tidal-kit-react";
-import { view, type Setup } from "tidal-kit-solid";
+import { Box, Text, View, useApp, type DesignSystem } from "tidal-kit-react";
+import { box, text, view, type DesignSystemOptions, type Setup } from "tidal-kit-solid";
 
 declare const ui: Tidal;
 const line = new LineEditor();
@@ -35,3 +35,17 @@ export function Field() {
 export const setup: Setup = ({ ui, focus }) => () =>
   view(line, { id: "q", width: focus.bounds("q")?.width ?? ui.width });
 await TestScreen.create({ draw() {}, onDispose(screen) { screen.measure("海"); } });
+
+const options: DesignSystemOptions = { styles: { title: { fg: 0xabcdef } } };
+const system: DesignSystem = ui.designSystem(options);
+<Box system={system} title="Editor">
+  <Text part="title">Name</Text>
+  <View painter={line} id="name" />
+  <View painter={(screen, cell) => screen.text(cell.x, cell.y, "Ready", cell.system?.style("success"))} />
+</Box>;
+ui.draw(box({ system: options, title: "Editor" }, text("Name", { part: "title" }), view(line, { id: "name" })));
+ui.draw(text("Ready", { part: "success" }), { system });
+// @ts-expect-error Semantic role names are checked by the core and both adapters.
+<Text part="notAPart">Unknown</Text>;
+// @ts-expect-error A system does not make an interactive editor anonymous.
+view(line, { system });
