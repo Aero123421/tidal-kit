@@ -22,8 +22,24 @@ pub fn snap(s: []const u8, offset: usize, right: bool) usize {
 }
 
 pub fn boundary(s: []const u8, at: usize, left: bool, by_word: bool) usize {
-    if (by_word) return snap(s, word(s, at, left), !left);
-    if (!left) return following(s, at);
+    if (by_word) return word(s, at, left);
+    return if (left) preceding(s, at) else following(s, at);
+}
+
+fn regional(bytes: *const [4]u8) bool {
+    // U+1F1E6..U+1F1FF, exactly four UTF-8 bytes.
+    return std.mem.eql(u8, bytes[0..3], "\xf0\x9f\x87") and bytes[3] >= 0xa6 and bytes[3] <= 0xbf;
+}
+
+fn preceding(s: []const u8, at: usize) usize {
+    // A known boundary *inside* a regional-indicator run implies an
+    // even prefix. Step over a pair without recounting the entire run.
+    // Require a third indicator before the cursor so the first pair
+    // still picks up any Prepend characters. At the end (possibly odd)
+    // or after a suffix, previous() resolves the full context once.
+    if (at >= 12 and s.len - at >= 4 and regional(s[at..][0..4]) and
+        regional(s[at - 4 ..][0..4]) and regional(s[at - 8 ..][0..4]) and regional(s[at - 12 ..][0..4]))
+        return at - 8;
     return grapheme.previous(s[0..at]);
 }
 
@@ -31,48 +47,79 @@ fn following(s: []const u8, at: usize) usize {
     return at + (grapheme.next(s[at..]) orelse 0);
 }
 
-// Keep ASCII identifier rules. Of the Unicode White_Space characters,
-// only space separators can occur here in addition to ASCII whitespace.
-fn wordSeparator(cp: u21) bool {
-    if (cp < 128) return !std.ascii.isAlphanumeric(@intCast(cp)) and cp != '_';
-    return uni.spaceSeparator(cp);
+// Keep ASCII identifier rules and Unicode space separators. A separator
+// can have preceding Prepend characters and marks in later display glyphs.
+fn wordSeparator(cluster: []const u8) bool {
+    var it = std.unicode.Utf8View.initUnchecked(cluster).iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp < 128) return !std.ascii.isAlphanumeric(@intCast(cp)) and cp != '_';
+        if (uni.spaceSeparator(cp)) return true;
+    }
+    return false;
 }
 
 fn word(s: []const u8, at: usize, left: bool) usize {
     var i = at;
     if (left) {
-        // Walk valid UTF-8 backwards once. Calling previous() per glyph
-        // can repeatedly rescan a long run of flags or combining marks.
-        var end = i;
+        var found_word = false;
         while (i != 0) {
-            const limit = i;
-            i -= 1;
-            while (s[i] & 0xc0 == 0x80) i -= 1;
-            const cp = if (s[i] < 128) s[i] else std.unicode.utf8Decode(s[i..limit]) catch unreachable;
-            if (!wordSeparator(cp)) continue;
-            // A separator is always a base. Skip its attached marks
-            // too, so a selection cannot start inside a display glyph.
-            const after = following(s, i);
-            if (after < end) return after;
-            end = i;
+            const start = preceding(s, i);
+            if (!wordSeparator(s[start..i])) {
+                found_word = true;
+            } else if (found_word) break;
+            i = start;
         }
-        return 0;
+        return i;
     }
 
     var separators = false;
     while (i < s.len) {
-        const g = uni.next(s[i..]).?;
-        // next() renders tabs and line breaks as replacement characters.
-        const cp = if (s[i] < 128) s[i] else g.cp;
-        if (wordSeparator(cp)) {
+        const end = following(s, i);
+        if (wordSeparator(s[i..end])) {
             separators = true;
         } else if (separators) break;
-        i += g.len;
+        i = end;
     }
     return i;
 }
 
-test "every horizontal motion lands on the expected glyph in mixed runs" {
+test "word movement skips separators with multiple display glyphs in either direction" {
+    const t = std.testing;
+    for ([_][]const u8{ " \u{200d}", " ि", "　" ++ "\u{301}" ** 4, ".\u{903}", "\u{d4e} ", "\u{d4e}　" }) |sep| {
+        var buf: [48]u8 = undefined;
+        const s = try std.fmt.bufPrint(&buf, "a{s} b", .{sep});
+        const next_word = s.len - 1;
+        try t.expectEqual(next_word, boundary(s, 0, false, true));
+        try t.expectEqual(next_word, boundary(s, 1, false, true));
+        try t.expectEqual(next_word, boundary(s, s.len, true, true));
+        try t.expectEqual(0, boundary(s, next_word, true, true));
+    }
+}
+
+test "walking flag pairs preserves an initial Prepend, odd tails and attached marks" {
+    const t = std.testing;
+    const head = "x \u{d4e}";
+    const flags = "🇦🇿" ** 9;
+    for (1..19) |count| {
+        for ([_][]const u8{ "", "\u{301}", "\u{200d}", "\u{301}\u{200d}" }) |suffix| {
+            var buf: [96]u8 = undefined;
+            const s = try std.fmt.bufPrint(&buf, head ++ "{s}{s}!", .{ flags[0 .. count * 4], suffix });
+            var end = s.len - 1;
+            try t.expectEqual(2, boundary(s, end, true, true));
+            try t.expectEqual(s.len, boundary(s, 2, false, true));
+            var pairs = (count + 1) / 2;
+            while (pairs > 0) {
+                pairs -= 1;
+                const start = if (pairs == 0) 2 else head.len + 8 * pairs;
+                try t.expectEqual(start, boundary(s, end, true, false));
+                try t.expectEqual(end, boundary(s, start, false, false));
+                end = start;
+            }
+        }
+    }
+}
+
+test "every horizontal motion lands on the expected grapheme in mixed runs" {
     // Build an independent reference table with explicit byte boundaries
     // and classes. Include separators that occupy more than one scalar.
     const Sample = struct { bytes: []const u8, sep: bool = false };

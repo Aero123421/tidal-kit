@@ -591,7 +591,12 @@ pub const Editor = struct {
     /// Move to a byte offset, snapping left to a full grapheme. Set extend to
     /// keep the original anchor while moving either end of a selection.
     pub fn moveTo(self: *Editor, offset: usize, extend: bool) void {
-        const at = motion.snap(self.text(), offset, false);
+        self.seek(motion.snap(self.text(), offset, false), extend);
+    }
+
+    // Offsets from horizontal movement or an existing selection are
+    // already grapheme boundaries. Rechecking can rescan a run of flags.
+    fn seek(self: *Editor, at: usize, extend: bool) void {
         const anchor = self.anchor orelse self.cursor;
         self.anchor = if (extend and anchor != at) anchor else null;
         self.cursor = at;
@@ -722,7 +727,7 @@ pub const Editor = struct {
                     (if (left) range.start else range.end)
                 else
                     motion.boundary(self.text(), self.cursor, left, by_word);
-                self.moveTo(target, extend);
+                self.seek(target, extend);
             },
             .backspace, .delete => if (self.anchor != null) {
                 self.erase(range.start, range.end);
@@ -969,6 +974,29 @@ test "editor validates atomically, navigates glyphs and scrolls" {
     try std.testing.expectEqualStrings("A猫", e.text());
     try expect(e.handle(.{ .code = .char, .cp = 'u', .mods = .{ .ctrl = true } }));
     try expect(!e.handle(.{ .code = .tab }) and e.text().len == 0);
+}
+
+test "keys traverse a long line of flags while public byte offsets still snap" {
+    const flags = "🇨🇦" ** 2048;
+    var storage: [flags.len]u8 = undefined;
+    var e = Editor.init(&storage);
+    try expect(e.set(flags));
+    const mid = flags.len / 2;
+    e.moveTo(mid + 5, false);
+    try expect(e.cursor == mid);
+    try e.selectBytes(mid + 4, mid + 4);
+    try expect(e.cursor == mid);
+    e.moveTo(std.math.maxInt(usize), false);
+    var pos: usize = flags.len;
+    while (pos > 0) : (pos -= 8) {
+        try expect(e.handle(.{ .code = .left, .mods = .{ .shift = true } }));
+        try expect(e.cursor == pos - 8 and e.anchor == flags.len);
+    }
+    while (pos < flags.len) : (pos += 8) {
+        try expect(e.handle(.{ .code = .right, .mods = .{ .shift = true } }));
+        try expect(e.cursor == pos + 8);
+    }
+    try expect(e.anchor == null);
 }
 
 test "editor cursor and scroll stay on glyph boundaries through mixed edits" {
