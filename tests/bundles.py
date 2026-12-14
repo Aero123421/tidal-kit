@@ -170,6 +170,8 @@ def endurance(reports, version, seconds, *, suffix=""):
         cells[:-1], r"elapsed_ms=(\d+) frames=(\d+) bytes=(\d+) epochs=(\d+) peak_arena=(\d+)")
     if elapsed < seconds * 1000 or not 0 < epochs <= frames <= written or not 0 < peak <= 768 * 1024:
         raise ValueError("Invalid grid soak totals")
+    if not (epochs - 1) * 1024 <= frames <= epochs * 1024:
+        raise ValueError("Frame count disagrees with the number of grid batches")
     images = (reports / f"images-pty{suffix}-{version}.txt").read_text(encoding="utf-8").splitlines()
     if len(images) < seconds // 120 or not re.fullmatch(r"scaled_frames=[1-9]\d*", images[-2]):
         raise ValueError("Incomplete image output or missing scale change")
@@ -181,13 +183,32 @@ def endurance(reports, version, seconds, *, suffix=""):
     session = json.loads((reports / f"session{suffix}-{version}.json").read_bytes())
     setup, run = session["setup"], session["run"]
     transcript, deck, traffic = session["transcript"], session["imageDeck"], session["traffic"]
+    work = session["workMs"]
     if (session["version"] != version or setup["requestedSeconds"] != seconds or run["seconds"] < seconds
-            or run["frames"] <= 0 or run["frames"] != session["workMs"]["all"]["count"]
+            or run["frames"] <= 0 or run["frames"] != work["all"]["count"]
             or not 0 < transcript["peakBytes"] <= setup["transcriptLimits"]["maxBytes"]
             or not 0 < transcript["peakEntries"] <= setup["transcriptLimits"]["maxEntries"]
             or not 0 < deck["peakCachedBytes"] <= setup["imageLimits"]["maxBytes"]
             or deck["cachedBytesAfterDestroy"] or not traffic["stableFrames"] or traffic["stableImageBytes"]):
         raise ValueError("Incomplete session replay or cache limits exceeded")
+    # The replay loads one PNG per cycle. The other frames either zoom or
+    # change only the text. Match the three groups to the timing samples.
+    if (setup["targetFps"] != 30 or setup["imageCycleFrames"] != 32
+            or deck["decoded"] != (run["frames"] + 31) // 32
+            or work["png"]["count"] != deck["decoded"]
+            or work["text"]["count"] != traffic["stableFrames"]
+            or deck["decoded"] + run["zooms"] + traffic["stableFrames"] != run["frames"]
+            or not 0 < deck["bytes"] == traffic["imageBytes"]
+            or not 0 < deck["sent"] == traffic["uploadedTiles"]):
+        raise ValueError("Session workload disagrees with the timing or transfer counts")
+    samples = session["memory"]["samples"]
+    if (len(samples) != 12 or samples[-1]["frames"] != run["frames"]
+            or samples[-1]["seconds"] < seconds
+            or any(s["rss"] <= 0 or s["transcriptBytes"] > transcript["peakBytes"]
+                   or s["cachedImageBytes"] > deck["peakCachedBytes"] for s in samples)
+            or any(a["frames"] >= b["frames"] or a["seconds"] >= b["seconds"]
+                   for a, b in zip(samples, samples[1:]))):
+        raise ValueError("Incomplete or inconsistent session memory samples")
     print(f"PASS {seconds}s each of grid rendering, image output and session replay")
 
 
