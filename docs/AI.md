@@ -9,6 +9,8 @@ The [Tidal Kit skill](../skills/tidal-kit/SKILL.md) teaches a coding assistant h
 3. For an assistant without skill discovery, give it the path to `SKILL.md` in your prompt. Include the app directory and the SDK location. If you move the skill away from its SDK, give the new SDK path explicitly.
 4. Use sample data and run the resulting tests yourself before connecting the app to real systems. A terminal may retain a transcript. Keep secrets and customer data out of test fixtures, examples and shared snapshots.
 
+With Node.js 20+ in the SDK root, use `node tools/help.mjs --json go TextArea` to get local source paths and heading line numbers. Use `--print` for the matching Markdown. Consult the [offline manual](MANUAL.md) for search filters and exit codes.
+
 ## Pick a starting point
 
 Use [the toolchain check](DOCTOR.md) from the full SDK. For an existing Rust or Go app, the [local library generator](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) creates a dependency without editing your manifest. The library-only output has no sample app or skill. For a new Zig, Rust or Go app, choose `counter`, `projects`, `jobs` or `compose`. Pick the closest interaction first and make the starter tests pass before replacing the data. The [documentation map](README.md) covers each host’s feature set.

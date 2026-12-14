@@ -4,6 +4,8 @@
 
 Start with a [working app](STARTERS.md) or [check your toolchain](DOCTOR.md). Tidal Kit 2.0.0 is an unpublished candidate. Commands that use `dist/` assume an unpacked full SDK or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
 
+Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) opens a matching example, follows links and sends a selected section to stdout. [日本語で検索する](MANUAL.ja.md)
+
 ## Choose your entry point
 
 | Host | What it provides | Begin here |
@@ -22,6 +24,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
+| Build a searchable help viewer | [Manual](MANUAL.md) · [日本語](MANUAL.ja.md) | [Search and navigation](../tools/manual/reader.mjs) · [Clickable spans](../tools/manual/article.mjs) |
 | Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
 | Fill paths or stroke arcs with color ramps | [Gradients and arcs](PAINTS.md) · [日本語](PAINTS.ja.md) | [A 24-hour dial](../examples/quiet-hours/dial.mjs) · [Cross-language pixel tests](../tests/image_parity.py) |
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |

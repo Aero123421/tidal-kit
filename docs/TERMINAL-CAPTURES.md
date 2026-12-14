@@ -4,9 +4,10 @@ The PNGs below are **window captures of running programs**. Each program draws i
 
 ## Run the programs
 
-From a checkout, run Quiet hours with Node.js 20+ or build the remaining examples with Zig 0.14.1. For the RGB examples, run the programs in a local Kitty terminal with normal stdin and stdout. Use the default font size in your own terminal if you just want to try the interface.
+From a checkout, run the manual and Quiet hours with Node.js 20+ or build the remaining examples with Zig 0.14.1. For the RGB examples, run the programs in a local Kitty terminal with normal stdin and stdout. Use the default font size in your own terminal if you just want to try the interface.
 
 ```sh
+node tools/help.mjs python pick_many
 node examples/quiet-hours.mjs
 zig build apps -Doptimize=ReleaseSafe
 zig-out/bin/inspect
@@ -23,6 +24,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
 | --- | --- | --- |
+| [SDK manual](MANUAL.md) | Check the [results and Python excerpt](manual.png). Press **n** to see the next match. | The article occupies both columns. The selected match stays visible. Restore the width, then press **q**. |
 | [Quiet hours](QUIET-HOURS.md) | Compare [Kitty](quiet-hours.png), [`--images=cells`](quiet-hours-cells.png) and [`--images=sixel:12x24` in xterm](quiet-hours-sixel.png). Press **Tab**, then **Down**. | The [compact clock](quiet-hours-narrow.png) shows 06:15 the next day. Restore the width and check both times. |
 | [Plot](PLOT.md) | Compare [Kitty](plot.png), [`--images=cells`](plot-cells.png) and [`--images=sixel:12x24` in xterm](plot-sixel.png). Press **+** at 502 nm. | The [narrow window](plot-narrow.png) keeps the 502 nm reading and all three series. Returning to 96 × 24 restores the zoomed image exactly. |
 | [Inspect](INSPECT.md) | [Wipe centered](inspect.png) at 50%. Press **d** for [Changes](inspect-difference.png), then **w**. | [The map fits](inspect-narrow.png), with the same point on the divider. |

@@ -8,9 +8,9 @@ Run [Plot](PLOT.md) to zoom into a measurement, inspect a missing sample or send
 
 [![Three spectra rendered as Braille in a terminal](plot-cells.png)](PLOT.md)
 
-## From data to dots
+## Draw a scatter plot in Zig
 
-The test below uses two horizontal and four vertical dots per terminal cell. Larger values go up because the vertical range descends. One measurement is zero. The log axis rejects it, so three dots appear.
+This Zig scatter plot uses two horizontal and four vertical dots per terminal cell. Larger values go up because the vertical range descends. One measurement is zero. The log axis rejects it, so three dots appear.
 
 ```zig
 const std = @import("std");

@@ -4,6 +4,8 @@
 
 A help viewer needs to answer two questions quickly. Which lines fit on this page? What did the reader click? `Document` indexes immutable UTF-8 once at the pane width. Repaint the visible rows, map a click back to a source range and keep links active when the text wraps.
 
+Try the [interactive manual](MANUAL.md) with `node tools/help.mjs`. Follow a link, resize and return with ←. The [navigation code](../tools/manual/reader.mjs) keeps the reading position and checks clicks against the last painted document.
+
 ## Choose a line break
 
 For mixed East Asian and Latin text, try `.prose` in Zig or `"prose"` in JS, TypeScript or Python. The other spellings are `Wrap::Prose` in Rust, `tidal.WrapProse` in Go and `TIDAL_WRAP_PROSE` in C. Use the same mode to measure, draw and reflow.
