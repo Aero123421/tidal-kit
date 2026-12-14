@@ -4,6 +4,10 @@
 
 A recording starts at 09:00:00. Its first four observations arrive at 0, 1, 10 and 100 seconds. On a 600-pixel span they belong at **0, 6, 60 and 600**. Give a linear scale the timestamps and the available width. For latency spanning several orders of magnitude, use a second logarithmic scale for height.
 
+Run [Plot](PLOT.md) to zoom into a measurement, inspect a missing sample or send original rows down a pipe. This is the cell rendering of its built-in dataset.
+
+[![Three spectra rendered as Braille in a terminal](plot-cells.png)](PLOT.md)
+
 ## From data to dots
 
 The test below uses two horizontal and four vertical dots per terminal cell. Larger values go up because the vertical range descends. One measurement is zero. The log axis rejects it, so three dots appear.
@@ -31,6 +35,31 @@ test "irregular samples in a Braille plot" {
     var labels: [4]f64 = undefined;
     try std.testing.expectEqualSlices(f64, &.{ 1, 10, 100, 1000 }, latency.ticks(&labels));
 }
+
+test "retain column extrema, lift at gaps, pick a hidden sample" {
+    var grid = try ui.Grid.init(std.testing.allocator, 32, 6);
+    defer grid.deinit();
+    const dots = ui.graphics.Pixels.braille(grid.canvas());
+    const index = ui.Series.init(&.{ 0, 1, 2, 3, 4, 5, 100, 1000 }).?;
+    const ys = [_]f64{ 2, 9, 4, std.math.nan(f64), 1, 8, 6, 2 };
+    const x = ui.Scale.init(.linear, 0, 1000, 0, 63).?;
+    const y = ui.Scale.init(.linear, 1, 9, 23, 0).?;
+    var path = index.points(&ys, x, y).?;
+    var prev: ?ui.Series.Point = null;
+    var count: usize = 0;
+    while (path.next()) |p| : (count += 1) {
+        const col: i32 = @intFromFloat(@round(p.x));
+        const row: i32 = @intFromFloat(@round(p.y));
+        if (p.move) {
+            dots.plot(col, row, 0x99ddff);
+        } else {
+            dots.line(@intFromFloat(@round(prev.?.x)), @intFromFloat(@round(prev.?.y)), col, row, 0x99ddff);
+        }
+        prev = p;
+    }
+    try std.testing.expectEqual(6, count);
+    try std.testing.expectEqual(2, index.nearest(x, x.project(2).?).?);
+}
 ```
 
 `project` maps values to positions and `invert` turns positions back into values. Keep both coordinates in the same space. For a click on a terminal cell inside a plot, its horizontal center is `2 * column + 0.5` in Braille dot coordinates. For an RGB plot, convert the pointer into local image coordinates with a [pane map](PANES.md#size-a-drawing-surface) first.
@@ -53,3 +82,20 @@ Use finite, distinct endpoints on both intervals. Log domains must be positive. 
 **Leave room for labels.** Pass the number of labels that fit to `ticks`. It returns at most 256 distinct values in domain order. A single slot gives the start. Two or more slots fall back to both endpoints if there are too few useful steps. Format timestamps or units in your app and check the final display widths. A position rounded to a terminal column can represent many source values. Use `invert` to locate nearby observations, then show the original value.
 
 [Parity checks](../tests/scale_parity.py) compare the timestamp positions, NaN gaps, reversed log ticks and inverse mapping across all bindings.
+
+## Keep original rows for selection
+
+In the second test the first six timestamps round to the same dot column. `points` emits the first, minimum, maximum and last observation per rounded column, once each and in source order. The resulting indices are **0, 1, 4, 5, 6, 7**. The gap at 3 lifts the pen before point 4. A short run in a crowded column can disappear entirely. Use the original data for statistics and export.
+
+- Pass finite x values in nondecreasing order. Repeated timestamps are fine. Zig's `Series.init` validates and borrows this slice. Keep it immutable for O(log n) picks and heap-free iteration. C and the bindings validate input on every call and accept up to 1,048,576 rows.
+- `nearest` compares projected distances within the visible domain. Ties select the lowest index. The cursor can land on a missing y value. The first point and every point after a gap or an out-of-domain y begin a new stroke.
+- See [the chart cache](../examples/plot_graph.zig) and the [eight runnable clients](../tests/scale_parity) for implementation details.
+
+| Host | Path | Original row |
+| --- | --- | --- |
+| Zig | `index.points(ys, x, y)` | `index.nearest(x, position)` |
+| C | `tidal_series_points(&x, &y, xs, ys, n, out, capacity)` | `tidal_series_nearest(&x, xs, n, position)` |
+| Rust | `x.points(&y, &xs, &ys)?` | `x.nearest(&xs, position)?` |
+| Go | `x.Points(y, xs, ys)` | `x.Nearest(xs, position)` |
+| Python | `x.points(y, xs, ys)` | `x.nearest(xs, position)` |
+| JS / TS | `x.points(y, xs, ys)` | `x.nearest(xs, position)` |

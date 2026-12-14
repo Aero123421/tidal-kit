@@ -14,6 +14,7 @@ zig-out/bin/logs
 zig-out/bin/palette
 zig-out/bin/easing
 zig-out/bin/timings
+zig-out/bin/plot
 zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
   docs/timings.png docs/sheet.png docs/logs.png docs/inspect-help.png \
   docs/inspect-difference.png
@@ -21,6 +22,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
 | --- | --- | --- |
+| [Plot](PLOT.md) | Compare [Kitty](plot.png), [`--images=cells`](plot-cells.png) and [`--images=sixel:12x24` in xterm](plot-sixel.png). Press **+** at 502 nm. | The [narrow window](plot-narrow.png) keeps the 502 nm reading and all three series. Returning to 96 × 24 restores the zoomed image exactly. |
 | [Inspect](INSPECT.md) | [Wipe centered](inspect.png) at 50%. Press **d** for [Changes](inspect-difference.png), then **w**. | [The map fits](inspect-narrow.png), with the same point on the divider. |
 | Inspect with help | Press **h** at the initial position for [the keyboard panel](inspect-help.png). | Leave the panel open and resize back. Check that the map outside the panel matches the original. |
 | `inspect --images=cells` | [Portable map](inspect-cells.png) with terminal lettering | Zoom, then use **0** to fit. |
