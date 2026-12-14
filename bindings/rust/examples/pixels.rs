@@ -188,9 +188,10 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "--images=auto" => app.images = ImageProtocol::Auto,
             "--images=cells" => app.images = ImageProtocol::Cells,
             "--images=kitty" => app.images = ImageProtocol::Kitty,
+            "--images=sixel" => app.images = ImageProtocol::Sixel,
             _ => {
                 return Err(
-                    "usage: pixels [--images=auto|cells|kitty] [--hover] [--snapshot]".into(),
+                    "usage: pixels [--images=auto|cells|kitty|sixel] [--hover] [--snapshot]".into(),
                 )
             }
         }

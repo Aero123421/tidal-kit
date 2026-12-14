@@ -95,7 +95,7 @@ fn viewport_height(height: u32, inline_rows: u32) -> Result<u32> {
 impl<'a, A: App> TestScreen<'a, A> {
     /// Supply the physical terminal size and the tick interval used by [crate::run].
     /// Inline mode caps the grid height and disallows mouse reporting. As in
-    /// [crate::run], forced Kitty requires a full-screen session on standard I/O.
+    /// [crate::run], explicit Kitty or Sixel requires full-screen standard I/O.
     /// The harness validates these choices, then draws only cells on every host.
     pub fn new(app: &'a mut A, width: u32, height: u32, options: Options) -> Result<Self> {
         options

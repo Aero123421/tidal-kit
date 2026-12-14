@@ -15,6 +15,19 @@ use std::{
 #[derive(Default, Clone)]
 pub struct SessionOptions {
     pub options: Options,
+    /// Defaults to [ImageProtocol::Cells]. For a known Sixel terminal, use
+    /// a full-screen session and leave room below the image for a footer.
+    ///
+    /// ```
+    /// use tidal_kit::{Error, ImageProtocol, SessionOptions};
+    /// let mut options = SessionOptions {
+    ///     image_protocol: ImageProtocol::Sixel,
+    ///     ..Default::default()
+    /// };
+    /// // An inline prompt cannot own the full screen.
+    /// options.options.terminal.inline_rows = 4;
+    /// assert!(matches!(options.open(), Err(Error::InvalidTerminalOptions)));
+    /// ```
     pub image_protocol: ImageProtocol,
     pub mouse_options: MouseOptions,
     /// Deliver Ctrl+C as input instead of closing the session.

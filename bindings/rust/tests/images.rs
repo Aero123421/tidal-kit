@@ -152,11 +152,13 @@ impl App for Preview {
 #[test]
 fn headless_images_always_render_cells() -> Result<()> {
     assert_eq!(ImageProtocol::default(), ImageProtocol::Cells);
-    for protocol in [
-        ImageProtocol::Cells,
-        ImageProtocol::Auto,
-        ImageProtocol::Kitty,
+    for (protocol, wire) in [
+        (ImageProtocol::Cells, 0),
+        (ImageProtocol::Auto, 1),
+        (ImageProtocol::Kitty, 2),
+        (ImageProtocol::Sixel, 3),
     ] {
+        assert_eq!(protocol as u32, wire);
         let mut app = Preview(protocol);
         let mut screen = TestScreen::new(&mut app, 1, 1, Options::default())?;
         assert!(screen.step(Duration::ZERO)?.is_some());
@@ -166,7 +168,7 @@ fn headless_images_always_render_cells() -> Result<()> {
 }
 
 #[test]
-fn forced_kitty_rejects_unsupported_sessions_before_opening_terminal() {
+fn explicit_graphics_reject_unsupported_sessions_before_opening_terminal() {
     for terminal in [
         TerminalOptions {
             inline_rows: 1,
@@ -181,14 +183,16 @@ fn forced_kitty_rejects_unsupported_sessions_before_opening_terminal() {
             terminal,
             ..Default::default()
         };
-        assert_eq!(
-            run(&mut Preview(ImageProtocol::Kitty), options),
-            Err(Error::InvalidTerminalOptions)
-        );
-        assert!(matches!(
-            TestScreen::new(&mut Preview(ImageProtocol::Kitty), 1, 1, options),
-            Err(Error::InvalidTerminalOptions)
-        ));
+        for protocol in [ImageProtocol::Kitty, ImageProtocol::Sixel] {
+            assert_eq!(
+                run(&mut Preview(protocol), options),
+                Err(Error::InvalidTerminalOptions)
+            );
+            assert!(matches!(
+                TestScreen::new(&mut Preview(protocol), 1, 1, options),
+                Err(Error::InvalidTerminalOptions)
+            ));
+        }
         // Auto still allows a portable cell fallback in both sessions.
         assert!(TestScreen::new(&mut Preview(ImageProtocol::Auto), 1, 1, options).is_ok());
     }

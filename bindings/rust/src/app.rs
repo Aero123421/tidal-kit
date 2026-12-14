@@ -31,7 +31,8 @@ impl TerminalOptions {
     pub(crate) fn validate_session(self, mouse: bool, images: ImageProtocol) -> Result<()> {
         if self.inline_rows > 8192
             || (self.inline_rows != 0 && mouse)
-            || (images == ImageProtocol::Kitty && (self.inline_rows != 0 || self.controlling_tty))
+            || (matches!(images, ImageProtocol::Kitty | ImageProtocol::Sixel)
+                && (self.inline_rows != 0 || self.controlling_tty))
         {
             return Err(Error::InvalidTerminalOptions);
         }
@@ -79,10 +80,18 @@ pub enum ImageProtocol {
     Cells = 0,
     /// Use Kitty Graphics on recognized local terminals, otherwise use cells.
     /// Inline prompts, controlling TTYs, SSH and multiplexers use cells.
+    /// Never selects Sixel.
     Auto = 1,
     /// Request Kitty Graphics explicitly. Only use on known compatible
     /// terminals. Inline and controlling TTY sessions reject this option.
     Kitty = 2,
+    /// Request Sixel on full-screen standard I/O. Use only with private color
+    /// registers, cursor-relative graphics and text erasure. Inline and
+    /// controlling TTY sessions reject this option. Linux and macOS require
+    /// exact cell dimensions (1–256 pixels per axis) and at least six pixels
+    /// below the pane. Panes beyond 4,096 pixels per axis or 1,048,576 total,
+    /// monochrome sessions and other platforms use cells.
+    Sixel = 3,
 }
 
 /// How to request subcell input on Linux and macOS. All modes retain cell
@@ -154,7 +163,7 @@ pub trait App {
     ///
     /// Draw each image again on every frame. The runtime handles presentation
     /// and removes retired images. Up to eight panes can use pixels.
-    /// Partly covered panes can keep pixels in up to 16 visible rectangles
+    /// Partly covered Kitty panes can keep pixels in up to 16 visible rectangles
     /// if each cell spans whole pixels on both axes of the transferred bitmap.
     /// Other partial overlaps, low memory or monochrome rendering can cause
     /// a pane to use cells. [crate::TestScreen] always draws cells.
@@ -472,10 +481,13 @@ fn controlling_terminal_options() {
     };
     assert_eq!(term.validate(false, ImageProtocol::Cells), Ok(()));
     assert_eq!(term.validate(true, ImageProtocol::Auto), Ok(()));
-    assert_eq!(
-        term.validate(false, ImageProtocol::Kitty),
-        Err(Error::InvalidTerminalOptions)
-    );
+    for protocol in [ImageProtocol::Kitty, ImageProtocol::Sixel] {
+        assert_eq!(TerminalOptions::default().validate(false, protocol), Ok(()));
+        assert_eq!(
+            term.validate(false, protocol),
+            Err(Error::InvalidTerminalOptions)
+        );
+    }
     term.inline_rows = 6;
     for controlling in [false, true] {
         term.controlling_tty = controlling;

@@ -714,7 +714,7 @@ Capture allocates storage proportional to the clipped cell count. A pending high
 
 ### Opt into high-resolution panes
 
-Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when the app runner starts. This works with raw RGB and requires only the core library.
+Return `ImageProtocol::Auto` from `App::image_protocol` or set `SessionOptions::image_protocol` for a host-driven loop. The runtime reads the preference once at startup. This works with raw RGB and requires only the core library.
 
 ```rust
 use tidal_kit::{Action, App, Event, ImageOptions, ImageProtocol, Result, Tidal};
@@ -731,7 +731,12 @@ impl App for Preview {
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
-        ui.draw_rgb(ui.area(), &self.rgb, self.width, self.height, ImageOptions::default())
+        let mut area = ui.area();
+        if area.h > 1 {
+            area.h -= 1;
+            ui.text(0, area.h, "Any key to exit", Default::default())?;
+        }
+        ui.draw_rgb(area, &self.rgb, self.width, self.height, ImageOptions::default())
     }
 
     fn event(&mut self, event: Event) -> Action {
@@ -743,11 +748,15 @@ impl App for Preview {
 }
 ```
 
-`Auto` uses Kitty Graphics on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in a multiplexer, in an inline prompt or when using the controlling TTY. Existing apps default to `Cells`. Use `Kitty` only on a known compatible terminal. Forcing it with inline or controlling TTY options returns `Error::InvalidTerminalOptions`. A nonempty `NO_COLOR` starts the renderer in monochrome and keeps images in cells.
+`Cells` is the default. `Auto` uses Kitty Graphics on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in a multiplexer, in an inline prompt or when using the controlling TTY. It never selects Sixel. A nonempty `NO_COLOR` starts the renderer in monochrome and keeps images in cells.
+
+Request `ImageProtocol::Kitty` or `ImageProtocol::Sixel` only on a known compatible terminal. Both require full-screen standard I/O. Combining either with inline or controlling TTY options returns `Error::InvalidTerminalOptions` before opening the terminal.
+
+For Sixel, check that your terminal has private color registers, positions graphics at the cursor and erases them when text covers them. The runtime needs Linux or macOS and exact pixel dimensions from `TIOCGWINSZ`. The reported window must divide evenly into cells measuring 1–256 pixels on each axis. Reserve at least six pixels of space below the pane, typically one footer row as above. A pane wider or taller than 4,096 pixels or larger than 1,048,576 pixels uses cells. Missing measurements, insufficient space and other platforms also give cell output.
 
 Reissue each image inside every `App::draw`. The runtime manages up to eight pixel panes and removes retired placements. Extra images and panes that exceed memory limits use cells.
 
-Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+Draw menus and labels after the image. With Kitty Graphics, a partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
 
 Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 
@@ -762,7 +771,7 @@ cargo test --offline --features static,pixels
 cargo doc --offline --features static,pixels --no-deps
 ```
 
-The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output or `-- --images=kitty` on a known compatible terminal. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
+The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output. On a known compatible terminal append `-- --images=kitty` or `-- --images=sixel`. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
 
 Keep both static archives together. Linux and macOS use `libtidal_static.a` and `libtidal_pixels_static.a`. Windows x64 MSVC uses `tidal_static.lib` and `tidal_pixels_static.lib`. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
 
