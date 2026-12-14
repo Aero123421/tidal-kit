@@ -215,3 +215,27 @@ test "scrollbar tracks the thumb without checking rows and cancels on keyboard, 
     try t.expectEqual(R.ignored, m.handle(end));
     try verify(&m, &.{0}, 1);
 }
+
+test "a narrow multi picker keeps count and essential hints without advertising stale actions" {
+    var f = Fixture{};
+    var m = try f.init(&labels);
+    var grid = try core.Grid.init(t.allocator, 32, 5);
+    defer grid.deinit();
+    var bytes: [512]u8 = undefined;
+    const c = grid.canvas();
+    m.tab_hint = true;
+    m.draw(c, .{});
+    try t.expect(std.mem.endsWith(u8, bytes[0..snapshot.copy(&grid, &bytes)], "0 checked  Tab check  Enter  Esc"));
+    try t.expect(m.handle(shift(.enter)) == .ignored and m.total == 0);
+    m.tab_hint = false;
+    _ = m.handle(key(.f2));
+    m.draw(c, .{});
+    try t.expect(std.mem.indexOf(u8, bytes[0..snapshot.copy(&grid, &bytes)], "1 checked  F2 uncheck") != null);
+    _ = m.handle(char('z', false));
+    m.draw(c, .{});
+    const none = bytes[0..snapshot.copy(&grid, &bytes)];
+    try t.expect(std.mem.indexOf(u8, none, "1 checked  1 hidden") != null);
+    try t.expect(std.mem.indexOf(u8, none, "F2") == null and std.mem.indexOf(u8, none, "Enter") != null);
+    try t.expect(m.handle(shift(.enter)) == .ignored);
+    try t.expect(m.handle(key(.enter)) == .confirmed);
+}

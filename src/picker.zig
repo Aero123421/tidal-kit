@@ -261,6 +261,7 @@ pub const Picker = struct {
         if (!k.mods.ctrl and !k.mods.alt) switch (k.code) {
             .escape => return .cancelled,
             .enter => {
+                if (k.mods.shift) return .ignored;
                 if (self.confirmable()) |i| return .{ .chosen = i };
                 return if (self.rejected or self.paste.active) .rejected else .ignored;
             },

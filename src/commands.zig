@@ -3,6 +3,8 @@ const std = @import("std");
 const core = @import("core.zig");
 const input = @import("input.zig");
 const widgets = @import("widgets.zig");
+const hints = @import("hints.zig");
+const uni = @import("unicode.zig");
 const Picker = @import("picker.zig").Picker;
 const Query = @import("casefold.zig").Query;
 const Text = []const u8;
@@ -23,7 +25,12 @@ pub const CommandPalette = struct {
         disabled: ?Text = null,
 
         fn displayTitle(self: *const Command) Text {
-            return std.mem.trimLeft(u8, self.title, " ");
+            var title = self.title;
+            while (uni.next(title)) |glyph| {
+                if (!uni.spaceSeparator(glyph.cp)) break;
+                title = title[glyph.len..];
+            }
+            return title;
         }
     };
 
@@ -135,7 +142,7 @@ pub const CommandPalette = struct {
                 const cmd = self.commands[i];
                 if (cmd.disabled) |reason| return .{ .disabled = reason };
                 // A queued press or key can change rows before the next draw.
-                if (self.picker.painted.area.h != 0 and cmd.displayTitle().len == 0) return .ignored;
+                if (cmd.displayTitle().len == 0) return .ignored;
                 return .{ .chosen = cmd.id };
             },
         }
@@ -167,7 +174,13 @@ pub const CommandPalette = struct {
             const hint = c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 });
             if (selected_command.disabled) |reason| {
                 widgets.label(hint, reason, .left, accent);
-            } else widgets.label(hint, "↑↓ Move   Enter Choose   Esc Close", .left, muted);
+            } else {
+                _ = hints.draw(hint, &.{
+                    .{ .key = "↑↓", .label = "Move", .compact = "" },
+                    .{ .key = "Enter", .label = "Choose", .compact = "", .priority = 1 },
+                    .{ .key = "Esc", .label = "Close", .compact = "", .priority = 2 },
+                }, .{ .gap = 3, .key = muted, .label = muted }) catch unreachable;
+            }
         }
         const first = p.selection.first;
         for (p.matches[first..@min(first + list.h, p.count)], 0..) |index, y| {
@@ -346,7 +359,7 @@ test "narrow commands draw a whole glyph or wait for a visible title" {
         .{ .id = 7, .title = "削除" },
         .{ .id = 8, .title = "Open" },
         .{ .id = 9, .title = "👩‍💻 Edit" },
-        .{ .id = 10, .title = " " },
+        .{ .id = 10, .title = " 　\u{a0}" },
     });
     var g = try core.Grid.init(t.allocator, 12, 6);
     defer g.deinit();

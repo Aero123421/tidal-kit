@@ -6,6 +6,7 @@ const std = @import("std");
 const core = @import("core.zig");
 const input = @import("input.zig");
 const widgets = @import("widgets.zig");
+const hints = @import("hints.zig");
 const Picker = @import("picker.zig").Picker;
 const MultiPicker = @This();
 
@@ -181,7 +182,7 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
         const k = ev.key;
         const plain = !k.mods.ctrl and !k.mods.alt;
         const toggle = plain and (k.code == .tab or (k.code == .f2 and !k.mods.shift));
-        const accept = plain and k.code == .enter;
+        const accept = plain and !k.mods.shift and k.code == .enter;
         if (toggle or accept or k.isCtrl('t')) {
             p.query_pointer.cancel();
             p.thumb_offset = null;
@@ -279,13 +280,18 @@ pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, foc
     c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(theme.normal());
     _ = c.text(x, y, status, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
     if (inline_status) return;
-    const toggle: []const u8 = if (self.tab_hint) "Tab check" else "F2 check";
-    const hints = [_][]const u8{ toggle, "Enter accept", "Ctrl+T matches", "Esc cancel" };
-    var pos = status.len;
-    for (hints) |hint| {
-        if (pos + 2 + hint.len > c.w) break;
-        pos += 2 + c.text(pos + 2, y, hint, .{ .fg = theme.muted, .bg = theme.bg });
-    }
+    const at = status.len + 2;
+    if (c.w <= at) return;
+    const selected = self.picker.confirmable();
+    const toggle: []const u8 = if (self.tab_hint) "Tab" else "F2";
+    const accept = selected != null or (self.total != 0 and !self.picker.rejected and !self.picker.paste.active and !self.picker.stale_press);
+    const row = c.view(.{ .x = at, .y = y, .w = c.w - at, .h = 1 });
+    _ = hints.draw(row, &.{
+        .{ .key = if (selected != null) toggle else "", .label = if (selected != null and self.isChecked(selected.?)) "uncheck" else "check", .priority = 4 },
+        .{ .key = if (accept) "Enter" else "", .label = "accept", .compact = "", .priority = 3 },
+        .{ .key = if (selected != null) "Ctrl+T" else "", .label = "matches" },
+        .{ .key = "Esc", .label = "cancel", .compact = "", .priority = 2 },
+    }, hints.Options.themed(theme)) catch unreachable;
 }
 
 fn paint(self: *MultiPicker, c: core.Canvas, row: Picker.Row, theme: widgets.Theme) void {
