@@ -498,6 +498,13 @@ export async function runSession(ui, wasm, {
     // continuation until after the idle timer. Give stdin one poll turn.
     if (!done) expiry = setImmediate(expireInput);
   }
+  function expireEscape() {
+    // While replaying typeahead stdin is paused, so a poll cannot help.
+    // On a live stream the ESC may begin a mouse or paste report that
+    // arrived in full while a slow synchronous frame was rendering.
+    if (paused) expireInput(true);
+    else pollBeforeExpiry();
+  }
   function input(chunk) {
     if (done || suspended) return;
     clearTimeout(idle);
@@ -539,7 +546,7 @@ export async function runSession(ui, wasm, {
         if (!writingGrid && painted === layout) stalePress = false;
         if (!reads.length && !done && !parser.pasting) {
           const last = chunk.at(-1);
-          idle = last === 0x1b ? setTimeout(() => expireInput(true), 35)
+          idle = last === 0x1b ? setTimeout(expireEscape, 35)
             : setTimeout(pollBeforeExpiry, last >= 0x80 ? 500 : 35);
         }
       }

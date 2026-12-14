@@ -52,3 +52,37 @@ test("Ctrl+C during a stalled Kitty upload leaves synchronized output before ter
   assert.equal(stdin.listenerCount("data"), 0);
   assert.equal(stdout.listenerCount("drain"), 0);
 });
+
+test("a slow draw cannot turn a split mouse or paste report into Escape and literal keys", { timeout: 3000 }, async t => {
+  const { stdin } = terminal(t, () => true);
+  const send = data => stdin.emit("data", Buffer.from(data));
+  // After a blocking draw an overdue timer can run before libuv polls
+  // stdin, even when the rest of the report arrived during that draw.
+  const schedule = setTimeout;
+  let expire;
+  t.mock.method(globalThis, "setTimeout", (fn, delay, ...args) => {
+    if (delay !== 35) return schedule(fn, delay, ...args);
+    const timer = schedule(fn, 1000, ...args);
+    expire = () => { clearTimeout(timer); fn(...args); };
+    return timer;
+  });
+  const events = [];
+  let frame = 0;
+  await runApp({
+    terminalOutput: "stream", mouse: true,
+    draw() {
+      frame++;
+      setImmediate(() => {
+        if (frame === 1) return send("x\x1b");
+        expire();
+        if (frame === 2) send("[<0;4;5M\x1b[<0;4;5m\x1b");
+        if (frame === 3) send("[200~hello\x1b[201~\x1b");
+      });
+    },
+    onEvent(event, { stop }) {
+      events.push(event.kind || event.text || event.code);
+      if (frame === 4 && event.code === "escape") stop();
+    },
+  });
+  assert.deepEqual(events, ["x", "press", "release", "hello", "escape"]);
+});
