@@ -312,6 +312,28 @@ pub enum Mode {
     Mono = 2,
 }
 
+/// Standard output stream for an output-only status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum LiveStream {
+    Stdout = 1,
+    Stderr = 2,
+}
+
+impl LiveStream {
+    /// Return usable (columns, rows) for VT status output, with one column
+    /// already reserved for wrapping. Recheck before each refresh and clamp
+    /// to the grid limits. Use [LiveMode::Plain] on `None`, including pipes,
+    /// unknown sizes, `TERM=dumb` or Windows consoles without VT processing.
+    /// This checks only the selected stream and changes no terminal modes.
+    pub fn size(self) -> Option<(u32, u32)> {
+        let mut wh = [0; 2];
+        // SAFETY: the call can write exactly two u32s and retains no pointer.
+        let ok = unsafe { ffi::tidal_live_size(self as u32, &mut wh) };
+        (ok == 1).then_some((wh[0], wh[1]))
+    }
+}
+
 /// One output-only status operation for [Tidal::render_live].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Live<'a> {

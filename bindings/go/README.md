@@ -43,7 +43,7 @@ Jobs takes tab-separated ID, name and status fields without a header. Try `print
 
 ## Show progress without reading input
 
-Use `PresentLive` to write progress from a CLI. Try this in a generated app by replacing `main.go` and running `go run .`. Redirect stdout to see just `Linked API` and `Build 2/2`, each on its own line.
+Use `PresentLive` to write progress to stderr while leaving stdout available for data. Try this in a generated app by replacing `main.go` and running `go run .`. Redirect stderr to see just `Linked API` and `Build 2/2`, each on its own line.
 
 ```go
 package main
@@ -51,13 +51,13 @@ package main
 import (
 	"log"
 	"os"
-	"strings"
 
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
 func progress() error {
-	plain := !ui.StandardTTY() || strings.EqualFold(os.Getenv("TERM"), "dumb")
+	cols, rows, ok := ui.LiveSize(ui.LiveStderr)
+	plain := !ok || cols < 12 || rows < 1
 	s, err := ui.New(12, 1)
 	if err != nil {
 		return err
@@ -70,16 +70,16 @@ func progress() error {
 	if _, err := s.Text(0, 0, "Build 1/2", style); err != nil {
 		return err
 	}
-	if err := s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveUpdate, Plain: plain}); err != nil {
+	if err := s.PresentLive(os.Stderr, ui.LiveFrame{Action: ui.LiveUpdate, Plain: plain}); err != nil {
 		return err
 	}
-	if err := s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveLog, Text: "Linked API", Plain: plain}); err != nil {
+	if err := s.PresentLive(os.Stderr, ui.LiveFrame{Action: ui.LiveLog, Text: "Linked API", Plain: plain}); err != nil {
 		return err
 	}
 	if _, err := s.Text(0, 0, "Build 2/2", style); err != nil {
 		return err
 	}
-	return s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveFinish, Plain: plain})
+	return s.PresentLive(os.Stderr, ui.LiveFrame{Action: ui.LiveFinish, Plain: plain})
 }
 
 func main() {
@@ -89,7 +89,9 @@ func main() {
 }
 ```
 
-Use the matching native SDK. `StandardTTY` checks both stdin and stdout, so this example also chooses plain output with piped input. Use `Plain: true` unless the output supports VT cursor movement. Start on a fresh line, reserve the display below it, fit the grid within the terminal and leave one spare column. Use one writer and send messages through `LiveLog`. End with `LiveClear` to erase the status or `LiveFinish` to keep it. For a custom sink, `RenderLive` returns Go-owned bytes. Flush buffered writers yourself.
+Use the matching native SDK. `LiveSize(ui.LiveStderr)` works with piped stdin and stdout. It already reserves one column for wrapping, so this grid needs a terminal at least 13 columns wide. For long tasks, recheck before each refresh. Use plain output if the grid no longer fits or `ok` is false, including `TERM=dumb` and Windows consoles without VT processing.
+
+Start on a fresh line and reserve the display below it. Use one writer and send messages through `LiveLog`. Use `LiveClear` to erase the block before switching modes or `LiveFinish` to keep it. For a custom sink, `RenderLive` returns Go-owned bytes. Flush buffered writers yourself.
 
 ## Windows x64 preview
 

@@ -268,6 +268,32 @@ func TestImageProtocolPTY(t *testing.T) {
 	}
 }
 
+func TestLiveSizePTY(t *testing.T) {
+	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--live-size-pty" {
+		if w, h, ok := LiveSize(LiveStdout); ok || w != 0 || h != 0 {
+			t.Fatal("stdout is a pipe", w, h, ok)
+		}
+		if w, h, ok := LiveSize(LiveStderr); !ok || w != 19 || h != 10 {
+			t.Fatal("stderr should have one spare column", w, h, ok)
+		}
+		size := [4]uint16{1, 1}
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stderr.Fd(), syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&size))); errno != 0 {
+			t.Fatal(errno)
+		}
+		if w, h, ok := LiveSize(LiveStderr); ok || w != 0 || h != 0 {
+			t.Fatal("no usable columns after resize", w, h, ok)
+		}
+		return
+	}
+	if _, _, ok := LiveSize(0); ok {
+		t.Fatal("invalid stream")
+	}
+	out := runPTY(t, "TestLiveSizePTY", "--live-size-pty", "stderr", func(*os.Process, string) string { return "" })
+	if out != "" {
+		t.Fatalf("size query wrote to stderr: %q", out)
+	}
+}
+
 func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, string) string) string {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
@@ -304,6 +330,10 @@ func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, stri
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$", "--", tag, mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	var piped bytes.Buffer
+	if tag == "--live-size-pty" {
+		cmd.Stdin, cmd.Stdout, cmd.SysProcAttr = strings.NewReader("input"), &piped, nil
+	}
 	cmd.Env = []string{"LD_LIBRARY_PATH=" + os.Getenv("LD_LIBRARY_PATH"), "TERM=xterm-kitty", "KITTY_WINDOW_ID=1", "GORACE=atexit_sleep_ms=0"}
 	if mode == "remote" {
 		cmd.Env = append(cmd.Env, "SSH_TTY=/dev/pts/1")
@@ -330,7 +360,7 @@ func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, stri
 		}
 	}
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("session %v: %q", err, transcript.String())
+		t.Fatalf("session %v: %q", err, transcript.String()+piped.String())
 	}
 	return transcript.String()
 }

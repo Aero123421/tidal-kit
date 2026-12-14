@@ -92,6 +92,23 @@ fn write_failure_requests_repaint() -> Result<()> {
     Ok(())
 }
 #[test]
+fn live_size_checks_each_output_stream() {
+    use io::IsTerminal;
+    for (stream, is_tty) in [
+        (LiveStream::Stdout, io::stdout().is_terminal()),
+        (LiveStream::Stderr, io::stderr().is_terminal()),
+    ] {
+        let size = stream.size();
+        if !is_tty {
+            assert_eq!(size, None);
+        }
+        if let Some((cols, rows)) = size {
+            assert!(cols > 0 && rows > 0);
+        }
+    }
+}
+
+#[test]
 fn live_status_and_plain_output() -> Result<()> {
     use Live::{Clear, Finish, Log, Update};
     use LiveMode::{Plain, Tty};

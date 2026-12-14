@@ -74,13 +74,15 @@ With stdin or stdout redirected, interactive Compose uses the controlling termin
 Use `present_live` in a CLI that already owns its output stream. This example writes to stderr, leaving stdout available for data. Save it as `src/main.rs` in a generated app and run `cargo run --offline --quiet`. With stderr redirected, only `Linked API` and `Build 2/2` appear, each on its own line.
 
 ```rust
-use std::io::{self, IsTerminal};
-use tidal_kit::{Live, LiveMode, Mode, Style, Tidal};
+use std::io;
+use tidal_kit::{Live, LiveMode, LiveStream, Mode, Style, Tidal};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = io::stderr().lock();
-    let dumb = std::env::var("TERM").unwrap_or_default().eq_ignore_ascii_case("dumb");
-    let mode = if out.is_terminal() && !dumb { LiveMode::Tty } else { LiveMode::Plain };
+    let mode = match LiveStream::Stderr.size() {
+        Some((cols, rows)) if cols >= 12 && rows >= 1 => LiveMode::Tty,
+        _ => LiveMode::Plain,
+    };
     let mut ui = Tidal::new(12, 1)?;
     ui.set_mode(Mode::detect())?;
     ui.text(0, 0, "Build 1/2", Style::default())?;
@@ -92,7 +94,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Use the matching native SDK. Choose `Plain` unless the stream supports VT cursor movement. Start on a fresh line and reserve the display below it. Fit the grid within the terminal and leave one spare column. Send messages with `Live::Log` so they appear above the status. Use `Live::Clear` to erase it or `Live::Finish` to keep it. For a custom sink, `render_live` returns borrowed bytes. Flush buffered writers yourself.
+Use the matching native SDK. `LiveStream::Stderr.size()` works with piped stdin and stdout. It already reserves one column for wrapping, so this grid needs a terminal at least 13 columns wide. For long tasks, recheck before each refresh. Use plain output if the grid no longer fits or the query returns `None`, including `TERM=dumb` and Windows consoles without VT processing.
+
+Start on a fresh line and reserve the display below it. Send messages with `Live::Log` so they appear above the status. Use `Live::Clear` to erase the block before switching modes or `Live::Finish` to keep it. For a custom sink, `render_live` returns borrowed bytes. Flush buffered writers yourself.
 
 ## Drive the terminal from your own loop
 

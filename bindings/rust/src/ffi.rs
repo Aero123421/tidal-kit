@@ -896,6 +896,7 @@ extern "C" {
     pub fn tidal_invalidate(ctx: Context);
     pub fn tidal_render(ctx: Context) -> u32;
     pub fn tidal_render_inline(ctx: Context) -> u32;
+    pub fn tidal_live_size(stream: u32, out_wh: *mut [u32; 2]) -> u32;
     pub fn tidal_render_live(
         ctx: Context,
         action: u32,

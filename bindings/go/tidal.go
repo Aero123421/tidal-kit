@@ -392,6 +392,27 @@ func (s *Surface) RenderInline() ([]byte, error) {
 	return s.render(true)
 }
 
+// LiveStream selects a standard stream for output-only status.
+type LiveStream uint32
+
+const (
+	LiveStdout LiveStream = C.TIDAL_LIVE_STDOUT
+	LiveStderr LiveStream = C.TIDAL_LIVE_STDERR
+)
+
+// LiveSize reports usable VT output dimensions with one column already
+// reserved for wrapping. Recheck before each refresh and clamp to grid limits.
+// Use plain output when ok is false, including pipes, unknown sizes, TERM=dumb
+// and Windows consoles without VT processing. This checks only the selected
+// stream and changes no terminal modes.
+func LiveSize(stream LiveStream) (cols, rows int, ok bool) {
+	var wh [2]C.uint32_t
+	if C.tidal_live_size(C.uint32_t(stream), &wh[0]) == 0 {
+		return 0, 0, false
+	}
+	return int(wh[0]), int(wh[1]), true
+}
+
 // LiveAction selects one output-only status operation.
 type LiveAction uint32
 
