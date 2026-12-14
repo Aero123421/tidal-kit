@@ -101,11 +101,12 @@ unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
 
 ### ソースからの再ビルドを配布版と照合する
 
-同じコミットを新しいディレクトリにチェックアウトし、Zig 0.14.1 を使います。ソースのルートから次の手順を実行します。`sdk` に配布 ZIP の展開先を指定してください。
+手動で起動する [CI の配布試験](.github/workflows/ci.yml) は 2 回ビルドします。2 回目は生成済みの Wasm と HTML を除いた Git アーカイブを使い、空のキャッシュから始めます。手元では同じコミットを新しいディレクトリにチェックアウトし、Zig 0.14.1 を使います。ソースのルートから次の手順を実行します。`sdk` に配布 ZIP の展開先を指定してください。
 
 ```sh
 sdk=/absolute/path/to/extracted/tidal-kit
-ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" sh tools/build_dist.sh
+fresh=$(mktemp -d)
+ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
 python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
 ```
 

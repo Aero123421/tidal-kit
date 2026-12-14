@@ -65,7 +65,9 @@ This run used development revision `1d85ee9` on Linux x86-64 and Python 3.12.14.
 
 ## Rebuilding from source
 
-Before adding `tidal-review`, we rebuilt in a different directory with an empty Zig cache and only source files. An initial check on Linux found identical libraries, headers, Wasm modules and offline HTML pages. Seven of 56 example executables differed. Repeated compilations of Compose produced identical input IR but two different optimized versions of the same code with Zig 0.14.1. We pinned inlining at the Unicode call sites while preserving the public function type. Five independent builds of each of the seven affected examples then agreed within each group. A fresh build of the complete distribution matched all 81 native files across four targets, both Wasm libraries and all three offline HTML pages. This is evidence for the tested Linux host and toolchain. Other compiler or packager versions can produce different bytes.
+We [rebuilt from a Git archive](../CONTRIBUTING.md#compare-a-clean-build-with-the-sdk) at revision `34ba935` in a separate directory on Linux x86-64 with Zig 0.14.1. Both Zig caches started empty. We excluded the checked-in HTML and Wasm outputs from the archive. All **135 files** matched the working build byte for byte. That covers 96 executables, 17 library files and 12 installed headers for four targets, plus the two Wasm modules, four additional copies of the pixel module in native build directories and four offline HTML pages.
+
+An earlier check found that seven executables could differ across builds with the same compiler. We traced it to a change in LLVM inlining and specified inlining at the Unicode call sites. Five clean compilations of each affected example then agreed. Different toolchains can still produce different bytes.
 
 ## Preview targets
 
