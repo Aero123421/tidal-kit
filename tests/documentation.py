@@ -140,11 +140,11 @@ test "documentation controls receive real input" {
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS",
                  "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "FLOW", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
-        if name == "DIFF":
-            viewer, search = snippets
-            source = viewer + "\n" + search
-        else:
-            (source,) = snippets
+        expected_count = 2 if name in ("DIFF", "TRACE") else 1
+        if len(snippets) != expected_count:
+            raise ValueError(
+                f"docs/{name}.md: expected {expected_count} Zig blocks, got {len(snippets)}")
+        source = "\n".join(snippets)
         if name in translated and snippets != blocks(f"docs/{name}.ja.md", "zig"):
             raise ValueError(f"{name} examples differ across translations")
         if name == "COMMANDS":
@@ -238,14 +238,14 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./sdk/bindings/go
 """, encoding="utf-8")
     (go,) = blocks("docs/TEST-SCREEN.md", "go")
     (work / "counter_test.go").write_text(go, encoding="utf-8")
-    init, draw, names = blocks("docs/GO-COMPONENTS.md", "go")
+    init, draw, sync_panel, names = blocks("docs/GO-COMPONENTS.md", "go")
     (work / "picker_test.go").write_text("""package counter
 import (
     ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
     "testing"
     "strings"
 )
-""" + draw + names + """
+""" + draw + sync_panel + names + """
 func render(s *ui.Surface) error {
 """ + init + """
     return draw(s, picker)
@@ -262,6 +262,12 @@ func TestDocs(t *testing.T) {
     if err := drawNames(s, list, []string{"cache", "東京"}); err != nil { t.Fatal(err) }
     text, err = s.Snapshot()
     if err != nil || !strings.Contains(text, "> 東京") { t.Fatalf("%q: %v", text, err) }
+    rect := ui.Rect{X: 3, Y: 6, Width: 20, Height: 2}
+    if err := drawSync(s, rect, true, 0.75, ui.ButtonFocused); err != nil { t.Fatal(err) }
+    text, err = s.Snapshot()
+    if err != nil || !strings.Contains(strings.Split(text, "\\n")[6], "Sync") {
+        t.Fatalf("%q: %v", text, err)
+    }
 }
 """, encoding="utf-8")
     command(work, ["go", "test", "-v", "-buildvcs=false", "-count=1", "-tags", "tidal_static", "."], env, "PASS: TestDocs")
