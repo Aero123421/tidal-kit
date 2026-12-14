@@ -1040,6 +1040,38 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
 
+### Plot irregular measurements
+
+Use one `Scale` per axis. Here the horizontal spacing follows elapsed seconds. The vertical axis shows particle counts on a log scale, with larger readings higher on the screen.
+
+```python
+import math
+from array import array
+from tidal import PixelSurface, Scale
+
+time = Scale(0, 60, 8, 248)
+counts = Scale(1, 1000, 88, 8, kind="log")
+xs = time.project_many(array("d", [0, 2, 5, 19, 31, 60]))
+ys = counts.project_many([12, 50, 820, math.nan, 92, 3])
+with PixelSurface(256, 96) as image:
+    image.clear(0x0B0E18)
+    for tick in counts.ticks(4):
+        row = counts.project(tick)
+        if row is not None:
+            image.line(8, row, 248, row, 0x374353)
+    for x, y in zip(xs, ys):
+        if math.isfinite(x) and math.isfinite(y):
+            image.circle(x, y, 3, 0x6BEBD2)
+    rgb = image.rgb()
+assert time.invert(128) == 30  # Pointer at pixel 128.
+```
+
+Both intervals need distinct finite endpoints and either may descend. Log domains must be positive. `ticks(capacity=6)` returns up to 256 domain values in axis order. `project` and `invert` return `None` for nonfinite or out-of-bounds input.
+
+`project_many` and `invert_many` return a new `array("d")` with NaN for each nonfinite or out-of-bounds sample. They accept up to 1,048,576 numbers per call. Use `array("d")` or a native one-dimensional float64 memoryview for a bulk copy. The input stays unchanged.
+
+`Scale` needs only the core library and works outside a draw callback. Older libraries without chart scales raise `NotImplementedError` on construction.
+
 ### Align a pixel trace with a terminal chart
 
 Draw a Braille overview and a more detailed graph below it. Use the same evenly spaced samples and vertical range for both. Here a missing reading breaks the line, and a circle marks the peak.

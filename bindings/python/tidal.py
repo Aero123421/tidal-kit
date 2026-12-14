@@ -36,7 +36,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "DiffView", "DiffInfo",
-           "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
+           "Scale", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
@@ -82,9 +82,11 @@ _ALIGNMENTS = ("left", "center", "right")
 if TYPE_CHECKING:
     from typing_extensions import Buffer as _Buffer
     _Indices = array[int]
+    _Doubles = array[float]
 else:
     _Buffer = Union[bytes, bytearray, memoryview, array]
     _Indices = array
+    _Doubles = array
 _Output = TypeVar("_Output", bound=Union[bytearray, memoryview, _Indices])
 
 
@@ -3690,6 +3692,126 @@ class Slider:
     def cancel(self) -> SliderResult:
         """Roll back an active preview."""
         return SliderResult(self._api.cancel(self._state))
+
+
+_ScaleKind = Literal["linear", "log"]
+
+
+class _ScaleData(C.Structure):
+    _fields_ = [("domain_start", C.c_double), ("domain_end", C.c_double),
+                ("range_start", C.c_double), ("range_end", C.c_double),
+                ("kind", C.c_uint32), ("reserved", C.c_uint32)]
+
+
+@lru_cache(maxsize=4)
+def _scale_api(lib):
+    u, d, p = C.c_uint32, C.c_double, C.c_void_p
+
+    def bind(name, *args):
+        fn = getattr(lib, "tidal_scale_" + name)
+        fn.argtypes, fn.restype = args, u
+
+    try:
+        bind("init", p, u, d, d, d, d)
+        bind("project", p, d, p)
+        bind("invert", p, d, p)
+        bind("ticks", p, p, u)
+        bind("map", p, p, p, u, u)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for chart scales") from err
+    return lib
+
+
+def _scale_sample(value: float) -> float:
+    if type(value) not in (int, float):
+        raise TypeError("Expected a numeric scale sample")
+    try:
+        return float(value)
+    except OverflowError:
+        return math.nan  # An integer outside the finite double range.
+
+
+class Scale:
+    """Map a bounded domain to screen positions. Either interval can descend.
+
+    A log domain must be positive. Scalar misses return None. Batch misses
+    become NaN in a new array('d') so gaps stay at the original indices.
+    """
+    __slots__ = ("_lib", "_data")
+
+    def __init__(self, domain_start: float, domain_end: float, range_start: float, range_end: float,
+                 *, kind: _ScaleKind = "linear", library: _Library = None) -> None:
+        if type(kind) is not str or kind not in ("linear", "log"):
+            raise ValueError("Expected kind='linear' or 'log'")
+        endpoints = (domain_start, domain_end, range_start, range_end)
+        for value in endpoints:
+            _number(value, -sys.float_info.max, sys.float_info.max)
+        self._lib = _scale_api(_library(library))
+        self._data = _ScaleData()
+        if not self._lib.tidal_scale_init(C.byref(self._data), int(kind == "log"), *endpoints):
+            raise ValueError("Each interval needs distinct endpoints and log domains must be positive")
+
+    @property
+    def kind(self) -> _ScaleKind:
+        return "log" if self._data.kind else "linear"
+
+    @property
+    def domain(self) -> tuple[float, float]:
+        return self._data.domain_start, self._data.domain_end
+
+    @property
+    def range(self) -> tuple[float, float]:
+        return self._data.range_start, self._data.range_end
+
+    def _one(self, fn, value) -> Optional[float]:
+        out = C.c_double()
+        return out.value if fn(C.byref(self._data), _scale_sample(value), C.byref(out)) else None
+
+    def project(self, value: float) -> Optional[float]:
+        """Map a domain value to a position, or None outside the domain."""
+        return self._one(self._lib.tidal_scale_project, value)
+
+    def invert(self, position: float) -> Optional[float]:
+        """Map a position back to a value, or None outside the range."""
+        return self._one(self._lib.tidal_scale_invert, position)
+
+    def ticks(self, capacity: int = 6) -> list[float]:
+        """Return up to 256 tick values in domain order."""
+        size = min(_uint(capacity, 0xFFFFFFFF), 256)
+        out = (C.c_double * size)()
+        count = self._lib.tidal_scale_ticks(C.byref(self._data), out, size)
+        if count > size:
+            raise RuntimeError("Tidal rejected the scale tick request")
+        return out[:count]
+
+    def _many(self, values: Iterable[float], inverse: bool) -> _Doubles:
+        # Snapshot into the result and transform it in place. No caller-owned
+        # buffer reaches the native call, which releases the GIL.
+        if isinstance(values, memoryview) or (type(values) is array and values.typecode == "d"):
+            with memoryview(values) as view:
+                if view.ndim != 1 or view.format not in ("d", "@d", "=d") or view.itemsize != 8:
+                    raise TypeError("Expected a one-dimensional native float64 view")
+                _uint(len(view), _MAX)
+                out = array("d")
+                out.frombytes(view.cast("B") if view.c_contiguous else view.tobytes())
+        else:
+            if isinstance(values, (str, bytes, bytearray)):
+                raise TypeError("Expected an iterable of numeric scale samples")
+            out = array("d", map(_scale_sample, islice(values, _MAX + 1)))
+            _uint(len(out), _MAX)
+        if out:
+            ptr = C.byref(C.c_double.from_buffer(out))
+            if not self._lib.tidal_scale_map(C.byref(self._data), ptr, ptr, len(out), int(inverse)):
+                raise RuntimeError("Tidal rejected the scale samples")
+        return out
+
+    def project_many(self, values: Iterable[float]) -> _Doubles:
+        """Project up to 1,048,576 samples in a single native call."""
+        return self._many(values, False)
+
+    def invert_many(self, positions: Iterable[float]) -> _Doubles:
+        """Recover domain values for up to 1,048,576 positions."""
+        return self._many(positions, True)
 
 
 class SampleRange(NamedTuple):

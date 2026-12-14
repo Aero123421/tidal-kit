@@ -23,7 +23,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
                    DataGrid, GridEffect, GridRect, GridSpan, Tiles,
-                   TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
+                   Scale, TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
@@ -2493,7 +2493,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
-                            "tidal_tiles_layout",
+                            "tidal_tiles_layout", "tidal_scale_init",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_focus_neighbor",
                             "tidal_picker_create_multi", "tidal_picker_checked",
@@ -2522,6 +2522,8 @@ class TestCellImages(unittest.TestCase):
                 Oklch.from_rgb(0)
             with self.assertRaisesRegex(NotImplementedError, "indexed colors"):
                 indexed_color(0)
+            with self.assertRaisesRegex(NotImplementedError, "chart scales"):
+                Scale(1, 2, 0, 1)
             with DiffView("") as diff, Tidal(16, 1) as ui:
                 with self.assertRaisesRegex(NotImplementedError, "form rows"):
                     ui.form_row(0, 0, 16, 1, "old")
@@ -2697,6 +2699,85 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestScale(unittest.TestCase):
+    def test_reversed_axes_and_ticks(self):
+        axis = Scale(0, 0.6, 90, 0)
+        self.assertEqual((axis.kind, axis.domain, axis.range), ("linear", (0, 0.6), (90, 0)))
+        self.assertEqual(axis.ticks(0), [])
+        self.assertEqual(axis.ticks(1), [0])
+        self.assertEqual(axis.ticks(2), [0, 0.6])
+        self.assertEqual(axis.ticks(4), [0, 0.2, 0.4, 0.6])
+        self.assertEqual(axis.ticks(2**32 - 1), axis.ticks(256))
+        self.assertEqual(axis.project(0.3), 45)
+        self.assertEqual(axis.invert(45), 0.3)
+        log = Scale(100, 1, -5, 5, kind="log")
+        self.assertEqual(log.kind, "log")
+        self.assertEqual(log.ticks(3), [100, 10, 1])
+        self.assertEqual(log.ticks(7), [100, 50, 20, 10, 5, 2, 1])
+        self.assertAlmostEqual(log.project(10), 0)
+        self.assertAlmostEqual(log.invert(0), 10)
+        for v in (math.inf, -math.inf, math.nan, 10**400, -6, 101):
+            self.assertIsNone(log.project(v))
+            self.assertIsNone(log.invert(v))
+
+    def test_extreme_and_adjacent_doubles(self):
+        limit = sys.float_info.max
+        wide = Scale(-limit, limit, -1, 1)
+        self.assertEqual(wide.project(0), 0)
+        self.assertEqual(wide.invert(0), 0)
+        for kind in ("linear", "log"):
+            start = 1e200
+            end = math.nextafter(start, math.inf)
+            axis = Scale(start, end, 0, 1, kind=kind)
+            self.assertEqual(axis.ticks(), [start, end])
+            self.assertEqual(list(axis.project_many([start, end])), [0, 1])
+            self.assertEqual(list(axis.invert_many([0, 1])), [start, end])
+
+    def test_owned_batch_results_preserve_gaps(self):
+        axis = Scale(1, 100, 40, 0, kind="log")
+        values = array("d", [1, 10, math.inf, math.nan, 0, 100, 101])
+        original = values.tobytes()
+        positions = axis.project_many(values)
+        self.assertEqual(positions.typecode, "d")
+        self.assertEqual(values.tobytes(), original)
+        self.assertEqual((positions[0], positions[5]), (40, 0))
+        self.assertAlmostEqual(positions[1], 20)
+        recovered = axis.invert_many(iter(positions))
+        self.assertAlmostEqual(recovered[1], 10)
+        for i in (2, 3, 4, 6):
+            self.assertTrue(math.isnan(positions[i]) and math.isnan(recovered[i]))
+        self.assertTrue(math.isnan(axis.invert_many([41])[0]))
+        self.assertEqual(axis.project_many([]), array("d"))
+        self.assertEqual(list(axis.project_many(memoryview(values)[5::-5])), [0, 40])
+        data = b"x" + array("d", [40, 0]).tobytes()
+        self.assertEqual(list(axis.invert_many(memoryview(data)[1:].cast("d"))), [1, 100])
+
+    def test_validation_and_bounded_iteration(self):
+        for args in ((0, 0, 1, 2), (0, 1, 2, 2), (math.inf, 1, 2, 3), (0, 1, 2, math.nan)):
+            with self.assertRaises(ValueError):
+                Scale(*args)
+        for kind in ("log", "unknown"):
+            with self.assertRaises(ValueError):
+                Scale(0, 1, 2, 3, kind=kind)
+        axis = Scale(0, 1, 10, 0)
+        for call in (lambda: axis.project(True), lambda: axis.invert("5"), lambda: axis.ticks(False),
+                     lambda: axis.project_many([0, True]), lambda: axis.invert_many(b"abc"),
+                     lambda: axis.project_many(memoryview(b"abc"))):
+            with self.assertRaises(TypeError):
+                call()
+        with self.assertRaises(ValueError):
+            axis.ticks(-1)
+        with self.assertRaises(ValueError):
+            axis.project_many(array("d", [0]) * (2**20 + 1))
+
+        def oversized():
+            yield from range(2**20 + 1)
+            self.fail("Consumed more than one sample beyond the limit")
+
+        with self.assertRaises(ValueError):
+            axis.invert_many(oversized())
 
 
 class TestPixelTrace(unittest.TestCase):
