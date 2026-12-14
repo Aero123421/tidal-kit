@@ -29,15 +29,32 @@ pub const Point = struct {
 
     // Distance to the finite chord also handles loops and reversals.
     fn distance2(p: Point, a: Point, b: Point, comptime T: type) T {
+        return p.project(a, b, T).distance2;
+    }
+
+    fn project(p: Point, a: Point, b: Point, comptime T: type) struct { start: T, end: T, distance2: T } {
         const dx = @as(T, b.x) - a.x;
         const dy = @as(T, b.y) - a.y;
         const length2 = dx * dx + dy * dy;
-        const px = @as(T, p.x) - a.x;
-        const py = @as(T, p.y) - a.y;
-        const t = if (length2 == 0) 0 else std.math.clamp((px * dx + py * dy) / length2, 0, 1);
+        var px = @as(T, p.x) - a.x;
+        var py = @as(T, p.y) - a.y;
+        var dot = px * dx + py * dy;
+        // For device queries project from the nearer endpoint. A tiny offset
+        // from b can vanish in p-a or 1-t. Keep f32 curve flattening unchanged.
+        const reverse = T == f64 and dot > length2 * 0.5;
+        if (reverse) {
+            px = @as(T, b.x) - p.x;
+            py = @as(T, b.y) - p.y;
+            dot = px * dx + py * dy;
+        }
+        const t = if (length2 == 0) 0 else std.math.clamp(dot / length2, 0, 1);
         const x = px - t * dx;
         const y = py - t * dy;
-        return x * x + y * y;
+        return .{
+            .start = if (reverse) t else 1 - t,
+            .end = if (reverse) 1 - t else t,
+            .distance2 = x * x + y * y,
+        };
     }
 };
 
@@ -53,6 +70,41 @@ pub const Transform = struct {
 
     pub fn apply(m: Transform, p: Point) Point {
         return .{ .x = p.x * m.a + p.y * m.c + m.tx, .y = p.x * m.b + p.y * m.d + m.ty };
+    }
+
+    /// Transform a displacement without translating it. Intermediate products
+    /// may exceed f32 even when the result fits, so narrow only the final sum.
+    pub fn applyVector(m: Transform, delta: Point) Point {
+        return .{
+            .x = @floatCast(@as(f64, m.a) * delta.x + @as(f64, m.c) * delta.y),
+            .y = @floatCast(@as(f64, m.b) * delta.x + @as(f64, m.d) * delta.y),
+        };
+    }
+
+    fn determinant(m: Transform) f64 {
+        return @as(f64, m.a) * m.d - @as(f64, m.b) * m.c;
+    }
+
+    /// Reverse a point or displacement mapping. Reject singular and non-finite
+    /// matrices, including inverses that overflow or lose rank rounded to f32.
+    /// A nearly singular matrix can still amplify input and rounding errors.
+    pub fn inverse(m: Transform) Error!Transform {
+        try m.check();
+        // A product of two finite f32 values fits exactly in f64. No absolute
+        // determinant threshold: even very small uniform scales can be stable.
+        const det = m.determinant();
+        if (det == 0) return error.InvalidTransform;
+        const result = Transform{
+            .a = @floatCast(m.d / det),
+            .b = @floatCast(-m.b / det),
+            .c = @floatCast(-m.c / det),
+            .d = @floatCast(m.a / det),
+            .tx = @floatCast((@as(f64, m.c) * m.ty - @as(f64, m.d) * m.tx) / det),
+            .ty = @floatCast((@as(f64, m.b) * m.tx - @as(f64, m.a) * m.ty) / det),
+        };
+        try result.check();
+        if (result.determinant() == 0) return error.InvalidTransform;
+        return result;
     }
 
     pub fn then(m: Transform, next: Transform) Transform {
@@ -112,6 +164,29 @@ pub const Stroke = struct {
     fn checkWidth(self: Stroke) Error!void {
         if (!(self.width > 0 and self.width <= axis_limit * 2)) return error.InvalidWidth;
     }
+};
+
+/// Inclusive device-space extents. A point or line may have zero span.
+pub const Bounds = struct {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+
+    pub fn contains(self: Bounds, x: f64, y: f64) bool {
+        return self.min_x <= x and x <= self.max_x and self.min_y <= y and y <= self.max_y;
+    }
+};
+
+/// A location on the transformed, flattened centerline.
+pub const Nearest = struct {
+    point: Point,
+    /// Device pixels, computed before rounding the returned point to f32.
+    distance: f64,
+    /// Zero-based across contours, counting explicit closing segments.
+    segment: usize,
+    /// Fraction along this segment, zero for a collapsed segment.
+    t: f64,
 };
 
 pub const Path = struct {
@@ -227,6 +302,48 @@ pub const Path = struct {
         return hit.found;
     }
 
+    /// Device bounds of flattened segments, independent of clip and alpha.
+    /// Isolated moves contribute nothing. No segments returns null.
+    pub fn bounds(self: *const Path, matrix: Transform) Error!?Bounds {
+        var extents = Extents{};
+        try self.edges(matrix, false, &extents);
+        if (extents.min.x > extents.max.x) return null;
+        return .{
+            .min_x = extents.min.x,
+            .min_y = extents.min.y,
+            .max_x = extents.max.x,
+            .max_y = extents.max.y,
+        };
+    }
+
+    /// Expand the transformed bounds by the round stroke's device radius.
+    pub fn strokeBounds(self: *const Path, paint: Stroke) Error!?Bounds {
+        try paint.checkWidth();
+        const b = try self.bounds(paint.transform) orelse return null;
+        const radius = @as(f64, paint.width) * 0.5;
+        return .{
+            .min_x = b.min_x - radius,
+            .min_y = b.min_y - radius,
+            .max_x = b.max_x + radius,
+            .max_y = b.max_y + radius,
+        };
+    }
+
+    /// Closest point to (x, y) in device space, ignoring stroke width, clip
+    /// and alpha. Follows the same explicit edges as containsStroke. The first
+    /// segment wins ties. No segments returns null.
+    pub fn nearest(self: *const Path, x: f32, y: f32, matrix: Transform) Error!?Nearest {
+        var search = NearestHit{ .query = try Point.checked(x, y) };
+        try self.edges(matrix, false, &search);
+        if (search.count == 0) return null;
+        return .{
+            .point = search.point,
+            .distance = @sqrt(search.best2),
+            .segment = search.segment,
+            .t = search.t,
+        };
+    }
+
     // Stream transformed segments to the painter or hit test. Always check
     // every vertex, including isolated moves and those after a positive hit.
     fn edges(self: *const Path, matrix: Transform, filling: bool, out: anytype) Error!void {
@@ -259,10 +376,10 @@ pub const Path = struct {
         var list = Edges{ .items = &storage, .radius = radius };
         try self.edges(paint.transform, filling, &list);
         if (list.len == 0 or clip.empty() or paint.alpha == 0) return;
-        const x0 = @max(clip.x0, index(@floor(list.min.x - radius)));
-        const x1 = @min(clip.x1, index(@ceil(list.max.x + radius)));
-        const y0 = @max(clip.y0, index(@floor(list.min.y - radius)));
-        const y1 = @min(clip.y1, index(@ceil(list.max.y + radius)));
+        const x0 = @max(clip.x0, index(@floor(list.extents.min.x - radius)));
+        const x1 = @min(clip.x1, index(@ceil(list.extents.max.x + radius)));
+        const y0 = @max(clip.y0, index(@floor(list.extents.min.y - radius)));
+        const y1 = @min(clip.y1, index(@ceil(list.extents.max.y + radius)));
         if (x0 >= x1 or y0 >= y1) return;
         var delta: [axis_limit + 2]i16 = undefined;
         var scan: [max_vertices]Span = undefined;
@@ -436,17 +553,47 @@ const StrokeHit = struct {
     }
 };
 
+const NearestHit = struct {
+    query: Point,
+    count: usize = 0,
+    best2: f64 = std.math.inf(f64),
+    point: Point = undefined,
+    segment: usize = undefined,
+    t: f64 = undefined,
+
+    fn add(self: *NearestHit, a: Point, b: Point) void {
+        defer self.count += 1;
+        const projection = self.query.project(a, b, f64);
+        if (projection.distance2 >= self.best2) return;
+        self.best2 = projection.distance2;
+        self.segment = self.count;
+        self.t = projection.end;
+        self.point = .{
+            .x = @floatCast(projection.start * a.x + projection.end * b.x),
+            .y = @floatCast(projection.start * a.y + projection.end * b.y),
+        };
+    }
+};
+
+const Extents = struct {
+    min: Point = .{ .x = coordinate_limit, .y = coordinate_limit },
+    max: Point = .{ .x = -coordinate_limit, .y = -coordinate_limit },
+
+    fn add(self: *Extents, a: Point, b: Point) void {
+        self.min = .{ .x = @min(self.min.x, a.x, b.x), .y = @min(self.min.y, a.y, b.y) };
+        self.max = .{ .x = @max(self.max.x, a.x, b.x), .y = @max(self.max.y, a.y, b.y) };
+    }
+};
+
 const Edges = struct {
     items: []Edge,
     radius: f32,
     len: usize = 0,
-    min: Point = .{ .x = coordinate_limit, .y = coordinate_limit },
-    max: Point = .{ .x = -coordinate_limit, .y = -coordinate_limit },
+    extents: Extents = .{},
 
     fn add(self: *Edges, a: Point, b: Point) void {
         var e = Edge.ordered(a, b);
-        self.min = .{ .x = @min(self.min.x, a.x, b.x), .y = @min(self.min.y, e.a.y) };
-        self.max = .{ .x = @max(self.max.x, a.x, b.x), .y = @max(self.max.y, e.b.y) };
+        self.extents.add(a, b);
         if (self.radius > 0 and e.b.y > e.a.y) {
             const dx = e.b.x - e.a.x;
             const dy = e.b.y - e.a.y;
@@ -722,4 +869,125 @@ test "transparent, clipped and hit-only operations validate all transformed vert
     try t.expectError(error.InvalidPoint, path.stroke(empty, .{ .transform = shifted }));
     try t.expectError(error.InvalidPoint, path.fill(c, .{ .alpha = 0, .transform = shifted }));
     try t.expectEqualSlices(u8, &before, &bytes);
+}
+
+test "inverse round trips positions and displacements under reflection, rotation and scaling" {
+    const t = std.testing;
+    var prng = std.Random.DefaultPrng.init(73617);
+    const rng = prng.random();
+    for (0..500) |_| {
+        const p = Point{ .x = rng.float(f32) * 40 - 20, .y = rng.float(f32) * 40 - 20 };
+        const scale = 0.25 + rng.float(f32) * 4;
+        const m = (Transform{}).scaled(if (rng.boolean()) scale else -scale, 1.5)
+            .rotated(rng.float(f32) * 6).translated(120, -80);
+        const inv = try m.inverse();
+        const original = inv.apply(m.apply(p));
+        try t.expectApproxEqAbs(p.x, original.x, 0.0002);
+        try t.expectApproxEqAbs(p.y, original.y, 0.0002);
+        const delta = m.applyVector(p);
+        try t.expectApproxEqAbs(delta.x, m.apply(p).x - m.tx, 0.00002);
+        try t.expectApproxEqAbs(delta.y, m.apply(p).y - m.ty, 0.00002);
+        const restored = inv.applyVector(delta);
+        try t.expectApproxEqAbs(p.x, restored.x, 0.00002);
+        try t.expectApproxEqAbs(p.y, restored.y, 0.00002);
+    }
+}
+
+test "inverse uses the full f32 range and rejects singular or unrepresentable results" {
+    const t = std.testing;
+    const max = std.math.floatMax(f32);
+    for ([_]f32{ 1e-30, 1e30, max }) |s| {
+        const m = Transform{ .a = -s, .d = s, .tx = s, .ty = -s };
+        const inv = try m.inverse();
+        try t.expectEqual(@as(f32, 1), inv.tx);
+        try t.expectEqual(@as(f32, 1), inv.ty);
+        try t.expectApproxEqAbs(@as(f32, 1), inv.d * s, 0.000001);
+    }
+    const big = Transform{ .a = max, .c = max };
+    try t.expectEqual(@as(f32, 0), big.applyVector(.{ .x = 2, .y = -2 }).x);
+    for ([_]Transform{
+        .{ .a = 2, .b = 4, .c = 3, .d = 6 },
+        .{ .b = std.math.nan(f32) },
+        .{ .ty = std.math.inf(f32) },
+        .{ .a = std.math.floatTrueMin(f32) },
+        .{ .d = 0.25, .ty = max },
+    }) |m| try t.expectError(error.InvalidTransform, m.inverse());
+}
+
+test "nearest follows transformed segments, explicit closes and contour order" {
+    const t = std.testing;
+    var vertices: [6]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try path.moveTo(100, 100);
+    try path.close();
+    try t.expect(try path.nearest(0, 0, .{}) == null);
+    try t.expect(try path.bounds(.{}) == null);
+    try t.expect(try path.strokeBounds(.{}) == null);
+    try path.moveTo(0, 0);
+    try path.lineTo(2, 0);
+    try path.lineTo(2, 2);
+    const m = Transform{ .a = 2, .tx = -1, .ty = 3 };
+    const open = (try path.nearest(1, 4, m)).?;
+    try t.expectEqual(Nearest{ .point = .{ .x = 1, .y = 3 }, .distance = 1, .segment = 0, .t = 0.5 }, open);
+    try path.close();
+    const closed = (try path.nearest(1, 4, m)).?;
+    try t.expectEqual(Nearest{ .point = .{ .x = 1, .y = 4 }, .distance = 0, .segment = 2, .t = 0.5 }, closed);
+    // Projecting in local space would give t=0.75 on the closing edge.
+    const off = (try path.nearest(0, 4, m)).?;
+    try t.expectApproxEqAbs(@as(f64, 0.7), off.t, 1e-14);
+    try t.expectApproxEqAbs(@sqrt(@as(f64, 0.2)), off.distance, 1e-14);
+    try t.expectEqual(@as(usize, 0), (try path.nearest(3, 3, m)).?.segment);
+    try path.moveTo(4, -1);
+    try path.lineTo(4, -1);
+    const dot = (try path.nearest(7, 1, m)).?;
+    try t.expectEqual(Nearest{ .point = .{ .x = 7, .y = 2 }, .distance = 1, .segment = 3, .t = 0 }, dot);
+    try t.expectEqual(Bounds{ .min_x = -1, .min_y = 2, .max_x = 7, .max_y = 5 }, (try path.bounds(m)).?);
+    const collapsed = Stroke{ .transform = .{ .a = 0, .d = 0 }, .width = 1.5 };
+    const disk = (try path.strokeBounds(collapsed)).?;
+    try t.expectEqual(Bounds{ .min_x = -0.75, .min_y = -0.75, .max_x = 0.75, .max_y = 0.75 }, disk);
+    try t.expect(disk.contains(0.75, -0.75) and !disk.contains(0.751, 0));
+    try t.expectEqual(@as(f64, 5), (try path.nearest(3, 4, collapsed.transform)).?.distance);
+}
+
+test "nearest and stroke bounds agree with hits through a flattened curve" {
+    const t = std.testing;
+    var vertices: [128]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try path.moveTo(0, 0);
+    try path.cubicTo(25, -10, -12, 17, 4, 8);
+    var prng = std.Random.DefaultPrng.init(95);
+    const rng = prng.random();
+    for (0..500) |_| {
+        const m = Transform{ .a = -2, .b = rng.float(f32), .c = 0.5 };
+        const stroke = Stroke{ .transform = m, .width = 1 + rng.float(f32) * 8, .alpha = 0 };
+        const x = rng.float(f32) * 30 - 20;
+        const y = rng.float(f32) * 30 - 10;
+        const result = (try path.nearest(x, y, m)).?;
+        try t.expect(result.segment < path.len - 1 and result.t >= 0 and result.t <= 1);
+        const hit = try path.containsStroke(x, y, stroke);
+        try t.expectEqual(result.distance <= stroke.width / 2, hit);
+        if (hit) try t.expect((try path.strokeBounds(stroke)).?.contains(x, y));
+    }
+}
+
+test "path queries check all vertices and inputs even after an exact match" {
+    const t = std.testing;
+    var vertices: [3]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try t.expectError(error.InvalidWidth, path.strokeBounds(.{ .width = 0 }));
+    try t.expectError(error.InvalidTransform, path.bounds(.{ .d = std.math.nan(f32) }));
+    try t.expectError(error.InvalidPoint, path.nearest(1, std.math.inf(f32), .{}));
+    try path.moveTo(-coordinate_limit, 0);
+    try path.lineTo(0, 0);
+    const tiny: f32 = 1e-20;
+    try t.expectEqual(@as(f64, tiny), (try path.nearest(tiny, 0, .{})).?.distance);
+    const on_line = (try path.nearest(-tiny, 0, .{})).?;
+    try t.expectEqual(-tiny, on_line.point.x);
+    try t.expectEqual(@as(f64, 0), on_line.distance);
+    try path.moveTo(coordinate_limit, 0);
+    try t.expectError(error.InvalidPoint, path.nearest(1, 0, .{ .tx = 1 }));
+    try t.expectError(error.InvalidPoint, path.strokeBounds(.{ .transform = .{ .tx = 1 } }));
+    path.len += 1;
+    try t.expectError(error.PathFull, path.bounds(.{}));
+    try t.expectError(error.PathFull, path.nearest(0, 0, .{}));
 }
