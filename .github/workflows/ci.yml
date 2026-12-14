@@ -45,6 +45,7 @@ jobs:
         run: python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
       - run: python tools/versions.py
       - run: python -I tests/rebuild.py
+      - run: python -I tests/zig_selector.py -v
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
       - run: python -m ziglang build test test-apps --summary all
       - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
@@ -179,6 +180,7 @@ jobs:
           python tests/studio.py -v
           python tests/idle.py
           python -I bench/interactive.py --prefix dist/linux-x64 --seconds 4 --rate 25
+          python -I bench/launch.py --prefix dist/linux-x64 --rounds 1
           python bench/typing.py --rounds 1
           python tools/zig_package.py
           python tests/zig_package.py
@@ -288,7 +290,7 @@ jobs:
   rehearsal:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -316,6 +318,17 @@ jobs:
           (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
           python -I tests/native_library.py --archives release -v
           unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
+      - name: Compare the SDK with an independent build
+        shell: bash
+        run: |
+          fresh=$(mktemp -d)
+          mkdir "$fresh/source"
+          git archive HEAD | tar -xf - -C "$fresh/source" --exclude='bindings/js/*.wasm' --exclude='Tidal*.html'
+          cd "$fresh/source"
+          ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
+          python -I "$RUNNER_TEMP/rehearsal/tidal-kit/tools/verify.py" --compare-build "$PWD"
+      - name: Check the assembly and run the extracted applications
+        run: |
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"
           python -I tools/verify.py --compare-build "$GITHUB_WORKSPACE"
           python -I tests/c_starters.py

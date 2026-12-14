@@ -66,7 +66,8 @@ def required_files():
     return {*native_outputs(), *WEB_OUTPUTS, "LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt",
             "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
             "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
-            "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "demo.sh", "demo.ps1",
+            "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "tools/zig_command.py",
+            "tools/host_check.py", "demo.sh", "demo.ps1",
             "examples/counter.c", "examples/queue.c", "examples/test_counter.c", "examples/test_queue.c",
             "bindings/python/tidal.py", "bindings/python/counter.py", "bindings/python/snippets.py",
             "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}

@@ -108,11 +108,12 @@ The eight [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit bes
 
 ### Compare a clean build with the SDK
 
-Use the same source revision, Zig 0.14.1 and a separate checkout. From its root, point `sdk` to the unpacked distribution. Use a new cache to avoid reusing compiled objects.
+The manual [release rehearsal](.github/workflows/ci.yml) builds twice. The second build starts from a Git archive without the generated Wasm modules or HTML pages and uses empty caches. For a local check, use Zig 0.14.1 and a fresh checkout of the same revision. From its root, point `sdk` to the unpacked distribution.
 
 ```sh
 sdk=/absolute/path/to/extracted/tidal-kit
-ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" sh tools/build_dist.sh
+fresh=$(mktemp -d)
+ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
 python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
 ```
 
