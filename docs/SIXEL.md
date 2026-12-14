@@ -1,8 +1,33 @@
 # SIXEL でスクリーンショットを表示する
 
+[English](SIXEL-PANES.md) · [画像ペイン](PANES.ja.md) · [Inspect](INSPECT.ja.md)
+
 SIXEL 対応の端末では、エージェントのログの横に画像をピクセル単位で表示できます。端末がカーソル位置から画像を描き、文字の上書きや消去で画像を消せることが前提です。比較表示には各画像のパレットを独立して扱える端末を使ってください。
 
-## 最初の一枚
+## 文字を重ねても画像の細部を残す
+
+![xterm で Inspect のキー一覧を表示した様子。文字の上下左右には等高線や細い道が残る](inspect-sixel.png)
+
+Zig 0.14.1 を使い、リポジトリのルートで `zig build inspect -- --images=sixel` を実行します。**?** でキーの一覧を開閉します。手前は端末の文字です。地図は見えている部分だけを 4 枚に分け、共通の色表で送ります。分割位置が変わっても山や海の色が変わりません。
+
+Linux と macOS では `TIOCGWINSZ` の画素数を列数・行数で割ってセルの寸法を求めます。値を取得できない場合や割り切れない場合はセル表示です。上の xterm は 96 列 × 24 行で、ウィンドウが 1,156 × 580 px、各辺 2 px の余白を除くと 1,152 × 576 px でした。実寸がわかれば `zig build inspect -- --images=sixel:12x24` のように指定できます。`contact-sheet`、`palette`、`easing`、`sheet`、`timings` でも同じ指定が使えます。フォントや倍率を変えたら値を更新してください。
+
+[各言語の画像描画](PANES.ja.md)はそのまま使えます。全画面で標準入出力を使い、最下行はキーの案内などに残します。自動選択では SIXEL を使いません。明示指定は OS の計測値より優先されます。Windows では端末の対応を確認し、寸法を明示してください。
+
+| 言語 | SIXEL の選択 | 1 セルが 12 × 24 px の場合の指定 |
+| --- | --- | --- |
+| Zig | `ui.panes.run` の `.protocol = .sixel` | `.sixel_cell = .{ .w = 12, .h = 24 }` |
+| C | ゼロ初期化した `tidal_program` に `.images = TIDAL_IMAGES_SIXEL` | `.sixel_cell_width = 12, .sixel_cell_height = 24` |
+| Rust | `App::image_protocol` で `ImageProtocol::Sixel` を返す | `App::sixel_cell` で `Some((12, 24))` を返す |
+| Go | `ImageProtocol()` で `tidal.ImagesSixel` を返す | `SixelCell() (width, height int)` で `12, 24` を返す |
+| Python | `App` または `run_async` に `images="sixel"` | `sixel_cell=(12, 24)` |
+| Node.js・TypeScript | `runApp` に `images: "sixel"` | `sixelCell: { width: 12, height: 24 }` が必須 |
+
+1 セルの幅と高さはそれぞれ 1～256 px、画面は各辺 65,535 px 以内です。1 枚の画像は各辺 4,096 px 以内かつ合計 1,048,576 画素以内。最下部のスクロールを避けるため、画像の下に 6 px 以上を残します。高精細表示は 1 画面に 8 枚までです。後から重ねた文字で見える範囲が 16 個以内の矩形に分かれる場合は高精細表示を保ち、それ以上に細かい場合や寸法の制限を超える場合はセル表示になります。
+
+メニュー内の文字だけが変わっても通常は画像を再送しません。メニューや画像を移動すると、画面を描き直して表示範囲を送り直す場合があります。転送量が問題になる場合は画像を小さくするか `--images=cells` を試してください。[xterm での再現手順](TERMINAL-CAPTURES.md#xterm-with-sixel) · [送信内容の検証](../tests/native_sixel.py)
+
+## Node.js のレビュー用 CLI で画像を並べる
 
 端末設定やホスト側で **半角 1 文字分の幅と行の高さ** をピクセル単位で確認します。例えば、文字領域が 1,900 × 760 px、190 列 × 38 行なら `10x20` です。ウィンドウ枠や余白は除きます。下の例の数値を手元の端末に合わせてください。
 

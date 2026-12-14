@@ -1177,10 +1177,9 @@ uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_
  * geometry, oversized panes and panes less than six pixels from the bottom
  * use cells. Forced graphics are invalid in inline or controlling TTY sessions.
  * Mono output, limited memory or a ninth placement uses cells instead.
- * A partial overlay on SIXEL uses cells for that pane. On Kitty it
- * keeps pixels if the transferred bitmap has whole pixels per cell on both
- * axes and the remaining image fits in 16 visible rectangles. More complex
- * cuts use cells for that pane.
+ * A partial overlay on SIXEL or Kitty keeps pixels if the transferred
+ * bitmap has whole pixels per cell on both axes and the visible area fits
+ * in 16 rectangles. More complex cuts use cells for that pane.
  * Reissue pictures on every DRAW. Present removes retired placements. Direct
  * tidal_render or snapshot resolves pending images as ordinary cells. No
  * input pointer is retained. Returns 1 on success (including fallback). */

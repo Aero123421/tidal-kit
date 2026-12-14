@@ -58,3 +58,15 @@ kitty -c NONE -o remember_window_size=no \
 3. Exit with **q**, Esc in the Go chart, or Esc twice in Logs after the search. Compare `stty -g` before launch and after exit. Type a line into the shell to check input.
 
 The captures used ImageMagick's `import -window`. In the recorded runs, `compare -metric AE changed.png restored.png null:` reported zero differing pixels after resizing back. Terminal flags matched and the shell accepted a line. This check covers one X11 configuration. Compare [cell snapshots](TEST-SCREEN.md) for repeatable layout assertions across machines. A snapshot omits terminal font rendering and resolves pending image panes to cells.
+
+## xterm with SIXEL
+
+[Inspect with keyboard help](inspect-sixel.png) ran on Linux with Xvfb and xterm 398 built with SIXEL support. Its text area was 1,152 × 576 pixels at 96 columns and 24 rows. The default two-pixel borders brought the reported window size to 1,156 × 580. For that font and DPI the following command supplies the measured cell dimensions. Adjust the numbers for your font.
+
+```sh
+xterm -ti vt340 -xrm '*maxGraphicSize: 2000x1280' -u8 \
+  -fa 'DejaVu Sans Mono' -fs 14 -bg '#10151f' -fg '#e4ebff' \
+  -geometry 96x24 -e zig-out/bin/inspect --images=sixel:12x24
+```
+
+Press **?** for the guide. The 408 × 312 pixel panel was the only changed region. The four areas around the panel had zero differing pixels. Shrinking to 57 × 16 and restoring the original size with the guide open reproduced the entire window exactly. Closing the guide and exiting restored the original terminal flags. A separate run of [Contact sheet](TILES.md) compared `-b 0` with measured cell dimensions against the bordered window with explicit dimensions. Excluding the borders, the initial view, selection change, narrow view and restored view all matched. See [SIXEL image panes](SIXEL-PANES.md) for requirements and fallback behavior.

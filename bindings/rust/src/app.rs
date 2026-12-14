@@ -173,7 +173,7 @@ pub trait App {
     ///
     /// Draw each image again on every frame. The runtime handles presentation
     /// and removes retired images. Up to eight panes can use pixels.
-    /// Partly covered Kitty panes can keep pixels in up to 16 visible rectangles
+    /// Partly covered Kitty or Sixel panes can keep pixels in up to 16 visible rectangles
     /// if each cell spans whole pixels on both axes of the transferred bitmap.
     /// Other partial overlaps, low memory or monochrome rendering can cause
     /// a pane to use cells. [crate::TestScreen] always draws cells.

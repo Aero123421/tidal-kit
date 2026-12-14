@@ -2,13 +2,14 @@
 //! can erase pixels even when its style is unchanged. Keep enough history
 //! to replay on a full repaint, a repaired joiner or a layout transition.
 const std = @import("std");
-const Encoder = @import("sixel.zig").Encoder;
+const sixel = @import("sixel.zig");
+const Encoder = sixel.Encoder;
 const images = @import("image_queue.zig");
 const core = @import("core.zig");
 const render = @import("renderer.zig");
 const State = @This();
 
-const Shape = struct { area: core.Rect, width: usize, height: usize };
+const Shape = struct { area: core.Rect, width: usize, height: usize, mask: u64 };
 const Stamp = struct { shape: Shape, hash: u64 };
 const Slots = [images.capacity]?Stamp;
 
@@ -41,16 +42,38 @@ fn position(writer: anytype, x: usize, y: usize) !void {
     try writer.writeAll(try std.fmt.bufPrint(&buf, "\x1b[{d};{d}H", .{ y + 1, x + 1 }));
 }
 
+fn regions(pic: images.Placement, storage: *[@import("image_visibility.zig").limit]sixel.Region) []const sixel.Region {
+    const area = pic.area;
+    const whole = [_]core.Rect{.{ .w = area.w, .h = area.h }};
+    const visible = if (pic.visible.len == 0) &whole else pic.visible;
+    // Exact staging gives every cell a whole number of pixels.
+    const cw = pic.source.w / area.w;
+    const ch = pic.source.h / area.h;
+    for (visible, 0..) |piece, i| {
+        storage[i] = .{
+            .column = area.x + piece.x,
+            .row = area.y + piece.y,
+            .crop = .{ .x = piece.x * cw, .y = piece.y * ch, .w = piece.w * cw, .h = piece.h * ch },
+        };
+    }
+    return storage[0..visible.len];
+}
+
 pub fn present(self: *State, r: *render.Renderer, q: *images.Queue, writer: anytype) !render.Stats {
     const allow = r.mode != .mono and self.ready(q);
     var slots: Slots = @splat(null);
     var pictures: [images.capacity]?images.Placement = @splat(null);
     for (&slots, self.previous, 0..) |*slot, old, i| {
-        // A pane with text painted over it resolves to cells. Never send
-        // pixels over a dialog or an editor's cursor.
-        if (q.take(&r.grid, i, allow)) |pic| {
+        // Split at cell boundaries before encoding. A transparent DCS over
+        // an opaque dialog is unsafe on terminals that replace whole cells.
+        if (q.takeVisible(&r.grid, i, allow)) |pic| {
             slot.* = .{
-                .shape = .{ .area = pic.area, .width = pic.source.w, .height = pic.source.h },
+                .shape = .{
+                    .area = pic.area,
+                    .width = pic.source.w,
+                    .height = pic.source.h,
+                    .mask = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(pic.visible)),
+                },
                 .hash = std.hash.Wyhash.hash(0, pic.source.bytes),
             };
             pictures[i] = pic;
@@ -68,9 +91,10 @@ pub fn present(self: *State, r: *render.Renderer, q: *images.Queue, writer: anyt
     for (pictures, slots, self.previous) |pic, now, old| {
         const layer = pic orelse continue;
         if (!r.repainted and std.meta.eql(now, old)) continue;
-        try position(writer, layer.area.x, layer.area.y);
-        try self.encoder.?.write(writer, layer.source, .{ .w = layer.source.w, .h = layer.source.h });
-        stats.moves += 1;
+        var buffer: [@import("image_visibility.zig").limit]sixel.Region = undefined;
+        const pieces = regions(layer, &buffer);
+        try self.encoder.?.writeRegions(writer, layer.source, pieces);
+        stats.moves += pieces.len;
         moved = true;
     }
     if (moved) {

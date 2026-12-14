@@ -373,7 +373,7 @@ test "SIXEL repaints retired and covered panes but skips label changes" {
     c.setTextCursor(1, 5);
     var data = [_]u8{ 255, 10, 5 };
     const im = try image.Image.init(1, 1, &data);
-    const Step = enum { start, idle, label, image_edit, invalidate, overlay, remove_overlay, cells, restore, empty };
+    const Step = enum { start, idle, label, image_edit, invalidate, overlay, edit_overlay, remove_overlay, cells, restore, empty };
     const dcs = "\x1b[2;3H\x1bP7;1;0q\"1;1;36;48";
     for (std.enums.values(Step)) |step| {
         wire.clearRetainingCapacity();
@@ -383,17 +383,22 @@ test "SIXEL repaints retired and covered panes but skips label changes" {
         if (step == .invalidate) r.invalidate();
         if (step != .empty and step != .cells) q.draw(pane, im, .{ .fit = .stretch });
         if (step == .overlay) _ = pane.text(1, 1, "YES?", .{});
+        if (step == .edit_overlay) _ = pane.text(1, 1, "SAVE", .{});
         if (step == .label) _ = c.text(0, 5, "page two", .{});
         const stats = try output.present(&r, &q, wire.writer());
         try t.expectEqual(stats.bytes, wire.items.len);
         try t.expectEqual(0, std.mem.count(u8, wire.items, "\x1b_G"));
         switch (step) {
             .idle => try t.expectEqual(0, stats.bytes),
-            .label, .overlay, .cells, .empty => {
+            .overlay => {
+                try t.expectEqual(4, std.mem.count(u8, wire.items, "\x1bP"));
+                try t.expect(r.repainted);
+                try t.expect(std.mem.indexOf(u8, wire.items, "YES?") != null);
+            },
+            .label, .edit_overlay, .cells, .empty => {
                 try t.expectEqual(0, std.mem.count(u8, wire.items, "\x1bP"));
                 try t.expect(stats.bytes > 0);
-                try t.expectEqual(step != .label, r.repainted);
-                if (step == .overlay) try t.expect(std.mem.indexOf(u8, wire.items, "YES?") != null);
+                try t.expectEqual(step == .cells or step == .empty, r.repainted);
             },
             else => {
                 try t.expectEqual(1, std.mem.count(u8, wire.items, dcs));
@@ -434,4 +439,31 @@ test "a truncated SIXEL packet closes before a full retry" {
     _ = try output.present(&r, &q, stream.writer());
     try t.expect(std.mem.startsWith(u8, stream.getWritten(), "\x1b\\" ++ sync_end ++ sync_begin));
     try t.expectEqual(1, std.mem.count(u8, stream.getWritten(), "\x1bP"));
+}
+
+test "SIXEL workspace exhaustion falls back to cells and can retry" {
+    var r = try render.Renderer.init(t.allocator, 8, 4);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var limited = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var output: Output = .{};
+    defer output.close(std.io.null_writer) catch unreachable;
+    output.sixel.encoder = @import("sixel.zig").Encoder.init(limited.allocator());
+    const pane = r.canvas().view(.{ .w = 8, .h = 3 });
+    const im = try image.Image.init(1, 1, &.{ 52, 221, 160 });
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    for (0..2) |i| {
+        wire.clearRetainingCapacity();
+        q.begin(&r.grid, extent(&r, .{ .w = 8, .h = 16 }));
+        q.exact = true;
+        q.draw(pane, im, .{ .mode = .half, .fit = .stretch });
+        _ = try output.present(&r, &q, wire.writer());
+        try t.expectEqual(i, std.mem.count(u8, wire.items, "\x1bP"));
+        if (i == 0) {
+            try t.expect(std.mem.indexOf(u8, wire.items, "▀") != null);
+            limited.fail_index = std.math.maxInt(usize);
+        }
+    }
 }

@@ -1,5 +1,5 @@
-//! RGB24 to SIXEL for terminals that support it. Each write emits a single
-//! transparent DCS. The caller owns terminal setup, placement and recovery.
+//! RGB24 to SIXEL for terminals that support it. Each crop emits a single
+//! transparent DCS. The caller owns terminal setup and recovery.
 //! Crops of up to 256 colors retain each color to SIXEL's integer percent
 //! precision. Larger palettes use adaptive RGB555 subdivision without dithering.
 const std = @import("std");
@@ -8,6 +8,9 @@ const Rect = @import("core.zig").Rect;
 
 pub const max_axis = 4096;
 pub const max_pixels = 1024 * 1024;
+
+/// An absolute pixel crop, displayed at a zero-based terminal cell.
+pub const Region = struct { crop: Rect, column: usize, row: usize };
 
 /// Reuse one encoder across frames. Do not copy it after reserving storage.
 pub const Encoder = struct {
@@ -34,18 +37,49 @@ pub const Encoder = struct {
     /// The image must remain unchanged until this call returns. Writer
     /// errors propagate and may leave the terminal inside a partial DCS.
     pub fn write(self: *Encoder, writer: anytype, image: Image, crop: Rect) !void {
+        try validate(image);
+        try checkCrop(image, crop);
+        try self.reserve();
+        const s = self.scratch.?;
+        s.palette.build(image, crop, &s.quantizer);
+        try s.encode(writer, image, crop);
+    }
+
+    /// Draw several parts of a picture around intervening text. Validate
+    /// every crop and cursor position before output. Quantize the entire
+    /// image once so colors stay unchanged when a menu opens or moves.
+    /// Each packet starts with CUP. Restore the caret after the last one.
+    pub fn writeRegions(self: *Encoder, writer: anytype, image: Image, regions: []const Region) !void {
+        if (regions.len == 0) return;
+        try validate(image);
+        for (regions) |region| {
+            try checkCrop(image, region.crop);
+            if (region.row >= 65535 or region.column >= 65535) return error.InvalidPosition;
+        }
+        try self.reserve();
+        const s = self.scratch.?;
+        s.palette.build(image, .{ .w = image.w, .h = image.h }, &s.quantizer);
+        for (regions) |region| {
+            var buf: [16]u8 = undefined;
+            try writer.writeAll(try std.fmt.bufPrint(&buf, "\x1b[{d};{d}H", .{ region.row + 1, region.column + 1 }));
+            try s.encode(writer, image, region.crop);
+        }
+    }
+
+    fn validate(image: Image) !void {
         _ = try Image.init(image.w, image.h, image.bytes);
         if (image.w > max_axis or image.h > max_axis or image.w * image.h > max_pixels)
             return error.InvalidImage;
+    }
+
+    fn checkCrop(image: Image, crop: Rect) !void {
         if (crop.w == 0 or crop.h == 0 or crop.w > image.w -| crop.x or crop.h > image.h -| crop.y)
             return error.InvalidCrop;
-        try self.reserve();
-        const s = self.scratch.?;
-        try s.encode(writer, image, crop);
     }
 };
 
-// The palette is built for the crop alone. Preserve flat colors before
+// A single crop can use a local palette. A set of regions shares one
+// palette over the whole image. Preserve flat colors before
 // considering any histogram quantization. Slots store palette index + 1.
 const Palette = struct {
     colors: [256]u32,
@@ -348,7 +382,6 @@ const Scratch = struct {
     out: Buffer,
 
     fn encode(s: *Scratch, writer: anytype, image: Image, crop: Rect) !void {
-        s.palette.build(image, crop, &s.quantizer);
         s.out.begin(crop, &s.palette);
         var row: usize = 0;
         while (row < crop.h) : (row += 6) {
@@ -527,4 +560,26 @@ test "SIXEL bounded writes and clean reuse after a mid-frame error" {
     try encoder.write(&b, image, crop);
     try t.expect(a.calls > 1 and a.calls == b.calls);
     try t.expectEqual(a.hash.final(), b.hash.final());
+}
+
+test "SIXEL region plans reject invalid trailing commands before output and keep a common palette" {
+    var encoder = Encoder.init(t.allocator);
+    defer encoder.deinit();
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    const im = try Image.init(2, 1, &.{ 255, 0, 0, 0, 255, 0 });
+    const left = Region{ .crop = .{ .w = 1, .h = 1 }, .column = 0, .row = 9 };
+    var right = Region{ .crop = .{ .x = 2, .w = 1, .h = 1 }, .column = 65534, .row = 65534 };
+    try t.expectError(error.InvalidCrop, encoder.writeRegions(wire.writer(), im, &.{ left, right }));
+    right.crop.x = 1;
+    right.column += 1;
+    try t.expectError(error.InvalidPosition, encoder.writeRegions(wire.writer(), im, &.{ left, right }));
+    try encoder.writeRegions(wire.writer(), im, &.{});
+    try t.expectEqual(0, wire.items.len);
+    try t.expect(encoder.scratch == null);
+    right.column -= 1;
+    try encoder.writeRegions(wire.writer(), im, &.{ left, right });
+    const header = "\x1bP7;1;0q\"1;1;1;1#0;2;100;0;0#1;2;0;100;0";
+    try t.expectEqualStrings("\x1b[10;1H" ++ header ++ "#0@\x1b\\" ++
+        "\x1b[65535;65535H" ++ header ++ "#1@\x1b\\", wire.items);
 }

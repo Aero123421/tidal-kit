@@ -26,8 +26,8 @@ const Preview = struct {
     pub fn draw(self: *Preview, c: ui.Canvas, frame: ui.app.Frame) void {
         const bg = 0x10242e;
         c.clear(.{ .bg = bg });
-        _ = c.text(1, 0, "Preview    q quit", .{ .fg = 0xffd075, .bg = bg });
-        const pane = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
+        _ = c.text(1, c.h -| 1, "Preview    q quit", .{ .fg = 0xffd075, .bg = bg });
+        const pane = c.view(.{ .w = c.w, .h = c.h -| 1 });
         frame.image(pane, self.photo, .{ .background = bg });
     }
 };
@@ -89,7 +89,7 @@ Sources accept up to 8,192 pixels per axis and 16,777,216 pixels total. A frame 
 
 ![Inspect shows keyboard help while the trail and contour lines stay sharp outside the panel](inspect-help.png)
 
-Press **H** in [Inspect](INSPECT.md). The panel covers a rectangle of terminal cells. Four pieces of the map remain visible. Opening and closing this panel changes which parts of the stored image the terminal displays. The pixel data stays in the terminal. Changing just the text inside a fixed opaque panel requires no graphics commands.
+Press **?** in [Inspect](INSPECT.md). The panel covers a rectangle of terminal cells. Four pieces of the map remain visible. On Kitty the panel changes which parts of a stored image the terminal displays. [SIXEL](SIXEL-PANES.md) sends each visible crop with the same palette as the full map. Changing just the text inside a fixed opaque panel normally requires no graphics commands.
 
 The runtime merges matching horizontal runs in adjacent rows. It can place up to 16 visible rectangles per picture when the **transferred bitmap** has a whole number of pixels per cell on both axes. This can differ from your original image after fitting. If the cuts would split a source pixel or need more rectangles, that picture uses cells for the current frame. Completely hidden pictures are retired. A Zig dialog's dim layer tints ordinary text cells and leaves reserved pictures alone. To tint an image, change the RGB before drawing it.
 
@@ -100,8 +100,9 @@ The runtime merges matching horizontal runs in adjacent rows. It can place up to
 | Cells | Area-filtered quadrant blocks by default. Half blocks prioritize fast updates. Mono uses a brightness ramp. The result participates in the ordinary terminal diff. |
 | Auto | Checks local TTY and environment hints for Kitty and Ghostty. SSH, multiplexers, unknown terminals and nonempty `NO_COLOR` select cells. It sends no capability queries. |
 | Kitty | Explicitly select a known-compatible terminal. Forced graphics require a full-screen session on standard input and output. Monochrome still uses cells. |
+| [SIXEL](SIXEL-PANES.md) | Explicit full-screen selection on a compatible terminal. Requires the actual cell dimensions and six pixels below the image. The example above reserves one row for its label. |
 
-An application can override the color mode. Set it **before drawing images**. Without measured screen pixels, including in Node, the backend estimates an 8 × 16 cell. Pixel aspect can differ with terminal fonts. Check [supported terminals](PLATFORMS.md) before forcing graphics. For an explicit full-screen RGB presenter or SIXEL encoding, see [graphics](GRAPHICS.md).
+An application can override the color mode. Set it **before drawing images**. Without measured screen pixels the Kitty backend estimates an 8 × 16 cell. Pixel aspect can differ with terminal fonts. Check [supported terminals](PLATFORMS.md) before forcing graphics. For an explicit full-screen RGB presenter, see [graphics](GRAPHICS.md).
 
 ## Try both paths
 

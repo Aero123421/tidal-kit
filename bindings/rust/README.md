@@ -752,7 +752,7 @@ impl App for Preview {
 
 Request `ImageProtocol::Kitty` or `ImageProtocol::Sixel` only on a known compatible terminal. Both require full-screen standard I/O. Combining either with inline or controlling TTY options returns `Error::InvalidTerminalOptions` before opening the terminal.
 
-For Sixel, check that your terminal has private color registers, positions graphics at the cursor and erases them when text covers them. Reserve at least six pixels below the pane, typically one footer row as above. A partly covered pane, insufficient space, or an image wider or taller than 4,096 pixels or larger than 1,048,576 pixels gives cell output.
+For Sixel, check that your terminal has private color registers, positions graphics at the cursor and erases them when text covers them. Reserve at least six pixels below the pane, typically one footer row as above. Insufficient space or an image wider or taller than 4,096 pixels or larger than 1,048,576 pixels gives cell output.
 
 By default, Sixel uses `TIOCGWINSZ` on Linux and macOS. If the reported window does not divide evenly into cells or measurement is unavailable, the runtime draws cells. Some terminals include borders in the measurement. If you know the exact cell size excluding borders, implement `fn sixel_cell(&self) -> Option<(u16, u16)> { Some((12, 24)) }` on your `App` or call `session.set_sixel_cell(Some((12, 24)))?` before the first poll. This overrides measurement even on Windows, where you must verify terminal support first. Both dimensions must be 1–256 pixels, width first. A screen exceeding 65,535 pixels on either axis uses cells.
 
@@ -760,7 +760,7 @@ Update the size whenever the font or zoom changes. The app loop checks it before
 
 Reissue each image inside every `App::draw`. The runtime manages up to eight pixel panes and removes retired placements. Extra images and panes that exceed memory limits use cells.
 
-Draw menus and labels after the image. With Kitty Graphics, a partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+Draw menus and labels after the image. With Kitty Graphics or Sixel, a partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Kitty can update placements without uploading cached RGB tiles again. Sixel sends new crops with a shared palette when the menu moves.
 
 Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 

@@ -30,9 +30,9 @@ IMAGE = re.compile(rb'\x1b\[(\d+);(\d+)H\x1bP[07];1;0q"1;1;(\d+);(\d+)([^\x1b]*)
 TOKEN = re.compile(rb'#(\d{1,3})(?:;2;(\d{1,3});(\d{1,3});(\d{1,3}))?|(?:!(\d{1,5}))?([?-~])|([$-])')
 
 
-def decode(data):
+def decode(data, width=W, height=H):
     """Decode the emitted subset into RGB percentages. Leave holes as 255."""
-    pixels = bytearray([255]) * (W * H * 3)
+    pixels = bytearray([255]) * (width * height * 3)
     palette = {}
     x = y = pos = 0
     index = None
@@ -58,11 +58,11 @@ def decode(data):
         else:
             count = int(repeat or 1)
             bits = glyph[0] - ord("?")
-            if count == 0 or x + count > W or y + bits.bit_length() > H:
+            if count == 0 or x + count > width or y + bits.bit_length() > height:
                 raise ValueError(f"out-of-bounds run at ({x}, {y})")
             for bit in range(6):
                 if bits & (1 << bit):
-                    start = ((y + bit) * W + x) * 3
+                    start = ((y + bit) * width + x) * 3
                     pixels[start:start + count * 3] = palette[index] * count
             x += count
     return pixels
@@ -74,8 +74,8 @@ class Sixel(TerminalTest):
         size = struct.pack("HHHH", rows, cols, *pixels)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, size)
 
-    def launch(self, app, *args, cols=63, pixels=(252, 98), protocol="sixel", mono=False):
-        self.geometry(cols, 14, pixels)
+    def launch(self, app, *args, cols=63, rows=14, pixels=(252, 98), protocol="sixel", mono=False):
+        self.geometry(cols, rows, pixels)
         for name, rgb in (("first.png", FIRST), ("second.png", SECOND)):
             (self.cwd / name).write_bytes(png(W, H, rgb))
         self.color = not mono
@@ -158,6 +158,39 @@ class Sixel(TerminalTest):
         self.send(b"a")
         self.image()
         self.check_images((3, 1, FIRST), (3, 1, FIRST))
+
+    def test_help_preserves_every_uncovered_pixel(self):
+        self.launch("inspect", cols=64, rows=24, pixels=(256, 168))
+        self.image()
+        self.send(b"?")
+        self.expect("Compare images")
+        for _ in range(4):
+            self.image()
+        self.send(b"?")
+        self.image()
+        self.finish()
+        packets = IMAGE.findall(self.output)
+        self.assertEqual(len(packets), 6)
+        # 64 × 20 cells with a 34 × 13 dialog at (15, 3) in pane space.
+        # The 7-pixel cells ensure the cuts cross SIXEL band boundaries.
+        self.assertEqual(packets[0][:4], (b"3", b"1", b"256", b"140"))
+        self.assertTrue(packets[0] == packets[-1])
+        full = decode(packets[0][4], 256, 140)
+        self.assertNotIn(255, full)
+        cells = set()
+        for row, col, width, height, data in packets[1:-1]:
+            x, y = int(col) - 1, int(row) - 3
+            w, h = int(width), int(height)
+            self.assertEqual((w % 4, h % 7), (0, 0))
+            piece = decode(data, w, h)
+            for dy in range(h):
+                start = ((y * 7 + dy) * 256 + x * 4) * 3
+                self.assertTrue(full[start:start + 3 * w] == piece[dy * 3 * w:(dy + 1) * 3 * w])
+            area = {(x + i, y + j) for i in range(w // 4) for j in range(h // 7)}
+            self.assertTrue(area.isdisjoint(cells))
+            cells.update(area)
+        self.assertEqual(cells, {(x, y) for x in range(64) for y in range(20)
+                                 if not (15 <= x < 49 and 3 <= y < 16)})
 
     def cells(self, **options):
         self.launch("contact-sheet", "first.png", **options)
