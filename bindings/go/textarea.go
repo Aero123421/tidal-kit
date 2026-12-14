@@ -313,7 +313,72 @@ func (a *TextArea) TextWithRevision() (text string, revision uint64, err error) 
 	return text, revision, nil
 }
 
+// SubmissionState describes whether a TextArea can submit its draft.
+type SubmissionState uint32
+
+const (
+	SubmitInvalid      SubmissionState = 0
+	SubmitReady        SubmissionState = C.TIDAL_SUBMIT_READY
+	SubmitPendingPaste SubmissionState = C.TIDAL_SUBMIT_PENDING_PASTE
+	SubmitRejected     SubmissionState = C.TIDAL_SUBMIT_REJECTED
+)
+
+// SubmissionState checks the guard without copying the document.
+func (a *TextArea) SubmissionState() (SubmissionState, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return SubmitInvalid, err
+	}
+	defer st.mu.Unlock()
+	state := SubmissionState(C.tidal_textarea_submission_state(st.ptr))
+	if state < SubmitReady || state > SubmitRejected {
+		return SubmitInvalid, ErrABI
+	}
+	return state, nil
+}
+
+// CanSubmit checks button availability. Use Submission for the action itself.
+func (a *TextArea) CanSubmit() (bool, error) {
+	state, err := a.SubmissionState()
+	return state == SubmitReady, err
+}
+
+// Submission copies the accepted draft under one lock. Pending pastes and
+// rejected input return ok=false, even before redraw. Empty drafts are valid.
+func (a *TextArea) Submission() (text string, ok bool, err error) {
+	st, err := a.acquire()
+	if err != nil {
+		return "", false, err
+	}
+	defer st.mu.Unlock()
+	read := func(out *C.uint8_t, capacity C.uint32_t) C.uint32_t {
+		return C.tidal_textarea_submission(st.ptr, out, capacity)
+	}
+	n := read(nil, 0)
+	if n == math.MaxUint32 {
+		return "", false, nil
+	}
+	text, err = copyTextAreaBytes(n, read)
+	return text, err == nil, err
+}
+
+// AcknowledgeRejection explicitly keeps the current draft. It reports whether
+// a rejection was cleared, without ending a pending paste or marking a save.
+func (a *TextArea) AcknowledgeRejection() (bool, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	result := C.tidal_textarea_acknowledge_rejection(st.ptr)
+	if result > 1 {
+		return false, ErrABI
+	}
+	return result == 1, nil
+}
+
 // Text returns a Go-owned copy, preserving tabs and line endings.
+// For a submit action, use Submission to avoid sending stale text.
 func (a *TextArea) Text() (string, error) { return a.readText(false) }
 
 // SelectedText copies just the selection in document order, preserving
@@ -336,7 +401,10 @@ func (st *textAreaHandle) readText(selected bool) (string, error) {
 		}
 		return C.tidal_textarea_text(st.ptr, out, capacity)
 	}
-	n := read(nil, 0)
+	return copyTextAreaBytes(read(nil, 0), read)
+}
+
+func copyTextAreaBytes(n C.uint32_t, read func(*C.uint8_t, C.uint32_t) C.uint32_t) (string, error) {
 	if n > MaxText {
 		return "", ErrABI
 	}
@@ -405,7 +473,8 @@ func (a *TextArea) Paste(data []byte, truncated bool) (EditKind, error) {
 }
 
 // CancelPaste discards an unfinished paste without changing text, selection,
-// revision or undo history. Call it if focus routing drops PasteEnd.
+// revision or undo history. The interrupted paste blocks Submission.
+// Call it if focus routing drops PasteEnd.
 func (a *TextArea) CancelPaste() error {
 	st, err := a.acquire()
 	if err != nil {

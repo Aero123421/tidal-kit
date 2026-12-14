@@ -989,6 +989,24 @@ sequence from `PasteBegin` through `PasteEnd`. If routing drops the end
 event, call `draft.CancelPaste()` to abandon the unfinished paste without
 changing the selection, text or undo history.
 
+For a Send button or Ctrl+S, take the accepted text in one call. An empty
+draft is valid. Use `Text` or `TextWithRevision` for autosave at any time.
+
+```go
+func sendDraft(draft *tidal.TextArea, send func(string) error) error {
+    text, ok, err := draft.Submission()
+    if err != nil { return err }
+    if !ok { return nil } // Stay in the editor.
+    return send(text)
+}
+```
+
+`SubmissionState()` distinguishes `SubmitReady`, `SubmitPendingPaste` and
+`SubmitRejected` before the next draw. A cancelled paste counts as a rejection.
+A successful edit or `Set` clears it. Compose also offers F2 Keep, which calls
+`draft.AcknowledgeRejection()` and leaves sending to a separate Ctrl+S.
+Acknowledgement never ends a pending paste or marks the draft saved.
+
 ### Grow a draft as you type
 
 Enable soft wrapping once with `draft.SetWrap(tidal.WrapWord)` and check the

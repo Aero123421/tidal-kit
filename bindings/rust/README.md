@@ -554,11 +554,25 @@ fn main() -> Result<()> {
 
 Widths range from 0 to 8,192 cells. Zero width or a zero cap gives zero rows. Measuring leaves the viewport unchanged. Redraw after a mode change before handling mouse input. Up, Down and the Page keys follow the drawn rows. Home, End, `move_to` and `state` use logical lines. Selection offsets still count UTF-8 bytes.
 
+## Submit a draft
+
+For a Send button or Ctrl+S, take the accepted draft with `submission()`.
+Both `TextArea` and single-line `Field` return `Some(String::new())` for an
+accepted empty value and `None` for pending pastes or rejected input.
+Use `text()?` for autosave at any time.
+
+`draft.submission_state()` distinguishes `SubmissionState::Ready`,
+`PendingPaste` and `Rejected` before the next draw. A successful edit or
+`set` clears a rejection. Compose also offers F2 Keep, which calls
+`draft.acknowledge_rejection()` and leaves sending to a separate Ctrl+S.
+Acknowledgement never ends a pending paste or marks the draft saved.
+
+If a control stops receiving an unfinished paste, call `cancel_paste()` on
+the **original** editor and discard the remaining paste events. Both editors
+block submission. `TextArea` preserves selection, history and revision.
+In a `Field`, Escape also clears the rejection.
+
 ## Paste clipboard bytes into a draft
-
-For a Save button attached to a single-line field, use `if let Some(value) = field.submission()? { /* save value */ }`. An accepted empty field yields an empty string. While a paste is pending or an edit is rejected, this returns `None` even though `field.text()?` still contains the previous value.
-
-If a control stops receiving an unfinished paste, call `cancel_paste()` on the **original** editor and discard the remaining paste events. A `Field` rejects the interrupted edit and blocks submission until an edit, set or Escape. A `TextArea` discards the prefix without changing selection, history or revision.
 
 When your host reads the clipboard, pass the bytes and the reader's truncation flag to `TextArea::paste` in one call. A successful paste replaces the selection as one undo step. Bare CR becomes LF and CRLF stays intact.
 
@@ -570,13 +584,16 @@ fn main() -> Result<()> {
     assert_eq!(draft.paste(b"one\rtwo\r\n", false)?, EditResult::Edited);
     assert_eq!(draft.paste(b"partial", true)?, EditResult::Rejected);
     assert_eq!(draft.text()?, "Notes\none\ntwo\r\n");
+    assert_eq!(draft.submission()?, None);
+    assert!(draft.acknowledge_rejection()); // The user chose Keep.
+    assert_eq!(draft.submission()?.as_deref(), Some("Notes\none\ntwo\r\n"));
     Ok(())
 }
 ```
 
 An empty, complete paste returns `Ignored`. Truncated input, invalid UTF-8, disallowed control characters and oversized edits return `Rejected` and preserve the draft and selection. For bracketed terminal paste, forward `PasteBegin`, every `PasteByte` and `PasteEnd` to `handle` once. Calling `paste` cancels any unfinished stream.
 
-If a resize or dialog moves focus mid-paste, `FocusRouter` consumes the remaining bytes. A retained editor may still hold the prefix. Send `Event::Focus(false)` and then `Event::PasteEnd` directly to that original control to discard the unfinished edit.
+If a resize or dialog moves focus mid-paste, `FocusRouter` consumes the remaining bytes. A retained editor may still hold the prefix. Call `cancel_paste()` on that original editor to discard the unfinished edit.
 
 When your terminal reports the modifiers, `Field`, `Picker` and `TextArea` support Ctrl or Alt with Left/Right to move by word. Add Shift to select. Ctrl or Alt with Backspace/Delete removes the selection or deletes to the previous/next word boundary. Underscores stay in identifiers. Unicode spaces separate words.
 

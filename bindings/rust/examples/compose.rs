@@ -5,15 +5,14 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run_standalone, Action, Align, App, EditResult, Event, Key, Options, Result, TestScreen,
-    TextArea, Theme, Tidal, Track::*, Wrap,
+    run_standalone, Action, Align, App, EditResult, Event, Key, Options, Result, SubmissionState,
+    TestScreen, TextArea, Theme, Tidal, Track::*, Wrap,
 };
 
 struct Compose {
     editor: TextArea,
     output: Option<Result<String>>,
     focused: bool,
-    rejected: bool,
 }
 
 impl Compose {
@@ -22,7 +21,6 @@ impl Compose {
             editor: TextArea::new("", 65_536)?,
             output: None,
             focused: true,
-            rejected: false,
         })
     }
 }
@@ -41,23 +39,22 @@ impl App for Compose {
             if key == Key::Escape {
                 return Action::Quit;
             }
-            if self.rejected && key == Key::Function(2) && mods == Default::default() {
-                self.rejected = false;
+            if key == Key::Function(2) && mods == Default::default() {
+                self.editor.acknowledge_rejection();
                 return Action::Redraw;
             }
             if key == Key::Character('s') && mods.ctrl && !mods.alt && !mods.shift {
-                if self.rejected {
-                    return Action::Ignore;
-                }
-                self.output = Some(self.editor.text());
-                return Action::Quit;
+                self.output = self.editor.submission().transpose();
+                return if self.output.is_some() {
+                    Action::Quit
+                } else {
+                    Action::Redraw
+                };
             }
         }
         match self.editor.handle(event) {
             Ok(EditResult::Ignored) => return Action::Ignore,
-            Ok(EditResult::Moved) => {}
-            Ok(EditResult::Edited) => self.rejected = false,
-            Ok(EditResult::Rejected) => self.rejected = true,
+            Ok(_) => {}
             Err(error) => {
                 self.output = Some(Err(error));
                 return Action::Quit;
@@ -70,7 +67,8 @@ impl App for Compose {
         let theme = Theme::HIGH_CONTRAST_DARK;
         ui.clear(theme.bg);
         let [body, footer] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
-        if ui.height() == 1 && !self.rejected {
+        let rejected = self.editor.submission_state() == SubmissionState::Rejected;
+        if ui.height() == 1 && !rejected {
             return self.editor.draw(ui, footer, self.focused, theme);
         }
         let inner = if body.h >= 3 && body.w >= 5 {
@@ -79,7 +77,7 @@ impl App for Compose {
             body
         };
         self.editor.draw(ui, inner, self.focused, theme)?;
-        let help = footer_hint(footer.w, self.rejected);
+        let help = footer_hint(footer.w, rejected);
         ui.label(footer, help, Align::Center, theme)
     }
 }
@@ -180,6 +178,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_do_not_end_an_unfinished_paste() -> Result<()> {
+        let mut app = Compose::new()?;
+        app.event(Event::PasteBegin);
+        app.event(Event::PasteByte(b'x'));
+        app.event(Event::Key {
+            key: Key::Function(2),
+            mods: Default::default(),
+        });
+        let submit = Event::Key {
+            key: Key::Character('s'),
+            mods: tidal_kit::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        assert_eq!(app.event(submit), Action::Redraw);
+        assert!(app.output.is_none());
+        assert_eq!(app.editor.submission_state(), SubmissionState::PendingPaste);
+        app.event(Event::PasteEnd);
+        assert_eq!(app.event(submit), Action::Quit);
+        assert_eq!(app.output.transpose()?.as_deref(), Some("x"));
+        Ok(())
+    }
 
     #[test]
     fn rejected_input_requires_edit_or_explicit_keep() -> Result<()> {

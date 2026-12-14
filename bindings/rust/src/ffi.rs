@@ -918,6 +918,9 @@ extern "C" {
     pub fn tidal_textarea_select(editor: Context, anchor: u32, cursor: u32) -> u32;
     pub fn tidal_textarea_selected(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_textarea_move_to(editor: Context, row: u32, column: u32, extend: u32) -> u32;
+    pub fn tidal_textarea_submission_state(editor: *const c_void) -> u32;
+    pub fn tidal_textarea_submission(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_textarea_acknowledge_rejection(editor: *mut c_void) -> u32;
     pub fn tidal_textarea_text(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_textarea_state(editor: *const c_void, out: *mut u32) -> u32;
     pub fn tidal_textarea_event(editor: Context, words: *const u32) -> u32;

@@ -10,10 +10,9 @@ import (
 )
 
 type compose struct {
-	editor   *ui.TextArea
-	submit   bool
-	rejected bool
-	err      error
+	editor *ui.TextArea
+	output *string
+	err    error
 }
 
 // Ignore stray edits and Ctrl+S while the terminal reports lost focus.
@@ -24,14 +23,22 @@ func (c *compose) Event(e ui.Event) ui.Action {
 		switch {
 		case e.Code == ui.Escape:
 			return ui.Quit
-		case e.Code == ui.F2 && e.Mods == 0 && c.rejected:
-			c.rejected = false
+		case e.Code == ui.F2 && e.Mods == 0:
+			if _, err := c.editor.AcknowledgeRejection(); err != nil {
+				c.err = err
+				return ui.Quit
+			}
 			return ui.Redraw
 		case e.Code == ui.Char && e.Mods == ui.Ctrl && e.Rune == 's':
-			if c.rejected {
+			text, ok, err := c.editor.Submission()
+			if err != nil {
+				c.err = err
+				return ui.Quit
+			}
+			if !ok {
 				return ui.Redraw
 			}
-			c.submit = true
+			c.output = &text
 			return ui.Quit
 		}
 	}
@@ -40,13 +47,8 @@ func (c *compose) Event(e ui.Event) ui.Action {
 		c.err = err
 		return ui.Quit
 	}
-	switch result {
-	case ui.EditIgnored:
+	if result == ui.EditIgnored {
 		return ui.Ignore
-	case ui.EditRejected:
-		c.rejected = true
-	case ui.EditEdited:
-		c.rejected = false
 	}
 	return ui.Redraw
 }
@@ -59,7 +61,12 @@ func (c *compose) Draw(s *ui.Surface) error {
 	area := s.Area()
 	frame, live := s.FrameInfo()
 	focused := !live || frame.Focused
-	if area.Height == 1 && !c.rejected {
+	state, err := c.editor.SubmissionState()
+	if err != nil {
+		return err
+	}
+	rejected := state == ui.SubmitRejected
+	if area.Height == 1 && !rejected {
 		return c.editor.Draw(s, area, focused, theme)
 	}
 	rows, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
@@ -76,7 +83,7 @@ func (c *compose) Draw(s *ui.Surface) error {
 	if err := c.editor.Draw(s, inside, focused, theme); err != nil {
 		return err
 	}
-	return s.Label(rows[1], footerHint(rows[1].Width, c.rejected), ui.AlignCenter, theme)
+	return s.Label(rows[1], footerHint(rows[1].Width, rejected), ui.AlignCenter, theme)
 }
 
 func footerHint(width int, rejected bool) string {
@@ -166,10 +173,10 @@ func run(args []string) (string, error) {
 	if err := ui.RunCLI(app, options); err != nil {
 		return "", err
 	}
-	if !app.submit {
+	if app.output == nil {
 		return "", app.err
 	}
-	return editor.Text()
+	return *app.output, nil
 }
 
 func main() {

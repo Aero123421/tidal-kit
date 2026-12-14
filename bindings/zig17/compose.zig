@@ -1,11 +1,21 @@
 const std = @import("std");
 const t = @import("tidal");
 const c = t.c;
+const native_guard = @hasDecl(c, "tidal_textarea_submission_state");
 
 const Compose = struct {
     draft: t.TextArea,
-    rejected: bool = false,
+    // Only needed for SDKs predating the native submission guard. This
+    // example routes every editor event here and always draws focused.
+    legacy_rejected: bool = false,
+    legacy_pending: bool = false,
     saved: bool = false,
+
+    fn submissionState(self: Compose) t.TextArea.SubmissionState {
+        if (native_guard) return self.draft.submissionState() orelse .rejected;
+        if (self.legacy_pending) return .pending_paste;
+        return if (self.legacy_rejected) .rejected else .ready;
+    }
 
     pub fn update(self: *Compose, input: t.App.Input) !t.App.Action {
         const e = switch (input) {
@@ -14,24 +24,35 @@ const Compose = struct {
         };
         if (e.kind == c.TIDAL_KEY) {
             if (e.code == c.TIDAL_KEY_ESCAPE) return .quit;
+            if (e.code == c.TIDAL_KEY_F2 and e.mods == 0) {
+                if (self.submissionState() != .rejected) return .keep;
+                if (native_guard) {
+                    _ = try self.draft.acknowledgeRejection();
+                } else self.legacy_rejected = false;
+                return .redraw;
+            }
             if (e.code == c.TIDAL_KEY_CHAR and e.cp == 's' and e.mods == c.TIDAL_CTRL) {
-                if (self.rejected) return .keep;
+                if (self.submissionState() != .ready) return .redraw;
                 self.saved = true;
                 return .quit;
             }
         }
-        switch (try self.draft.update(e)) {
-            .ignored => return .keep,
-            .rejected => self.rejected = true,
-            .edited, .moved => self.rejected = false,
+        const result = try self.draft.update(e);
+        if (!native_guard) {
+            if (self.legacy_pending and e.kind != c.TIDAL_PASTE_BYTE and e.kind != c.TIDAL_PASTE_END)
+                self.legacy_rejected = true;
+            if (e.kind != c.TIDAL_PASTE_BYTE) self.legacy_pending = e.kind == c.TIDAL_PASTE_BEGIN;
+            if (result == .rejected) self.legacy_rejected = true;
+            if (result == .edited) self.legacy_rejected = false;
         }
-        return .redraw;
+        return if (result == .ignored) .keep else .redraw;
     }
 
     pub fn draw(self: Compose, canvas: t.Canvas) !void {
         canvas.clear(0);
         const header: u32 = @intFromBool(canvas.h >= 3);
-        const footer: u32 = @intFromBool(canvas.h >= 2);
+        const rejected = self.submissionState() == .rejected;
+        const footer: u32 = @intFromBool(canvas.h >= 2 or (canvas.h == 1 and rejected));
         if (header != 0) {
             var buf: [96]u8 = undefined;
             const s = try self.draft.state();
@@ -40,8 +61,8 @@ const Compose = struct {
         }
         try self.draft.draw(canvas, .{ .x = 0, .y = header, .w = canvas.w, .h = canvas.h - header - footer }, true, null);
         if (footer != 0) {
-            const hint = if (self.rejected) "Rejected   Edit or move to retry   Esc cancel" else "Ctrl+S save   Esc cancel   Ctrl+Z undo   Ctrl+Y redo";
-            _ = try canvas.text(0, canvas.h - 1, hint, .{ .fg = if (self.rejected) 0xff9999 else 0xbbccdd });
+            const hint = if (rejected) "Rejected   F2 Keep   Edit to retry   Esc cancel" else "Ctrl+S save   Esc cancel   Ctrl+Z undo   Ctrl+Y redo";
+            _ = try canvas.text(0, canvas.h - 1, hint, .{ .fg = if (rejected) 0xff9999 else 0xbbccdd });
         }
     }
 };
@@ -67,7 +88,11 @@ pub fn main(init: std.process.Init) !void {
     if (model.saved) {
         const buf = try init.gpa.alloc(u8, try model.draft.textLen());
         defer init.gpa.free(buf);
-        try stdout.writeStreamingAll(init.io, try model.draft.text(buf));
+        const value = if (native_guard)
+            try model.draft.submission(buf) orelse return error.SubmissionBlocked
+        else
+            try model.draft.text(buf);
+        try stdout.writeStreamingAll(init.io, value);
     }
 }
 
@@ -111,7 +136,7 @@ test "control bytes and overflowing paste cannot save or erase a selection" {
         try screen.feed("\x1b[200~");
         try screen.feed(bad);
         try screen.feed("\x1b[201~\x13");
-        try testing.expect(!screen.finished and !model.saved and model.rejected);
+        try testing.expect(!screen.finished and !model.saved and model.submissionState() == .rejected);
         try testing.expect(try screen.step());
         try testing.expect(std.mem.find(u8, try screen.snapshot(&buf), "Rejected") != null);
         try testing.expectEqualStrings("海", try model.draft.text(&buf));
@@ -121,7 +146,7 @@ test "control bytes and overflowing paste cannot save or erase a selection" {
     try screen.feed("波\x1b");
     try screen.timeout();
     try testing.expectEqualStrings("波", try model.draft.text(&buf));
-    try testing.expect(screen.finished and !model.saved and !model.rejected);
+    try testing.expect(screen.finished and !model.saved and model.submissionState() == .ready);
 }
 
 test "programmatic edits, history, capacity, errors and exact-size reads" {
@@ -202,4 +227,68 @@ test "select search bytes and navigate by display cells without splitting CRLF o
     try testing.expectEqual(1, (try area.state()).column);
     try area.moveTo(std.math.maxInt(usize), std.math.maxInt(usize), true);
     try testing.expectEqualStrings("海\r\ne\u{301}", try area.selected(&buf));
+}
+
+test "movement and interrupted paste block save until plain F2 or an edit" {
+    var model = Compose{ .draft = try t.TextArea.init("A", 1) };
+    defer model.draft.deinit();
+    var screen = try t.TestScreen(Compose).init(&model, 32, 4);
+    defer screen.deinit();
+    try screen.feed("B\x1b[D\x13");
+    try testing.expect(!screen.finished and model.submissionState() == .rejected);
+    try screen.dispatch(.{ .event = .{ .kind = c.TIDAL_KEY, .code = c.TIDAL_KEY_F2, .mods = c.TIDAL_SHIFT } });
+    try testing.expect(model.submissionState() == .rejected);
+    try testing.expect(try screen.step());
+    var buf: [256]u8 = undefined;
+    try testing.expect(std.mem.find(u8, try screen.snapshot(&buf), "F2 Keep") != null);
+    try screen.resize(24, 1);
+    try testing.expect(try screen.step());
+    try testing.expect(std.mem.find(u8, try screen.snapshot(&buf), "F2 Keep") != null);
+    const keep = t.App.Input{ .event = .{ .kind = c.TIDAL_KEY, .code = c.TIDAL_KEY_F2 } };
+    try screen.dispatch(keep);
+    try testing.expect(!screen.finished and !model.saved and model.submissionState() == .ready);
+    try screen.dispatch(.{ .event = .{ .kind = c.TIDAL_PASTE_BEGIN } });
+    try screen.dispatch(keep);
+    try screen.feed("\x13");
+    try testing.expect(!screen.finished and model.submissionState() == .pending_paste);
+    try screen.dispatch(.{ .event = .{ .kind = c.TIDAL_FOCUS, .cp = 0 } });
+    try screen.feed("\x13");
+    try testing.expect(!screen.finished and model.submissionState() == .rejected);
+    try screen.dispatch(keep);
+    try screen.feed("\x13");
+    try testing.expect(screen.finished and model.saved);
+    try testing.expectEqualStrings("A", try model.draft.text(&buf));
+}
+
+test "guarded read distinguishes missing SDK, blocked input and an empty document" {
+    const draft = try t.TextArea.init("ok", 4);
+    defer draft.deinit();
+    var buf: [4]u8 = @splat('~');
+    if (!native_guard) {
+        try testing.expect(draft.submissionState() == null);
+        try testing.expectError(error.SubmissionUnavailable, draft.submission(&buf));
+        try testing.expectError(error.SubmissionUnavailable, draft.acknowledgeRejection());
+        return;
+    }
+    try testing.expectError(error.BufferTooSmall, draft.submission(buf[0..1]));
+    _ = try draft.update(.{ .kind = c.TIDAL_PASTE_BEGIN });
+    try testing.expect(draft.submissionState() == .pending_paste);
+    try testing.expect(!try draft.acknowledgeRejection());
+    try testing.expect(try draft.submission(&buf) == null);
+    _ = try draft.update(.{ .kind = c.TIDAL_PASTE_BYTE, .cp = 255 });
+    _ = try draft.update(.{ .kind = c.TIDAL_PASTE_END });
+    try draft.moveTo(0, 0, false);
+    try testing.expect(draft.submissionState() == .rejected);
+    try testing.expect(try draft.submission(&buf) == null);
+    try testing.expectEqualStrings("~~~~", &buf);
+    try testing.expectEqualStrings("ok", try draft.text(&buf));
+    try testing.expect(try draft.acknowledgeRejection());
+    try testing.expect(!try draft.acknowledgeRejection());
+    try testing.expectEqualStrings("ok", (try draft.submission(buf[0..2])).?);
+    _ = try draft.pasteBytes("bad", true);
+    try testing.expect(try draft.submission(&buf) == null);
+    try draft.insert("!");
+    try testing.expectEqualStrings("!ok", (try draft.submission(&buf)).?);
+    try draft.set("");
+    try testing.expectEqualStrings("", (try draft.submission(&.{})).?);
 }

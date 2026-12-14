@@ -426,6 +426,8 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 				_ = copy.MoveTo(0, 1, true)
 				_, _ = copy.SelectedText()
 				_ = copy.CancelPaste()
+				_, _, _ = copy.Submission()
+				_, _ = copy.AcknowledgeRejection()
 				_, err := copy.Text()
 				if err != nil && err != ErrTextAreaClosed {
 					t.Error(err)
@@ -475,6 +477,15 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 		}
 		if _, err := closed.SelectedText(); err != ErrTextAreaClosed {
 			t.Fatal(err)
+		}
+		if _, ok, err := closed.Submission(); ok || err != ErrTextAreaClosed {
+			t.Fatal(ok, err)
+		}
+		if state, err := closed.SubmissionState(); state != SubmitInvalid || err != ErrTextAreaClosed {
+			t.Fatal(state, err)
+		}
+		if changed, err := closed.AcknowledgeRejection(); changed || err != ErrTextAreaClosed {
+			t.Fatal(changed, err)
 		}
 		if err := closed.CancelPaste(); err != ErrTextAreaClosed {
 			t.Fatal(err)
@@ -701,4 +712,68 @@ func TestTextAreaGraphemeEditing(t *testing.T) {
 			t.Fatal(i, state, err)
 		}
 	}
+}
+
+func TestTextAreaSubmissionBeforeDraw(t *testing.T) {
+	a := testEditor(t, "", 6)
+	alias := *a
+	want := func(state SubmissionState, text string) {
+		t.Helper()
+		if got, err := alias.SubmissionState(); err != nil || got != state {
+			t.Fatal(got, err)
+		}
+		if ready, err := alias.CanSubmit(); err != nil || ready != (state == SubmitReady) {
+			t.Fatal(ready, err)
+		}
+		if got, ok, err := alias.Submission(); err != nil || ok != (state == SubmitReady) || got != text {
+			t.Fatal(got, ok, err)
+		}
+	}
+	keep := func(want bool) {
+		t.Helper()
+		if changed, err := a.AcknowledgeRejection(); err != nil || changed != want {
+			t.Fatal(changed, err)
+		}
+	}
+	want(SubmitReady, "")
+	keep(false)
+	check(t, a.Insert("海\r\n"))
+	rev, err := a.Revision()
+	check(t, err)
+	if err := a.Insert("xx"); err != ErrRange {
+		t.Fatal(err)
+	}
+	want(SubmitReady, "海\r\n")
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'x'})
+	keep(false)
+	want(SubmitPendingPaste, "")
+	check(t, a.CancelPaste())
+	want(SubmitRejected, "")
+	wantText(t, a, "海\r\n")
+	keep(true)
+	keep(false)
+	if current, err := a.Revision(); err != nil || current != rev {
+		t.Fatal(current, err)
+	}
+	if modified, err := a.Modified(); err != nil || !modified {
+		t.Fatal(modified, err)
+	}
+	want(SubmitReady, "海\r\n")
+	if kind, err := a.Paste([]byte("xx"), false); err != nil || kind != EditRejected {
+		t.Fatal(kind, err)
+	}
+	check(t, a.MarkSaved(rev))
+	check(t, a.Insert(""))
+	if kind, err := a.Paste(nil, false); err != nil || kind != EditIgnored {
+		t.Fatal(kind, err)
+	}
+	want(SubmitRejected, "")
+	check(t, a.Insert("!"))
+	want(SubmitReady, "海\r\n!")
+	if kind, err := a.Paste(nil, true); err != nil || kind != EditRejected {
+		t.Fatal(kind, err)
+	}
+	check(t, a.Set(""))
+	want(SubmitReady, "")
 }

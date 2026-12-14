@@ -497,3 +497,43 @@ fn abandoning_paste_keeps_selection_checkpoint_and_undo() -> Result<()> {
     assert!(!draft.modified()?);
     Ok(())
 }
+
+#[test]
+fn submission_tracks_input_before_redraw() -> Result<()> {
+    use tidal_kit::SubmissionState;
+    let mut draft = TextArea::new("", 6)?;
+    assert_eq!(draft.submission()?.as_deref(), Some(""));
+    assert!(!draft.acknowledge_rejection());
+    draft.insert("海\r\n")?;
+    let revision = draft.revision()?;
+    assert!(draft.insert("xx").is_err());
+    assert_eq!(draft.submission_state(), SubmissionState::Ready);
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert!(!draft.acknowledge_rejection());
+    assert_eq!(draft.submission_state(), SubmissionState::PendingPaste);
+    assert!(!draft.can_submit());
+    assert_eq!(draft.submission()?, None);
+    draft.cancel_paste();
+    assert_eq!(draft.submission_state(), SubmissionState::Rejected);
+    assert_eq!(draft.text()?, "海\r\n");
+    assert_eq!(draft.submission()?, None);
+    assert!(draft.acknowledge_rejection());
+    assert!(!draft.acknowledge_rejection());
+    assert_eq!(draft.revision()?, revision);
+    assert!(draft.modified()?);
+    assert_eq!(draft.submission()?.as_deref(), Some("海\r\n"));
+    assert_eq!(draft.paste("xx", false)?, Rejected);
+    draft.mark_saved(revision)?;
+    draft.insert("")?;
+    assert_eq!(draft.paste("", false)?, Ignored);
+    assert!(!draft.can_submit());
+    assert_eq!(draft.submission()?, None);
+    draft.insert("!")?;
+    assert_eq!(draft.submission()?.as_deref(), Some("海\r\n!"));
+    assert_eq!(draft.paste("!", false)?, Rejected);
+    draft.set("")?;
+    assert!(draft.can_submit());
+    assert_eq!(draft.submission()?.as_deref(), Some(""));
+    Ok(())
+}

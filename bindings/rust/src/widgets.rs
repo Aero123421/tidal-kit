@@ -907,6 +907,15 @@ pub(crate) fn copy_editor_text(
     read: impl Fn(&mut [u8]) -> u32,
 ) -> Result<String> {
     let n = read(&mut []) as usize;
+    copy_sized_text(n, limit, invalid, read)
+}
+
+fn copy_sized_text(
+    n: usize,
+    limit: usize,
+    invalid: Error,
+    read: impl Fn(&mut [u8]) -> u32,
+) -> Result<String> {
     if n > limit {
         return Err(invalid);
     }
@@ -939,6 +948,19 @@ impl EditResult {
             _ => Err(Error::TextArea),
         }
     }
+}
+
+/// Whether a [TextArea] can submit its current document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionState {
+    /// The native library returned an unknown state.
+    Invalid,
+    /// The draft can be submitted, even if empty.
+    Ready,
+    /// Wait for the paste to finish.
+    PendingPaste,
+    /// Correct the input or explicitly keep the existing draft.
+    Rejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1151,7 +1173,8 @@ impl TextArea {
     }
 
     /// Discard an unfinished paste when routing moves elsewhere. This keeps
-    /// the text, selection, undo history and revision intact.
+    /// the text, selection, undo history and revision intact but blocks
+    /// [Self::submission] until recovery.
     pub fn cancel_paste(&mut self) {
         // SAFETY: exclusive access to a live editor.
         unsafe { ffi::tidal_textarea_cancel_paste(self.handle.as_ptr()) }
@@ -1261,7 +1284,52 @@ impl TextArea {
         self.read_into(buffer, true)
     }
 
-    /// Copy the document, excluding any paste in progress.
+    /// Inspect the submission guard without copying the draft.
+    pub fn submission_state(&self) -> SubmissionState {
+        // SAFETY: the editor lives for the duration of this read.
+        match unsafe { ffi::tidal_textarea_submission_state(self.handle.as_ptr()) } {
+            1 => SubmissionState::Ready,
+            2 => SubmissionState::PendingPaste,
+            3 => SubmissionState::Rejected,
+            _ => SubmissionState::Invalid,
+        }
+    }
+
+    /// Use for button state. Use [Self::submission] when accepting the draft.
+    pub fn can_submit(&self) -> bool {
+        self.submission_state() == SubmissionState::Ready
+    }
+
+    /// Copy the accepted draft. Pending pastes and rejected input return
+    /// `None` immediately, even before the next draw.
+    pub fn submission(&self) -> Result<Option<String>> {
+        let read = |buf: &mut [u8]| {
+            // SAFETY: the editor is live and the buffer is writable for its length,
+            // bounded by MAX_TEXT_BYTES. A short buffer is never written.
+            unsafe {
+                ffi::tidal_textarea_submission(
+                    self.handle.as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                )
+            }
+        };
+        let n = read(&mut []);
+        if n == u32::MAX {
+            return Ok(None);
+        }
+        copy_sized_text(n as usize, super::MAX_TEXT_BYTES, Error::TextArea, read).map(Some)
+    }
+
+    /// Explicitly keep the current draft. Returns true only when clearing
+    /// a rejection. Never ends a pending paste or marks the draft saved.
+    pub fn acknowledge_rejection(&mut self) -> bool {
+        // SAFETY: exclusive access to a live editor.
+        unsafe { ffi::tidal_textarea_acknowledge_rejection(self.handle.as_ptr()) == 1 }
+    }
+
+    /// Copy the document, excluding any paste in progress. For a submit
+    /// action use [Self::submission] to avoid sending stale text.
     pub fn text(&self) -> Result<String> {
         copy_editor_text(super::MAX_TEXT_BYTES, Error::TextArea, |buf| {
             self.read(buf, false)

@@ -178,7 +178,9 @@ type or paste text, press Enter for a new line and use Ctrl+Z or Ctrl+Y for
 undo or redo. Ctrl+S closes the session and writes the exact document to
 stdout without adding a newline. Esc or Ctrl+C cancels with empty stdout.
 The pipeline counts the saved UTF-8 bytes. The example limits drafts to
-64 KiB. After rejection, edit or move the caret before saving again.
+64 KiB. After rejection, edit the draft or press plain F2 to keep it
+unchanged. Then press Ctrl+S to save. Moving the caret leaves saving
+blocked. F2 and Ctrl+S have no effect during a paste.
 
 To embed the editor in another model, follow these steps.
 
@@ -199,9 +201,26 @@ To embed the editor in another model, follow these steps.
    use the last draw. Drawing unfocused cancels a partial paste.
 4. Read `try draft.state()` for the zero-based `row`, display-cell `column`,
    `line_count` and half-open UTF-8 byte offsets `selection.start` and
-   `selection.end`. To save, allocate `try draft.textLen()` bytes and call
-   `try draft.text(buf)`. The result borrows your buffer. A short buffer
-   stays untouched and returns `error.BufferTooSmall`.
+   `selection.end`. For journaling at any time, allocate `try draft.textLen()`
+   bytes and call `try draft.text(buf)`. For explicit submission, use the
+   guarded read below. Both reads borrow your buffer. A short buffer stays
+   untouched and returns `error.BufferTooSmall` for a readable document.
+
+```zig
+const bytes = try draft.submission(buf) orelse return .redraw;
+try save(bytes); // An empty slice is a valid submission.
+```
+
+With a current SDK, `draft.submissionState()` reports `.ready`,
+`.pending_paste` or `.rejected` even before drawing. A blocked submission
+returns `null` without writing to the buffer. A successful edit or `set`
+restores readiness. Bind `_ = try draft.acknowledgeRejection();` to an
+explicit Keep command. It returns true only when it clears a rejection
+and never submits or edits the draft.
+
+With older SDKs, `submissionState()` returns `null` and the guarded read
+and acknowledgement return `error.SubmissionUnavailable`. The compose
+example tracks paste boundaries and edit results itself on those SDKs.
 
 Use `try draft.insert(value)` to replace a selection and `try draft.set(value)`
 to load a new document at its end with empty history. Programmatic

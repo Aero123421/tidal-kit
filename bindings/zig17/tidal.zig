@@ -523,6 +523,30 @@ pub const TextArea = struct {
         return self.read(buf, c.tidal_textarea_text);
     }
 
+    pub const SubmissionState = enum(u32) { ready = 1, pending_paste = 2, rejected = 3 };
+
+    /// Available before drawing. Older SDKs report null.
+    pub fn submissionState(self: TextArea) ?SubmissionState {
+        if (!@hasDecl(c, "tidal_textarea_submission_state")) return null;
+        return std.enums.fromInt(SubmissionState, c.tidal_textarea_submission_state(self.handle));
+    }
+
+    /// Copy a ready document, including an empty one. Blocked reads leave buf untouched.
+    pub fn submission(self: TextArea, buf: []u8) !?[]const u8 {
+        if (!@hasDecl(c, "tidal_textarea_submission")) return error.SubmissionUnavailable;
+        const n = c.tidal_textarea_submission(self.handle, buf.ptr, @intCast(@min(buf.len, self.max_bytes)));
+        if (n == std.math.maxInt(u32)) return null;
+        if (n > self.max_bytes) return error.TextAreaReadFailed;
+        if (n > buf.len) return error.BufferTooSmall;
+        return buf[0..n];
+    }
+
+    /// Accept the unchanged draft without submitting it. Never interrupts a paste.
+    pub fn acknowledgeRejection(self: TextArea) !bool {
+        if (!@hasDecl(c, "tidal_textarea_acknowledge_rejection")) return error.SubmissionUnavailable;
+        return c.tidal_textarea_acknowledge_rejection(self.handle) == 1;
+    }
+
     /// Copy only the selected bytes in document order.
     pub fn selected(self: TextArea, buf: []u8) ![]const u8 {
         return self.read(buf, c.tidal_textarea_selected);
