@@ -63,3 +63,20 @@ A change in meaning can leave the geometry untouched. If a different file now oc
 3. Prefer the shortest distance between the rectangles. Break ties by the smaller perpendicular center offset, then by registration order.
 
 Navigation stops at an edge. A suspended focus, an invalidated frame or an empty scope has no direction to move. [Tab stays available after a resize](ACCESSIBILITY.md#follow-focus-without-a-mouse). In a Zig scene, `.spatial = false` leaves a placeholder in Tab order while excluding it as a spatial source and destination. The view layer does this for offscreen items and unreadable action captions.
+
+## Gate a button on its visible label
+
+A menu can cover **Delete** while the button's padding still accepts clicks. A two-column character can lose one cell to a narrow window. Use the last complete layout to check the centered caption. For an irreversible action, check **both** the confirmed ID and a full caption before changing data. In C, the [queue example](../examples/queue.c) applies this rule to Release and Hold.
+
+| Host | Check for a complete caption |
+| --- | --- |
+| Zig | `scene.buttonCaption(id, "Delete") == .full` |
+| C | `tidal_focus_button_caption(f, id, "Delete", 6) == TIDAL_CAPTION_FULL` |
+| Rust | `focus.button_caption(id, "Delete") == Caption::Full` |
+| Go | `caption, err := focus.ButtonCaption(id, "Delete")` then `err == nil && caption == ui.CaptionFull` |
+| Python | `focus.button_caption(id, "Delete") == "full"` |
+| JS and TS | `focus.buttonCaption("delete") === "full"` using the ID of a mounted button |
+
+A **partial** caption still has a complete non-space source glyph. A **hidden** caption has none. Padding and an ellipsis added by truncation cannot identify the action. Register covering regions in paint order, including disabled overlays. Pass the same original text you used for the button. JavaScript reads it from the mounted button. These checks use layout geometry. They cannot see arbitrary text painted over the button outside the router, or tell whether two similar labels mean the same thing.
+
+A resize cancels the active press. It can preserve a bracketed paste if a complete layout restores the same keyboard owner in the same scope before another event arrives. If the target changes, discard the remaining paste bytes.

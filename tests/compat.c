@@ -349,6 +349,10 @@ NATIVE_API(tidal_focus_sync, U, tidal_focus *, Grid, const tidal_focus_region *,
 NATIVE_API(tidal_focus_current, U, const tidal_focus *);
 NATIVE_API(tidal_focus_pressed, U, const tidal_focus *);
 NATIVE_API(tidal_focus_confirmed, U, const tidal_focus *);
+VALUE(TIDAL_CAPTION_HIDDEN, 0);
+VALUE(TIDAL_CAPTION_PARTIAL, 1);
+VALUE(TIDAL_CAPTION_FULL, 2);
+NATIVE_API(tidal_focus_button_caption, U, const tidal_focus *, U, Text, U);
 NATIVE_API(tidal_focus_set, U, tidal_focus *, U);
 NATIVE_API(tidal_focus_bounds, U, const tidal_focus *, U, tidal_rect *);
 NATIVE_API(tidal_focus_hit, U, const tidal_focus *, U, U);

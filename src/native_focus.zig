@@ -58,6 +58,13 @@ const Focus = struct {
         self.surface = null;
     }
 
+    fn retire(self: *Focus, keep_paste: bool) void {
+        self.router.invalidate();
+        if (!keep_paste) self.paste_owner = null;
+        self.grab = null;
+        self.press = .{};
+    }
+
     fn reconcile(self: *Focus) void {
         const s = &self.router;
         if (self.grab) |g| {
@@ -76,7 +83,12 @@ const Focus = struct {
         const surface = &ctx.?.lifetime;
         // A press belongs to the painted surface, even when the replacement
         // has identical bounds and IDs or was resized back to the old size.
-        if (self.surface != surface or !self.live()) tidal_focus_invalidate(self);
+        if (self.surface != null and (self.surface != surface or !self.live())) {
+            // A bracketed paste follows its keyboard owner across a resize
+            // if layout was restored before the next event. A stale event,
+            // surface change or modal transition always drops the tail.
+            self.retire(self.surface == surface);
+        }
         s.beginFrame();
         if (modal != s.depth) {
             if (modal == 1) s.push(1) catch unreachable else _ = s.pop();
@@ -132,10 +144,7 @@ export fn tidal_focus_destroy(handle: ?*Focus) void {
 export fn tidal_focus_invalidate(handle: ?*Focus) void {
     const self = handle orelse return;
     if (self.surface == null) return;
-    self.router.invalidate();
-    self.paste_owner = null;
-    self.grab = null;
-    self.press = .{};
+    self.retire(false);
 }
 
 export fn tidal_focus_sync(handle: ?*Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, modal: u32) u32 {
@@ -163,6 +172,14 @@ export fn tidal_focus_confirmed(handle: ?*const Focus) u32 {
     const f = handle orelse return 0;
     if (!f.live()) return 0;
     return @intCast(f.press.confirmed orelse 0);
+}
+
+export fn tidal_focus_button_caption(handle: ?*const Focus, id: u32, text: ?[*]const u8, len: u32) u32 {
+    const f = handle orelse return 0;
+    if (!f.live() or id == 0 or len == 0 or len > 1 << 20) return 0;
+    const label = (text orelse return 0)[0..len];
+    if (!std.unicode.utf8ValidateSlice(label)) return 0;
+    return @intFromEnum(f.router.buttonCaption(id, label));
 }
 
 export fn tidal_focus_hit(handle: ?*const Focus, x: u32, y: u32) u32 {

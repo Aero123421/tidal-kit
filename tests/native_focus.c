@@ -373,6 +373,7 @@ static void lifetime(void) {
     assert(a && b && f && g);
     assert(tidal_focus_sync(f, a, buttons, 2, 0));
     assert(tidal_focus_sync(g, a, buttons, 2, 0));
+    assert(tidal_focus_button_caption(f, 2, "Save", 4) == TIDAL_CAPTION_FULL);
     assert(mouse(f, TIDAL_MOUSE_PRESS, 11, 0).captured == 2);
     assert(route(g, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target == 1);
     assert(tidal_focus_confirmed(g) == 1);
@@ -385,6 +386,7 @@ static void lifetime(void) {
     assert(!tidal_focus_current(f) && !tidal_focus_pressed(f));
     assert(!tidal_focus_confirmed(g) && !tidal_focus_hit(f, 11, 0));
     assert(!tidal_focus_set(f, 2) && !tidal_focus_neighbor(f, TIDAL_KEY_LEFT));
+    assert(tidal_focus_button_caption(f, 2, "Save", 4) == TIDAL_CAPTION_HIDDEN);
     assert(!tidal_focus_bounds(f, 2, &box) && box.w == 777);
     assert(tidal_resize(a, 20, 2));
     tidal_focus_result r = route(g, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
@@ -401,6 +403,19 @@ static void lifetime(void) {
     assert(tidal_focus_sync(f, a, buttons, 2, 0));
     r = route(f, TIDAL_PASTE_END, 0, 0, 0, 0, 0);
     assert(!r.target && r.consumed);
+    /* A paste follows a retained editor if no bytes arrived while stale. */
+    assert(route(f, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0).target == 2);
+    assert(tidal_resize(a, 21, 2));
+    assert(tidal_focus_sync(f, a, buttons, 2, 0));
+    assert(route(f, TIDAL_PASTE_BYTE, 0, 'a', 0, 0, 0).target == 2);
+    assert(route(f, TIDAL_PASTE_END, 0, 0, 0, 0, 0).target == 2);
+    assert(route(f, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0).target == 2);
+    assert(tidal_resize(a, 20, 2));
+    r = route(f, TIDAL_PASTE_BYTE, 0, 'b', 0, 0, 0);
+    assert(r.consumed && !r.target);
+    assert(tidal_focus_sync(f, a, buttons, 2, 0));
+    r = route(f, TIDAL_PASTE_END, 0, 0, 0, 0, 0);
+    assert(!r.target && r.consumed);
     assert(tidal_focus_sync(g, a, buttons, 2, 0));
     tidal_destroy(a);
     assert(!tidal_focus_current(f) && !tidal_focus_hit(g, 0, 0));
@@ -412,6 +427,28 @@ static void lifetime(void) {
     assert(tidal_focus_confirmed(f) == 2);
     tidal_focus_destroy(f);
     tidal_destroy(b);
+}
+
+static void caption(tidal_ctx *ctx, tidal_focus *focus) {
+    const tidal_focus_region buttons[] = {
+        {1, {0, 0, 12, 3}, TIDAL_FOCUS_CAPTURE},
+        {2, {19, 0, 8, 1}, TIDAL_FOCUS_CAPTURE},
+        {3, {4, 1, 2, 1}, TIDAL_FOCUS_DISABLED},
+        {4, {6, 1, 2, 1}, TIDAL_FOCUS_DISABLED},
+    };
+    const char *label = "保存";
+    assert(tidal_focus_sync(focus, ctx, buttons, 2, 0));
+    assert(tidal_focus_button_caption(focus, 1, label, 6) == TIDAL_CAPTION_FULL);
+    assert(tidal_focus_button_caption(focus, 2, label, 6) == TIDAL_CAPTION_HIDDEN);
+    assert(tidal_focus_button_caption(focus, 2, "Save", 4) == TIDAL_CAPTION_PARTIAL);
+    assert(tidal_focus_button_caption(focus, 1, NULL, 1) == TIDAL_CAPTION_HIDDEN);
+    assert(tidal_focus_button_caption(focus, 1, label, 5) == TIDAL_CAPTION_HIDDEN);
+    assert(tidal_focus_button_caption(focus, 1, label, UINT32_MAX) == TIDAL_CAPTION_HIDDEN);
+    assert(tidal_focus_sync(focus, ctx, buttons, 3, 0));
+    assert(tidal_focus_button_caption(focus, 1, label, 6) == TIDAL_CAPTION_PARTIAL);
+    assert(tidal_focus_sync(focus, ctx, buttons, 4, 0));
+    assert(tidal_focus_hit(focus, 0, 1) == 1); /* exposed padding */
+    assert(tidal_focus_button_caption(focus, 1, label, 6) == TIDAL_CAPTION_HIDDEN);
 }
 
 int main(void) {
@@ -431,6 +468,7 @@ int main(void) {
     children(ctx, focus);
     shortcuts(ctx, focus);
     navigation(ctx, focus);
+    caption(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);
     puts("PASS native focus routing");

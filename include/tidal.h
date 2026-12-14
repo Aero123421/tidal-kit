@@ -863,7 +863,9 @@ enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
  * counter shares the context handle allocation until all synchronized
  * routers detach. Actual resizing and destruction invalidate routing until
  * the next successful sync, even after resizing back to the previous size.
- * Switching to a different surface also cancels capture and paste. */
+ * Switching to a different surface also cancels capture and paste. After
+ * a resize, a paste can resume only if a successful sync restores the same
+ * keyboard owner and scope before the next event. */
 typedef struct tidal_focus tidal_focus;
 typedef struct tidal_focus_region { uint32_t id; tidal_rect area; uint32_t flags; } tidal_focus_region;
 enum tidal_focus_flags {
@@ -917,6 +919,18 @@ uint32_t tidal_focus_current(const tidal_focus *focus);
  * suppresses any late left release. */
 uint32_t tidal_focus_pressed(const tidal_focus *focus);
 uint32_t tidal_focus_confirmed(const tidal_focus *focus);
+/* Check a centered button label against the last synchronized geometry,
+ * including registered overlays. Supply the same original UTF-8 text
+ * (<= 1 MiB) used for tidal_button_ex. HIDDEN includes invalid input,
+ * disabled or stale targets, padding alone and a truncation mark alone.
+ * PARTIAL means at least one whole non-space glyph remains. Require FULL
+ * alongside confirmed for actions that need the entire label visible.
+ * No canvas reads. Register all covering regions in paint order. */
+enum tidal_caption {
+    TIDAL_CAPTION_HIDDEN = 0, TIDAL_CAPTION_PARTIAL = 1, TIDAL_CAPTION_FULL = 2
+};
+uint32_t tidal_focus_button_caption(const tidal_focus *focus, uint32_t id,
+                                    const char *text, uint32_t len);
 /* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
  * and does not change focus. Disabled controls block hits below them. */
 uint32_t tidal_focus_hit(const tidal_focus *focus, uint32_t x, uint32_t y);

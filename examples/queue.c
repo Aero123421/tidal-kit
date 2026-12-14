@@ -116,6 +116,9 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
         if (escape || confirmed == CANCEL) q->modal = 0;
         else if (confirmed == APPLY) {
             unsigned i = tidal_picker_selected(q->picker) - 1;
+            const char *action = q->released[i] ? "Hold" : "Release";
+            if (tidal_focus_button_caption(q->focus, APPLY, action, (uint32_t)strlen(action)) !=
+                TIDAL_CAPTION_FULL) return TIDAL_IGNORE;
             q->released[i] = !q->released[i];
             q->modal = 0;
         }
