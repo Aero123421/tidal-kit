@@ -41,8 +41,20 @@ class Starters(TerminalTest):
 
     def test_cancel_color_without_ansi_or_text(self):
         self.launch("palette", "run.mjs", pipe=True)
-        self.expect("PICK A COLOR")
+        self.expect("Pick a color")
         self.quit(b"\033", b"")
+
+    def test_tiny_palette_only_offers_pick_when_it_has_a_match(self):
+        self.resize(24, 4)
+        self.launch("palette", "run.mjs", pipe=True)
+        self.expect("1/6")
+        self.command(b"blue", "1/2")
+        self.command(b"\033[B", "2/2")
+        self.expect("Ice blue")
+        self.command(b"x\r", "No matching colors")
+        self.expect("Edit filter")
+        self.command(b"\x7f", "Deep blue")
+        self.quit(b"\r", b"#709aff\n")
 
     def test_bytes_navigation_on_a_sparse_file(self):
         source = self.cwd / "海.bin"

@@ -54,6 +54,8 @@ npm start
 
 Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. Clicking a swatch also selects its row and keeps the filter focused. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Try `node run.mjs > color.txt` to save just the result. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
 
+In the current checkout, narrow the picker to 24 columns by 4 rows. With **blue** in the filter, **↓** changes the position from `1/2` to `2/2`. Add **x** and the prompt changes to **Edit filter**. Enter has no effect until there is a match. For a light background, pass `"paper"` as the second argument to `createPicker` in `run.mjs`. Only the swatch uses the chosen color, so the name and hex value stay readable even for white and black.
+
 Node 22.18+ and 24 can run this source with native type stripping. On Node 20 or with type stripping disabled, the runner invokes **TypeScript 5.5+** from your project's tools or `PATH` before running `dist/main.mjs`. Have `tsc` available on those hosts before working offline. To add a local compiler with a populated npm cache, use `npm install --offline --save-dev --ignore-scripts typescript@5.9.3`.
 
 With the compiler installed, run `npm run typecheck` for strict validation without output or `npm run build` to emit JavaScript. The starter uses the SDK's own declarations and requires no additional type packages.

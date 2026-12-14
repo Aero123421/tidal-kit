@@ -1,6 +1,6 @@
 // Edit this palette or replace it with your own records.
-import { Attr, column, Focus, row, text, view, Viewport, virtualList,
-  type AppOptions, type Color } from "tidal-kit";
+import { column, Focus, row, text, view, Viewport, virtualList,
+  type AppOptions, type Color, type ThemePreset } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 
 type Swatch = { name: string; color: Color };
@@ -14,7 +14,7 @@ const palette: Swatch[] = [
 ];
 const hex = (color: Color) => "#" + color.toString(16).padStart(6, "0");
 
-export function createPicker(choose: (value: string) => void): AppOptions {
+export function createPicker(choose: (value: string) => void, preset: ThemePreset = "harbor"): AppOptions {
   const focus = new Focus();
   const filter = new LineEditor({ maxBytes: 128 });
   const list = new Viewport();
@@ -30,34 +30,52 @@ export function createPicker(choose: (value: string) => void): AppOptions {
   return {
     mouse: true, focusedInput: true,
     draw(ui) {
-      visible = ui.width >= 24 && ui.height >= 4;
+      const system = ui.designSystem({ theme: ui.themePreset(preset) });
+      const width = Math.min(ui.width, 40);
+      const height = Math.min(ui.height, Math.max(1, palette.length) + 3);
+      visible = width >= 24 && height >= 4;
       if (!visible) {
-        ui.draw(text("24 × 4 minimum   Esc quit"), { focus });
+        ui.draw(text("Esc Cancel  24×4 min"), { focus, system });
         return;
       }
       const count = filter.canSubmit ? matches.length : 0;
+      const position = count ? list.selected + 1 : 0;
       const colors = virtualList({ id: "colors", pointer: true, count, viewport: list }, (index, active) => {
         const item = matches[index]!;
-        return row({ bg: active ? 0x23314a : 0x0b0e18 },
-          text(active ? "› " : "  "),
+        return row(system.style("row", { selected: active, focused: true }),
+          text(active ? "› " : "  ", { fg: system.theme.accent }),
           view((screen, bounds) => screen.region(bounds).clear(item.color), { width: 3 }),
           text(" " + item.name, { flex: 1 }),
-          text(hex(item.color), { fg: item.color }));
+          text(" " + hex(item.color)));
       });
-      ui.draw(column({},
-        text("PICK A COLOR", { attrs: Attr.bold, fg: 0x51e3c2 }),
-        row({ height: 1 }, text("Filter  "), view(filter, { id: "filter", flex: 1, onEdit: refresh })),
-        colors,
-        text("↑↓ move  Enter pick  Esc", { fg: 0x91a1bf }),
-      ), { focus });
-      if (!count) ui.text(0, 2, filter.canSubmit ? "No matching colors" : "Input rejected · edit filter");
+      const empty = filter.canSubmit
+        ? text("No matching colors", { flex: 1, part: "secondary" })
+        : text("! Input rejected", { flex: 1, part: "warning" });
+      const hints = count ? [
+        { key: "Enter", label: "Pick", priority: 1 },
+        { key: "↑↓", label: "Move" },
+      ] : [];
+      hints.push({ key: "Esc", label: "Cancel", priority: 2 });
+      const panel = column({ width, height },
+        row({ height: 1 },
+          text("Pick a color", { part: "title", flex: 1 }),
+          text(filter.canSubmit ? position + "/" + count : "", { part: "secondary" })),
+        row({ height: 1 }, text("Filter  ", { part: "secondary" }),
+          view(filter, { id: "filter", flex: 1, onEdit: refresh })),
+        count ? colors : empty,
+        row({ height: 1 },
+          text(count ? "" : "Edit filter", { part: "secondary" }),
+          view((screen, area) => screen.region(area).hintBar(hints, {
+            theme: system.theme, trailing: hints.length - 1, keepGap: true,
+          }), { flex: 1 })));
+      ui.draw(column({ justify: "center", alignItems: "center" }, panel), { focus, system });
     },
     onEvent(event, { stop }) {
-      if (event.type === "key" && event.code === "escape") return stop();
-      if (!visible || focus.dispatch(event)) return;
+      if (event.type === "key" && event.code === "escape" && !event.alt && !event.ctrl) return stop();
+      if (!visible || focus.dispatch(event) || !filter.canSubmit || !matches.length) return;
       const i = list.activationIndex;
       const item = i === null ? undefined : matches[i];
-      if (event.type === "key" && event.code === "enter" && item && filter.canSubmit) {
+      if (event.type === "key" && event.code === "enter" && item && !event.alt && !event.ctrl && !event.shift) {
         choose(hex(item.color));
         stop();
       } else if (event.type === "key") list.handle(event);

@@ -193,6 +193,8 @@ async function init(args) {
   let guide = "Edit main.js to customize this example.";
   if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
 
+Try blue at 24 columns by 4 rows. Press Down to switch from 1/2 to 2/2. Enter prints #96e4ff. For a light theme, pass "paper" as the second argument to createPicker in run.mjs.
+
 Use Node 22.18+ with type stripping or install TypeScript 5.5+ in this project or on PATH. With tsc available, run npm run typecheck or npm run build.`;
   if (dashboard) guide = `The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
 

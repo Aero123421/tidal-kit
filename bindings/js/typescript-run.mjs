@@ -28,26 +28,47 @@ if (process.argv.includes("--check")) {
   const screen = await TestScreen.create({ ...app, width: 40, height: 10 });
   try {
     const page = await screen.render();
-    assert.match(page.rows[0], /PICK A COLOR/);
+    assert.match(page.rows[0], /^Pick a color +1\/6$/);
     assert.match(page.rows[2], /^› +Lagoon +#51e3c2$/);
     assert.match(page.rows[7], /Iris +#c0a1ff$/);
+    assert.match(page.rows[8], /^Enter Pick  ↑↓ Move +Esc Cancel$/);
     screen.resize(24, 4);
     await screen.render();
     screen.press("down");
     const compact = await screen.render();
     assert.match(compact.rows[2], /^› +Deep blue +#709aff$/);
-    assert.match(compact.rows[3], /Enter pick +Esc/);
+    assert.match(compact.rows[3], /^Enter Pick +Esc Cancel$/);
+    screen.paste("blue");
+    assert.match((await screen.render()).rows[0], /1\/2$/);
+    screen.press("down");
+    assert.match((await screen.render()).rows[0], /2\/2$/);
+    for (const modifiers of [{ shift: true }, { alt: true }, { ctrl: true }])
+      screen.press("enter", modifiers);
+    assert.equal(screen.stopped, false);
+    screen.press("x");
+    const noMatch = await screen.render();
+    assert.match(noMatch.rows[0], /0\/0$/);
+    assert.match(noMatch.rows[2], /^No matching colors/);
+    assert.match(noMatch.rows[3], /^Edit filter +Esc Cancel$/);
+    assert.doesNotMatch(noMatch.text, /Enter|#[0-9a-f]{6}/);
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
     screen.resize(20, 3);
-    assert.match((await screen.render()).text, /minimum/);
+    assert.match((await screen.render()).text, /^Esc Cancel  24×4 min/);
     screen.press("enter");
     assert.equal(screen.stopped, false);
     screen.resize(40, 10);
+    assert.match((await screen.render()).rows[1], /^Filter +bluex/);
+    screen.press("a", { ctrl: true });
+    screen.press("backspace");
     await screen.render();
     screen.paste("too long", true);
     screen.press("left");
     screen.press("enter");
     assert.equal(screen.stopped, false);
-    assert.match((await screen.render()).text, /Input rejected/);
+    const rejected = await screen.render();
+    assert.match(rejected.rows[2], /^! Input rejected/);
+    assert.doesNotMatch(rejected.text, /Enter|\/6/);
     screen.paste("x");
     screen.press("backspace");
     await screen.render();
@@ -80,11 +101,14 @@ if (process.argv.includes("--check")) {
     keys.press("enter");
     assert.equal(choice, "#709aff");
   } finally { await keys.close(); }
-  const pointer = await TestScreen.create({ ...createPicker(value => { choice = value; }), width: 40, height: 10 });
+  const pointer = await TestScreen.create({ ...createPicker(value => { choice = value; }, "paper"),
+    width: 80, height: 24, mode: "mono" });
   try {
     await pointer.render();
-    pointer.dispatch({ type: "mouse", kind: "press", button: "left", x: 10, y: 5 });
-    assert.match((await pointer.render()).rows[5], /^› +Coral +#ff8866$/);
+    pointer.dispatch({ type: "mouse", kind: "press", button: "left", x: 30, y: 12 });
+    const page = await pointer.render();
+    assert.match(page.rows[7], /^ {20}Pick a color +4\/6 {20}$/);
+    assert.match(page.rows[12], /^ {20}› +Coral +#ff8866 {20}$/);
     pointer.dispatch({ type: "mouse", kind: "press", button: "wheel_up", x: 1, y: 0 });
     pointer.press("enter");
     assert.equal(choice, "#ff8866");
