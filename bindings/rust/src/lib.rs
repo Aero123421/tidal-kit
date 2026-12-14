@@ -31,6 +31,7 @@ mod grid;
 mod hints;
 mod input;
 mod interaction;
+mod layer;
 mod motion;
 mod palette;
 #[cfg(feature = "pixels")]
@@ -74,6 +75,7 @@ pub use grid::{
 pub use hints::{layout_hints, Hint, HintLayout, HintSpan, HintStyle};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{MapMode, PaneMap, Slider, SliderResult};
+pub use layer::{Layer, LayerOptions};
 pub use motion::{Bezier, FrameInfo, MotionSample, Transition};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
@@ -118,6 +120,7 @@ pub enum Error {
     InvalidTheme,
     InvalidWrapWidth,
     InvalidImage,
+    LayerCapture,
     Allocation,
     TextTooLong,
     BatchFull,
@@ -167,6 +170,9 @@ impl fmt::Display for Error {
             }
             Self::InvalidWrapWidth => "wrap width must be 0..8192 cells",
             Self::InvalidCursor => "text cursor must be inside the grid",
+            Self::LayerCapture => {
+                "cannot capture cells with a pending image or insufficient memory"
+            }
             Self::InvalidImage => "invalid RGB24 image dimensions or byte count",
             Self::Allocation => "Tidal allocation failed",
             Self::TextTooLong => "text exceeds the 1 MiB UTF-8 limit",

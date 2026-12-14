@@ -1,7 +1,7 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
-    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Hint, HintLayout, HintStyle, Rect,
-    Result, Style, Theme, Tidal,
+    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Hint, HintLayout, HintStyle,
+    Layer, LayerOptions, Rect, Result, Style, Theme, Tidal,
 };
 
 impl Rect {
@@ -189,6 +189,17 @@ impl Canvas<'_> {
     /// becomes a space in the same style.
     pub fn fill(&mut self, area: Rect, ch: char, style: Style) {
         self.ui.fill(self.absolute(area), ch, style);
+    }
+
+    /// Capture a local rectangle. [Layer::bounds] gives its clipped position
+    /// on the original screen. The layer does not borrow the canvas.
+    pub fn capture_layer(&self, area: Rect) -> Result<Layer> {
+        self.ui.capture_layer(self.absolute(area))
+    }
+
+    /// Like [Tidal::draw_layer], with the destination clipped to this view.
+    pub fn draw_layer(&mut self, area: Rect, layer: &Layer, options: LayerOptions) -> Result<()> {
+        self.ui.draw_layer(self.absolute(area), layer, options)
     }
 
     /// Apply [Tidal::restyle] to complete glyphs within a local rectangle.

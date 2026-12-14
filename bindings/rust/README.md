@@ -582,6 +582,54 @@ Call `ui.measure_image(area)` just before drawing. The core API returns `None` f
 
 The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only when the raster dimensions change and uses `ImageFit::Stretch` to cover the pane. Resizing a window changes the plot’s proportions while the marker stays round. A target size does not guarantee graphics output. Complex overlays or allocation failures can still trigger cell fallback.
 
+### Reuse a static cell preview
+
+When only a menu or cursor changes, replay the image cells and draw the overlay last. A `Layer` owns the copied glyphs and styles, so replay skips image sampling. Create a new preview when the source or fitting options change. This example also checks the current size and color mode. Native image placements still need `draw_rgb` each frame.
+
+```rust
+use tidal_kit::{ImageOptions, Layer, Mode, PaneKind, Rect, Result, Tidal};
+
+struct Preview<'a> {
+    rgb: &'a [u8],
+    size: (u32, u32),
+    cached: Option<(Mode, Layer)>,
+}
+
+impl Preview<'_> {
+    fn draw(&mut self, ui: &mut Tidal, pane: Rect) -> Result<()> {
+        let (w, h) = self.size;
+        let area = ui.area().intersection(pane);
+        let Some(metrics) = ui.measure_image(area) else { return Ok(()) };
+        if metrics.kind != PaneKind::Cells {
+            return ui.draw_rgb(area, self.rgb, w, h, ImageOptions::default());
+        }
+        if let Some((mode, layer)) = &self.cached {
+            if *mode == ui.mode() && (layer.width(), layer.height()) == (area.w, area.h) {
+                return ui.draw_layer(area, layer, Default::default());
+            }
+        }
+        ui.draw_rgb(area, self.rgb, w, h, ImageOptions::default())?;
+        self.cached = Some((ui.mode(), ui.capture_layer(area)?));
+        Ok(())
+    }
+}
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(24, 5)?;
+    let rgb = [255, 0, 0, 0, 0, 255];
+    let mut preview = Preview { rgb: &rgb, size: (2, 1), cached: None };
+    let pane = ui.area();
+    for frame in 0..2 {
+        ui.clear(0);
+        preview.draw(&mut ui, pane)?;
+        assert_eq!(ui.render()?.is_empty(), frame == 1);
+    }
+    Ok(())
+}
+```
+
+Capture allocates storage proportional to the clipped cell count. A pending high-resolution image or an allocation failure returns `Error::LayerCapture`. For scrolling, set `LayerOptions::source_x` and `source_y` in cells. Partial glyphs are skipped. Use `skip_spaces: true` for a text overlay with transparent plain spaces, including colored spaces. Leave it off for image backgrounds.
+
 ### Opt into high-resolution panes
 
 Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when the app runner starts. This works with raw RGB and requires only the core library.

@@ -357,6 +357,16 @@ extern "C" {
         count: u32,
         out: *mut Rect,
     ) -> u32;
+    pub fn tidal_layer_capture(ctx: Context, area: *const Rect, out: *mut Rect) -> Context;
+    pub fn tidal_layer_destroy(layer: Context);
+    pub fn tidal_layer_draw(
+        layer: *const c_void,
+        ctx: Context,
+        area: *const Rect,
+        source_x: u32,
+        source_y: u32,
+        skip_spaces: u32,
+    ) -> u32;
     pub fn tidal_restyle(
         ctx: Context,
         area: *const Rect,
