@@ -1925,6 +1925,15 @@ class PathCommand(NamedTuple):
         return PathCommand("cubic", (cx1, cy1, cx2, cy2, x, y))
 
     @staticmethod
+    def arc(cx: float, cy: float, rx: float, ry: float, start: float, sweep: float) -> "PathCommand":
+        """Ellipse with positive radii. Angles are radians, clockwise from the right.
+
+        Sweep up to one turn in either direction. Start a contour or connect
+        the open contour to the arc's start with a straight segment.
+        """
+        return PathCommand("arc", (cx, cy, rx, ry, start, sweep))
+
+    @staticmethod
     def close() -> "PathCommand":
         return PathCommand("close", ())
 
@@ -2021,8 +2030,8 @@ class VectorPath(_Owned):
         for record, op in zip(packed, ops):
             if not isinstance(op, PathCommand) or type(op.points) is not tuple:
                 raise TypeError("Expected PathCommand instances with coordinate tuples")
-            kind = ("move", "line", "quadratic", "cubic", "close").index(op.kind)
-            if len(op.points) != (2, 2, 4, 6, 0)[kind]:
+            kind = ("move", "line", "quadratic", "cubic", "close", "arc").index(op.kind)
+            if len(op.points) != (2, 2, 4, 6, 0, 6)[kind]:
                 raise ValueError(f"Wrong number of coordinates for {op.kind}")
             record[0] = kind
             for i, value in enumerate(op.points, 1):
@@ -2030,7 +2039,10 @@ class VectorPath(_Owned):
         self._lib = _path_api(_library(library, pixels=True))
         handle = self._lib.tidal_pixels_path_create(packed, len(ops), _number(tolerance, 0.001, 4096))
         if not handle:
-            raise ValueError("Cannot compile path: invalid commands, too many vertices or insufficient memory")
+            message = "Cannot compile path: invalid commands, too many vertices or insufficient memory"
+            if any(op.kind == "arc" for op in ops):
+                message += ". Arcs require a Tidal Pixels build with arc support"
+            raise ValueError(message)
         self._adopt(handle, self._lib.tidal_pixels_path_destroy)
 
     def _hit(self, fn, transform, option, x, y):

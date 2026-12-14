@@ -2102,6 +2102,42 @@ class TestGradient(unittest.TestCase):
 
 
 class TestVectorPath(unittest.TestCase):
+    def test_arc_direction_extrema_and_zero_sweep(self):
+        t = Transform().translate(8, 8)
+        for sign in (1, -1):
+            with VectorPath([P.arc(0, 0, 6, 4, 0, sign * math.pi / 2)]) as path:
+                y = 8 + sign * 4
+                self.assertEqual(path.bounds(transform=t), PathBounds(8, min(8, y), 14, max(8, y)))
+                self.assertEqual(path.nearest(8, y, transform=t).distance, 0)
+                self.assertTrue(path.contains_stroke(14, 8, transform=t))
+        start = P.arc(3, 4, 2, 1, 0, 0)
+        with VectorPath([start]) as path:
+            self.assertIsNone(path.bounds())
+        with VectorPath([P.move(0, 4), start]) as path:
+            self.assertEqual(path.bounds(), PathBounds(0, 4, 5, 4))
+
+    def test_arc_starts_contours_and_fills_a_ring(self):
+        ring = [P.arc(8, 8, 7, 6, 0, math.tau), P.close(),
+                P.arc(8, 8, 2, 2, math.pi, -math.tau), P.close()]
+        paint = Gradient((0, 0), (16, 0), [GradientStop(0, 0xFF0000), GradientStop(1, 0x0000FF)])
+        with VectorPath(ring) as path, PixelSurface(16, 16) as image:
+            self.assertEqual(path.bounds(), PathBounds(1, 2, 15, 14))
+            self.assertTrue(path.contains(12, 8))
+            self.assertFalse(path.contains(8, 8))
+            image.clear()
+            image.fill_gradient(path, paint)
+            self.assertEqual(image.color_at(8, 8), 0)
+            self.assertEqual(image.color_at(12, 8), paint.sample(12.5, 8.5)[0])
+
+    def test_invalid_arcs(self):
+        for arc in (P.arc(0, 0, 0, 1, 0, 1), P.arc(0, 0, 1, -1, 0, 1),
+                    P.arc(0, 0, 1, 1, math.nan, 1), P.arc(0, 0, 1, 1, 0, -7),
+                    P.arc(2**20, 0, 1, 1, 0, math.pi)):
+            with self.assertRaises(ValueError):
+                VectorPath([arc])
+        with self.assertRaises(TypeError):
+            VectorPath([P.arc(0, 0, 1, 1, 0, True)])
+
     def test_transform_positions_displacements_and_inverse(self):
         t = Transform(0, 2, -4, 0, 7, -3)
         self.assertEqual(t.point(4, 2), (-1, 5))
@@ -2227,7 +2263,7 @@ class TestVectorPath(unittest.TestCase):
         for commands in ([], [move] * 1025, [P.close()], [P.line(0, 1)],
                          [move, P.close(), P.line(2, 2)], [P.move(math.inf, 0)],
                          [move, P.quadratic(1, 1, 2**21, 0)], [P("move", (0,))],
-                         [P("arc", ())], [move] + [P.quadratic(0, 10, 1, 1)] * 1023):
+                         [P("arc", ())], [P("unknown", ())], [move] + [P.quadratic(0, 10, 1, 1)] * 1023):
             with self.assertRaises(ValueError):
                 VectorPath(commands)
         for value in (0.0009, 4097, math.nan):

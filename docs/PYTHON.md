@@ -684,14 +684,14 @@ with PixelSurface(64, 24) as image, VectorPath([P.move(0, 20), P.line(64, 12)]) 
 ピンの輪郭を 1 回だけ作り、変換を変えて 2 か所に描きます。画像上のピクセル座標で、ピンの内部、中央の穴、先端の線を判定します。
 
 ```python
+import math
 from tidal import PathCommand as P, PixelSurface, Transform, VectorPath
 
 pin = [
     P.move(0, 12), P.cubic(-2, 9, -6, 5, -6, 0),
     P.quadratic(-6, -6, 0, -6), P.quadratic(6, -6, 6, 0),
     P.cubic(6, 5, 2, 9, 0, 12), P.close(),
-    P.move(2, 0), P.quadratic(2, 2, 0, 2), P.quadratic(-2, 2, -2, 0),
-    P.quadratic(-2, -2, 0, -2), P.quadratic(2, -2, 2, 0), P.close(),
+    P.arc(0, 0, 2, 2, 0, math.tau), P.close(),
 ]
 with VectorPath(pin) as path, PixelSurface(72, 36) as image:
     image.clear(0x172330)
@@ -705,7 +705,8 @@ with VectorPath(pin) as path, PixelSurface(72, 36) as image:
     rgb = image.rgb()
 ```
 
-- 各輪郭を `move` で開始し、`line`、`quadratic`、`cubic` で線を追加します。曲線は制御点、終点の順に指定します。塗りつぶしでは開いた輪郭も閉じます。線の端と継ぎ目は丸くなり、始点に戻る線は `P.close()` で追加します。既定の `FillRule.EVEN_ODD` では内側の輪郭が穴になります。巻き数で判定するには塗りつぶしと `contains` の両方に `rule=FillRule.NON_ZERO` を指定します。
+- パスの先頭や `P.close()` の後は `P.move` または `P.arc` で輪郭を開始し、`line`、`quadratic`、`cubic` で線を追加します。曲線は制御点、終点の順に指定します。塗りつぶしでは開いた輪郭も閉じます。線の端と継ぎ目は丸くなります。既定の `FillRule.EVEN_ODD` では内側の輪郭が穴になります。巻き数で判定するには塗りつぶしと `contains` の両方に `rule=FillRule.NON_ZERO` を指定します。
+- `P.arc(cx, cy, rx, ry, start, sweep)` は正の半径を指定して楕円弧を描きます。角度は右向きを 0 とし、時計回りを正とするラジアン単位です。どちらの向きにも 1 周まで指定できます。輪郭の途中では弧の始点まで直線でつなぎます。`sweep=0` なら始点への移動か接続だけを行います。
 - `Transform()` は恒等変換です。`scale`、`rotate(ラジアン)`、`translate`、`then(other)` を呼んだ順に適用します。線幅は変換後も同じピクセル数（0 より大きく 16,384 以下）です。当たり判定はクリップ、アンチエイリアス、不透明度の影響を受けません。
 - `VectorPath(commands, tolerance=0.2)` には 1～1,024 個の命令を渡せます。曲線を折れ線に変換した後の頂点数は最大 1,024 個です。拡大時の精度を上げるには許容誤差（パス座標で 0.001～4,096）を小さくします。座標、変換後の点、行列の係数は絶対値が 1,048,576 以下の有限値にします。
 - パスと画像には同じ画像用ライブラリを使い、作成したスレッドで操作します。パスは頂点を保持するので、画像をリサイズしたり閉じたりしても再利用できます。`with` または `path.close()` で解放します。パスに未対応の旧版では作成時に `NotImplementedError` が発生します。

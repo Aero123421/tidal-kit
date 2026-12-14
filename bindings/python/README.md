@@ -1262,14 +1262,14 @@ with PixelSurface(160, 80) as source, PixelSurface(96, 84) as canvas:
 Compile the marker once. Each placement uses the same contours and its own transform. Test the pin, its hole and its tip in image pixels.
 
 ```python
+import math
 from tidal import PathCommand as P, PixelSurface, Transform, VectorPath
 
 pin = [
     P.move(0, 12), P.cubic(-2, 9, -6, 5, -6, 0),
     P.quadratic(-6, -6, 0, -6), P.quadratic(6, -6, 6, 0),
     P.cubic(6, 5, 2, 9, 0, 12), P.close(),
-    P.move(2, 0), P.quadratic(2, 2, 0, 2), P.quadratic(-2, 2, -2, 0),
-    P.quadratic(-2, -2, 0, -2), P.quadratic(2, -2, 2, 0), P.close(),
+    P.arc(0, 0, 2, 2, 0, math.tau), P.close(),
 ]
 with VectorPath(pin) as path, PixelSurface(72, 36) as image:
     image.clear(0x172330)
@@ -1283,7 +1283,8 @@ with VectorPath(pin) as path, PixelSurface(72, 36) as image:
     rgb = image.rgb()
 ```
 
-- Start each contour with `move`. Add `line`, `quadratic` or `cubic` segments with control points first and the endpoint last. Fills close open contours. Strokes have round caps and joins and only return to the start on `P.close()`. The default `FillRule.EVEN_ODD` makes the inner contour a hole. Use `rule=FillRule.NON_ZERO` for winding-based fills and matching `contains` tests.
+- Start a path or a new contour after `P.close()` with `P.move` or `P.arc`. Add `line`, `quadratic` or `cubic` segments with control points first and the endpoint last. Fills close open contours. Strokes have round caps and joins. The default `FillRule.EVEN_ODD` makes the inner contour a hole. Use `rule=FillRule.NON_ZERO` for winding-based fills and matching `contains` tests.
+- `P.arc(cx, cy, rx, ry, start, sweep)` draws an ellipse segment with positive radii. Angles are radians, starting at the right and increasing clockwise. Sweep up to one turn in either direction. An open contour connects to the arc's start with a straight line. A zero sweep only moves or connects to that point.
 - `Transform()` starts at identity. Chain `scale`, `rotate(radians)`, `translate` or `then(other)` in the order to apply them. Stroke width stays in device pixels (0 < width ≤ 16,384). Hit tests ignore the surface clip, antialiasing and opacity.
 - `VectorPath(commands, tolerance=0.2)` accepts 1–1,024 commands and up to 1,024 flattened vertices. Reduce tolerance (0.001–4,096 path units) for detail at large scales. Coordinates, transformed points and matrix coefficients must be finite with magnitude ≤ 1,048,576.
 - Use the same pixel library and creating thread for paths and surfaces. A path owns its points and survives surface resize or closure. Use `with` or `path.close()` to release it. Older pixel libraries without path support raise `NotImplementedError` on path construction.
