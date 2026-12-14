@@ -704,6 +704,32 @@ pane.restyle({ y: selectedRow, height: 1, bg: 0x247fac, opacity: 96,
 
 片側しか収まらない全角文字、画像用に予約したセル、入力カーソルの位置は変わりません。領域は呼び出すたびに現在の画面内に収めます。空の領域には何も描きません。古い Wasm を使う場合は `ui.supportsRestyle` を確認してください。
 
+### 変化しない背景を保存する
+
+描画のたびに `drawHeader(ui, count)` を呼びます。件数を書き込む前に、書式付きのセルをサイズごとに保存します。空白も復元するため、件数の桁が減っても古い数字が残りません。
+
+```js
+let header;
+function drawHeader(ui, count) {
+  const pane = ui.region({ height: 3 });
+  if (header && header.width === pane.width && header.height === pane.height) {
+    pane.drawLayer(header);
+  } else {
+    header?.destroy();
+    pane.panel(0, 0, pane.width, pane.height);
+    pane.text(2, 1, "Queue", { maxWidth: Math.max(0, pane.width - 3) });
+    header = pane.captureLayer();
+  }
+  pane.text(8, 1, String(count), { maxWidth: Math.max(0, pane.width - 9) });
+}
+```
+
+`ui.captureLayer(bounds)` と `pane.captureLayer(bounds)` は領域内の指定範囲をコピーします。省略時は領域全体が対象です。画面のサイズが変わっても、保存したレイヤーの `width`、`height`、絶対座標の `bounds` は変わりません。空の範囲も保存できます。表示待ちの高解像度画像を含む範囲では例外が発生します。
+
+`pane.drawLayer(layer, { sourceX: 2, sourceY: 1, x: 0, y: 0, width: 10, height: 2 })` で一部を等倍で描画できます。途中で切れる文字は飛ばします。描画先の入力カーソルは動きません。`skipSpaces: true` なら背景色付きでも単独の半角スペースを透過できます。
+
+レイヤーは保存した画面とその領域でのみ使えます。内容や配色が変わったら作り直し、不要になったら `layer.destroy()` で解放します。残ったレイヤーは画面の破棄時に解放されます。古い Wasm では `ui.supportsLayers` を確認してください。
+
 ### 再描画を待たずに連続入力する
 
 端末から複数のキーが一度に届くことがあります。入力欄のインスタンスと ID は使い続けてください。`LineEditor` は値が変わると `onEdit` を、修飾キーなしの Enter で `onSubmit` を呼びます。編集を拒否したり貼り付けが途中で切れたりすると、復旧するまで確定を止めます。`TextArea` は編集を受け付けると `onEdit` を呼び、Enter で改行します。いずれも同期コールバック内で入力欄から直接値を読みます。

@@ -636,6 +636,32 @@ pane.restyle({ y: selectedRow, height: 1, bg: 0x247fac, opacity: 96,
 
 A partial wide glyph, a reserved image cell and the text cursor stay untouched. Regions clip to the current screen on each call. An empty region paints nothing. When loading an older Wasm file, check `ui.supportsRestyle` before calling.
 
+### Cache a static background
+
+Call `drawHeader(ui, count)` from each draw. Save the styled cells once per size, before adding the live count. Restoring the spaces also clears old digits when the number gets shorter.
+
+```js
+let header;
+function drawHeader(ui, count) {
+  const pane = ui.region({ height: 3 });
+  if (header && header.width === pane.width && header.height === pane.height) {
+    pane.drawLayer(header);
+  } else {
+    header?.destroy();
+    pane.panel(0, 0, pane.width, pane.height);
+    pane.text(2, 1, "Queue", { maxWidth: Math.max(0, pane.width - 3) });
+    header = pane.captureLayer();
+  }
+  pane.text(8, 1, String(count), { maxWidth: Math.max(0, pane.width - 9) });
+}
+```
+
+`ui.captureLayer(bounds)` and `pane.captureLayer(bounds)` copy the local rectangle, defaulting to the whole area. The immutable layer keeps its original `width`, `height` and absolute clipped `bounds` across resizes. An empty capture is valid. Capturing pending high-resolution image cells throws.
+
+Use `pane.drawLayer(layer, { sourceX: 2, sourceY: 1, x: 0, y: 0, width: 10, height: 2 })` to copy a crop without scaling. Partial glyphs are skipped. The destination keeps its text cursor. Set `skipSpaces: true` for transparent plain spaces, even colored ones.
+
+Each layer belongs to one screen and its regions. Rebuild it when the content or theme changes. Call `layer.destroy()` when replacing it. The screen frees remaining layers on destruction. Check `ui.supportsLayers` when loading older Wasm.
+
 ### Resize two panes
 
 Keep one `Split` per divider and call `layout` on every draw. Paint each returned region independently. This example keeps the preview visible on narrow screens and restores the preferred ratio when space returns.

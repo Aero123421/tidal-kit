@@ -67,6 +67,23 @@ export interface HintLayout {
   /** Original index at a local column, or null for gaps and padding. */
   hit(column: number): number | null;
 }
+export interface LayerOptions extends Bounds {
+  /** Crop origin in the saved layer, in cells. Defaults to (0, 0). */
+  sourceX?: number;
+  sourceY?: number;
+  /** Keep the destination under plain spaces, including colored spaces. */
+  skipSpaces?: boolean;
+}
+/** An immutable cell snapshot owned by the capturing screen. */
+export declare class Layer {
+  private constructor();
+  /** Absolute clipped source bounds at capture time. */
+  readonly bounds: Readonly<Required<Bounds>>;
+  readonly width: number;
+  readonly height: number;
+  /** Release early. Safe to repeat. The screen closes remaining layers. */
+  destroy(): void;
+}
 export interface RestyleOptions extends Bounds, Colors {
   /** Blend only the supplied colors. Integer 0..255, default 255. */
   opacity?: number;
@@ -311,6 +328,12 @@ export declare class Tidal {
   hints(items: readonly HintItem[], options?: HintOptions): HintLayout;
   /** Plan the row at a given width (0..8192) without touching the screen. */
   measureHints(width: number, items: readonly HintItem[], options?: HintStyle): HintLayout;
+  /** False on older Wasm builds without layer support. */
+  readonly supportsLayers: boolean;
+  /** Copy a clipped local rectangle. Pending high-resolution images cannot be captured. */
+  captureLayer(bounds?: Bounds): Layer;
+  /** Draw without scaling. Preserves the text cursor and skips partial glyphs. */
+  drawLayer(layer: Layer, options?: LayerOptions): void;
   /** False for older Wasm builds without tidal_restyle. */
   readonly supportsRestyle: boolean;
   /** Restyle complete glyphs in a clipped local rectangle (default whole area).
@@ -427,6 +450,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
+  "supportsLayers" | "captureLayer" | "drawLayer" |
   "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |

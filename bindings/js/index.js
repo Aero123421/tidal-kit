@@ -123,6 +123,10 @@ export class Tidal {
   get sizeRevision() { return this.#ptr ? this.#revision : undefined; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
   get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
+  get supportsLayers() {
+    const w = this.#wasm;
+    return !!(w?.tidal_layer_capture && w.tidal_layer_draw && w.tidal_layer_destroy);
+  }
 
   // Shared Node and TestScreen bridge. Keep the plain browser path free of
   // the optional pixel transport, including when no ImageDeck was supplied.
@@ -511,6 +515,14 @@ export class Tidal {
     return new HintLayout(new DataView(wasm.memory.buffer, out, count * 12), count, shown);
   }
 
+  captureLayer(bounds) {
+    const r = cellRect(this, bounds);
+    const owner = this.#controlOwner("Layer");
+    if (!this.supportsLayers) throw new Error("captureLayer requires a matching tidal.wasm");
+    return new Layer(key, owner, r);
+  }
+  drawLayer(layer, options) { paintLayer(layer, this, options); }
+
   restyle(options) { restyleCells(this, this, options); }
 
   fill(x, y, width, height, ch = " ", { fg = FG, bg = BG, attrs = 0 } = {}) {
@@ -855,6 +867,9 @@ export class Region {
   get height() { return Math.max(0, Math.min(this.#box.height, this.#ui.height - this.y)); }
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   get supportsRestyle() { return this.#ui.supportsRestyle; }
+  get supportsLayers() { return this.#ui.supportsLayers; }
+  captureLayer(bounds) { return this.#ui.captureLayer(cellRect(this, bounds)); }
+  drawLayer(layer, options) { paintLayer(layer, this, options); }
   hints(items, options) { return regionHints(this.#ui, this, items, options); }
   measureHints(width, items, options) { return this.#ui.measureHints(width, items, options); }
   restyle(options) { restyleCells(this.#ui, this, options); }
@@ -994,6 +1009,66 @@ function docSpan(span, size, foreground = FG, background = BG) {
 
 function writeWords(data, offset, words) {
   for (let i = 0; i < words.length; i++) data.setUint32(offset + i * 4, words[i], true);
+}
+
+// Layer handles never cross Wasm instances or escape through public fields.
+let paintLayer;
+export class Layer {
+  #owner;
+  #ptr;
+  #bounds;
+
+  static {
+    paintLayer = (layer, area, options) => {
+      if (!(layer instanceof Layer)) throw new TypeError("Expected a Layer");
+      layer.#draw(area, options);
+    };
+  }
+
+  constructor(token, owner, r) {
+    if (token !== key) throw new TypeError("Use ui.captureLayer(bounds)");
+    const { wasm } = owner;
+    const ptr = owner.scratch(8);
+    writeWords(new DataView(wasm.memory.buffer), ptr, [r.x, r.y, r.width, r.height]);
+    this.#ptr = wasm.tidal_layer_capture(owner.ctx, ptr, ptr + 16) >>> 0;
+    if (!this.#ptr) throw new Error("Cannot capture layer. Check for pending images or insufficient memory.");
+    // Capturing a large rectangle can grow memory.
+    const out = new DataView(wasm.memory.buffer, ptr + 16, 16);
+    this.#bounds = Object.freeze({ x: out.getUint32(0, true), y: out.getUint32(4, true),
+      width: out.getUint32(8, true), height: out.getUint32(12, true) });
+    this.#owner = owner;
+    owner.owned.add(this.#release);
+  }
+
+  #release = () => {
+    const owner = this.#owner;
+    if (!owner) return;
+    this.#owner = undefined;
+    owner.owned.delete(this.#release);
+    owner.wasm.tidal_layer_destroy(this.#ptr);
+    this.#ptr = 0;
+  };
+  destroy() { this.#release(); }
+
+  #open() {
+    if (!this.#owner) throw new Error("Layer is closed");
+    return this.#owner;
+  }
+  get bounds() { this.#open(); return this.#bounds; }
+  get width() { return this.bounds.width; }
+  get height() { return this.bounds.height; }
+
+  #draw(area, { x, y, width, height, sourceX = 0, sourceY = 0, skipSpaces = false } = {}) {
+    uint(sourceX, "sourceX", 0xffffffff);
+    uint(sourceY, "sourceY", 0xffffffff);
+    if (typeof skipSpaces !== "boolean") throw new TypeError("Expected boolean skipSpaces");
+    const owner = this.#open();
+    const r = owner.bounds(area, { x, y, width, height });
+    this.#open();
+    const ptr = owner.words([r.x, r.y, r.width, r.height]);
+    if (!owner.wasm.tidal_layer_draw(this.#ptr, owner.ctx, ptr, sourceX, sourceY, Number(skipSpaces)))
+      throw new Error("Tidal layer draw failed");
+  }
 }
 
 /** Indexed immutable UTF-8. Drawing and reflow share the screen's Wasm instance. */
