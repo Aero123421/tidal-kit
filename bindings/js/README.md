@@ -980,6 +980,26 @@ await runApp({
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
 - With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`.
 
+### Save a PNG snapshot
+
+`encodePNG()` returns an independent `Uint8Array` with the entire surface, including pixels outside the current clip. This Node example writes a new file and leaves any existing `chart.png` untouched.
+
+```js
+import { writeFile } from "node:fs/promises";
+import { PixelSurface } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(240, 64);
+try {
+  pixels.clear(0x102542).rect(12, 40, 160, 10, { color: 0x51e3c2 });
+  pixels.text(12, 10, "Build 74%", { bold: true });
+  await writeFile("chart.png", pixels.encodePNG(), { flag: "wx" });
+} finally {
+  pixels.destroy();
+}
+```
+
+In a browser, use the bytes to create an `image/png` Blob. The PNG is lossless RGB8. You can reload it at its original size with `pixels.loadPNGExact(bytes)` if the encoded file fits the 16 MiB input limit. Large, detailed images can exceed this limit.
+
 ### Measure and center a localized pixel label
 
 For a fixed set of labels, bake a fallback atlas once from a font that covers the characters and permits redistribution of the masks. Run this from the SDK source root with Pillow and FreeType installed. Repeat `--size` for each pixel size you use.

@@ -247,6 +247,9 @@ export declare class PixelSurface {
   /** Reuse caller-owned storage instead of allocating a snapshot. */
   copyRGB<T extends Uint8Array | Uint8ClampedArray>(output: T): T;
   writeRGB(bytes: Uint8Array | Uint8ClampedArray): this;
+  /** Independent RGB8 PNG of the whole surface, including pixels outside
+   * the active clip. Output can exceed the 16 MiB PNG input limit. */
+  encodePNG(): Uint8Array;
   /** Replace from a PNG (up to 16 MiB), fitting within 1280 × 960 by default, preserving aspect
    * ratio without enlargement. Alpha is composited onto the supplied RGB color (default white).
    * Returns this; throws without changing dimensions or pixels on failure. */

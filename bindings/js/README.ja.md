@@ -1163,6 +1163,26 @@ IME の確定文字列は貼り付けとして 1 回だけ届き、変換中の 
 
 表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
 
+### 描画結果を PNG に保存する
+
+`encodePNG()` はクリップの外側を含めたサーフェス全体を、独立した `Uint8Array` として返します。次の Node の例は `chart.png` を新規作成します。同名のファイルがある場合は上書きせずにエラーを返します。
+
+```js
+import { writeFile } from "node:fs/promises";
+import { PixelSurface } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(240, 64);
+try {
+  pixels.clear(0x102542).rect(12, 40, 160, 10, { color: 0x51e3c2 });
+  pixels.text(12, 10, "Build 74%", { bold: true });
+  await writeFile("chart.png", pixels.encodePNG(), { flag: "wx" });
+} finally {
+  pixels.destroy();
+}
+```
+
+ブラウザでは返ったバイト列から `image/png` の Blob を作れます。出力は RGB 各色 8 ビットの可逆圧縮 PNG です。ファイルが 16 MiB 以内なら `pixels.loadPNGExact(bytes)` で元のサイズのまま読み込めます。大きくて細部の多い画像では、この入力上限を超えることがあります。
+
 ### 日本語のラベルを計測して中央に描く
 
 使う文字が決まっていれば、内蔵書体にない文字のマスクをまとめたアトラスを事前に作れます。対象の文字を収録し、マスクの再配布が許可されたフォントを選びます。Pillow と FreeType を用意し、SDK のソースルートで実行してください。使うピクセルサイズごとに `--size` を指定できます。

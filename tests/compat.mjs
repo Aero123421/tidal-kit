@@ -52,7 +52,7 @@ methods(TestScreen, "create");
 methods(TestScreen.prototype, "dispatch press paste render resize close");
 methods(ui.Viewport.prototype, "fit select handle");
 methods(PixelSurface, "create");
-methods(PixelSurface.prototype, "loadPNG copyRGB setAtlas clearAtlas metrics");
+methods(PixelSurface.prototype, "loadPNG loadPNGExact encodePNG copyRGB setAtlas clearAtlas metrics");
 methods(KittyPresenter.prototype, "present invalidate close");
 methods(ImageDeck, "create");
 methods(ImageDeck.prototype, "info digest loadPNG putRGB remove draw begin invalidate present close destroy");

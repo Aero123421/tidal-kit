@@ -847,11 +847,17 @@ export class PixelSurface {
     context.putImageData(image, x, y);
     return this;
   }
-  #output(len) {
-    if (!len) throw new Error("Could not encode Kitty graphics");
+  #output(len, format = "Kitty graphics") {
+    if (!len) throw new Error(`Could not encode ${format}`);
     const ptr = this.#api.tidal_pixels_output(this.#ptr) >>> 0;
-    if (!ptr) throw new Error("Missing Kitty graphics");
+    if (!ptr) throw new Error(`Missing ${format}`);
     return new Uint8Array(this.#api.memory.buffer, ptr, len >>> 0).slice();
+  }
+  encodePNG() {
+    this.#open();
+    if (typeof this.#api.tidal_pixels_encode_png !== "function")
+      throw new Error("PNG export requires a matching pixel.wasm");
+    return this.#output(this.#api.tidal_pixels_encode_png(this.#ptr), "PNG");
   }
   kitty(id, cols, rows) {
     this.#open();

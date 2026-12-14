@@ -60,6 +60,63 @@ function fullPage() {
   return png(1280, 9600, { data: raw });
 }
 
+test("PNG export snapshots the whole surface and survives output reuse and destruction", async t => {
+  const s = await PixelSurface.create(73, 29);
+  t.after(() => s.destroy());
+  s.gradient(0, 0, 73, 29, { top: 0x102542, bottom: 0x2f4678 });
+  s.text(4, 3, "Sea", { bold: true });
+  const original = s.rgb();
+  let png;
+  s.clip(2, 2, 1, 1, p => { png = p.encodePNG(); });
+  assert.ok(png instanceof Uint8Array);
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.deepEqual([...png.subarray(24, 29)], [8, 2, 0, 0, 0]); // RGB8, non-interlaced
+  assert.deepEqual(s.rgb(), original);
+  const next = s.clear(0xaa1122).encodePNG();
+  s.kitty(42, 5, 3);
+  s.resize(1, 1);
+  s.loadPNGExact(next);
+  assert.equal(s.colorAt(72, 28), 0xaa1122);
+  s.destroy();
+  assert.throws(() => s.encodePNG(), /closed/);
+  const copy = await PixelSurface.create(1, 1);
+  t.after(() => copy.destroy());
+  copy.loadPNGExact(png);
+  assert.deepEqual([copy.width, copy.height], [73, 29]);
+  assert.deepEqual(copy.rgb(), original);
+});
+
+test("PNG export reacquires Wasm memory and reports encoder failures and older modules", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let mode = "grow";
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: {
+      ...api,
+      tidal_pixels_encode_png: mode === "legacy" ? undefined : ctx => {
+        if (mode === "fail") return 0;
+        const len = api.tidal_pixels_encode_png(ctx);
+        api.memory.grow(1);
+        return len;
+      },
+      tidal_pixels_output: ctx => mode === "missing" ? 0 : api.tidal_pixels_output(ctx),
+    } };
+  });
+  const s = await PixelSurface.create(1, 1);
+  t.after(() => s.destroy());
+  const png = s.clear(0x503711).encodePNG();
+  mode = "fail";
+  assert.throws(() => s.encodePNG(), /Could not encode PNG/);
+  mode = "missing";
+  assert.throws(() => s.encodePNG(), /Missing PNG/);
+  mode = "legacy";
+  const old = await PixelSurface.create(1, 1);
+  t.after(() => old.destroy());
+  assert.throws(() => old.encodePNG(), /matching pixel.wasm/);
+  assert.equal(old.loadPNGExact(png).colorAt(0, 0), 0x503711);
+  assert.ok(old.kitty(1, 1, 1).length);
+});
+
 test("full-page thumbnail opt-in preserves the page bottom, aspect ratio and old ABI", async t => {
   const page = fullPage();
   const s = await PixelSurface.create(1, 1);
