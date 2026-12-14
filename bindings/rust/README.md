@@ -18,6 +18,8 @@ cargo run --offline --features static --example projects
 
 The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run_standalone` restores the terminal. Esc exits without printing.
 
+To capture a selection in a POSIX shell, run `project=$(cargo run --quiet --offline --features static --example projects)`. Projects and [Pick](examples/pick.rs) use the controlling terminal when stdin or stdout is redirected. The result is one label on stdout, or no output on cancellation. Both still need a foreground terminal or attached Windows console. Use `--snapshot` with Projects in headless builds.
+
 On a single row the picker shares space between the query and the selected label. Enter waits until the current result is visible. Widen the terminal if the label cannot fit.
 
 When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
@@ -41,7 +43,7 @@ $choice
 
 ## Start a new app
 
-For a static build, start at the full SDK root with Python 3.9+ and choose a fresh directory.
+For a static build, start at the full SDK root with Python 3.9+ and choose a fresh directory. In a checkout with both `dist/` and a fresh local build, append `--prefix zig-out` to both Python commands to [use the local build](#choose-the-target-library).
 
 ```sh
 unset TIDAL_LIB_DIR
@@ -694,7 +696,7 @@ cargo build --offline
 cargo doc --offline
 ```
 
-Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick_standalone(&labels, TerminalOptions::default())?` returns the original zero-based index in `Some`, or `None` on cancellation.
+Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick_standalone(&labels, terminal)?` returns the original zero-based index in `Some`, or `None` on cancellation.
 
 **Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
 

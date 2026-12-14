@@ -1,11 +1,12 @@
 //! Filter projects, preview Markdown and review a choice in a modal dialog.
 use std::{
     env,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
 };
 use tidal_kit::{
     run_standalone, Action, Align, App, Bar, BarOptions, ButtonState, Event, FocusRegion,
-    FocusRouter, Key, Options, PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
+    FocusRouter, Key, Options, PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal,
+    Track::*,
 };
 
 const LABELS: [&str; 4] = [
@@ -288,12 +289,16 @@ impl App for Projects {
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut app = Projects::new()?;
-    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+    match env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
             run_standalone(
                 &mut app,
                 Options {
                     mouse: true,
+                    terminal: TerminalOptions {
+                        controlling_tty: !io::stdin().is_terminal() || !io::stdout().is_terminal(),
+                        ..TerminalOptions::default()
+                    },
                     ..Options::default()
                 },
             )?;

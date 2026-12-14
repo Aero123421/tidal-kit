@@ -17,7 +17,7 @@ Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go pack
 
 ## Start an app
 
-With Python 3.9+ at the SDK root, choose a new directory for your app. The check reports prerequisites without installing anything.
+With Python 3.9+ at the SDK root, choose a new directory for your app. The check reports prerequisites without installing anything. In a checkout with both `dist/` and a fresh local build, append `--prefix zig-out` to both Python commands to use the local build.
 
 ```sh
 export CGO_ENABLED=1
@@ -141,7 +141,7 @@ go test -tags tidal_static ./...
 
 The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, [choose](cmd/choose/main.go) reads lines from stdin and prompts on the controlling terminal. The prompt uses six inline rows on Linux and macOS and the full screen on Windows.
 
-The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
+The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the core API.
 
 ## Choose multiple rows
 
@@ -1005,7 +1005,7 @@ func run() error {
 
     q := &queue{grid: g, rows: rows}
     opts := tidal.Options{Mouse: true, Terminal: tidal.TerminalOptions{ControllingTTY: true}}
-    if err := tidal.Run(q, opts); err != nil { return err }
+    if err := tidal.RunCLI(q, opts); err != nil { return err }
     if q.err != nil { return q.err }
     if q.chosen != "" { _, err = fmt.Println(q.chosen) }
     return err
@@ -1388,6 +1388,12 @@ Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full
 Upgrade the Go binding, `tidal_pixels.h` and the native pixel library together.
 With `tidal_pixels` enabled, cgo links the viewport and gradient functions
 even when your app only uses earlier drawing APIs.
+
+`go doc` can omit declarations behind build tags, including `NewGradient`
+and `Arc`. To find the exact sources your app uses, run
+`go list -tags tidal_pixels -f '{{.Dir}}' github.com/Aero123421/tidal-kit/bindings/go/v2`
+in your module. Open [pixels.go](pixels.go) for paints and surfaces or
+[paths.go](paths.go) for vector shapes. This also locates vendored copies.
 
 ```sh
 go run -tags tidal_static,tidal_pixels ./cmd/pixels --snapshot

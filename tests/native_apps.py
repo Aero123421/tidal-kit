@@ -1,5 +1,6 @@
 """Build independent Rust and Go applications from a minimal POSIX SDK."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import platform
@@ -301,6 +302,43 @@ class Cases:
             self.expect("\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def capture_selection(self, name, marker, keys, result, *, redirect_stdin=False):
+        def own_terminal():
+            os.setsid()
+            fcntl.ioctl(self.slave, termios.TIOCSCTTY, 0)
+
+        self.color = False
+        self.proc = subprocess.Popen(
+            [self.program(name)], cwd=self.cwd, env=env, preexec_fn=own_terminal,
+            pass_fds=(self.slave,), stdin=subprocess.DEVNULL if redirect_stdin else self.slave,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.proc.stderr.close)
+        self.addCleanup(self.proc.stdout.close)
+        self.addCleanup(self.reap)
+        self.expect(marker)
+        self.finish(keys)
+        self.assertEqual(self.proc.stdout.read(), result.encode())
+        self.assertEqual(self.proc.stderr.read(), b"")
+
+    def test_capture_project(self):
+        self.capture_selection("projects", "Projects", paste("日本") + b"\r", "日本語ガイド\n")
+
+    def test_capture_pick(self):
+        self.capture_selection("pick", "開発", b"\033[B\r", "検証\n", redirect_stdin=True)
+
+    def test_cancel_captured_pick(self):
+        self.capture_selection("pick", "開発", b"\033", "")
+
+    def test_capture_without_terminal(self):
+        for name in ("projects", "pick"):
+            with self.subTest(name=name):
+                p = subprocess.run([self.program(name)], env=env, start_new_session=True,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertEqual(p.stdout, b"")
+                self.assertIn(b"terminal", p.stderr.lower())
 
     def test_redirected_output(self):
         p = subprocess.run([self.program("counter")], stdin=self.slave,
