@@ -451,6 +451,10 @@ fn main() -> tidal_kit::Result<()> {
 - **Sort.** Pressing `s` or clicking a header emits `GridEffect::Sort(sort)`. Save the active record ID, reorder your indices, call `grid.set_rows(order.len())?` even for a same-size replacement, then `grid.set_sort(Some(sort))?`. Restore the record at its new display position with `select(row, column, false)` and redraw. Clicks on an outdated layout cannot activate a replacement record.
 - **Customize.** Use `grid.with_layout(&mut ui, area, |ui, frame| { ... })?` to paint your own headers, cells and scrollbar. `frame.cell(row, column)` gives a clipped absolute rectangle or `None` when hidden. Only a successful callback publishes pointer targets.
 
+For a growing feed, append the records in your model and call `grid.append_rows(batch.len())?` with the number added. Existing rows must keep their indices. The current range and drag survive arrivals. Redraw to make new rows clickable. Use `set_rows` for replacement or reordering.
+
+Register the grid with `.capture()`. Forward each event to its routed target first so a normal release commits the change. Then check `if focus.captured() != Some(GRID) && grid.cancel_drag() { /* request redraw */ }`. Check again after `focus.sync` before painting. This rolls back a resize interrupted by Tab or a lost release. The pointer can leave the grid during a drag, so use `captured()` here even when `pressed()` is empty.
+
 ## Build a theme from your colors
 
 Call `Theme::from_colors(0xffffff, 0x333333, 0xffc18f, true)?` once at startup. Keep the returned theme and use its adjusted colors for both widgets and custom rows. The background stays fixed. Foreground, accent and muted text meet 7:1 against both the background and selected rows in RGB and xterm indexed output. Set the last argument to `false` for 4.5:1.

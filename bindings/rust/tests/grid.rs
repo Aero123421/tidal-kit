@@ -394,3 +394,94 @@ fn oversized_visible_batch_is_rejected_atomically() -> Result<()> {
     assert_eq!(ui.snapshot()?, before);
     Ok(())
 }
+
+#[test]
+fn live_appends_preserve_the_anchor_and_reject_overflow() -> Result<()> {
+    let mut grid = DataGrid::new(8, &[8, 14], 0)?;
+    grid.select(3, 1, true)?;
+    grid.append_rows(1)?;
+    assert_eq!(grid.state()?.selected_rows, 0..4);
+    assert_eq!(grid.state()?.selected_columns, 0..2);
+    grid.append_rows(u32::MAX as usize - 9)?;
+    grid.append_rows(0)?;
+    let before = grid.state()?;
+    assert_eq!(before.rows, u32::MAX as usize);
+    assert_eq!(grid.append_rows(1), Err(Error::InvalidGrid));
+    assert_eq!(grid.state()?, before);
+    grid.set_rows(8)?;
+    assert_eq!(grid.state()?.selected_rows, 3..4);
+    Ok(())
+}
+
+#[test]
+fn a_live_grid_can_reconcile_capture_after_routing_or_redrawing() -> Result<()> {
+    use tidal_kit::{FocusRegion, FocusRouter};
+    let mut ui = Tidal::new(60, 8)?;
+    let area = Rect::new(0, 0, 30, 8);
+    let regions = [
+        FocusRegion::new(1, area).capture(),
+        FocusRegion::new(2, Rect::new(30, 0, 30, 8)),
+    ];
+    let mut focus = FocusRouter::new(2)?;
+    let mut grid = DataGrid::new(8, &[8, 14], 0)?;
+    for interruption in 0..4 {
+        focus.sync(&ui, &regions, false)?;
+        let edge = grid
+            .draw(
+                &mut ui,
+                area,
+                &["ID", "Alert"],
+                Default::default(),
+                |_, _| Ok("x"),
+            )?
+            .spans[0]
+            .separator()
+            .unwrap();
+        for event in [
+            mouse(MouseKind::Press, edge, 0),
+            mouse(MouseKind::Move, edge + 4, 0),
+        ] {
+            assert_eq!(focus.route(event).unwrap().target, Some(1));
+            grid.handle(event)?;
+        }
+        grid.append_rows(1)?;
+        focus.sync(&ui, &regions, false)?;
+        assert_eq!(focus.captured(), Some(1));
+        assert_eq!(grid.width(0), Some(12));
+        assert!(grid.state()?.dragging);
+        match interruption {
+            0 => {
+                focus.route(key(Key::Tab)).unwrap();
+            }
+            1 => {
+                let hover = Event::Mouse {
+                    button: Button::None,
+                    kind: MouseKind::Move,
+                    x: 50,
+                    y: 2,
+                    mods: Default::default(),
+                };
+                assert_eq!(focus.route(hover).unwrap().target, Some(2));
+            }
+            2 => focus.sync(&ui, &regions[1..], false)?,
+            _ => {
+                let release = mouse(MouseKind::Release, edge + 4, 0);
+                assert_eq!(focus.route(release).unwrap().target, Some(1));
+                grid.handle(release)?;
+            }
+        }
+        assert_eq!(focus.captured(), None);
+        assert_eq!(grid.cancel_drag(), interruption != 3);
+        assert_eq!(grid.width(0), Some(if interruption == 3 { 12 } else { 8 }));
+        assert!(!grid.cancel_drag());
+        focus.sync(&ui, &regions, false)?;
+        let click = mouse(MouseKind::Press, 0, 4);
+        assert_eq!(focus.route(click).unwrap().target, Some(1));
+        grid.handle(click)?;
+        assert_eq!(grid.state()?.row, Some(3));
+        let release = mouse(MouseKind::Release, 0, 4);
+        focus.route(release).unwrap();
+        grid.handle(release)?;
+    }
+    Ok(())
+}

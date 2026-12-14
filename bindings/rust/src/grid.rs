@@ -165,7 +165,8 @@ impl Default for GridOptions<'_> {
 
 /// A virtual table with a movable active cell, range selection, pinned columns
 /// and column resizing. Only visible cells are fetched. Keep the grid between
-/// frames and notify it of source changes with [Self::set_rows].
+/// frames and notify it of source changes with [Self::set_rows] or
+/// [Self::append_rows] for a growing feed.
 ///
 /// ```
 /// use tidal_kit::{Align, DataGrid, GridOptions, Tidal};
@@ -273,6 +274,23 @@ impl DataGrid {
     pub fn set_rows(&mut self, rows: usize) -> Result<()> {
         // SAFETY: a live exclusive handle and a checked scalar.
         check(unsafe { ffi::tidal_grid_set_rows(self.handle.as_ptr(), word(rows)?) })
+    }
+
+    /// Add rows after an unchanged prefix. Preserve selection, ordering and
+    /// drag previews. Redraw to expose new rows to pointer input. Adding zero
+    /// is a no-op. Totals above `u32::MAX` fail without changing the grid.
+    pub fn append_rows(&mut self, additional: usize) -> Result<()> {
+        // SAFETY: a live exclusive handle and a checked increment.
+        check(unsafe { ffi::tidal_grid_append_rows(self.handle.as_ptr(), word(additional)?) })
+    }
+
+    /// Restore the selection, scroll and column width from before a drag.
+    /// Returns true if a repaint is needed. When using [crate::FocusRouter],
+    /// deliver the routed event first so a regular release can commit.
+    /// Then cancel if the grid no longer has capture. Check again after sync.
+    pub fn cancel_drag(&mut self) -> bool {
+        // SAFETY: exclusive access to the live grid.
+        unsafe { ffi::tidal_grid_cancel_drag(self.handle.as_ptr()) == 1 }
     }
 
     /// Pin a prefix of columns. Pass zero to unpin all.

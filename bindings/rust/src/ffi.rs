@@ -269,6 +269,8 @@ extern "C" {
     pub fn tidal_grid_create(rows: u32, widths: *const u32, columns: u32, frozen: u32) -> Context;
     pub fn tidal_grid_destroy(grid: Context);
     pub fn tidal_grid_set_rows(grid: Context, rows: u32) -> u32;
+    pub fn tidal_grid_append_rows(grid: Context, additional: u32) -> u32;
+    pub fn tidal_grid_cancel_drag(grid: Context) -> u32;
     pub fn tidal_grid_freeze(grid: Context, frozen: u32) -> u32;
     pub fn tidal_grid_select(grid: Context, row: u32, column: u32, extend: u32) -> u32;
     pub fn tidal_grid_set_sort(grid: Context, column: u32, order: u32) -> u32;
@@ -335,6 +337,7 @@ extern "C" {
     ) -> u32;
     pub fn tidal_focus_current(router: Context) -> u32;
     pub fn tidal_focus_pressed(router: Context) -> u32;
+    pub fn tidal_focus_captured(router: *const c_void) -> u32;
     pub fn tidal_focus_confirmed(router: Context) -> u32;
     pub fn tidal_focus_button_caption(
         router: *const c_void,

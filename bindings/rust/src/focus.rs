@@ -351,6 +351,14 @@ impl FocusRouter {
         }
     }
 
+    /// Pointer capture owner, even while dragging outside the region.
+    /// Check after [Self::sync] or [Self::route] to cancel a control's
+    /// unfinished drag when it no longer receives events.
+    pub fn captured(&self) -> Option<u32> {
+        // SAFETY: read-only query of a live router.
+        id(unsafe { ffi::tidal_focus_captured(self.handle.as_ptr()) })
+    }
+
     /// Captured ID while the left button is held over an exposed cell of
     /// that control. Dragging out hides this feedback and returning restores it.
     pub fn pressed(&self) -> Option<u32> {
