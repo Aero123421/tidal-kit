@@ -6,6 +6,8 @@ Keep a filename, an editable command and its shortcuts in terminal cells. Give t
 
 ![A sample walking map with a movable divider between two route revisions, surrounded by ordinary terminal text](inspect.png)
 
+For a pane with proportional type, see [Label proof](LABELS.md). It maps pointer coordinates to source pixels, shows a text ruler in a cell terminal and exports a clean PNG without the guides.
+
 ## Start with a borrowed image
 
 This complete Zig app reads a local PNG once. Its dimensions stay independent of the window. Resizing changes only the destination. Use the [Zig starter](STARTERS.md) and replace its main file. Put a static 8-bit PNG named `preview.png` in the app directory.

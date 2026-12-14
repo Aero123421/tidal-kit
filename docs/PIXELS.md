@@ -8,6 +8,7 @@
 | Kitty Graphics 対応端末の連続表示 | `await panel.present(pixels, box, write)` | スクリーンショットの変化した部分だけを送る |
 | Kitty Graphics 対応端末 | `pixels.kitty(id, cols, rows)` | 文字セルより細かな装飾や書体を含む画面を送る |
 | ブラウザの Canvas 2D | `pixels.blit(ctx)` | ピクセル等倍で表示する |
+| PNG ファイル | `pixels.encodePNG()` | [文字の収まりを検査](LABELS.ja.md)して、描画面全体を保存する |
 | ほかの表示エンジン | `pixels.rgb()` | RGB24 のコピーを渡す。WebGL などへの転送はホストが担当 |
 
 [PNG の読み込みとエージェントの画像表示](ATTACHMENTS.md) では、同期処理とワーカーを使う方法を紹介しています。[ゲージと凡例の色をそろえる](PAINTS.ja.md) では円弧の描き方と各 SDK のグラデーション API を比較できます。

@@ -26,6 +26,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | --- | --- | --- |
 | Build a searchable help viewer | [Manual](MANUAL.md) · [日本語](MANUAL.ja.md) | [Search and navigation](../tools/manual/reader.mjs) · [Clickable spans](../tools/manual/article.mjs) |
 | Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
+| Measure translated labels and export a PNG | [Label proof](LABELS.md) · [日本語](LABELS.ja.md) | [Python CLI](../bindings/python/proof.py) · [Font atlas generator](../src/fonts/coverage.py) |
 | Fill paths or stroke arcs with color ramps | [Gradients and arcs](PAINTS.md) · [日本語](PAINTS.ja.md) | [A 24-hour dial](../examples/quiet-hours/dial.mjs) · [Cross-language pixel tests](../tests/image_parity.py) |
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |
 | Plot irregular readings or choose a logarithmic axis | [Scales](SCALES.md) · [日本語](SCALES.ja.md) | [Projection and inverse mapping](../tests/scale_parity.py) |

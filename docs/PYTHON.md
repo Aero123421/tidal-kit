@@ -1,6 +1,6 @@
 # Tidal Kit for Python
 
-[English quick start and installation](../bindings/python/README.md)
+[English quick start and installation](../bindings/python/README.md) · [翻訳したラベルを計測し、PNG に保存する](LABELS.ja.md)
 
 Python 3.9 以降向けの描画ライブラリです。標準ライブラリの ctypes から Zig の ABI 1 を呼び出します。`Tidal` 単体では端末への入出力は行いません。端末の設定、入力待ち、表示と復元をまとめて任せる場合は `App` を使います。
 
