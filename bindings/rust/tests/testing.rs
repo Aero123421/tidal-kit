@@ -50,6 +50,18 @@ fn options(tick_interval: Duration) -> Options {
 }
 
 #[test]
+fn svg_snapshot_does_not_advance_the_app() -> Result<()> {
+    let mut app = Probe::default();
+    let mut s = TestScreen::new(&mut app, 5, 1, Options::default())?;
+    assert!(!s.snapshot_svg(Default::default())?.contains('海'));
+    assert_eq!(s.app().draws, 0);
+    s.step(Duration::ZERO)?;
+    assert!(s.snapshot_svg(Default::default())?.contains('海'));
+    assert_eq!(s.step(Duration::ZERO)?, None);
+    Ok(())
+}
+
+#[test]
 fn clock_focus_resize_and_diff() -> Result<()> {
     let mut app = Probe::default();
     let mut s = TestScreen::new(&mut app, 5, 1, options(Duration::from_nanos(1)))?;

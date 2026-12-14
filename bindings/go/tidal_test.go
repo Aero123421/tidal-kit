@@ -339,6 +339,41 @@ func TestHangulAndLongEmoji(t *testing.T) {
 	}
 }
 
+func TestSnapshotSVG(t *testing.T) {
+	s, err := New(8, 1)
+	check(t, err)
+	defer s.Close()
+	frame(t, s)
+	_, err = s.Text(0, 0, "海<&⠉", Style{FG: 0x123456})
+	check(t, err)
+	first, err := s.SnapshotSVG(SVGOptions{})
+	check(t, err)
+	for _, token := range []string{"<svg ", `viewBox="0 0 80 20"`, "#123456", "海", "&lt;", "&amp;", "⠉"} {
+		if !strings.Contains(first, token) {
+			t.Fatalf("missing %q in %q", token, first)
+		}
+	}
+	dots, err := s.SnapshotSVG(SVGOptions{VectorDots: true})
+	check(t, err)
+	if strings.Count(dots, "<circle ") != 2 || strings.Contains(dots, "⠉") {
+		t.Fatal(dots)
+	}
+	if !bytes.Contains(frame(t, s), []byte("海")) {
+		t.Fatal("SVG consumed the pending diff")
+	}
+	check(t, s.SetMode(Mono))
+	frame(t, s)
+	mono, err := s.SnapshotSVG(SVGOptions{})
+	check(t, err)
+	if strings.Contains(mono, "#123456") || len(frame(t, s)) != 0 {
+		t.Fatal("SVG ignored the output mode or invalidated the diff")
+	}
+	check(t, s.Close())
+	if _, err := s.SnapshotSVG(SVGOptions{}); err != ErrClosed || !strings.Contains(first, "⠉") {
+		t.Fatal("SVG lifetime", err)
+	}
+}
+
 func TestSnapshot(t *testing.T) {
 	s := surface(t)
 	check(t, s.Resize(6, 2))

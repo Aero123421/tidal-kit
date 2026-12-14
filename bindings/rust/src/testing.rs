@@ -1,7 +1,7 @@
 //! Manual turns for an App, using the native input parser and renderer.
 use super::{
     check_size, Action, App, Cell, Error, Event, FrameInfo, ImageProtocol, Key, Mode,
-    MousePixelMode, MousePixels, Options, Parser, Result, Tidal,
+    MousePixelMode, MousePixels, Options, Parser, Result, SvgOptions, Tidal,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -318,5 +318,11 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// Plain text of the current grid, including trailing spaces.
     pub fn snapshot(&self) -> Result<String> {
         self.session.ui.snapshot()
+    }
+
+    /// Export the current grid as in [Tidal::snapshot_svg]. Call [Self::step]
+    /// first to include a pending redraw.
+    pub fn snapshot_svg(&self, options: SvgOptions) -> Result<String> {
+        self.session.ui.snapshot_svg(options)
     }
 }

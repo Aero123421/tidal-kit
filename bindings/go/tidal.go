@@ -355,27 +355,56 @@ func (s *Surface) Invalidate() error {
 	return nil
 }
 
+// SVGOptions controls SVG snapshots from a Surface or TestScreen.
+type SVGOptions struct {
+	// VectorDots draws Braille dots as circles instead of font glyphs.
+	VectorDots bool
+}
+
 // Snapshot copies the current grid as plain UTF-8, preserving spaces and
-// separating rows with LF. It resolves pending image panes to cells for
-// this frame without committing or invalidating an ANSI diff.
+// separating rows with LF. It previews images as cells without consuming
+// queued graphics or changing the next ANSI diff.
 func (s *Surface) Snapshot() (string, error) {
+	return s.snapshot(nil)
+}
+
+// SnapshotSVG exports an owned SVG in the active color mode, at 10 × 20
+// units per cell. The viewer supplies text fonts. As with Snapshot, queued
+// graphics and the next ANSI diff are preserved. Output over 64 MiB returns
+// ErrRender.
+func (s *Surface) SnapshotSVG(options SVGOptions) (string, error) {
+	return s.snapshot(&options)
+}
+
+func (s *Surface) snapshot(svg *SVGOptions) (string, error) {
 	st, err := s.acquire()
 	if err != nil {
 		return "", err
 	}
 	defer st.mu.Unlock()
-	// Keep the same grid locked across both calls. Each cell holds at most
-	// ten UTF-8 scalars (40 bytes), plus one LF between adjacent rows.
-	n := C.tidal_snapshot(st.ptr, nil, 0)
-	if n == 0 || n > C.uint32_t(st.w*st.h*40+st.h-1) {
+	// Keep the grid locked across the size query and the copy. Plain text
+	// allows ten UTF-8 scalars per cell and one LF between adjacent rows.
+	limit := C.uint32_t(st.w*st.h*40 + st.h - 1)
+	if svg != nil {
+		limit = 64 << 20
+	}
+	read := func(out *C.uint8_t, capacity C.uint32_t) C.uint32_t {
+		if svg != nil {
+			return C.tidal_snapshot_svg(st.ptr, flag(svg.VectorDots), out, capacity)
+		}
+		return C.tidal_snapshot(st.ptr, out, capacity)
+	}
+	n := read(nil, 0)
+	if n == 0 || n > limit {
 		return "", ErrRender
 	}
 	data := make([]byte, int(n))
-	// The native function does not retain this pointer after the call.
-	if C.tidal_snapshot(st.ptr, (*C.uint8_t)(unsafe.Pointer(&data[0])), n) != n || !utf8.Valid(data) {
+	if read((*C.uint8_t)(&data[0]), n) != n || !utf8.Valid(data) {
 		return "", ErrRender
 	}
-	return string(data), nil
+	// The native call retains no pointer. This string takes sole ownership
+	// of the Go buffer so even a large export needs no second full copy.
+	return unsafe.String(&data[0], len(data)), nil
 }
 
 // Render commits the diff and returns Go-owned ANSI bytes. The slice remains

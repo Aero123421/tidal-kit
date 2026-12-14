@@ -215,6 +215,36 @@ fn preserves_hangul_and_long_emoji_at_the_right_edge() -> Result<()> {
 }
 
 #[test]
+fn svg_owns_escaped_text_and_preserves_frame_state() -> Result<()> {
+    let mut ui = Tidal::new(8, 1)?;
+    ui.render()?;
+    ui.text(0, 0, "海<&⠉", Style::new(0x123456, 0))?;
+    let first = ui.snapshot_svg(SvgOptions::default())?;
+    for token in [
+        "<svg ",
+        "viewBox=\"0 0 80 20\"",
+        "#123456",
+        "海",
+        "&lt;",
+        "&amp;",
+        "⠉",
+    ] {
+        assert!(first.contains(token), "{token} missing in {first}");
+    }
+    let dots = ui.snapshot_svg(SvgOptions { vector_dots: true })?;
+    assert_eq!(dots.matches("<circle ").count(), 2);
+    assert!(!dots.contains('⠉'));
+    assert!(std::str::from_utf8(ui.render()?).unwrap().contains('海'));
+    ui.set_mode(Mode::Mono)?;
+    ui.render()?;
+    assert!(!ui.snapshot_svg(SvgOptions::default())?.contains("#123456"));
+    assert!(ui.render()?.is_empty());
+    drop(ui);
+    assert!(first.contains('⠉'));
+    Ok(())
+}
+
+#[test]
 fn snapshot_owns_plain_text_and_preserves_pending_diff() -> Result<()> {
     let mut ui = Tidal::new(6, 2)?;
     let style = Style::default().with(Attrs::BOLD);

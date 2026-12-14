@@ -69,6 +69,22 @@ In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapsh
 
 With stdin or stdout redirected, interactive Compose uses the controlling terminal or attached console. Ctrl+S restores the terminal, writes the draft to stdout without adding a newline and flushes it. Check the exit status for write failures. Esc writes nothing.
 
+## Save a screen as SVG
+
+`Tidal::snapshot_svg` and `TestScreen::snapshot_svg` return an owned UTF-8 string in the current color mode. Call `step` first on a test screen to include pending changes.
+
+```rust
+use tidal_kit::{SvgOptions, Tidal};
+
+fn save_preview(ui: &Tidal) -> Result<(), Box<dyn std::error::Error>> {
+    let svg = ui.snapshot_svg(SvgOptions { vector_dots: true })?;
+    std::fs::write("preview.svg", svg)?;
+    Ok(())
+}
+```
+
+Each cell occupies 10 × 20 SVG units. The viewer supplies text fonts. `vector_dots` draws Braille dots as circles for charts. Use `SvgOptions::default()` to keep the glyphs. The matching native SDK limits each SVG to 64 MiB.
+
 ## Show progress without reading input
 
 Use `present_live` in a CLI that already owns its output stream. This example writes to stderr, leaving stdout available for data. Save it as `src/main.rs` in a generated app and run `cargo run --offline --quiet`. With stderr redirected, only `Linked API` and `Build 2/2` appear, each on its own line.
@@ -905,7 +921,7 @@ Reissue each image inside every `App::draw`. The runtime manages up to eight pix
 
 Draw menus and labels after the image. With Kitty Graphics or Sixel, a partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Kitty can update placements without uploading cached RGB tiles again. Sixel sends new crops with a shared palette when the menu moves.
 
-Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
+Let the app loop present the frame. `ui.snapshot()` and `ui.snapshot_svg(options)` preview queued images as cells, preserving both the graphics and the next ANSI diff. Standalone `ui.render()` resolves the panes to cells for that frame. `TestScreen` always uses cells.
 
 ### Paint a chart or load a PNG
 

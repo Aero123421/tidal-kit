@@ -345,6 +345,15 @@ func (s *TestScreen) Snapshot() (string, error) {
 	return s.ui.Snapshot()
 }
 
+// SnapshotSVG exports the current grid as in Surface.SnapshotSVG.
+// Call Step first to include a pending redraw.
+func (s *TestScreen) SnapshotSVG(options SVGOptions) (string, error) {
+	if s.closed() {
+		return "", ErrClosed
+	}
+	return s.ui.SnapshotSVG(options)
+}
+
 // CellAt inspects the current grid without triggering a draw or copying a
 // snapshot. Call Step first to see the result of a pending redraw.
 func (s *TestScreen) CellAt(x, y int) (Cell, bool, error) {

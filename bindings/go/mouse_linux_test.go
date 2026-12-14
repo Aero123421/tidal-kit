@@ -211,6 +211,13 @@ func (p *imageSession) Draw(s *Surface) error {
 	if err := s.DrawRGB(area, []byte{255, 255, 255}, 1, 1, ImageOptions{Fit: ImageStretch}); err != nil {
 		return err
 	}
+	// Previewing a pending pane must still allow Kitty and Sixel output.
+	if _, err := s.Snapshot(); err != nil {
+		return err
+	}
+	if _, err := s.SnapshotSVG(SVGOptions{}); err != nil {
+		return err
+	}
 	_, err = s.Text(0, 0, "ready", Style{})
 	return err
 }

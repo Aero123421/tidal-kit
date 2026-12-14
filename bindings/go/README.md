@@ -41,6 +41,23 @@ In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go r
 
 Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
 
+## Save a screen as SVG
+
+`Surface.SnapshotSVG` and `TestScreen.SnapshotSVG` return an owned UTF-8 string in the current color mode. Call `Step` first on a test screen to include pending changes. This helper writes a preview with `io` and the binding imported as `tidal`.
+
+```go
+func writePreview(out io.Writer, s *tidal.Surface) error {
+    svg, err := s.SnapshotSVG(tidal.SVGOptions{VectorDots: true})
+    if err != nil {
+        return err
+    }
+    _, err = io.WriteString(out, svg)
+    return err
+}
+```
+
+Each cell occupies 10 × 20 SVG units. The viewer supplies text fonts. `VectorDots` draws Braille dots as circles for charts. Use `tidal.SVGOptions{}` to keep the glyphs. The matching native SDK limits each SVG to 64 MiB.
+
 ## Show progress without reading input
 
 Use `PresentLive` to write progress to stderr while leaving stdout available for data. Try this in a generated app by replacing `main.go` and running `go run .`. Redirect stderr to see just `Linked API` and `Build 2/2`, each on its own line.
@@ -1442,7 +1459,7 @@ Draw each image on every frame you want it visible. The runtime manages up to ei
 
 Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. With Kitty, moving a menu alone can update placements without uploading cached RGB tiles again.
 
-Let the app loop present the frame. Calling `Snapshot` or standalone `Render` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
+Let the app loop present the frame. `Snapshot` and `SnapshotSVG` preview queued images as cells, preserving both the graphics and the next ANSI diff. Standalone `Render` resolves the panes to cells for that frame. `TestScreen` always uses cells.
 
 Test screens start in RGB regardless of `NO_COLOR`. Call `screen.SetMode(tidal.Mono)` before `screen.Step(0)` to check the ASCII fallback in a snapshot. Switching back to `tidal.RGB` or `tidal.Indexed` requests another draw.
 

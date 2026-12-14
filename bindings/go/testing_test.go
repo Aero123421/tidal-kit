@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,6 +102,27 @@ func BenchmarkScreenRepaint(b *testing.B) {
 		if n, drew, err := s.Step(time.Millisecond); err != nil || !drew || n < 160*48 {
 			b.Fatal(n, drew, err)
 		}
+	}
+}
+
+func TestScreenSnapshotSVG(t *testing.T) {
+	p := new(screenProbe)
+	s := newProbe(t, p, 0)
+	before, err := s.SnapshotSVG(SVGOptions{})
+	check(t, err)
+	if p.draws != 0 || strings.Contains(before, "海") {
+		t.Fatal("snapshot ran the pending draw")
+	}
+	wantStep(t, s, 0, true, true)
+	after, err := s.SnapshotSVG(SVGOptions{})
+	check(t, err)
+	if !strings.Contains(after, "海") {
+		t.Fatal(after)
+	}
+	wantStep(t, s, 0, false, false)
+	check(t, s.Close())
+	if _, err := s.SnapshotSVG(SVGOptions{}); err != ErrClosed {
+		t.Fatal(err)
 	}
 }
 

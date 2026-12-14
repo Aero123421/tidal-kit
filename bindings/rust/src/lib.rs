@@ -312,6 +312,13 @@ pub enum Mode {
     Mono = 2,
 }
 
+/// Options for [Tidal::snapshot_svg] and [TestScreen::snapshot_svg].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SvgOptions {
+    /// Draw Braille dots as vector circles instead of using the viewer's font.
+    pub vector_dots: bool,
+}
+
 /// Standard output stream for an output-only status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -694,7 +701,7 @@ impl Tidal {
     /// Place tightly packed RGB24 bytes in a cell rectangle without terminal I/O.
     /// In [App::draw], [App::image_protocol] can opt into native image panes.
     /// The input is borrowed only during this call. Standalone [Self::render]
-    /// and [Self::snapshot] resolve pending panes to cells.
+    /// resolves pending panes to cells. Snapshots preview them without removal.
     ///
     /// Supply exactly `3 * width * height` bytes in row order. Each source axis
     /// must be 1..=8192, with at most 16,777,216 pixels. The destination is
@@ -829,15 +836,46 @@ impl Tidal {
     }
 
     /// Copy the current grid as plain UTF-8, retaining spaces and separating
-    /// rows with LF. This resolves pending image panes to cells for this
-    /// frame without committing, invalidating or consuming an ANSI diff.
+    /// rows with LF. Previews pending images as cells without consuming
+    /// queued graphics or changing the next ANSI diff.
     pub fn snapshot(&self) -> Result<String> {
+        self.copy_snapshot(None)
+    }
+
+    /// Export an owned SVG of the grid in its active color mode, at 10 × 20
+    /// units per cell. The viewer supplies text fonts. Like [Self::snapshot],
+    /// this preserves queued graphics and the next ANSI diff. Outputs larger
+    /// than 64 MiB return [Error::Render].
+    pub fn snapshot_svg(&self, options: SvgOptions) -> Result<String> {
+        self.copy_snapshot(Some(options))
+    }
+
+    fn copy_snapshot(&self, svg: Option<SvgOptions>) -> Result<String> {
         let ctx = self.ctx.as_ptr();
-        // SAFETY: the live, single-owner context can resolve its pending panes.
-        let n = unsafe { ffi::tidal_snapshot(ctx, std::ptr::null_mut(), 0) };
-        // Allow ten UTF-8 scalars per cell (40 bytes). The size
-        // limits enforced on create/resize keep this bound within u32.
-        if n == 0 || n > self.width * self.height * 40 + self.height - 1 {
+        // Plain text holds ten UTF-8 scalars per cell and LF between rows.
+        let limit = if svg.is_some() {
+            64 << 20
+        } else {
+            self.width * self.height * 40 + self.height - 1
+        };
+        let copy = |dest: &mut [u8]| {
+            let ptr = if dest.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                dest.as_mut_ptr()
+            };
+            let cap = dest.len() as u32;
+            // SAFETY: query with null, 0 or supply exactly cap writable bytes.
+            // Both calls borrow the same live context and retain no pointer.
+            unsafe {
+                match svg {
+                    Some(opts) => ffi::tidal_snapshot_svg(ctx, opts.vector_dots.into(), ptr, cap),
+                    None => ffi::tidal_snapshot(ctx, ptr, cap),
+                }
+            }
+        };
+        let n = copy(&mut []);
+        if n == 0 || n > limit {
             return Err(Error::Render);
         }
         let mut bytes = Vec::new();
@@ -845,9 +883,7 @@ impl Tidal {
             .try_reserve_exact(n as usize)
             .map_err(|_| Error::Allocation)?;
         bytes.resize(n as usize, 0);
-        // SAFETY: bytes owns n writable bytes. The synchronous native call
-        // retains no pointer, and no mutation can occur between the two calls.
-        if unsafe { ffi::tidal_snapshot(ctx, bytes.as_mut_ptr(), n) } != n {
+        if copy(&mut bytes) != n {
             return Err(Error::Render);
         }
         String::from_utf8(bytes).map_err(|_| Error::Render)
