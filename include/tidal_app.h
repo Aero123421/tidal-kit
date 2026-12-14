@@ -40,6 +40,7 @@ static inline uint32_t tidal_read_word(const uint32_t *word) {
 /* Pass a valid event from tidal_parser_step or a TIDAL_EVENT step. */
 static inline tidal_event tidal_decode_event(const uint32_t words[6]) {
     tidal_event e;
+    memset(&e, 0, sizeof e);
     memcpy(e.words, words, sizeof e.words);
     e.kind = (enum tidal_event_kind)tidal_read_word(words);
     e.mods = tidal_read_word(words + 3);
@@ -61,6 +62,32 @@ static inline tidal_event tidal_decode_event(const uint32_t words[6]) {
     default: break;
     }
     return e;
+}
+
+/* Construct input for a test or a custom event source. Pass valid fields in
+ * host byte order, as documented for tidal_parser_step, with unused fields
+ * zero. Both the typed fields and the six little-endian words are populated.
+ * This is a constructor, not a parser for untrusted input. */
+static inline tidal_event tidal_event_from_fields(enum tidal_event_kind kind,
+        uint32_t code, uint32_t cp, uint32_t mods, uint32_t x, uint32_t y) {
+    const uint32_t values[6] = {(uint32_t)kind, code, cp, mods, x, y};
+    uint32_t words[6];
+    unsigned char *p = (unsigned char *)words;
+    for (unsigned i = 0; i < 6; ++i)
+        for (unsigned j = 0; j < 4; ++j)
+            *p++ = (unsigned char)(values[i] >> (8 * j));
+    return tidal_decode_event(words);
+}
+
+/* cp is a Unicode scalar for TIDAL_KEY_CHAR and zero for other keys. */
+static inline tidal_event tidal_key_event(enum tidal_key_code code, uint32_t cp, uint32_t mods) {
+    return tidal_event_from_fields(TIDAL_KEY, (uint32_t)code, cp, mods, 0, 0);
+}
+
+/* x and y are zero-based cell coordinates. */
+static inline tidal_event tidal_mouse_event(enum tidal_mouse_button button,
+        enum tidal_mouse_kind kind, uint32_t x, uint32_t y, uint32_t mods) {
+    return tidal_event_from_fields(TIDAL_MOUSE, (uint32_t)button, (uint32_t)kind, mods, x, y);
 }
 
 /* For TIDAL_MOUSE only. Fractional cell coordinates at the center of

@@ -40,6 +40,16 @@ static void check_events(void) {
     assert(e.mouse.x == 513 && e.mouse.y == 1027 && !memcmp(e.words, raw, sizeof raw));
     assert(!e.mouse.cell_w && !e.mouse.cell_h && !e.mouse.pixel_x && !e.mouse.pixel_y);
     assert(tidal_mouse_center_x(&e) == 513.5 && tidal_mouse_center_y(&e) == 1027.5);
+    e = tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_MOVE, 513, 1027, TIDAL_SHIFT);
+    assert(!memcmp(e.words, raw, sizeof raw) && e.mouse.x == 513 && e.mouse.y == 1027);
+    assert(!e.mouse.cell_w && !e.mouse.cell_h);
+    e = tidal_key_event(TIDAL_KEY_CHAR, 0x1f4cc, TIDAL_CTRL | TIDAL_ALT);
+    assert(e.key.cp == 0x1f4cc && e.kind == TIDAL_KEY && e.key.code == TIDAL_KEY_CHAR);
+    assert(tidal_read_word(e.words + 2) == 0x1f4cc && tidal_read_word(e.words + 3) == 3);
+    e = tidal_event_from_fields(TIDAL_PASTE_BYTE, 0, 0xef, 0, 0, 0);
+    assert(e.kind == TIDAL_PASTE_BYTE && e.byte == 0xef);
+    e = tidal_event_from_fields(TIDAL_FOCUS, 0, 1, 0, 0, 0);
+    assert(e.kind == TIDAL_FOCUS && e.focused == 1);
 
     void *p = tidal_alloc(tidal_parser_size());
     assert(p && tidal_parser_reset(p));
