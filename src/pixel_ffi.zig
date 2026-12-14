@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const gfx = @import("raster.zig");
+const gradient = @import("gradient_ffi.zig");
 const Signal = @import("trace.zig").Raster;
 const Image = @import("image.zig").Image;
 const ImageView = @import("viewport_ffi.zig").View;
@@ -641,6 +642,42 @@ export fn tidal_pixels_stroke_path(handle: ?*Context, source: ?*const vector.Pat
     return 1;
 }
 
+export fn tidal_pixels_paint_rect(handle: ?*Context, x: f32, y: f32, w: f32, h: f32, radius: f32, raw: ?*align(1) const gradient.Paint, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (!extent(radius) or alpha > 255) return 0;
+    const paint = gradient.decode(raw) orelse return 0;
+    ctx.view.paintRect(box(x, y, w, h) orelse return 0, radius, &paint, @intCast(alpha));
+    return 1;
+}
+
+export fn tidal_pixels_fill_gradient(handle: ?*Context, source: ?*const vector.Path, matrix: ?*align(1) const Matrix, rule: u32, raw: ?*align(1) const gradient.Paint, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const path = source orelse return 0;
+    if (alpha > 255) return 0;
+    const paint = gradient.decode(raw) orelse return 0;
+    path.fill(ctx.view, .{
+        .gradient = &paint,
+        .alpha = @intCast(alpha),
+        .rule = fillRule(rule) orelse return 0,
+        .transform = transform(matrix) orelse return 0,
+    }) catch return 0;
+    return 1;
+}
+
+export fn tidal_pixels_stroke_gradient(handle: ?*Context, source: ?*const vector.Path, matrix: ?*align(1) const Matrix, width: f32, raw: ?*align(1) const gradient.Paint, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const path = source orelse return 0;
+    if (alpha > 255) return 0;
+    const paint = gradient.decode(raw) orelse return 0;
+    path.stroke(ctx.view, .{
+        .gradient = &paint,
+        .alpha = @intCast(alpha),
+        .width = width,
+        .transform = transform(matrix) orelse return 0,
+    }) catch return 0;
+    return 1;
+}
+
 export fn tidal_pixels_path_contains(source: ?*const vector.Path, matrix: ?*align(1) const Matrix, rule: u32, x: f32, y: f32) i32 {
     const path = source orelse return -1;
     return @intFromBool(path.contains(x, y, .{
@@ -841,4 +878,39 @@ test "vector queries return no result on isolated moves and reject invalid queri
     try t.expectEqualDeep(PathBounds{ .min_x = 1, .min_y = 0, .max_x = 5, .max_y = 4 }, b);
     try t.expectEqual(1, tidal_pixels_path_nearest(path, null, 3, 2, &hit));
     try t.expectEqualDeep(PathNearest{ .x = 3, .y = 2, .distance = 0, .t = 0.5, .segment = 2 }, hit);
+}
+
+test "invalid gradient, transform or dimensions cannot leave a partial paint" {
+    const t = std.testing;
+    const ctx = tidal_pixels_create(8, 7).?;
+    defer tidal_pixels_destroy(ctx);
+    const commands = [_]PathCommand{
+        .{ .kind = 0, .x1 = 0, .y1 = 0 },
+        .{ .kind = 1, .x1 = 0, .y1 = 6 },
+        .{ .kind = 1, .x1 = 8, .y1 = 6 },
+        .{ .kind = 4 },
+    };
+    const path = tidal_pixels_path_create(&commands, commands.len, 0.5).?;
+    defer tidal_pixels_path_destroy(path);
+    var g: gradient.Paint = .{ .kind = 0, .spread = 0, .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 7, .count = 2, .stops = undefined };
+    g.stops[0] = .{ .offset = 0, .rgb = 0xb2cef8, .alpha = 255 };
+    g.stops[1] = .{ .offset = 1, .rgb = 0xfa3622, .alpha = 128 };
+    try t.expectEqual(1, tidal_pixels_paint_rect(ctx, 0, 0, 8, 7, 2, &g, 255));
+    var expected: [8 * 7 * 3]u8 = undefined;
+    @memcpy(&expected, ctx.surface.bytes);
+    try t.expectEqual(0, tidal_pixels_paint_rect(ctx, 0, 0, 5, 5, -1, &g, 255));
+    try t.expectEqual(0, tidal_pixels_fill_gradient(ctx, path, null, 2, &g, 255));
+    try t.expectEqual(0, tidal_pixels_fill_gradient(ctx, path, null, 1, null, 255));
+    try t.expectEqual(0, tidal_pixels_stroke_gradient(ctx, path, null, 1, &g, 256));
+    try t.expectEqual(0, tidal_pixels_stroke_gradient(ctx, path, null, 0, &g, 255));
+    try t.expectEqual(0, tidal_pixels_stroke_gradient(ctx, path, &.{ .ty = std.math.inf(f32) }, 1, &g, 255));
+    g.stops[1].offset = -1;
+    try t.expectEqual(0, tidal_pixels_paint_rect(ctx, 0, 0, 5, 5, 1, &g, 255));
+    try t.expectEqual(0, tidal_pixels_fill_gradient(ctx, path, null, 1, &g, 255));
+    try t.expectEqual(0, tidal_pixels_stroke_gradient(ctx, path, null, 1, &g, 255));
+    try t.expectEqualSlices(u8, &expected, ctx.surface.bytes);
+    g.stops[1].offset = 1;
+    try t.expectEqual(1, tidal_pixels_fill_gradient(ctx, path, null, 1, &g, 255));
+    try t.expectEqual(1, tidal_pixels_stroke_gradient(ctx, path, null, 1, &g, 255));
+    try t.expect(!std.mem.eql(u8, &expected, ctx.surface.bytes));
 }

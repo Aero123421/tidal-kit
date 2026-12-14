@@ -86,6 +86,7 @@ test {
     _ = scene;
 }
 pub const raster = @import("raster.zig");
+pub const Gradient = @import("gradient.zig");
 pub const vector = @import("vector.zig");
 pub const typeface = @import("typeface.zig");
 pub const presenter = @import("presenter.zig");
@@ -93,6 +94,7 @@ pub const panes = @import("panes.zig");
 pub const hybrid = @import("hybrid.zig");
 test {
     _ = raster;
+    _ = Gradient;
     _ = vector;
     _ = typeface;
     _ = presenter;

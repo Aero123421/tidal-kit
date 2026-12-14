@@ -45,13 +45,26 @@ fn table(comptime n: usize, offset: f64) [n]f64 {
     return result;
 }
 
-// Eight comparisons round to the nearest sRGB byte and clip the gamut.
-fn encode(x: f64) u32 {
-    var byte: u32 = 0;
-    inline for (.{ 128, 64, 32, 16, 8, 4, 2, 1 }) |bit| {
-        if (x >= boundaries[byte + bit - 1]) byte += bit;
+// Cache the byte at each lower bin edge. The largest sRGB slope is
+// 12.92 * 255, so a bin crosses at most one rounding boundary. The
+// final comparison keeps every transition exact, including ties.
+const bins = blk: {
+    @setEvalBranchQuota(50_000);
+    var entries: [4096]u8 = undefined;
+    var byte: usize = 0;
+    for (&entries, 0..) |*entry, i| {
+        const x = @as(f64, @floatFromInt(i)) / entries.len;
+        if (byte < boundaries.len and x >= boundaries[byte]) byte += 1;
+        entry.* = @intCast(byte);
     }
-    return byte;
+    break :blk entries;
+};
+
+fn encode(x: f64) u32 {
+    if (!(x >= boundaries[0])) return 0;
+    if (x >= boundaries[254]) return 255;
+    const byte: u32 = bins[@intFromFloat(x * bins.len)];
+    return byte + @as(u32, @intFromBool(x >= boundaries[byte]));
 }
 
 /// Prepare a reusable sRGB palette from OKLab stops. The two slices
@@ -80,13 +93,30 @@ pub fn ramp(stops: []const u32, t: f32) u32 {
     const b = stops[i + 1] & 0xffffff;
     if (a == b) return a;
     const fraction = pos - @floor(pos);
-    const start = roots(a);
-    const end = roots(b);
-    const l = interpolate(start[0], end[0], fraction);
-    const m = interpolate(start[1], end[1], fraction);
-    const s = interpolate(start[2], end[2], fraction);
-    return packRgb(linearRgb(l, m, s));
+    return RampStop.init(a).mix(RampStop.init(b), fraction);
 }
+
+/// Cache the nonlinear part of OKLab conversion once per source color.
+/// Useful when a color scale is sampled many times between updates.
+pub const RampStop = struct {
+    rgb: u32,
+    values: Triple,
+
+    pub fn init(rgb: u32) RampStop {
+        const c = rgb & 0xffffff;
+        return .{ .rgb = c, .values = roots(c) };
+    }
+
+    pub fn mix(a: RampStop, b: RampStop, fraction: f64) u32 {
+        if (!(fraction > 0) or a.rgb == b.rgb) return a.rgb;
+        if (fraction >= 1) return b.rgb;
+        return packRgb(linearRgb(
+            interpolate(a.values[0], b.values[0], fraction),
+            interpolate(a.values[1], b.values[1], fraction),
+            interpolate(a.values[2], b.values[2], fraction),
+        ));
+    }
+};
 
 // Björn Ottosson's OKLab matrices (https://bottosson.github.io/posts/oklab/).
 // The final transform from cube-root LMS to OKLab is linear, so it and
@@ -307,6 +337,23 @@ test "sRGB lookup agrees with runtime transfer and rounds every byte" {
         // Comptime and runtime powers can differ in the last few bits.
         try std.testing.expectApproxEqAbs(expected, v, 1e-15);
         try std.testing.expectEqual(i, encode(v));
+    }
+}
+
+test "sRGB conversion rounds both sides of every half-byte and bin boundary" {
+    const t = std.testing;
+    try t.expectEqual(0, encode(std.math.nan(f64)));
+    try t.expectEqual(0, encode(-std.math.inf(f64)));
+    try t.expectEqual(255, encode(std.math.inf(f64)));
+    for (boundaries, 0..) |value, i| {
+        try t.expectEqual(i, encode(std.math.nextAfter(f64, value, 0)));
+        try t.expectEqual(i + 1, encode(value));
+        try t.expectEqual(i + 1, encode(std.math.nextAfter(f64, value, 1)));
+    }
+    for (bins, 0..) |byte, i| {
+        const start = @as(f64, @floatFromInt(i)) / bins.len;
+        try t.expectEqual(byte, encode(start));
+        if (i > 0) try t.expect(encode(std.math.nextAfter(f64, start, 0)) <= byte);
     }
 }
 

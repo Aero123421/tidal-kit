@@ -6,6 +6,7 @@ const mix = @import("core.zig").mix;
 const Image = @import("image.zig").Image;
 const Viewport = @import("viewport.zig");
 const sampler = @import("raster_sample.zig");
+const Gradient = @import("gradient.zig");
 pub const Sampling = sampler.Sampling;
 pub const max_blur = 256;
 pub const max_coordinate = 1048576;
@@ -229,6 +230,29 @@ pub const Canvas = struct {
             for (a.x0..left) |x| over(c.surface.at(x, y), color, scale(alpha, 0.5 - shape.distance(asFloat(x) + 0.5, dy)));
             if (right > left) span(c.surface.row(left, right, y), color, scale(alpha, 0.5 + shape.radius - dy));
             for (right..a.x1) |x| over(c.surface.at(x, y), color, scale(alpha, 0.5 - shape.distance(asFloat(x) + 0.5, dy)));
+        }
+    }
+
+    /// Paint an absolute gradient through a rounded rectangle. Clipping
+    /// never restarts a gradient, even across separate draws.
+    pub fn paintRect(c: Canvas, r: Rect, radius: f32, paint: *const Gradient, alpha: u8) void {
+        if (alpha == 0 or !finite(radius)) return;
+        const a = c.bounds.intersect(r);
+        if (a.empty()) return;
+        const shape = Rounded.init(r, radius);
+        for (a.y0..a.y1) |y| {
+            const cy = asFloat(y) + 0.5;
+            const dy = shape.dy(cy);
+            // A vertical linear gradient needs just one lookup per row.
+            const uniform = paint.kind == .linear and paint.dx == 0;
+            const row_color = if (uniform) paint.sample(asFloat(a.x0) + 0.5, cy) else undefined;
+            for (a.x0..a.x1) |x| {
+                const cx = asFloat(x) + 0.5;
+                const coverage = 0.5 - shape.distance(cx, dy);
+                if (coverage <= 0) continue;
+                const sample = if (uniform) row_color else paint.sample(cx, cy);
+                over(c.surface.at(x, y), unpack(sample.color), scale(sample.opacity(alpha), coverage));
+            }
         }
     }
 

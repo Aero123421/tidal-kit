@@ -3,6 +3,7 @@
 //! paths can be built once, then drawn and hit-tested with different transforms.
 const std = @import("std");
 const raster = @import("raster.zig");
+const Gradient = @import("gradient.zig");
 
 pub const max_vertices = 1024;
 pub const coordinate_limit = 1048576;
@@ -150,12 +151,16 @@ pub const Vertex = struct {
 pub const Rule = enum { even_odd, non_zero };
 pub const Fill = struct {
     color: u32 = 0xffffff,
+    /// When present, sample the paint in device space instead of color.
+    gradient: ?*const Gradient = null,
     alpha: u8 = 255,
     rule: Rule = .even_odd,
     transform: Transform = .{},
 };
 pub const Stroke = struct {
     color: u32 = 0xffffff,
+    /// When present, sample the paint in device space instead of color.
+    gradient: ?*const Gradient = null,
     alpha: u8 = 255,
     /// Width in device pixels. Round joins and caps.
     width: f32 = 1,
@@ -428,8 +433,10 @@ pub const Path = struct {
             for (x0..x1) |x| {
                 coverage += delta[x];
                 if (coverage <= 0) continue;
-                const alpha: u8 = @intCast(@divTrunc(@min(coverage, total) * paint.alpha + total / 2, total));
-                if (alpha != 0) c.pixel(@intCast(x), @intCast(row), paint.color, alpha);
+                const sample = if (paint.gradient) |g| g.sample(toFloat(x) + 0.5, toFloat(row) + 0.5) else null;
+                const opacity = if (sample) |s| s.opacity(paint.alpha) else paint.alpha;
+                const alpha: u8 = @intCast(@divTrunc(@min(coverage, total) * opacity + total / 2, total));
+                if (alpha != 0) c.pixel(@intCast(x), @intCast(row), if (sample) |s| s.color else paint.color, alpha);
             }
         }
     }

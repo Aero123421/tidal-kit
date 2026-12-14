@@ -167,6 +167,40 @@ uint32_t tidal_pixels_fill_path(tidal_pixels_ctx *ctx, const tidal_pixels_path *
 uint32_t tidal_pixels_stroke_path(tidal_pixels_ctx *ctx, const tidal_pixels_path *path,
                                   const tidal_transform *transform, float width,
                                   uint32_t rgb, uint32_t alpha);
+/* Gradients have two distinct points in absolute device coordinates.
+ * LINEAR projects onto the vector from the first to the second point.
+ * RADIAL uses the distance from the first point divided by its length.
+ * SWEEP measures a clockwise fraction of a turn from that ray. The
+ * center has value zero. Neither clipping nor a path transform moves
+ * the paint. PAD clamps to [0,1], REPEAT wraps at one and REFLECT
+ * alternates direction. SWEEP already covers one turn.
+ *
+ * Supply 2..16 stops with nondecreasing offsets in [0,1]. The last
+ * stop at an exact offset wins. Colors hold beyond the outer stops.
+ * Interpolation uses premultiplied OKLab and rounds to 8-bit sRGB
+ * and alpha. Only the first count entries are read. */
+enum tidal_gradient_kind { TIDAL_GRADIENT_LINEAR = 0, TIDAL_GRADIENT_RADIAL = 1, TIDAL_GRADIENT_SWEEP = 2 };
+enum tidal_gradient_spread { TIDAL_GRADIENT_PAD = 0, TIDAL_GRADIENT_REPEAT = 1, TIDAL_GRADIENT_REFLECT = 2 };
+#define TIDAL_GRADIENT_MAX_STOPS 16u
+typedef struct tidal_gradient_stop { float offset; uint32_t rgb, alpha; } tidal_gradient_stop;
+typedef struct tidal_gradient {
+    uint32_t kind, spread, count;
+    float x0, y0, x1, y1;
+    tidal_gradient_stop stops[TIDAL_GRADIENT_MAX_STOPS];
+} tidal_gradient;
+/* Sample the exact point, writing RGB then alpha. Drawing samples pixel
+ * centers (x + 0.5, y + 0.5) and multiplies by the overall alpha and
+ * shape coverage. Invalid inputs leave all output unchanged. */
+uint32_t tidal_pixels_sample_gradient(const tidal_gradient *paint, float x, float y, uint32_t out[2]);
+uint32_t tidal_pixels_paint_rect(tidal_pixels_ctx *ctx, float x, float y, float w, float h, float radius,
+                                 const tidal_gradient *paint, uint32_t alpha);
+uint32_t tidal_pixels_fill_gradient(tidal_pixels_ctx *ctx, const tidal_pixels_path *path,
+                                    const tidal_transform *transform, uint32_t rule,
+                                    const tidal_gradient *paint, uint32_t alpha);
+uint32_t tidal_pixels_stroke_gradient(tidal_pixels_ctx *ctx, const tidal_pixels_path *path,
+                                      const tidal_transform *transform, float width,
+                                      const tidal_gradient *paint, uint32_t alpha);
+
 /* Query a device-space point using the same geometry. Ignores surface clips
  * and opacity. Returns 1 inside, 0 outside and -1 on invalid input. */
 int32_t tidal_pixels_path_contains(const tidal_pixels_path *path,
