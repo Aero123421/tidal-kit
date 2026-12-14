@@ -641,6 +641,7 @@ API(tidal_pixels_measure, F, Text, U, F, U, F);
 API(tidal_pixels_set_atlas, U, Pixels, Bytes, U);
 API(tidal_pixels_metrics, U, const tidal_pixels_ctx *, Text, U, F, U, F, tidal_text_metrics *);
 API(tidal_pixels_text, F, Pixels, F, F, Text, U, F, U, F, U, U);
+API(tidal_pixels_encode_png, U, Pixels);
 API(tidal_pixels_kitty, U, Pixels, U, U, U);
 API(tidal_pixels_remove_kitty, U, Pixels, U);
 API(tidal_pixels_output, Bytes, Pixels);

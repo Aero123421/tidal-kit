@@ -308,11 +308,18 @@ float tidal_pixels_text(tidal_pixels_ctx *ctx, float x, float y, const char *val
                         uint32_t len, float size, uint32_t bold, float tracking,
                         uint32_t rgb, uint32_t alpha);
 
+/* Encode the entire surface, independent of clip, as a non-interlaced
+ * RGB8 PNG. Returns its byte count or 0 on failure. The PNG can exceed
+ * the 16 MiB decoder limit. Read that many bytes from tidal_pixels_output
+ * before another encoding, successful image replacement, resize or destroy. */
+uint32_t tidal_pixels_encode_png(tidal_pixels_ctx *ctx);
+
 /* Encode a full Kitty image at cursor position, or delete the given image.
  * Returns a byte count (0 on error). Use nonzero IDs unique to the owner.
  * cols/rows are a cell placement and have the same limits as pixel dimensions.
  * Read exactly that many bytes from output, valid until the next encoding,
- * resize or destroy. Only send these bytes to known compatible terminals. */
+ * image replacement, resize or destroy. Only send these bytes to known
+ * compatible terminals. */
 uint32_t tidal_pixels_kitty(tidal_pixels_ctx *ctx, uint32_t id, uint32_t cols, uint32_t rows);
 uint32_t tidal_pixels_remove_kitty(tidal_pixels_ctx *ctx, uint32_t id);
 const uint8_t *tidal_pixels_output(tidal_pixels_ctx *ctx);

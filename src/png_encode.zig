@@ -1,6 +1,7 @@
 //! Streaming, non-interlaced RGB24 PNGs for local snapshots. Stored DEFLATE
-//! blocks keep memory independent of image size, with no allocator or libz.
+//! blocks keep streaming memory independent of image size, with no allocator or libz.
 //! Output is 51 bytes + (3 * width + 1) * height + 17 bytes per block.
+//! encodeBuffer can also compress a complete image directly into a buffer.
 //! Large outputs can exceed the thumbnail decoder's input and pixel limits.
 const std = @import("std");
 const Image = @import("image.zig").Image;
@@ -20,6 +21,51 @@ fn chunk(writer: anytype, kind: *const [4]u8, data: []const u8) !void {
     try writer.writeAll(&be(crc.final()));
 }
 
+fn writeHeader(writer: anytype, width: usize, height: usize) !void {
+    var header: [13]u8 = @splat(0);
+    header[0..4].* = be(@intCast(width));
+    header[4..8].* = be(@intCast(height));
+    header[8] = 8; // bits per sample
+    header[9] = 2; // truecolor
+    try writer.writeAll("\x89PNG\r\n\x1a\n");
+    try chunk(writer, "IHDR", &header);
+}
+
+/// Maximum byte count for an RGB24 image with these dimensions. This is
+/// also the exact size written by the row-at-a-time Encoder.
+pub fn encodedSize(width: usize, height: usize) error{InvalidImage}!usize {
+    if (width == 0 or height == 0 or width > 8192 or height > 8192) return error.InvalidImage;
+    const stride = width * 3 + 1;
+    const rows = 65535 / stride;
+    const blocks = (height + rows - 1) / rows;
+    return 51 + stride * height + 17 * blocks;
+}
+
+/// Borrow a destination of at least encodedSize(w,h) bytes disjoint from
+/// the image. Try bounded lossless compression, falling back to stored
+/// blocks for small images and noise. No allocation or filtered copy.
+pub fn encodeBuffer(dest: []u8, image: Image) ![]const u8 {
+    _ = try Image.init(image.w, image.h, image.bytes);
+    const size = try encodedSize(image.w, image.h);
+    if (dest.len < size) return error.NoSpaceLeft;
+    var stream = std.io.fixedBufferStream(dest[0..size]);
+    const writer = stream.writer();
+    const idat_start = 8 + 25 + 8; // signature, IHDR and IDAT length + tag
+    const tail = 4 + 12; // IDAT checksum and IEND
+    const zlib = @import("tile_zlib.zig");
+    if (zlib.encodePngRows(image.bytes, image.w * 3, dest[idat_start .. size - tail])) |payload| {
+        try writeHeader(writer, image.w, image.h);
+        try writer.writeAll(&be(@intCast(payload.len)));
+        const tag = stream.pos;
+        try writer.writeAll("IDAT");
+        std.debug.assert(stream.pos == idat_start);
+        stream.pos += payload.len;
+        try writer.writeAll(&be(Crc.hash(dest[tag..stream.pos])));
+        try chunk(writer, "IEND", "");
+    } else try encode(writer, image);
+    return stream.getWritten();
+}
+
 /// Supply rows from top to bottom. Pass the same writer to every call.
 /// A buffered writer is recommended for files. Discard partial output on I/O
 /// failure. Finishing the image does not flush or close the caller's writer.
@@ -34,14 +80,8 @@ pub const Encoder = struct {
     /// Write the signature and RGB header. Each axis must be 1..8192. Row
     /// streaming also supports canvases larger than a single in-memory Image.
     pub fn init(writer: anytype, width: usize, height: usize) !Encoder {
-        if (width == 0 or height == 0 or width > 8192 or height > 8192) return error.InvalidImage;
-        var header: [13]u8 = @splat(0);
-        header[0..4].* = be(@intCast(width));
-        header[4..8].* = be(@intCast(height));
-        header[8] = 8; // bits per sample
-        header[9] = 2; // truecolor
-        try writer.writeAll("\x89PNG\r\n\x1a\n");
-        try chunk(writer, "IHDR", &header);
+        _ = try encodedSize(width, height);
+        try writeHeader(writer, width, height);
         var self = Encoder{ .stride = width * 3, .remaining = height };
         try self.beginBlock(writer, true);
         return self;
@@ -173,4 +213,42 @@ test "PNG encode accepts a full-size streamed canvas and closes on row I/O failu
     try t.expectError(error.NoSpaceLeft, stream.writeRow(writer, &row));
     try t.expectError(error.InvalidState, stream.writeRow(writer, &row));
     try t.expectError(error.InvalidState, stream.finish(writer));
+}
+
+test "PNG buffer encoding covers both deflate paths and exact bounds" {
+    const png = @import("png.zig");
+    var prng = std.Random.DefaultPrng.init(99);
+    for ([_][2]usize{ .{ 1, 1 }, .{ 2, 84 }, .{ 28, 771 }, .{ 28, 772 }, .{ 640, 127 }, .{ 8192, 7 }, .{ 1, 8192 } }) |size| {
+        const w, const h = size;
+        const rgb = try t.allocator.alloc(u8, w * h * 3);
+        defer t.allocator.free(rgb);
+        const image = try Image.init(w, h, rgb);
+        const limit = try encodedSize(w, h);
+        const buf = try t.allocator.alloc(u8, limit + 2);
+        defer t.allocator.free(buf);
+        @memset(buf, 0xea);
+        try t.expectError(error.NoSpaceLeft, encodeBuffer(buf[0 .. limit - 1], image));
+        try t.expect(std.mem.allEqual(u8, buf, 0xea));
+        for (0..3) |kind| {
+            switch (kind) {
+                0 => prng.random().bytes(rgb),
+                1 => @memset(rgb, 155),
+                else => {
+                    prng.random().bytes(rgb[0 .. 3 * w]);
+                    for (1..h) |row| @memcpy(rgb[row * 3 * w ..][0 .. 3 * w], rgb[0 .. 3 * w]);
+                },
+            }
+            const bytes = try encodeBuffer(buf[1 .. limit + 1], image);
+            try t.expect(bytes.len <= limit);
+            try t.expect(buf[0] == 0xea and buf[limit + 1] == 0xea);
+            if (kind == 0) try t.expectEqual(limit, bytes.len);
+            if (kind != 0 and w == 640) try t.expect(bytes.len < limit / 10);
+            var decoded = try png.decodeExact(t.allocator, bytes, 0);
+            defer decoded.deinit(t.allocator);
+            try t.expectEqualSlices(u8, rgb, decoded.rgb);
+        }
+    }
+    try t.expectError(error.InvalidImage, encodedSize(0, 1));
+    try t.expectError(error.InvalidImage, encodedSize(1, 8193));
+    try t.expectError(error.InvalidImage, encodeBuffer(&.{}, .{ .w = 2, .h = 1, .bytes = "rgb" }));
 }

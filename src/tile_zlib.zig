@@ -1,4 +1,4 @@
-//! Output-only RFC 1950 stream for RGB tiles. A single fixed-code DEFLATE
+//! Output-only RFC 1950 stream for RGB tiles or PNG scanlines. A single fixed-code DEFLATE
 //! block keeps work bounded: one hash probe per pixel, at most 32 KiB back.
 //! No heap allocation or dependency on the system's libz. The encoder is
 //! deliberately optional. It returns null before any terminal I/O if the
@@ -120,7 +120,7 @@ fn common(a: []const u8, b: []const u8) usize {
 /// Source and destination must be disjoint. The returned stream borrows
 /// destination. One encode call consumes at most an 8 KiB match table.
 pub fn encode(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
-    return encodeImpl(false, source, stride, source.len, 1, dest);
+    return encodeImpl(.continuous, source, stride, source.len, 1, dest);
 }
 
 /// Read each tile row directly from an image, with no intermediate copy.
@@ -128,10 +128,19 @@ pub fn encode(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
 pub fn encodeRows(source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
     if (rows == 0 or width == 0 or width > stride or width > source.len or
         rows - 1 > (source.len - width) / stride) return null;
-    return encodeImpl(true, source, stride, width, rows, dest);
+    return encodeImpl(.tile, source, stride, width, rows, dest);
 }
 
-fn encodeImpl(comptime split: bool, source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
+/// Include a filter byte (None) before every scanline in a packed RGB image.
+/// Keep the index in source coordinates so the raw image need not be copied.
+pub fn encodePngRows(source: []const u8, stride: usize, dest: []u8) ?[]const u8 {
+    if (stride == 0 or source.len % stride != 0 or stride > 8192 * 3) return null;
+    return encodeImpl(.png, source, stride, stride, source.len / stride, dest);
+}
+
+const Framing = enum { continuous, tile, png };
+
+fn encodeImpl(comptime framing: Framing, source: []const u8, stride: usize, width: usize, rows: usize, dest: []u8) ?[]const u8 {
     const len = width * rows;
     if (len < 96 or width % 3 != 0 or dest.len < 12 or !promising(source, stride, width, len)) return null;
     var bits = Bits{ .buf = dest[0..@min(dest.len, len - len / 16)] };
@@ -141,6 +150,10 @@ fn encodeImpl(comptime split: bool, source: []const u8, stride: usize, width: us
     var checksum = std.hash.Adler32.init();
     for (0..rows) |row| {
         const line = source[row * stride ..][0..width];
+        if (framing == .png) {
+            if (!bits.put(literals[0].bits, literals[0].n)) return null;
+            checksum.update("\x00");
+        }
         var x: usize = 0;
         while (x < width) {
             if (x + 6 <= width) {
@@ -154,11 +167,14 @@ fn encodeImpl(comptime split: bool, source: []const u8, stride: usize, width: us
                 // image. Recheck wrapped entries and stop at both row ends.
                 if (distance > 0 and distance <= 32768 and distance <= i) {
                     const prev = i - distance;
-                    const previous = if (split) source[prev / width * stride ..][0..width][prev % width ..] else source[prev..];
+                    const previous = if (framing == .continuous) source[prev..] else source[prev / width * stride ..][0..width][prev % width ..];
                     if (previous.len >= 6 and key(previous) == word) {
                         const run = common(line[x..], previous) / 3 * 3;
-                        if (run >= 6) {
-                            if (!bits.match(run, distance)) return null;
+                        // PNG inserts a byte at every crossed row boundary.
+                        // A valid RGB match can now be outside the 32 KiB window.
+                        const gap = if (framing == .png) row - prev / width else 0;
+                        if (run >= 6 and gap <= 32768 - distance) {
+                            if (!bits.match(run, distance + @as(u16, @intCast(gap)))) return null;
                             x += run;
                             continue;
                         }

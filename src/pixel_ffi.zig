@@ -48,17 +48,20 @@ const Context = struct {
         return if (ctx.atlas) |*a| a.fallback() else null;
     }
 
-    // Kitty operations use a separate reusable output buffer.
+    // PNG and Kitty operations share a reusable buffer independent of input.
+    fn reserveOutput(ctx: *Context, space: usize) !void {
+        if (ctx.output.len >= space) return;
+        const buf = try alloc.alloc(u8, space);
+        alloc.free(ctx.output);
+        ctx.output = buf;
+    }
+
     fn encode(ctx: *Context, id: u32, cols: u32, rows: u32, remove: bool) u32 {
         ctx.ready = 0;
         if (id == 0 or (!remove and !sizeOK(cols, rows))) return 0;
         const n = ctx.surface.bytes.len;
         const space = if (remove) 80 else 192 + 4 * (n / 3) + 24 * ((n + 3071) / 3072);
-        if (ctx.output.len < space) {
-            const buf = alloc.alloc(u8, space) catch return 0;
-            alloc.free(ctx.output);
-            ctx.output = buf;
-        }
+        ctx.reserveOutput(space) catch return 0;
         var stream = std.io.fixedBufferStream(ctx.output);
         if (remove) {
             Image.removeKitty(stream.writer(), id) catch return 0;
@@ -356,6 +359,16 @@ export fn tidal_pixels_text(handle: ?*Context, x: f32, y: f32, value: ?[*]const 
     style.alpha = @intCast(alpha);
     style.fallback = ctx.fallback();
     return @max(0, font.text(ctx.view, x, y, string(value, len) orelse return -1, style));
+}
+export fn tidal_pixels_encode_png(handle: ?*Context) u32 {
+    const ctx = handle orelse return 0;
+    const png = @import("png_encode.zig");
+    ctx.ready = 0;
+    const image = ctx.surface.image();
+    ctx.reserveOutput(png.encodedSize(image.w, image.h) catch return 0) catch return 0;
+    const result = png.encodeBuffer(ctx.output, image) catch return 0;
+    ctx.ready = result.len;
+    return @intCast(result.len);
 }
 export fn tidal_pixels_kitty(handle: ?*Context, id: u32, cols: u32, rows: u32) u32 {
     return (handle orelse return 0).encode(id, cols, rows, false);
@@ -1003,4 +1016,30 @@ test "a context owns a copy of each validated atlas across resizes and PNG repla
     try expect(tidal_pixels_metrics(ctx, "ii", 2, 16, 0, -32, &m) == 1);
     try t.expectEqual(0, m.advance);
     try expect(tidal_pixels_set_atlas(ctx, data, data.len) == 1);
+}
+
+test "PNG and Kitty share a reusable output buffer independent of clips and staging" {
+    const t = std.testing;
+    try expect(tidal_pixels_encode_png(null) == 0);
+    const ctx = tidal_pixels_create(96, 32) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(ctx);
+    try expect(tidal_pixels_clear(ctx, 0x112233) == 1);
+    try expect(tidal_pixels_push_clip(ctx, 12, 3, 60, 30) == 1);
+    try expect(tidal_pixels_clear(ctx, 0x605040) == 1);
+    const input = tidal_pixels_input(ctx, 3).?;
+    @memcpy(input[0..3], "abc");
+    const len = tidal_pixels_encode_png(ctx);
+    try expect(len > 0 and len < 96 * 32);
+    const bytes = tidal_pixels_output(ctx).?[0..len];
+    try t.expectEqualStrings("abc", input[0..3]);
+    var decoded = try @import("png.zig").decodeExact(t.allocator, bytes, 0);
+    defer decoded.deinit(t.allocator);
+    try t.expectEqualSlices(u8, ctx.surface.bytes, decoded.rgb);
+    try expect(ctx.depth == 1 and tidal_pixels_pop_clip(ctx) == 1);
+    try expect(tidal_pixels_remove_kitty(ctx, 2) > 0);
+    try expect(tidal_pixels_output(ctx).?[0] == 0x1b);
+    try t.expectEqual(len, tidal_pixels_encode_png(ctx));
+    try expect(tidal_pixels_output(ctx).?[0] == 0x89);
+    try expect(tidal_pixels_resize(ctx, 32, 32) == 1);
+    try expect(tidal_pixels_output(ctx) == null);
 }

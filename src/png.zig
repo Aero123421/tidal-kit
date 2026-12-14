@@ -14,6 +14,8 @@ const std = @import("std");
 const Image = @import("image.zig").Image;
 
 pub const encode = @import("png_encode.zig").encode;
+pub const encodedSize = @import("png_encode.zig").encodedSize;
+pub const encodeBuffer = @import("png_encode.zig").encodeBuffer;
 pub const Encoder = @import("png_encode.zig").Encoder;
 test {
     _ = @import("png_encode.zig");
