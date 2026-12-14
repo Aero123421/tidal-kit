@@ -2,7 +2,8 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Split, Theme, TracePlot, Transition,
+    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, Split, Theme, TracePlot,
+    Transition,
 };
 use std::ffi::c_void;
 
@@ -363,6 +364,24 @@ extern "C" {
     ) -> u32;
     pub fn tidal_plot_at(plot: *const Plot, x: u32, y: u32, out: *mut BarRange) -> u32;
     pub fn tidal_plot_band(plot: *const Plot, index: u32, out: *mut Rect) -> u32;
+    pub fn tidal_scale_init(
+        scale: *mut Scale,
+        kind: u32,
+        domain_start: f64,
+        domain_end: f64,
+        range_start: f64,
+        range_end: f64,
+    ) -> u32;
+    pub fn tidal_scale_project(scale: *const Scale, value: f64, out: *mut f64) -> u32;
+    pub fn tidal_scale_invert(scale: *const Scale, position: f64, out: *mut f64) -> u32;
+    pub fn tidal_scale_ticks(scale: *const Scale, out: *mut f64, capacity: u32) -> u32;
+    pub fn tidal_scale_map(
+        scale: *const Scale,
+        values: *const f64,
+        out: *mut f64,
+        count: u32,
+        inverse: u32,
+    ) -> u32;
     pub fn tidal_trace_draw(
         ctx: Context,
         area: *const Rect,

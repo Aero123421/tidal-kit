@@ -881,6 +881,39 @@ fn main() -> Result<()> {
 - **Snapping.** Cache `bounds(pose)?` or `stroke_bounds(pose, width)?` to reject distant markers. Inside the box, compare `nearest` centerline distance to half the stroke width plus any pick tolerance. Expand the cached box by the same tolerance. These queries return `None` for move-only paths. The marker above always has segments. Use the inverse to map positions with `try_apply` and drag deltas with `apply_vector`. Singular transforms still support picking but cannot be inverted.
 - **Limits.** Use up to 1,024 commands and 1,024 flattened vertices. `VectorPath::with_tolerance(&commands, 0.1)` preserves more detail when zooming than the default 0.2 path units. Use the matching Tidal Pixels library from this SDK. Earlier ABI 1 libraries may lack the path symbols.
 
+## Plot irregular sensor readings
+
+Use a linear time axis for uneven sample intervals and a descending log axis for positive readings. This headless scatter plot keeps timestamps paired with measurements even when a sensor misses a sample. It works without the `pixels` feature.
+
+```rust
+use tidal_kit::{Result, Scale, Style, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(47, 9)?;
+    let time = Scale::linear((0., 10.), (6., 46.))?;
+    let counts = Scale::log((1., 10_000.), (8., 0.))?;
+    let mut seconds = [0., 0.5, 2., 5., 6., 10.];
+    let mut readings = [1., 3., 80., f64::NAN, 450., 7600.];
+    time.project_in_place(&mut seconds)?;
+    counts.project_in_place(&mut readings)?;
+
+    let mut labels = [0.; 5];
+    for &value in counts.ticks(&mut labels) {
+        let row = counts.project(value).unwrap().round() as u32;
+        ui.text(0, row, &format!("{value:>5}"), Style::default())?;
+    }
+    for (x, y) in seconds.into_iter().zip(readings) {
+        if x.is_finite() && y.is_finite() {
+            ui.text(x.round() as u32, y.round() as u32, "*", Style::default())?;
+        }
+    }
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+For live charts, keep the source data and call `time.project_into(&seconds, &mut columns)?` with a reusable, equal-length buffer. Each batch handles up to 1,048,576 samples. Map a click back to seconds with `time.invert(f64::from(column))`. A click in the label margin returns `None`.
+
 ## Draw a clickable bar chart
 
 Pass a slice of `Bar` values to `ui.diverging_bars(area, &bars, BarOptions::default())?`. Each bar has unsigned `up` and `down` magnitudes and a `muted` flag. For example, use `Bar { up: 24, down: 7, muted: false }` for 24 additions and seven deletions. Set `selected: Some(i)` to highlight a zero-based source index. Use `logarithmic: true` for large differences in scale or `monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `Theme::DUSK` for widgets beside the chart.
