@@ -360,6 +360,7 @@ jobs:
           npm test --prefix bindings/js
           node --test tests/*.test.mjs
           python3 -I tests/quiet_hours.py
+          python3 -I tests/manual_pty.py
           node bench/captures.mjs
           python3 tests/review.py
           python3 tests/session_view.py

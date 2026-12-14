@@ -21,4 +21,5 @@ done
 (cd bindings/js; node --test)
 node --test tests/*.test.mjs
 python3 -I tests/quiet_hours.py
+python3 -I tests/manual_pty.py
 python3 tests/parity.py
