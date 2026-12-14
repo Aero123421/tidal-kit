@@ -351,6 +351,9 @@ export declare class Focus {
   bounds(id?: string): Readonly<Required<Bounds>> | undefined;
   /** Control ID at this absolute cell, ignoring capture. Undefined for no target or stale input. */
   hit(x: number, y: number): string | undefined;
+  /** Visibility of the original standard button label in the last drawn tree.
+   * Empty, disabled, stale and non-button targets report hidden. */
+  buttonCaption(id: string): "hidden" | "partial" | "full";
   /** Detach the tree and cancel capture without clearing the screen. Reusable after a new draw. */
   reset(): void;
   /** Suppress stale actions until draw. A synchronous, side-effect-free tree

@@ -1202,3 +1202,79 @@ test("stale drags cancel once on dispatch or rebind and a resizing handler canno
   draw(button("Delete", { id: "delete", onEvent() { ui.resize(1, 1); }, onActivate: assert.fail }));
   assert.ok(focus.dispatch(key("enter")));
 });
+
+test("buttonCaption distinguishes fitted glyphs from padding and clipped wide characters", async t => {
+  const { ui, focus, draw } = await setup(t, 8, 2);
+  const caption = () => focus.buttonCaption("action");
+  assert.equal(caption(), "hidden");
+  const fired = [];
+  for (const [label, width, expected] of [
+    ["削除", 1, "hidden"], ["削除", 2, "partial"], ["削除", 3, "partial"], ["削除", 4, "full"],
+    ["　海", 3, "hidden"], ["e\u0301", 1, "full"], ["👩‍💻", 1, "hidden"], ["👩‍💻", 2, "full"],
+    ["A海", 2, "partial"], ["A ", 1, "partial"], ["\u3000\u00a0", 3, "hidden"], ["", 4, "hidden"],
+  ]) {
+    draw(button(label, { id: "action", width, onActivate() { fired.push(caption()); } }));
+    assert.equal(caption(), expected, label);
+    focus.dispatch(key("enter"));
+    assert.deepEqual(fired.splice(0), expected === "hidden" && label !== "" ? [] : [expected]);
+  }
+  const action = button("削除", { id: "action", pointerOnly: true });
+  const cover = (x, width = 1) => button("", { id: "mask", disabled: true, x, width });
+  // At height two, JS paints on the second row. Both pad columns are outside the caption.
+  draw(stack({}, action, cover(0, 2), text("cover")));
+  assert.equal(caption(), "full");
+  assert.equal(focus.buttonCaption("mask"), "hidden");
+  draw(stack({}, action, cover(2)));
+  assert.equal(caption(), "partial");
+  draw(stack({}, action, cover(3, 2)));
+  assert.equal(caption(), "hidden"); // Only half of each glyph remains.
+  draw(stack({}, action, cover(2, 4)));
+  assert.equal(caption(), "hidden");
+  draw(stack({}, button(" A ", { id: "action" }), cover(2)));
+  assert.equal(caption(), "partial"); // A space in the label itself is covered.
+  draw(stack({}, button("A", { id: "action" }), text("…", { x: 3, y: 1 })));
+  assert.equal(ui.cellAt(3, 1).text, "…");
+  assert.equal(caption(), "hidden");
+  draw(view(() => {}, { id: "action", focusable: true }));
+  assert.equal(caption(), "hidden");
+  assert.equal(focus.hit(1, 1), "action");
+});
+
+test("buttonCaption follows the painted modal scope and rejects stale owners without replay", async t => {
+  const { ui, focus, draw } = await setup(t, 20, 4);
+  const save = button("Save", { id: "save" });
+  const caption = () => focus.buttonCaption("save");
+  draw(stack({}, save, modal({ id: "confirm" }, button("OK", { id: "ok" }))));
+  assert.equal(caption(), "hidden");
+  assert.equal(focus.buttonCaption("ok"), "full");
+  draw(column({}, save, view(() => assert.equal(caption(), "hidden"))));
+  assert.equal(caption(), "full");
+  focus.invalidate();
+  assert.equal(caption(), "hidden");
+  draw(save);
+  save.value = "Changed";
+  assert.equal(caption(), "hidden");
+  draw(save);
+  save.options.disabled = true;
+  assert.equal(caption(), "hidden");
+  save.options.disabled = false;
+  const viewport = new Viewport();
+  let rows = 0;
+  draw(virtualList({ id: "rows", viewport, pointer: true, count: 1000 }, i => {
+    rows++;
+    return button("Item", { id: String(i) });
+  }));
+  assert.equal(focus.buttonCaption("0"), "full");
+  assert.equal(focus.buttonCaption("999"), "hidden");
+  viewport.select(999);
+  assert.equal(focus.buttonCaption("0"), "hidden");
+  assert.equal(rows, 4);
+  draw(save);
+  ui.resize(18, 4);
+  ui.resize(20, 4);
+  assert.equal(caption(), "hidden");
+  draw(save);
+  assert.equal(caption(), "full");
+  ui.destroy();
+  assert.equal(caption(), "hidden");
+});

@@ -2266,12 +2266,19 @@ function palette(parent, overrides) {
 function textSpan(ui, rec) {
   if (rec.label) return rec.label;
   const button = rec.node.kind === "button";
-  const width = ui.measure(rec.node.value);
+  const value = rec.node.value;
+  const width = ui.measure(value);
   const align = button ? "center" : rec.node.options.align;
   const extra = Math.max(0, rec.w - width);
   const pad = align === "right" ? extra : align === "center" ? Math.floor(extra / 2) : 0;
-  const w = width > rec.w ? ui.fittedWidth(rec.node.value, rec.w) : width;
-  return rec.label = { x: rec.x + pad, y: rec.y + (button ? Math.floor(rec.h / 2) : 0), w, h: 1 };
+  const w = width > rec.w ? ui.fittedWidth(value, rec.w) : width;
+  const span = { x: rec.x + pad, y: rec.y + (button ? Math.floor(rec.h / 2) : 0), w, h: 1 };
+  if (button) {
+    span.id = rec.node.options.id;
+    span.value = value;
+    span.truncated = w < width;
+  }
+  return rec.label = span;
 }
 
 // Preserve the legacy empty-label target. A nonempty caption needs a
@@ -2452,12 +2459,16 @@ function pendingEditor({ ui, tree }, active) {
   if (owner && popupAnchor(ctx, id, bounds)) return owner.node;
 }
 
+function currentRow(rec) {
+  return !rec.rowList || (listCurrent(rec.rowList) && rec.rowList.first === rec.rowList.view.first);
+}
+
 // The focus ring already accounts for modality, occlusion and pointer-only
 // targets. Directional moves also require a usable painted identity.
 function navigable(rec) {
   return rec && rec.w && rec.h && !rec.unreadable && !rec.node.options.disabled &&
     !rec.node.options.pointerOnly && (!rec.inputKey || liveInput(rec)) &&
-    (!rec.rowList || (listCurrent(rec.rowList) && rec.rowList.first === rec.rowList.view.first));
+    currentRow(rec);
 }
 
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
@@ -2551,6 +2562,22 @@ export class Focus {
     if (this.#pending || this.#stale() || !Number.isInteger(x) || !Number.isInteger(y)) return;
     const target = this.#targets[this.#cell(x, y) - 1];
     if (!target?.unreadable) return target?.node.options.id;
+  }
+
+  // Reuse the whole-glyph check from routing. Only a full caption needs
+  // a scan of the remaining cells, including spaces in the source string.
+  buttonCaption(id) {
+    if (this.#pending || this.#stale() || typeof id !== "string") return "hidden";
+    const rec = this.#targets.find(item => item.label?.id === id);
+    if (!rec?.visible || rec.unreadable || !rec.label.w || !currentRow(rec) ||
+        rec.node.kind !== "button" || rec.node.options.disabled ||
+        rec.node.options.id !== id || rec.node.value !== rec.label.value)
+      return "hidden";
+    const { x, y, w, truncated } = rec.label;
+    if (truncated) return "partial";
+    for (let col = x; col < x + w; col++)
+      if (!this.#over(rec, col, y)) return "partial";
+    return "full";
   }
 
   #over(rec, x, y) {
