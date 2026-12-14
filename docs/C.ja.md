@@ -6,12 +6,14 @@ C コンパイラと対象環境に合う Tidal Kit SDK で[印刷キュー](../
 
 ## 印刷キューを独立したアプリとして生成する
 
-Python 3.9 以降と C11 コンパイラを用意し、展開したフル SDK のルートから始めます。[環境確認](DOCTOR.ja.md)でホスト用のコマンドが表示されます。Linux と macOS では新しいディレクトリを指定して、まずプレーンテキストで表示を確認します。
+Python 3.9 以降と C11 コンパイラを用意し、展開したフル SDK のルートから始めます。[環境確認](DOCTOR.ja.md)でホスト用のコマンドが表示されます。Linux と macOS では新しいディレクトリを指定して、端末なしで操作と表示を検査します。
 
 ```sh
 python3 tools/doctor.py c --template queue
 python3 tools/new.py c print-queue --template queue
 cd print-queue
+cc -std=c11 -Wall -Wextra -Isdk/include test_queue.c sdk/lib/libtidal_static.a -o test_queue
+./test_queue
 cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o queue
 ./queue --snapshot
 ```
@@ -19,6 +21,16 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 端末で `./queue` を実行します。`queue.c` を編集したら再コンパイルします。移動するときは `sdk/` をソースと一緒に移します。実行ファイルには Tidal が静的にリンクされます。Windows x64 では Visual Studio の x64 開発者コマンドプロンプトで `python3` を `python` に読み替え、生成された README にある `cl` コマンドを使います。
 
 最小のアプリを作るには SDK のルートで `python3 tools/new.py c my-counter` を実行します。既存のプロジェクトには `python3 tools/new.py c my-sdk --library` を使えます。`my-sdk/include` にヘッダー、`my-sdk/lib` に 2 つの静的ライブラリが入り、ライセンスも付属します。画像用ライブラリのリンクはその API を使う場合だけ必要です。
+
+## 端末を使わずに操作をテストする
+
+[キューのテスト](../examples/test_queue.c)は `TIDAL_NO_MAIN` を定義して `queue.c` を読み込みます。2 つのファイルは別々にコンパイルします。成功時の出力はありません。「東」で絞り込み、幅を 32 列に狭めても東京のジョブが選択されることを確認します。最初の確認画面で取り消し、72 列に戻してから同じジョブだけを印刷可能にします。
+
+1. `tidal_create` で描画面を 1 つ作り、アプリを描画します。描画面を破棄すると入力の振り分けが解除されるため、イベントの間も保持します。
+2. `tidal_key_event(TIDAL_KEY_CHAR, 0x6771, 0)` で「東」のキー入力を作り、そのアドレスと `TIDAL_EVENT` を `update` に渡します。セル (1, 0) での左ボタン押下には `tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)` を使います。[カウンターのテスト](../examples/test_counter.c)に両方の入力例があります。
+3. `tidal_resize` でサイズを変えたら、再描画して操作領域を更新します。`tidal_snapshot` で画面を読み取り、文字列とアプリの状態を両方確かめます。
+
+入力用の関数は型付きのフィールドと、部品が読むリトルエンディアンの `words` を同時に設定します。フォーカスや貼り付けには `tidal_event_from_fields` を使います。[tidal.h](../include/tidal.h) の `tidal_parser_step` の説明にある 6 項目をホストのバイト順で渡してください。値が有効であることが前提です。端末のバイト列にはパーサーを使います。
 
 次の手順で直接ビルドする場合は SDK のルートに戻ります。
 

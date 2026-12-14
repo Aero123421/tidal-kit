@@ -6,12 +6,14 @@ Try the [print queue](../examples/queue.c) with a C compiler and the matching na
 
 ## Generate a standalone queue
 
-Start in the extracted full SDK root with Python 3.9+ and a C11 compiler. The [setup check](DOCTOR.md) prints commands for your host. On Linux or macOS, use a new directory and try the plain snapshot first.
+Start in the extracted full SDK root with Python 3.9+ and a C11 compiler. The [setup check](DOCTOR.md) prints commands for your host. On Linux or macOS, use a new directory and run the screen test before opening the app.
 
 ```sh
 python3 tools/doctor.py c --template queue
 python3 tools/new.py c print-queue --template queue
 cd print-queue
+cc -std=c11 -Wall -Wextra -Isdk/include test_queue.c sdk/lib/libtidal_static.a -o test_queue
+./test_queue
 cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o queue
 ./queue --snapshot
 ```
@@ -19,6 +21,16 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 Run `./queue` in a terminal. Edit `queue.c` and recompile after changes. Keep the local `sdk/` directory with the source when moving the project. The executable links Tidal statically. On Windows x64 use a Visual Studio x64 Developer Command Prompt, replace `python3` with `python` and use the generated README’s `cl` command.
 
 For the smallest app, run `python3 tools/new.py c my-counter` from the SDK root. For an existing project, `python3 tools/new.py c my-sdk --library` writes headers in `my-sdk/include`, both static archives in `my-sdk/lib` and the accompanying notices. Only link the pixel archive if you use its API.
+
+## Test an interaction without a terminal
+
+The [queue test](../examples/test_queue.c) includes `queue.c` with `TIDAL_NO_MAIN` defined. Compile each file separately. A passing test exits silently. The test enters **東**, narrows the screen to 32 columns and checks that the selected job is still Tokyo. It cancels the first confirmation, returns to 72 columns and releases just that job.
+
+1. Call `tidal_create` once and draw the app. Keep the surface alive between events. Destroying it cancels routing.
+2. Send `tidal_key_event(TIDAL_KEY_CHAR, 0x6771, 0)` to the update callback by address, with `TIDAL_EVENT`. For a press at cell (1, 0), use `tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)`. See the [counter test](../examples/test_counter.c) for both inputs.
+3. Call `tidal_resize` to change dimensions. Draw again to update hit regions, then read the frame with `tidal_snapshot`. Check both the model and the text.
+
+These helpers set the typed fields and the little-endian `words` that controls read. For focus and paste, `tidal_event_from_fields` accepts the six fields documented beside `tidal_parser_step` in [tidal.h](../include/tidal.h) in host byte order. Supply valid values. Use the parser for raw terminal input.
 
 Return to the SDK root for the direct build below.
 

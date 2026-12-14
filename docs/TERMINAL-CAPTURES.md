@@ -62,7 +62,7 @@ kitty -c NONE -o remember_window_size=no \
 
 1. Capture the application after a key changes the view. Wait for any search or image update to finish.
 2. Resize to 57 × 16, then back to 96 × 24. Capture again without touching the keyboard. Compare against the **changed** view from step 1.
-3. Exit with **q**, Esc in the Go chart, or Esc twice in Logs after the search. Compare `stty -g` before launch and after exit. Type a line into the shell to check input.
+3. Exit with **q**. In Palette, press Esc to close the hex editor first. In the Go chart use Esc. In Logs press Esc twice after the search. Compare `stty -g` before launch and after exit. Type a line into the shell to check input.
 
 The captures used ImageMagick's `import -window`. In the recorded runs, `compare -metric AE changed.png restored.png null:` reported zero differing pixels after resizing back. Terminal flags matched and the shell accepted a line. This check covers one X11 configuration. Compare [cell snapshots](TEST-SCREEN.md) for repeatable layout assertions across machines. A snapshot omits terminal font rendering and resolves pending image panes to cells.
 

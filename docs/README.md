@@ -39,6 +39,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Browse CSV or pipe a rectangle into another command | [Sheet](SHEET.md) · [Virtual data grids](DATA-GRID.md) | [CSV reader](../src/delimited.zig) · [Interactive heatmap](../examples/sheet_paint.zig) |
 | Search a long document and follow clickable text after a resize | [Indexed documents](DOCUMENT.md) | [Offline API browser](../examples/reference.mjs) · [Interaction tests](../tests/reference.test.mjs) |
 | Find a slow frame and export a selected interval | [Trace and range selection](TRACE.md) | [Timings](../examples/timings.zig) · [Session recorder](../bench/session.mjs) |
+| Preview motion and export a CSS easing curve | [Motion](MOTION.md) · [日本語](MOTION.ja.md) | [Bézier editor](../examples/easing.zig) · [Timing functions](../src/bezier.zig) |
 | Find a failure across several colored logs | [Logs](LOGS.md) · [Resizable panes](SPLIT.md) | [Worker](../examples/log_source.zig) · [Search](../examples/log_search.zig) |
 | Open a menu at a moving button or show a tooltip | [Anchored menus](POPOVERS.md) | [Dialog tests](../src/dialog_test.zig) |
 | Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
