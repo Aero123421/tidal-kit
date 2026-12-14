@@ -92,6 +92,54 @@ fn write_failure_requests_repaint() -> Result<()> {
     Ok(())
 }
 #[test]
+fn live_status_and_plain_output() -> Result<()> {
+    use Live::{Clear, Finish, Log, Update};
+    use LiveMode::{Plain, Tty};
+
+    let mut ui = Tidal::new(16, 2)?;
+    ui.text(0, 0, "Build 海  ", Style::default())?;
+    assert!(ui.render_live(Clear, Tty)?.is_empty());
+    assert!(ui.render_live(Update, Plain)?.is_empty());
+    let first = ui.render_live(Update, Tty)?.to_owned();
+    assert!(std::str::from_utf8(&first).unwrap().contains("Build 海"));
+    let log = ui.render_live(Log("line\r\n\x1b[2J"), Plain)?;
+    assert!(log.starts_with(b"line") && log.ends_with(b"\n"));
+    assert!(!log[..log.len() - 1].iter().any(u8::is_ascii_control));
+    assert_eq!(ui.render_live(Finish, Plain)?, "Build 海\n\n".as_bytes());
+    assert!(ui.render_live(Clear, Plain)?.is_empty());
+    assert_eq!(
+        ui.render_live(Log(&"x".repeat(MAX_TEXT_BYTES + 1)), Tty),
+        Err(Error::TextTooLong)
+    );
+    assert!(ui.render_live(Update, Tty)?.is_empty());
+    let logged = std::str::from_utf8(ui.render_live(Log("step"), Tty)?).unwrap();
+    assert!(logged.contains("step") && logged.contains("Build 海"));
+    assert!(!ui.render_live(Finish, Tty)?.is_empty());
+    assert!(ui.render_live(Clear, Tty)?.is_empty());
+    assert_eq!(ui.render_live(Update, Tty)?, first);
+    assert!(!ui.render_live(Clear, Tty)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn failed_live_write_forces_repaint() -> Result<()> {
+    let mut ui = Tidal::new(20, 1)?;
+    ui.text(0, 0, "Building", Style::default())?;
+    let mut tiny = [0u8; 2];
+    let error = ui
+        .present_live(&mut &mut tiny[..], Live::Update, LiveMode::Tty)
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+    let mut sink = Vec::new();
+    let n = ui
+        .present_live(&mut sink, Live::Update, LiveMode::Tty)
+        .unwrap();
+    assert_eq!(n, sink.len());
+    assert!(std::str::from_utf8(&sink).unwrap().contains("Building"));
+    Ok(())
+}
+
+#[test]
 fn keyboard_mouse_focus_and_bracketed_paste() -> Result<()> {
     let mut p = Parser::new()?;
     let mut events = Vec::new();

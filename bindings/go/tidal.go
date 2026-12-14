@@ -16,10 +16,16 @@ static uint32_t go_batch(void *ctx, const uint8_t *records, uint32_t count,
     return tidal_batch(ctx, records, count, text, len);
 }
 typedef struct { const uint8_t *data; uint32_t len; } go_render_result;
-static go_render_result go_render(void *ctx, int relative) {
-    uint32_t n = relative ? tidal_render_inline(ctx) : tidal_render(ctx);
+static go_render_result go_output(void *ctx, uint32_t n) {
     go_render_result frame = { n && n != TIDAL_RENDER_ERROR ? tidal_output(ctx) : NULL, n };
     return frame;
+}
+static go_render_result go_render(void *ctx, int relative) {
+    return go_output(ctx, relative ? tidal_render_inline(ctx) : tidal_render(ctx));
+}
+static go_render_result go_render_live(void *ctx, uint32_t action, uint32_t plain,
+                                       const char *text, uint32_t len) {
+    return go_output(ctx, tidal_render_live(ctx, action, plain, text, len));
 }
 */
 import "C"
@@ -386,6 +392,45 @@ func (s *Surface) RenderInline() ([]byte, error) {
 	return s.render(true)
 }
 
+// LiveAction selects one output-only status operation.
+type LiveAction uint32
+
+const (
+	LiveUpdate LiveAction = C.TIDAL_LIVE_UPDATE // Paint the current grid or its changes.
+	LiveLog    LiveAction = C.TIDAL_LIVE_LOG    // Append one line above any active block.
+	LiveFinish LiveAction = C.TIDAL_LIVE_FINISH // Commit the grid and move to a fresh line.
+	LiveClear  LiveAction = C.TIDAL_LIVE_CLEAR  // Erase the active block.
+)
+
+// LiveFrame describes a status operation. The zero value updates a VT terminal.
+type LiveFrame struct {
+	Action LiveAction
+	Text   string // LiveLog only, up to MaxText bytes. Controls and invalid UTF-8 are replaced.
+	Plain  bool   // Emit only logs and final rows, each followed by LF, without ANSI.
+}
+
+// RenderLive commits a status operation and returns Go-owned bytes without
+// opening a terminal. Use one ordered stream. For VT output start on a fresh
+// line, reserve the display below it, fit the visible rows and leave the last
+// column unused. End with LiveClear or LiveFinish. Plain output leaves VT
+// state untouched and trims trailing ASCII spaces from final rows.
+func (s *Surface) RenderLive(f LiveFrame) ([]byte, error) {
+	if f.Action > LiveClear || len(f.Text) > MaxText || (f.Action != LiveLog && f.Text != "") {
+		return nil, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	// The native call consumes the string synchronously and retains no pointer.
+	frame := C.go_render_live(unsafe.Pointer(st.ptr), C.uint32_t(f.Action), flag(f.Plain),
+		(*C.char)(unsafe.Pointer(unsafe.StringData(f.Text))), C.uint32_t(len(f.Text)))
+	var out []byte
+	_, err = st.copyFrame(frame, &out)
+	return out, err
+}
+
 func (s *Surface) render(inline bool) ([]byte, error) {
 	var frame []byte
 	_, err := s.commit(inline, &frame)
@@ -404,7 +449,11 @@ func (s *Surface) commit(inline bool, out *[]byte) (int, error) {
 	if inline {
 		relative = 1
 	}
-	frame := C.go_render(unsafe.Pointer(st.ptr), relative)
+	return st.copyFrame(C.go_render(unsafe.Pointer(st.ptr), relative), out)
+}
+
+// The caller holds st.mu until the borrowed output has been copied.
+func (st *state) copyFrame(frame C.go_render_result, out *[]byte) (int, error) {
 	if frame.len == 0 {
 		return 0, nil
 	}
@@ -421,17 +470,26 @@ func (s *Surface) commit(inline bool, out *[]byte) (int, error) {
 // Present writes one frame to w. On error or short write the next call will
 // repaint the full screen. If buffering, flush the writer yourself.
 func (s *Surface) Present(w io.Writer) error {
-	return s.present(w, false)
+	frame, err := s.Render()
+	return s.writeFrame(w, frame, err)
 }
 
 // PresentInline writes one frame as in RenderInline, without flushing w.
 // If a write fails, restore a fresh starting line before retrying.
 func (s *Surface) PresentInline(w io.Writer) error {
-	return s.present(w, true)
+	frame, err := s.RenderInline()
+	return s.writeFrame(w, frame, err)
 }
 
-func (s *Surface) present(w io.Writer, inline bool) error {
-	frame, err := s.render(inline)
+// PresentLive writes RenderLive output without flushing. A write failure
+// invalidates the diff. If your flush fails, call Invalidate. Restart VT
+// output on a fresh line after either error.
+func (s *Surface) PresentLive(w io.Writer, f LiveFrame) error {
+	frame, err := s.RenderLive(f)
+	return s.writeFrame(w, frame, err)
+}
+
+func (s *Surface) writeFrame(w io.Writer, frame []byte, err error) error {
 	if err != nil || len(frame) == 0 {
 		return err
 	}

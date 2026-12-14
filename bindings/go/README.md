@@ -41,6 +41,56 @@ In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go r
 
 Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
 
+## Show progress without reading input
+
+Use `PresentLive` to write progress from a CLI. Try this in a generated app by replacing `main.go` and running `go run .`. Redirect stdout to see just `Linked API` and `Build 2/2`, each on its own line.
+
+```go
+package main
+
+import (
+	"log"
+	"os"
+	"strings"
+
+	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func progress() error {
+	plain := !ui.StandardTTY() || strings.EqualFold(os.Getenv("TERM"), "dumb")
+	s, err := ui.New(12, 1)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.SetMode(ui.TerminalMode()); err != nil {
+		return err
+	}
+	style := ui.Style{FG: 0x69e1e5}
+	if _, err := s.Text(0, 0, "Build 1/2", style); err != nil {
+		return err
+	}
+	if err := s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveUpdate, Plain: plain}); err != nil {
+		return err
+	}
+	if err := s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveLog, Text: "Linked API", Plain: plain}); err != nil {
+		return err
+	}
+	if _, err := s.Text(0, 0, "Build 2/2", style); err != nil {
+		return err
+	}
+	return s.PresentLive(os.Stdout, ui.LiveFrame{Action: ui.LiveFinish, Plain: plain})
+}
+
+func main() {
+	if err := progress(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Use the matching native SDK. `StandardTTY` checks both stdin and stdout, so this example also chooses plain output with piped input. Use `Plain: true` unless the output supports VT cursor movement. Start on a fresh line, reserve the display below it, fit the grid within the terminal and leave one spare column. Use one writer and send messages through `LiveLog`. End with `LiveClear` to erase the status or `LiveFinish` to keep it. For a custom sink, `RenderLive` returns Go-owned bytes. Flush buffered writers yourself.
+
 ## Windows x64 preview
 
 Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4. Tests under Wine covered headless rendering plus Compose, Jobs, Projects, Choose and Worker in an isolated Win32 console. Testing on a native Windows host is still pending.

@@ -312,6 +312,34 @@ pub enum Mode {
     Mono = 2,
 }
 
+/// One output-only status operation for [Tidal::render_live].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Live<'a> {
+    /// Paint the current grid or just its changes. Silent in plain mode.
+    Update,
+    /// Append a sanitized line (up to [MAX_TEXT_BYTES]) above any active status.
+    Log(&'a str),
+    /// Commit the current grid and leave the cursor on a fresh line.
+    Finish,
+    /// Erase the active block. Silent in plain mode.
+    Clear,
+}
+
+/// Output format for [Tidal::render_live], independent of the color [Mode].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveMode {
+    /// Relative VT output on a terminal that supports cursor movement.
+    Tty,
+    /// Logs and final rows only, each terminated by LF. No terminal escapes.
+    Plain,
+}
+
+enum Render<'a> {
+    Screen,
+    Inline,
+    Live(Live<'a>, LiveMode),
+}
+
 /// How [Tidal::measure_image] determined the target size for this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneKind {
@@ -813,7 +841,7 @@ impl Tidal {
     /// println!("{:?}", frame);
     /// ```
     pub fn render(&mut self) -> Result<&[u8]> {
-        self.render_frame(false)
+        self.render_frame(Render::Screen)
     }
 
     /// Borrow relative VT output for a prompt on a fresh line. Disable
@@ -821,17 +849,37 @@ impl Tidal {
     /// frame returns to the first row. Use TerminalOptions::inline_rows
     /// instead when Tidal owns the terminal.
     pub fn render_inline(&mut self) -> Result<&[u8]> {
-        self.render_frame(true)
+        self.render_frame(Render::Inline)
     }
 
-    fn render_frame(&mut self, inline: bool) -> Result<&[u8]> {
+    /// Commit a status operation and borrow its bytes without opening a terminal.
+    /// Use one ordered stream. For VT output, start on a fresh line, reserve the
+    /// display below it, fit the visible rows and leave the last column unused.
+    /// [Live::Clear] or [Live::Finish] ends the block. Plain output leaves the
+    /// VT state untouched and trims trailing ASCII spaces from final rows.
+    pub fn render_live(&mut self, action: Live<'_>, mode: LiveMode) -> Result<&[u8]> {
+        self.render_frame(Render::Live(action, mode))
+    }
+
+    fn render_frame(&mut self, render: Render<'_>) -> Result<&[u8]> {
         // SAFETY: ctx is exclusively owned. The native ABI returns a byte
-        // count, zero, or UINT32_MAX on error.
+        // count, zero, or UINT32_MAX on error. Log text is borrowed only for
+        // this call and size checks its byte length before conversion.
         let n = unsafe {
-            if inline {
-                ffi::tidal_render_inline(self.ctx.as_ptr())
-            } else {
-                ffi::tidal_render(self.ctx.as_ptr())
+            let ctx = self.ctx.as_ptr();
+            match render {
+                Render::Screen => ffi::tidal_render(ctx),
+                Render::Inline => ffi::tidal_render_inline(ctx),
+                Render::Live(action, mode) => {
+                    let (code, text) = match action {
+                        Live::Update => (0, ""),
+                        Live::Log(line) => (1, line),
+                        Live::Finish => (2, ""),
+                        Live::Clear => (3, ""),
+                    };
+                    let plain = u32::from(mode == LiveMode::Plain);
+                    ffi::tidal_render_live(ctx, code, plain, text.as_ptr(), size(text)?)
+                }
             }
         };
         if n == 0 {
@@ -856,17 +904,33 @@ impl Tidal {
     /// Commit and write without flushing. A failed write invalidates the
     /// diff baseline. Call invalidate yourself if an outer flush fails.
     pub fn present<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<usize> {
-        self.present_frame(out, false)
+        self.present_frame(out, Render::Screen)
     }
 
     /// Write a relative frame without flushing. If a write fails, reestablish
     /// a fresh starting line before retrying. See [Self::render_inline].
     pub fn present_inline<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<usize> {
-        self.present_frame(out, true)
+        self.present_frame(out, Render::Inline)
     }
 
-    fn present_frame<W: Write + ?Sized>(&mut self, out: &mut W, inline: bool) -> io::Result<usize> {
-        let data = self.render_frame(inline).map_err(io::Error::other)?;
+    /// Write [Self::render_live] output without flushing and return its byte
+    /// count. A write failure invalidates the diff. If your flush fails, call
+    /// [Self::invalidate]. Restart VT output on a fresh line after either error.
+    pub fn present_live<W: Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        action: Live<'_>,
+        mode: LiveMode,
+    ) -> io::Result<usize> {
+        self.present_frame(out, Render::Live(action, mode))
+    }
+
+    fn present_frame<W: Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        render: Render<'_>,
+    ) -> io::Result<usize> {
+        let data = self.render_frame(render).map_err(io::Error::other)?;
         let len = data.len();
         if let Err(e) = out.write_all(data) {
             self.invalidate();

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -200,6 +201,69 @@ func TestShortWrite(t *testing.T) {
 	if !bytes.HasPrefix(frame(t, s), []byte("\x1b[1;1H")) {
 		t.Fatal("absolute output after inline")
 	}
+}
+
+func TestLiveOutput(t *testing.T) {
+	s, err := New(16, 2)
+	check(t, err)
+	defer s.Close()
+	_, err = s.Text(0, 0, "Build 海  ", Style{})
+	check(t, err)
+	render := func(f LiveFrame) []byte {
+		t.Helper()
+		data, err := s.RenderLive(f)
+		check(t, err)
+		return data
+	}
+	if render(LiveFrame{Action: LiveClear}) != nil || render(LiveFrame{Plain: true}) != nil {
+		t.Fatal("unexpected output before first update")
+	}
+	first := render(LiveFrame{})
+	log := render(LiveFrame{Action: LiveLog, Text: "line\r\n\x1b[2J\x00\xff", Plain: true})
+	if !utf8.Valid(log) || !bytes.HasSuffix(log, []byte("\n")) || bytes.ContainsAny(log[:len(log)-1], "\x1b\r\n\x00") {
+		t.Fatalf("log was not a single sanitized line: %q", log)
+	}
+	if got := render(LiveFrame{Action: LiveFinish, Plain: true}); string(got) != "Build 海\n\n" {
+		t.Fatalf("plain finish: %q", got)
+	}
+	for _, bad := range []LiveFrame{
+		{Action: 42}, {Text: "unexpected"}, {Action: LiveFinish, Text: "extra", Plain: true},
+		{Action: LiveLog, Text: strings.Repeat("x", MaxText+1)},
+	} {
+		if data, err := s.RenderLive(bad); err != ErrRange || data != nil {
+			t.Fatal("invalid frame", err)
+		}
+	}
+	if render(LiveFrame{Action: LiveClear, Plain: true}) != nil || render(LiveFrame{}) != nil {
+		t.Fatal("plain or invalid input disturbed the VT diff")
+	}
+	logged := render(LiveFrame{Action: LiveLog, Text: "step"})
+	if !bytes.Contains(logged, []byte("step")) || !bytes.Contains(logged, []byte("Build 海")) {
+		t.Fatalf("missing log or repaint: %q", logged)
+	}
+	if len(render(LiveFrame{Action: LiveFinish})) == 0 || render(LiveFrame{Action: LiveClear}) != nil {
+		t.Fatal("finish did not end the active block")
+	}
+	if !bytes.Equal(render(LiveFrame{}), first) || len(render(LiveFrame{Action: LiveClear})) == 0 {
+		t.Fatal("status did not restart")
+	}
+	check(t, s.Close())
+	if _, err := s.RenderLive(LiveFrame{}); err != ErrClosed || !bytes.Contains(first, []byte("Build 海")) {
+		t.Fatal("output lifetime", err)
+	}
+}
+
+func TestPresentLive(t *testing.T) {
+	s := surface(t)
+	if err := s.PresentLive(shortSink{}, LiveFrame{}); err != io.ErrShortWrite {
+		t.Fatal("expected a short write", err)
+	}
+	var out bytes.Buffer
+	check(t, s.PresentLive(&out, LiveFrame{}))
+	if out.Len() == 0 {
+		t.Fatal("failed write did not invalidate the frame")
+	}
+	check(t, s.PresentLive(shortSink{}, LiveFrame{})) // An idle update never calls Write.
 }
 
 func TestConcurrentAliases(t *testing.T) {

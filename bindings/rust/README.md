@@ -69,6 +69,31 @@ In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapsh
 
 With stdin or stdout redirected, interactive Compose uses the controlling terminal or attached console. Ctrl+S restores the terminal, writes the draft to stdout without adding a newline and flushes it. Check the exit status for write failures. Esc writes nothing.
 
+## Show progress without reading input
+
+Use `present_live` in a CLI that already owns its output stream. This example writes to stderr, leaving stdout available for data. Save it as `src/main.rs` in a generated app and run `cargo run --offline --quiet`. With stderr redirected, only `Linked API` and `Build 2/2` appear, each on its own line.
+
+```rust
+use std::io::{self, IsTerminal};
+use tidal_kit::{Live, LiveMode, Mode, Style, Tidal};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = io::stderr().lock();
+    let dumb = std::env::var("TERM").unwrap_or_default().eq_ignore_ascii_case("dumb");
+    let mode = if out.is_terminal() && !dumb { LiveMode::Tty } else { LiveMode::Plain };
+    let mut ui = Tidal::new(12, 1)?;
+    ui.set_mode(Mode::detect())?;
+    ui.text(0, 0, "Build 1/2", Style::default())?;
+    ui.present_live(&mut out, Live::Update, mode)?;
+    ui.present_live(&mut out, Live::Log("Linked API"), mode)?;
+    ui.text(0, 0, "Build 2/2", Style::default())?;
+    ui.present_live(&mut out, Live::Finish, mode)?;
+    Ok(())
+}
+```
+
+Use the matching native SDK. Choose `Plain` unless the stream supports VT cursor movement. Start on a fresh line and reserve the display below it. Fit the grid within the terminal and leave one spare column. Send messages with `Live::Log` so they appear above the status. Use `Live::Clear` to erase it or `Live::Finish` to keep it. For a custom sink, `render_live` returns borrowed bytes. Flush buffered writers yourself.
+
 ## Drive the terminal from your own loop
 
 Try the [file size monitor](examples/session.rs) in the full SDK with `cargo run --offline --features static --example session -- README.md`. Append to the watched file from another shell. The monitor polls until its next metadata check, redraws only on changes or terminal updates, and uses `?` for both filesystem and drawing errors. Press q or Esc to close.
