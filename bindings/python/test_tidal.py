@@ -2500,6 +2500,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_focus_captured",
                             "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
+                            "tidal_textarea_set_wrap", "tidal_textarea_wrap", "tidal_textarea_height",
                             "tidal_textarea_revision", "tidal_textarea_modified",
                             "tidal_textarea_mark_saved", "tidal_textarea_find",
                             "tidal_textarea_select", "tidal_textarea_selected", "tidal_textarea_move_to"):
@@ -2576,8 +2577,16 @@ class TestCellImages(unittest.TestCase):
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
             with self.assertRaisesRegex(NotImplementedError, "create_multi"):
                 MultiPicker(["one"])
+            with self.assertRaisesRegex(NotImplementedError, "textarea.set_wrap"):
+                TextArea("old", wrap="word")
             with TextArea("old") as editor:
                 editor.insert("!")
+                with self.assertRaisesRegex(NotImplementedError, "textarea.wrap"):
+                    _ = editor.wrap
+                with self.assertRaisesRegex(NotImplementedError, "textarea.set_wrap"):
+                    editor.wrap = "glyph"
+                with self.assertRaisesRegex(NotImplementedError, "textarea.height"):
+                    editor.height_for_width(6)
                 with self.assertRaises(NotImplementedError):
                     editor.cancel_paste()
                 with self.assertRaisesRegex(NotImplementedError, "textarea.select"):
@@ -5286,6 +5295,101 @@ class TestMultiPicker(unittest.TestCase):
                 pool.submit(p.set_checked, 0).result()
         with self.assertRaises(RuntimeError):
             _ = p.checked
+
+
+class TestTextAreaWrap(unittest.TestCase):
+    def test_visual_rows_and_logical_coordinates(self):
+        with TextArea("abc defg") as editor, Tidal(6, 2) as ui:
+            self.assertIsNone(editor.wrap)
+            self.assertEqual(editor.height_for_width(6), 1)
+            for mode, start in (("word", 4), ("glyph", 6)):
+                editor.wrap = mode
+                editor.move_to(0, 0)
+                editor.draw(ui)
+                self.assertEqual(editor.height_for_width(6), 2)
+                self.assertEqual(editor.height_for_width(2, max_rows=1), 1)
+                self.assertEqual(editor.handle(KeyEvent("down")), Edit.MOVED)
+                self.assertEqual(editor.state, TextAreaState(0, start, 1, start, start))
+                editor.handle(KeyEvent("up"))
+                editor.handle(MouseEvent("left", "press", 0, 1))
+                self.assertEqual(editor.state.column, start)
+                editor.wrap = None
+                self.assertEqual(editor.handle(MouseEvent("left", "release", 1, 1)), Edit.IGNORED)
+                self.assertEqual(editor.selected_text, "")
+
+    def test_height_includes_caret_and_survives_text_reset(self):
+        with TextArea(wrap="glyph") as editor:
+            self.assertEqual(editor.height_for_width(1), 1)
+            self.assertEqual(editor.height_for_width(0), 0)
+            self.assertEqual(editor.height_for_width(8192, 0), 0)
+            editor.text = "abcdef"
+            self.assertEqual(editor.wrap, "glyph")
+            self.assertEqual(editor.height_for_width(3), 3)
+            self.assertEqual(editor.height_for_width(3, 0xFFFFFFFF), 3)
+            editor.text = "A海B"
+            self.assertEqual(editor.height_for_width(3), 2)
+            editor.wrap = None
+            editor.text = "a\r\nb\nc"
+            self.assertEqual(editor.height_for_width(1), 3)
+            self.assertEqual(editor.height_for_width(1, 2), 2)
+
+    def test_wrap_preserves_selection_revision_and_undo(self):
+        source = "A海\t e\u0301  \r\nB"
+        with TextArea(source, wrap="word") as editor, Tidal(8, 5) as ui:
+            editor.select_bytes(1, 4)
+            before = editor.state, editor.revision
+            for width, mode in ((1, "glyph"), (6, None), (4, "word")):
+                editor.wrap = mode
+                ui.resize(width, 5)
+                editor.draw(ui)
+                self.assertEqual((editor.state, editor.revision), before)
+                self.assertEqual((editor.text, editor.selected_text), (source, "海"))
+            self.assertEqual(editor.handle(PasteEvent(b"new")), Edit.EDITED)
+            editor.wrap = None
+            self.assertTrue(editor.modified)
+            self.assertEqual(editor.handle(KeyEvent("char", "z", ctrl=True)), Edit.EDITED)
+            self.assertEqual((editor.state, editor.revision), before)
+            self.assertEqual(editor.text, source)
+            self.assertFalse(editor.modified)
+
+    def test_one_cell_wrap_keeps_graphemes_and_caret(self):
+        with TextArea("海e\u0301", wrap="glyph") as editor, Tidal(1, 3) as ui:
+            self.assertEqual(editor.height_for_width(1), 3)
+            editor.move_to(0, 0)
+            editor.draw(ui)
+            self.assertEqual(ui.snapshot(), "…\ne\u0301\n ")
+            editor.handle(KeyEvent("down", shift=True))
+            self.assertEqual(editor.selected_text, "海")
+
+    def test_validation_and_lifetime(self):
+        with TextArea() as editor:
+            for value, error in (("none", ValueError), ("WORD", ValueError), (True, TypeError), (0, TypeError)):
+                with self.assertRaises(error):
+                    TextArea(wrap=value)
+                with self.assertRaises(error):
+                    editor.wrap = value
+            for args, error in [((-1,), ValueError), ((8193,), ValueError), ((True,), TypeError),
+                                ((1, -1), ValueError), ((1, 1 << 32), ValueError), ((1, False), TypeError)]:
+                with self.assertRaises(error):
+                    editor.height_for_width(*args)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            _ = editor.wrap
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            editor.wrap = None
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            editor.height_for_width(1)
+
+    def test_native_failures_and_constructor_cleanup(self):
+        with TextArea() as editor:
+            api = editor._api
+            with patch.object(api, "set_wrap", return_value=0), patch.object(api, "destroy", wraps=api.destroy) as free:
+                with self.assertRaises(MemoryError):
+                    TextArea(wrap="word")
+                free.assert_called_once()
+            with patch.object(api, "wrap", return_value=0xFFFFFFFF), self.assertRaises(RuntimeError):
+                _ = editor.wrap
+            with patch.object(api, "height", return_value=0xFFFFFFFF), self.assertRaises(RuntimeError):
+                editor.height_for_width(1)
 
 
 class TestWidgets(unittest.TestCase):

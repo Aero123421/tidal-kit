@@ -598,7 +598,7 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 | `Picker(labels)` | Copies up to 131,072 labels in 16 MiB including separators. `count` is the number of matches. `selected` is the original zero-based index or `None`, even when labels repeat. |
 | `MultiPicker(labels)` | The same label limits apply. `selected` tracks the cursor. `checked` returns a tuple of checked original indices, in source order, including hidden rows. |
 | `CommandPalette(commands)` | Use `Command("Open", shortcut="Ctrl+O", aliases=("load",))`. A nonempty `disabled` reason keeps a command searchable. The registry holds up to 8,192 commands and 65,536 aliases in 1 MiB. |
-| `TextArea(text="", max_bytes=65536)` | A multiline editor with undo and selection. Assign `text` to reset history. `insert(value)` replaces the selection in one undo step. `move_to(row, column, extend=False)` moves by zero-based rows and terminal cells. |
+| `TextArea(text="", max_bytes=65536, wrap=None)` | A multiline editor with undo and selection. Assign `text` to reset history. `insert(value)` replaces the selection in one undo step. `move_to(row, column, extend=False)` moves by zero-based logical rows and terminal cells. |
 | `VirtualList(length)` | A fixed-height list that keeps no records. `rows.draw(ui, lambda i: f"Job {i}")` requests only visible labels. `rows.visible` is a Python range. `rows.handle(event)` returns whether selection moved. Call `set_length(n)` after changing or reordering the records, then redraw. |
 
 Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
@@ -617,6 +617,30 @@ with Field("Aक्षि") as field:
 ```
 
 `graphemes(text)` splits up to 1 MiB of UTF-8 without normalization. Pass a string or bytes. Each malformed byte becomes a separate `�`. Use `ui.measure(text)` for terminal columns. One editing step can span multiple cells or rendered glyphs, and editor selections use UTF-8 byte offsets.
+
+### Wrap a draft to fit a narrow pane
+
+Use `height_for_width` to size the editor before drawing. Here the Down key moves to the start of “blue” on the second visual row. The document still has one line.
+
+```python
+from tidal import KeyEvent, TextArea, Tidal
+
+with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
+    height = editor.height_for_width(ui.width, max_rows=ui.height)
+    assert height == 2
+    editor.move_to(0, 0)
+    editor.draw(ui, height=height)
+    editor.handle(KeyEvent("down"))
+    assert (editor.state.row, editor.state.column) == (0, 4)
+    editor.wrap = None
+    assert editor.height_for_width(ui.width) == 1
+    assert editor.text == "one blue"
+```
+
+- `None` (default) scrolls horizontally. `"glyph"` wraps at grapheme boundaries. `"word"` prefers breaks after ASCII spaces and tabs, then falls back to graphemes. Both preserve spaces, tabs and line endings. Changing `editor.wrap` keeps the selection, undo history and revision. Assigning `text` keeps the wrap mode.
+- `height_for_width(width, max_rows=None)` measures up to the given limit without moving the viewport. Use 0–8,192 cells. Zero width or a zero limit gives zero rows. Allow a cell for the caret. For example, six ASCII letters at width three need three wrapped rows.
+- Redraw after changing mode or width before handling pointer input. Up, Down, Page Up and Page Down use the visual rows from the last draw. Home, End, `move_to` and `state` use logical lines. Selection offsets remain UTF-8 bytes. The `wrap` argument to `find` controls search only.
+- These options require a native library with editor wrapping support. Older builds still support the default editor and raise `NotImplementedError` on the new calls.
 
 ### Search a draft and track unsaved edits
 

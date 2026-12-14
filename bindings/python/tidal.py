@@ -3283,6 +3283,9 @@ def _widget_api(lib, kind):
         if kind == "field":
             bind("can_submit", u, p, optional=True)
         else:
+            bind("set_wrap", u, p, u, optional=True)
+            bind("wrap", u, p, optional=True)
+            bind("height", u, p, u, u, optional=True)
             bind("modified", u, p, optional=True)
             bind("mark_saved", u, p, C.c_uint64, optional=True)
             bind("find", u, p, b, u, u, optional=True)
@@ -4808,7 +4811,7 @@ class Edit(Enum):
 
 @dataclass(frozen=True)
 class TextAreaState:
-    """Zero-based row and cell column. Selection is a half-open UTF-8 byte range."""
+    """Logical row and cell column, zero-based. Selection is a half-open UTF-8 byte range."""
     row: int
     column: int
     line_count: int
@@ -4816,13 +4819,55 @@ class TextAreaState:
     selection_end: int
 
 
+_EDITOR_WRAPS: tuple[Optional[_DocWrap], ...] = ("word", "glyph", None)
+
+
 class TextArea(_Editable):
     """Bounded multiline editor with selection, undo and a private clipboard."""
 
-    def __init__(self, text: _Text = "", *, max_bytes: int = 65536, library: _Library = None) -> None:
+    def __init__(self, text: _Text = "", *, max_bytes: int = 65536, wrap: Optional[_DocWrap] = None,
+                 library: _Library = None) -> None:
         if not _uint(max_bytes, _MAX):
             raise ValueError("A text area needs at least one byte")
         self._open(library, "textarea", _encode(text), max_bytes)
+        if wrap is not None:
+            try:
+                self.wrap = wrap
+            except BaseException:
+                self.close()
+                raise
+
+    @property
+    def wrap(self) -> Optional[_DocWrap]:
+        """Soft wrap at words or glyphs, or None for horizontal scrolling.
+
+        Wrapping preserves text, selection and undo history. Redraw after
+        changing the mode so mouse input uses the new visual rows.
+        """
+        mode = self._api.wrap(self._ctx)
+        if mode >= len(_EDITOR_WRAPS):
+            raise RuntimeError("Cannot read editor wrap mode")
+        return _EDITOR_WRAPS[mode]
+
+    @wrap.setter
+    def wrap(self, value: Optional[_DocWrap]) -> None:
+        if value is not None and type(value) is not str:
+            raise TypeError("Expected a wrap mode string or None")
+        if value not in _EDITOR_WRAPS:
+            raise ValueError("Expected word, glyph or None for editor wrapping")
+        if not self._api.set_wrap(self._ctx, _EDITOR_WRAPS.index(value)):
+            raise MemoryError("Cannot allocate editor wrap index")
+
+    def height_for_width(self, width: int, max_rows: Optional[int] = None) -> int:
+        """Count rows including the caret without changing the viewport.
+
+        Width is 0..8192 cells. Zero width or a zero row limit gives zero.
+        """
+        limit = 0xFFFFFFFF if max_rows is None else _uint(max_rows, 0xFFFFFFFF)
+        rows = self._api.height(self._ctx, _uint(width, 8192), limit)
+        if rows == 0xFFFFFFFF:
+            raise RuntimeError("Cannot measure editor height")
+        return int(rows)
 
     @property
     def text(self) -> str:
@@ -4883,7 +4928,7 @@ class TextArea(_Editable):
         return TextAreaState(*words)
 
     def move_to(self, row: int, column: int, *, extend: bool = False) -> None:
-        """Move to a zero-based row and cell column, clamped to the document."""
+        """Move to a zero-based logical row and cell column, clamped to the document."""
         if type(row) is not int or type(column) is not int:
             raise TypeError("Expected an integer row and cell column")
         if row < 0 or column < 0:

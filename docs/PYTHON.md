@@ -340,10 +340,34 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 | `Picker(labels)` | 最大 131,072 件、区切りを含め 16 MiB 以内の候補をコピーします。`count` は一致した件数、`selected` は元の配列の 0 始まりの位置です。同じラベルも区別できます。該当なしは `None` です。 |
 | [`MultiPicker(labels)`](CHOOSE.ja.md) | F2 でチェックを切り替え、Ctrl+T で検索結果をまとめて選びます。`Choice.CHOSEN` で `checked` を読むと、非表示の項目も含む元の位置が入力順に並びます。`selected` はカーソル位置です。 |
 | `CommandPalette(commands)` | `Command("開く", shortcut="Ctrl+O", aliases=("load",))` のように登録します。`disabled` に理由を指定すると検索はできますが選択を確定できません。最大 8,192 件、別名は合計 65,536 件、全体で 1 MiB 以内です。 |
-| `TextArea(text="", max_bytes=65536)` | 複数行の編集、選択、取り消しに対応します。`text` への代入は履歴を初期化します。`insert(value)` は選択範囲を 1 回の操作で置き換えます。`state.row` は行番号、`state.column` は表示セル単位の列番号で、どちらも 0 始まりです。`state.selection_start` から `state.selection_end` の直前までが UTF-8 のバイト単位の選択範囲です。 |
+| `TextArea(text="", max_bytes=65536, wrap=None)` | 複数行の編集、選択、取り消しに対応します。`text` への代入は履歴を初期化します。`insert(value)` は選択範囲を 1 回の操作で置き換えます。`state.row` は論理行番号、`state.column` は表示セル単位の列番号で、どちらも 0 始まりです。`state.selection_start` から `state.selection_end` の直前までが UTF-8 のバイト単位の選択範囲です。 |
 | `VirtualList(length)` | 1 行 1 件で、元のデータを保持しません。`rows.draw(ui, lambda i: f"Job {i}")` は表示する行だけのラベルを要求します。`rows.visible` は Python の range、`rows.handle(event)` は選択が動いたかどうかを返します。並べ替えや件数変更の後は `set_length(n)` を呼んで再描画します。 |
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
+
+### 狭い領域に合わせて下書きを折り返す
+
+描画前に `height_for_width` で必要な高さを求めます。次の例では下矢印キーで表示上の 2 行目にある「blue」の先頭に移動します。文書は 1 行のままです。
+
+```python
+from tidal import KeyEvent, TextArea, Tidal
+
+with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
+    height = editor.height_for_width(ui.width, max_rows=ui.height)
+    assert height == 2
+    editor.move_to(0, 0)
+    editor.draw(ui, height=height)
+    editor.handle(KeyEvent("down"))
+    assert (editor.state.row, editor.state.column) == (0, 4)
+    editor.wrap = None
+    assert editor.height_for_width(ui.width) == 1
+    assert editor.text == "one blue"
+```
+
+- 既定の `None` は横スクロールです。`"glyph"` は書記素の境界で、`"word"` は半角スペースやタブの直後を優先し、収まらないときは書記素の境界で折り返します。空白、タブ、改行はそのまま残ります。`editor.wrap` を変更しても選択範囲、取り消し履歴、リビジョンを保持します。`text` への代入後も折り返し設定は変わりません。
+- `height_for_width(width, max_rows=None)` は表示位置を変えずに、指定した上限まで行数を数えます。幅は 0～8,192 セルです。幅または上限が 0 の場合は 0 行です。カーソル用に 1 セル必要なため、英字 6 文字を幅 3 で折り返すと 3 行になります。
+- 設定や幅を変更したら、マウス入力を処理する前に再描画します。上下矢印と Page Up、Page Down は直前の描画で決まった表示行を移動します。Home、End、`move_to`、`state` では論理行を使い、選択範囲は UTF-8 バイト単位のままです。`find` の `wrap` 引数は検索だけに適用されます。
+- 折り返しに未対応の旧ライブラリでも既定のエディタは使えます。新しい機能を呼び出すと `NotImplementedError` が発生します。
 
 ### 1 行の入力欄で更新される一覧を検索する
 
