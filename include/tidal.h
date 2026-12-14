@@ -1248,6 +1248,14 @@ enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAK
  * Terminal choose RGB. Otherwise TERM ending in -256color selects indexed.
  * Does not open the terminal, probe it or affect existing contexts. */
 uint32_t tidal_terminal_mode(void);
+/* Output-only status size for the process standard output (1) or standard
+ * error (2), independent of stdin. On success fill {columns,rows} and
+ * return 1. The width already reserves one column for wrapping. Clamp to
+ * your app and grid limits. Recheck before each live refresh. Returns 0
+ * without writing for unsupported streams, TERM=dumb, unavailable sizes
+ * and Win32 consoles without VT processing. Does not change any modes. */
+enum tidal_live_stream { TIDAL_LIVE_STDOUT = 1, TIDAL_LIVE_STDERR = 2 };
+uint32_t tidal_live_size(uint32_t stream, uint32_t out_wh[2]);
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 /* TIDAL_CONTROLLING_TTY opens /dev/tty in foreground Linux/macOS jobs or
  * CONIN$ and CONOUT$ on an attached Windows console, leaving stdin/stdout

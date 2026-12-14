@@ -944,6 +944,7 @@ comptime {
         @export(&pickMany, .{ .name = "tidal_pick_many" });
         @export(&openApp, .{ .name = "tidal_app_open" });
         @export(&terminalMode, .{ .name = "tidal_terminal_mode" });
+        @export(&liveSize, .{ .name = "tidal_live_size" });
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
         @export(&openAppInto, .{ .name = "tidal_app_open_into" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
@@ -963,6 +964,27 @@ comptime {
         @export(&watchSignals, .{ .name = "tidal_app_watch_signals" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
+}
+
+fn liveSize(stream: u32, out: ?*align(1) [2]u32) callconv(.c) u32 {
+    const dst = out orelse return 0;
+    const file = switch (stream) {
+        1 => std.io.getStdOut(),
+        2 => std.io.getStdErr(),
+        else => return 0,
+    };
+    const size = terminal.liveSize(file) orelse return 0;
+    dst.* = .{ @intCast(size.w), @intCast(size.h) };
+    return 1;
+}
+
+test "output-only size rejects other descriptors and keeps a missing result untouched" {
+    if (builtin.target.cpu.arch.isWasm()) return;
+    var wh = [2]u32{ 77, 31 };
+    try std.testing.expectEqual(0, liveSize(0, &wh));
+    try std.testing.expectEqual(0, liveSize(3, &wh));
+    try std.testing.expectEqual(0, liveSize(2, null));
+    try std.testing.expectEqual([2]u32{ 77, 31 }, wh);
 }
 
 fn terminalMode() callconv(.c) u32 {

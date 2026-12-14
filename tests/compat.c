@@ -336,6 +336,8 @@ API(tidal_transition_retarget, U, tidal_transition *, double, double, double, co
 API(tidal_transition_sample, U, tidal_transition *, double, U, double *);
 
 #if !defined(__wasm__)
+VALUE(TIDAL_LIVE_STDOUT, 1);
+VALUE(TIDAL_LIVE_STDERR, 2);
 VALUE(TIDAL_DONE, 0);
 VALUE(TIDAL_EVENT, 1);
 VALUE(TIDAL_TICK, 2);
@@ -443,6 +445,7 @@ NATIVE_API(tidal_field_event, U, tidal_field *, const U [6]);
 NATIVE_API(tidal_field_draw, U, tidal_field *, Grid, Area, Bytes, U, U, Colors);
 NATIVE_API(tidal_app_open, tidal_app *, U, U);
 NATIVE_API(tidal_terminal_mode, U, void);
+NATIVE_API(tidal_live_size, U, U, U *);
 NATIVE_API(tidal_app_open_ex, tidal_app *, U, U, U, U);
 NATIVE_API(tidal_app_open_into, U, U, U, U, U, tidal_app **, tidal_waker **);
 NATIVE_API(tidal_app_next, U, tidal_app *, U, U [6]);
