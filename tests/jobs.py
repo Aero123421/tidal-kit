@@ -155,6 +155,42 @@ class Cases:
         # Three records now fit. A left click on the first must select 99998.
         self.finish_client(b"\x1b[<0;1;2M\r", "#099998\n")
 
+    def test_tiny_enter_requires_readable_id(self):
+        self.start_jobs()
+        self.resize(1, 1)
+        self.expect("↔")
+        self.command(b"\x1b[B\r", "↔")  # keep navigation, block Enter
+        self.resize(4, 3)
+        self.expect("Grow")
+        self.command(b"\r", "Grow")
+        self.resize(7, 1)
+        self.expect("#000002")
+        self.finish_client(b"\r", "#000002\n")
+
+    def test_headerless_same_prefix_ids(self):
+        data = b"deploy-production-A\tRestart\tready\ndeploy-production-B\tRestart\tready\n"
+        self.start_jobs(data)
+        self.resize(49, 2)
+        self.expect("> deploy-production-A Restart")
+        self.expect("deploy-production-B Restart")
+        self.finish_client(b"\x1b[B\r", "deploy-production-B\n")
+
+    def test_batched_enter_checks_new_row(self):
+        self.start_jobs(b"ok\tBuild\tready\ndeploy-production-B\tRestart\tready\n")
+        self.resize(18, 3)
+        self.expect("Enter")
+        self.command(b"\x1b[B\r", "Resize to 19 cols")
+        start = self.cursor
+        self.expect("Esc Quit")
+        self.assertNotIn(b"Enter", self.output[start:self.cursor])
+        self.finish_client(b"\x1b[A\r", "ok\n")
+
+    def test_cancel_too_narrow(self):
+        self.start_jobs(b"deploy-production-A\tRestart\tready\n")
+        self.resize(4, 3)
+        self.expect("Grow")
+        self.finish_client(b"\r\x1b")
+
     def test_page(self):
         self.start_jobs()
         self.finish_client(b"\x1b[6~\r", "#000011\n")

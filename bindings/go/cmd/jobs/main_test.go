@@ -73,7 +73,19 @@ func TestNavigateResizeAndPrint(t *testing.T) {
 	if err := screen.Resize(1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if got := draw(); got != ">" {
+	if got := draw(); got != "↔" {
+		t.Fatal(got)
+	}
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if screen.Finished() || app.choice != "" {
+		t.Fatal("accepted an unreadable ID")
+	}
+	if err := screen.Resize(7, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := draw(); got != "#099998" {
 		t.Fatal(got)
 	}
 	if err := screen.Feed([]byte("\r")); err != nil {

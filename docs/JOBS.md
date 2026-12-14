@@ -16,6 +16,12 @@ newline after closing the UI. **Esc** or **Ctrl+C** exits silently. Up, Down,
 Home, End, Page Up, Page Down, the wheel and left click change the selection.
 Clicking never submits a job. The example has no network or execution step.
 
+**Enter requires room for the entire ID.** If you see `↔`, `Grow` or `Resize`,
+widen the terminal or move to a job with a shorter ID. Navigation and Esc
+still work. At one or two rows the list uses the header space for jobs.
+When the ID fits but its `>` marker would clip it, reverse video marks
+the selected row, including with `NO_COLOR` set.
+
 ## Bring your own records
 
 On Linux and macOS, run this in a foreground terminal. Pick the second row

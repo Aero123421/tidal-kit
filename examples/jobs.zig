@@ -24,6 +24,7 @@ const Job = struct {
 const Jobs = struct {
     records: ?[]const Job = null,
     id_width: usize = 10,
+    screen: ui.Rect = .{},
     list: ui.VirtualList = .{ .len = 100_000 },
     choice: ?usize = null,
 
@@ -32,7 +33,11 @@ const Jobs = struct {
             switch (ev.key.code) {
                 .escape => return .quit,
                 .enter => {
-                    self.choice = self.list.activationIndex() orelse return .ignore;
+                    // Down and Enter may precede the next paint. Check the
+                    // candidate, not a cached flag for the previous row.
+                    const i = self.list.activationIndex() orelse return .ignore;
+                    if (!self.fits(i)) return .ignore;
+                    self.choice = i;
                     return .quit;
                 },
                 else => {},
@@ -41,7 +46,13 @@ const Jobs = struct {
         return if (self.list.handle(ev)) .redraw else .ignore;
     }
 
+    fn fits(self: *const Jobs, i: usize) bool {
+        // Validated IDs are ASCII. A sample ID always uses seven cells.
+        return self.screen.w >= if (self.records) |records| records[i].id.len else @as(usize, 7);
+    }
+
     pub fn draw(self: *Jobs, canvas: ui.Canvas, _: ui.app.Frame) void {
+        self.screen = canvas.bounds();
         canvas.clear(theme.normal());
         const body = if (canvas.h >= 3) blk: {
             const rows = ui.layout.split(canvas, .vertical, 0, &.{ .{ .fixed = 1 }, .{ .flex = 1 }, .{ .fixed = 1 } });
@@ -58,7 +69,14 @@ const Jobs = struct {
                 }
             }
             label(heading, title, .left, .{ .fg = theme.accent, .bg = theme.bg });
-            label(rows[2], "↑↓ Move   PgUp/PgDn Page   Home/End Jump   Enter Print   Esc Quit", .center, .{ .fg = theme.muted, .bg = theme.bg });
+            const muted = ui.Style{ .fg = theme.muted, .bg = theme.bg };
+            _ = ui.hints.draw(rows[2], &.{
+                .{ .key = "↑↓", .label = "Move", .compact = "", .priority = 1 },
+                .{ .key = "PgUp/PgDn", .label = "Page" },
+                .{ .key = "Home/End", .label = "Jump" },
+                .{ .key = if (self.fits(current - 1)) "Enter" else "", .label = "Print", .compact = "", .priority = 2 },
+                .{ .key = "Esc", .label = "Quit", .compact = "", .priority = 3 },
+            }, .{ .alignment = .center, .gap = 3, .key = muted, .label = muted }) catch unreachable;
             break :blk rows[1];
         } else canvas;
         self.list.draw(body, self, paintJob);
@@ -71,19 +89,29 @@ const Jobs = struct {
     fn paintJob(self: *const Jobs, row: ui.Canvas, index: usize, selected: bool) void {
         const style = if (selected) ui.Style{ .fg = theme.accent, .bg = theme.selected } else theme.normal();
         if (selected) row.clear(style);
-        const mark: u8 = if (selected) '>' else ' ';
-        if (row.w == 1) return row.put(0, 0, mark, style);
-
-        const id_width = @max(10, @min(self.id_width, row.w / 3));
-        var layout: [3]ui.Canvas = undefined;
-        _ = ui.layout.splitInto(row, .horizontal, 0, &.{
-            .{ .fixed = id_width }, .{ .flex = 1 }, .{ .fixed = if (row.w >= 32) 10 else 0 },
-        }, &layout) catch unreachable;
-        layout[0].w -|= 1; // Keep a gutter even when the ID is clipped.
         var scratch: [7]u8 = undefined;
         const job = self.get(index, &scratch);
         var buf: [67]u8 = undefined;
+        // At the exact width, reverse video replaces the selection marker
+        // even in monochrome. Give the whole row to the ID or resize hint.
+        if (row.w < job.id.len + 2) {
+            const text = if (!selected or self.fits(index)) job.id else if (row.w >= 17)
+                std.fmt.bufPrint(&buf, "Resize to {d} cols", .{job.id.len}) catch unreachable
+            else if (row.w >= 6) "Resize" else if (row.w >= 4) "Grow" else "↔";
+            var compact = style;
+            compact.attrs.reverse = selected;
+            return label(row, text, .left, compact);
+        }
+        const mark: u8 = if (selected) '>' else ' ';
         const id = std.fmt.bufPrint(&buf, "{c} {s}", .{ mark, job.id }) catch unreachable;
+        // Without the header, the row itself must fit the complete ID.
+        const width = if (self.screen.h < 3) self.id_width else @max(10, @min(self.id_width, row.w / 3));
+        if (width >= row.w) return label(row, id, .left, style);
+        var layout: [3]ui.Canvas = undefined;
+        _ = ui.layout.splitInto(row, .horizontal, 0, &.{
+            .{ .fixed = width }, .{ .flex = 1 }, .{ .fixed = if (row.w >= 32 and row.w >= width + 20) 10 else 0 },
+        }, &layout) catch unreachable;
+        layout[0].w -= 1;
         label(layout[0], id, .left, style);
         label(layout[1], job.name, .left, style);
         label(layout[2], job.status, .right, style);
@@ -242,7 +270,9 @@ test "page, resize and select an ID from the last three jobs" {
     try t.expect(screen.step(0) == null);
     try screen.resize(1, 1);
     _ = screen.step(0);
-    try screen.expectText(">");
+    try screen.expectText("↔");
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished() and app.choice == null);
     try screen.resize(80, 12);
     _ = screen.step(0);
     _ = screen.press(.page_down);
@@ -257,4 +287,38 @@ test "page, resize and select an ID from the last three jobs" {
     _ = screen.press(.enter);
     try t.expect(screen.finished());
     try t.expectEqual(@as(?usize, 99_997), app.choice);
+}
+
+test "same-prefix IDs stay identifiable with or without a header" {
+    const t = std.testing;
+    const records = [_]Job{
+        .{ .id = "deploy-production-A", .name = "Restart", .status = "ready" },
+        .{ .id = "deploy-production-B", .name = "Restart", .status = "ready" },
+    };
+    const id = records[1].id;
+    var app = Jobs{ .records = &records, .id_width = id.len + 3, .list = .{ .len = records.len } };
+    var screen = try ui.testing.init(t.allocator, &app, 49, 2, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("> deploy-production-A Restart");
+    try screen.expectContains("deploy-production-B Restart");
+    _ = screen.press(.down);
+    for ([_]usize{ 1, 2, 3, 12 }) |h| {
+        for ([_]usize{ 1, 4, id.len - 1, id.len, id.len + 1, 49, 80 }) |w| {
+            try screen.resize(w, h);
+            _ = screen.step(0);
+            if (w < id.len) {
+                try t.expect(screen.press(.enter) == .ignore and !screen.finished());
+                const text = try screen.text(t.allocator);
+                defer t.allocator.free(text);
+                try t.expect(std.mem.indexOf(u8, text, "Enter") == null);
+                try screen.expectContains(if (w == 1) "↔" else if (w == 4) "Grow" else "Resize to 19 cols");
+            } else {
+                try screen.expectContains(id);
+                if (w == id.len and h == 1) try t.expect(screen.renderer.grid.canvas().get(0, 0).style.attrs.reverse);
+            }
+        }
+    }
+    _ = screen.press(.enter);
+    try t.expect(screen.finished() and app.choice == 1);
 }

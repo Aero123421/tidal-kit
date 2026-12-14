@@ -92,6 +92,7 @@ type jobs struct {
 	list    *ui.VirtualList
 	choice  string
 	idWidth int
+	screen  ui.Rect
 }
 
 func newJobs(rows []job) *jobs {
@@ -123,8 +124,14 @@ func (j *jobs) Event(e ui.Event) ui.Action {
 		case ui.Escape:
 			return ui.Quit
 		case ui.Enter:
+			// Down and Enter can arrive before the next paint. Check
+			// the actual candidate against the last screen dimensions.
 			if i, ok := j.list.ActivationIndex(); ok {
-				j.choice = j.at(i).id
+				id := j.at(i).id
+				if len(id) > j.screen.Width {
+					return ui.Ignore
+				}
+				j.choice = id
 				return ui.Quit
 			}
 		}
@@ -140,7 +147,8 @@ func (j *jobs) Draw(s *ui.Surface) error {
 	if err := s.Clear(theme.BG); err != nil {
 		return err
 	}
-	body := s.Area()
+	j.screen = s.Area()
+	body := j.screen
 	if body.Height >= 3 {
 		bands, err := s.Rows(body, 0, ui.Fixed(1), ui.Flex(1), ui.Fixed(1))
 		if err != nil {
@@ -162,9 +170,19 @@ func (j *jobs) Draw(s *ui.Surface) error {
 		if err := s.Label(bands[0], title, ui.AlignLeft, theme); err != nil {
 			return err
 		}
-		const help = "↑↓ Move   PgUp/PgDn Page   Home/End Jump   Enter Print   Esc Quit"
-		theme.FG = theme.Muted
-		if err := s.Label(bands[2], help, ui.AlignCenter, theme); err != nil {
+		compact, enter := "", "Enter"
+		if len(j.at(i).id) > j.screen.Width {
+			enter = ""
+		}
+		muted := ui.Style{FG: theme.Muted, BG: theme.BG}
+		_, err = s.Hints(bands[2], []ui.Hint{
+			{Key: "↑↓", Label: "Move", Compact: &compact, Priority: 1},
+			{Key: "PgUp/PgDn", Label: "Page"},
+			{Key: "Home/End", Label: "Jump"},
+			{Key: enter, Label: "Print", Compact: &compact, Priority: 2},
+			{Key: "Esc", Label: "Quit", Compact: &compact, Priority: 3},
+		}, ui.HintStyle{Alignment: ui.AlignCenter, Gap: 3, Key: &muted, Label: &muted})
+		if err != nil {
 			return err
 		}
 		body = bands[1]
@@ -183,25 +201,48 @@ func (j *jobs) drawJob(s *ui.Surface, row ui.Rect, i int, selected bool) error {
 			return err
 		}
 	}
-	if row.Width == 1 {
-		return s.Label(row, marker, ui.AlignLeft, theme)
+	record := j.at(i)
+	// IDs are ASCII. If the marker would clip the ID, use reverse video
+	// to mark the current row, including in a monochrome terminal.
+	if row.Width < len(record.id)+2 {
+		style := ui.Style{FG: theme.FG, BG: theme.BG}
+		text := record.id
+		if selected {
+			style.Attrs = ui.Reverse
+			if row.Width < len(record.id) {
+				switch {
+				case row.Width >= 17:
+					text = fmt.Sprintf("Resize to %d cols", len(record.id))
+				case row.Width >= 6:
+					text = "Resize"
+				case row.Width >= 4:
+					text = "Grow"
+				default:
+					text = "↔"
+				}
+			}
+		}
+		return s.LabelStyle(row, text, ui.AlignLeft, style)
 	}
+	// Without a header, the row itself must fit the complete ID.
 	width := j.idWidth
-	if width > row.Width/3 {
+	if j.screen.Height >= 3 && width > row.Width/3 {
 		width = row.Width / 3
 	}
 	if width < 10 {
 		width = 10
 	}
+	if width >= row.Width {
+		return s.Label(row, marker+" "+record.id, ui.AlignLeft, theme)
+	}
 	tracks := []ui.Track{ui.Fixed(width), ui.Flex(1)}
-	if row.Width >= 32 {
+	if row.Width >= 32 && row.Width >= width+20 {
 		tracks = append(tracks, ui.Fixed(10))
 	}
 	cols, err := s.Columns(row, 0, tracks...)
 	if err != nil {
 		return err
 	}
-	record := j.at(i)
 	cols[0].Width-- // Keep a gutter for clipped IDs.
 	if err := s.Label(cols[0], marker+" "+record.id, ui.AlignLeft, theme); err != nil {
 		return err

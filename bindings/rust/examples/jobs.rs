@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run_standalone, Action, Align, App, Event, Key, Modifiers, Options, Rect, Result, Style,
-    TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
+    run_standalone, Action, Align, App, Attrs, Event, Hint, HintStyle, Key, Modifiers, Options,
+    Rect, Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
 };
 
 const MAX_ROWS: usize = 100_000;
@@ -110,15 +110,38 @@ impl Queue<'_> {
             theme.fg = theme.accent;
             ui.fill(row, ' ', Style::new(theme.fg, theme.bg));
         }
-        let mark = if selected { ">" } else { " " };
-        if row.w == 1 {
-            return ui.label(row, mark, Align::Left, theme);
+        let (job_id, title, state) = self.get(index);
+        // Give the ID the entire row and use reverse video for selection
+        // when even the marker would truncate it.
+        if row.w < job_id.len() as u32 + 2 {
+            let mut style = Style::new(theme.fg, theme.bg);
+            if selected {
+                style.attrs = Attrs::REVERSE;
+            }
+            let text = if selected && row.w < job_id.len() as u32 {
+                match row.w {
+                    0..=3 => Cow::Borrowed("↔"),
+                    4..=5 => Cow::Borrowed("Grow"),
+                    6..=16 => Cow::Borrowed("Resize"),
+                    _ => Cow::Owned(format!("Resize to {} cols", job_id.len())),
+                }
+            } else {
+                job_id
+            };
+            return ui.label_style(row, &text, Align::Left, style);
         }
-        let status_width = if row.w >= 32 { 10 } else { 0 };
+        let mark = if selected { ">" } else { " " };
+        if id_width >= row.w {
+            return ui.label(row, &format!("{mark} {job_id}"), Align::Left, theme);
+        }
+        let status_width = if row.w >= 32 && row.w >= id_width + 20 {
+            10
+        } else {
+            0
+        };
         let [mut id, name, status] =
             ui.columns(row, 0, [Fixed(id_width), Flex(1), Fixed(status_width)])?;
-        id.w = id.w.saturating_sub(1); // Keep a gutter for clipped IDs.
-        let (job_id, title, state) = self.get(index);
+        id.w -= 1;
         ui.label(id, &format!("{mark} {job_id}"), Align::Left, theme)?;
         ui.label(name, title, Align::Left, theme)?;
         ui.label(status, state, Align::Right, theme)
@@ -130,6 +153,7 @@ struct Jobs<'a> {
     list: VirtualList,
     choice: Option<usize>,
     id_width: u32,
+    columns: u32,
 }
 
 impl<'a> Jobs<'a> {
@@ -144,9 +168,18 @@ impl<'a> Jobs<'a> {
         Self {
             queue,
             list: VirtualList::new(len),
-            id_width,
+            id_width: id_width.max(10),
+            columns: 0,
             choice: None,
         }
+    }
+
+    fn fits(&self, index: usize) -> bool {
+        let cells = match &self.queue {
+            Queue::Records(rows) => rows[index][0].len() as u32, // IDs are ASCII.
+            Queue::Sample => 7,
+        };
+        self.columns >= cells
     }
 }
 
@@ -161,7 +194,8 @@ impl App for Jobs<'_> {
                 key: Key::Enter,
                 mods,
             } if mods == Modifiers::default() => {
-                self.choice = self.list.activation_index();
+                // Check the candidate even when Down and Enter arrive together.
+                self.choice = self.list.activation_index().filter(|&i| self.fits(i));
                 if self.choice.is_some() {
                     Action::Quit
                 } else {
@@ -176,6 +210,7 @@ impl App for Jobs<'_> {
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         let theme = Theme::default();
         ui.clear(theme.bg);
+        self.columns = ui.width();
         let chrome = u32::from(ui.height() >= 3);
         let [mut header, body, footer] =
             ui.rows(ui.area(), 0, [Fixed(chrome), Flex(1), Fixed(chrome)])?;
@@ -197,19 +232,43 @@ impl App for Jobs<'_> {
                 ..theme
             },
         )?;
-        let id_width = self.id_width.min(body.w / 3).max(10);
+        // Without the header the row must identify the job on its own.
+        let id_width = if chrome == 0 {
+            self.id_width
+        } else {
+            self.id_width.min(body.w / 3).max(10)
+        };
         self.list.draw(ui, body, |ui, row, index, selected| {
             self.queue.paint(ui, row, id_width, index, selected)
         })?;
-        ui.label(
-            footer,
-            "↑↓ Move   PgUp/PgDn Page   Home/End Jump   Enter Print   Esc Quit",
-            Align::Center,
-            Theme {
-                fg: theme.muted,
-                ..theme
-            },
-        )
+        if chrome != 0 {
+            let muted = Style::new(theme.muted, theme.bg);
+            let enter = if self.fits(current - 1) { "Enter" } else { "" };
+            let compact = |key, label, priority| Hint {
+                key,
+                label,
+                priority,
+                compact: Some(""),
+            };
+            ui.hints(
+                footer,
+                &[
+                    compact("↑↓", "Move", 1),
+                    Hint::new("PgUp/PgDn", "Page"),
+                    Hint::new("Home/End", "Jump"),
+                    compact(enter, "Print", 2),
+                    compact("Esc", "Quit", 3),
+                ],
+                HintStyle {
+                    gap: 3,
+                    alignment: Align::Center,
+                    key: muted,
+                    label: muted,
+                    pressed: None,
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -282,7 +341,9 @@ fn choose_from_last_page() -> Result<()> {
     assert_eq!(screen.step(Duration::ZERO)?, None);
     screen.resize(1, 1)?;
     screen.step(Duration::ZERO)?;
-    assert_eq!(screen.snapshot()?, ">");
+    assert_eq!(screen.snapshot()?, "↔");
+    screen.feed(b"\r");
+    assert!(!screen.finished() && screen.app().choice.is_none());
     screen.resize(80, 12)?;
     screen.step(Duration::ZERO)?;
     screen.feed(b"\x1b[6~");
