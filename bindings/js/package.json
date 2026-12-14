@@ -8,6 +8,8 @@
       "types": "./index.d.ts",
       "import": "./index.js"
     },
+    "./tidal.wasm": "./tidal.wasm",
+    "./pixel.wasm": "./pixel.wasm",
     "./pixels": {
       "types": "./pixels.d.ts",
       "import": "./pixels.js"

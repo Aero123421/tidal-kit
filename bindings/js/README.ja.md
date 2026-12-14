@@ -878,6 +878,25 @@ ui.batch([
 index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
+Vite など `?url` でアセットの URL を取得できるバンドラーでは、同梱の Wasm を明示的に渡せます。セルだけを描く場合はピクセル用の import と最後の行を省けます。
+
+```js
+import { Tidal } from "tidal-kit";
+import { PixelSurface } from "tidal-kit/pixels";
+import coreURL from "tidal-kit/tidal.wasm?url";
+import pixelURL from "tidal-kit/pixel.wasm?url";
+
+async function bytes(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Wasm HTTP ${response.status}`);
+  return response.arrayBuffer();
+}
+const ui = await Tidal.create(80, 24, await bytes(coreURL));
+const image = await PixelSurface.create(320, 160, await bytes(pixelURL));
+```
+
+`?url` に対応していない場合は、同じバージョンのパッケージから Wasm ファイルを公開ディレクトリへコピーし、URL の import を `const coreURL = "/assets/tidal.wasm"` のようなパスに置き換えます。
+
 バンドラーでは `tidal-kit/canvas` から `CanvasRenderer` を読み込みます。次は固定の往復時間データを調べる例です。棒をクリックするか、スライダーにフォーカスを移して矢印キーを押します。HTML の後に続く JavaScript は上のファイルと同じディレクトリでモジュールとして読み込みます。
 
 ```html

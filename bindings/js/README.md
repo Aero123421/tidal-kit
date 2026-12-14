@@ -920,6 +920,25 @@ For direct browser imports, serve these files from `node_modules/tidal-kit` in o
 index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
+If your bundler supports asset URLs via `?url` (for example Vite), you can supply the packaged Wasm explicitly. Omit the pixel imports and last line for a cell-only app.
+
+```js
+import { Tidal } from "tidal-kit";
+import { PixelSurface } from "tidal-kit/pixels";
+import coreURL from "tidal-kit/tidal.wasm?url";
+import pixelURL from "tidal-kit/pixel.wasm?url";
+
+async function bytes(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Wasm HTTP ${response.status}`);
+  return response.arrayBuffer();
+}
+const ui = await Tidal.create(80, 24, await bytes(coreURL));
+const image = await PixelSurface.create(320, 160, await bytes(pixelURL));
+```
+
+The `?url` suffix is bundler-specific. If unsupported, copy the Wasm files from the same package version to your public assets directory and replace the URL imports with paths such as `const coreURL = "/assets/tidal.wasm"`.
+
 In a bundle import `CanvasRenderer` from `tidal-kit/canvas`. Try a round-trip latency chart with sample data. Click a bar or focus the slider and use the arrow keys. For a plain page, add this markup and load the JavaScript as a module beside the files above.
 
 ```html

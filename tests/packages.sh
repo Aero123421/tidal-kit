@@ -23,6 +23,21 @@ esac
 cd "$tmp"
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
+# Bundlers can resolve both binary assets via package exports. Pass the
+# resulting bytes explicitly, independent of the default relative URLs.
+node --input-type=module <<'JS'
+import { readFile } from "node:fs/promises";
+import { Tidal } from "tidal-kit";
+import { PixelSurface } from "tidal-kit/pixels";
+const asset = name => readFile(new URL(import.meta.resolve(name)));
+const ui = await Tidal.create(4, 2, await asset("tidal-kit/tidal.wasm"));
+const pixels = await PixelSurface.create(2, 2, await asset("tidal-kit/pixel.wasm"));
+pixels.clear(0x5588aa);
+pixels.drawTo(ui);
+if (!ui.render().length) throw Error("Empty asset-backed frame");
+pixels.destroy();
+ui.destroy();
+JS
 # Load just the documented static browser files, without process or network access.
 mkdir browser
 files='index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm'
