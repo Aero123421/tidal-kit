@@ -87,4 +87,15 @@ pub fn main() !void {
     try out.writeByte(0);
     _ = try ui.present(out);
     try out.writeByte(0);
+    var layer = try t.Layer.capture(std.heap.page_allocator, child.view(.{ .w = 6, .h = 2 }));
+    defer layer.deinit();
+    c.clear(.{ .bg = 0x101820 });
+    _ = c.text(0, 1, "..海.....", style);
+    _ = c.text(0, 4, "............", style);
+    layer.draw(c.view(.{ .x = 3, .y = 1, .w = 6, .h = 2 }), .{});
+    layer.draw(c.view(.{ .x = 1, .y = 4, .w = 4, .h = 2 }), .{ .source_x = 2, .skip_spaces = true });
+    try t.snapshot.write(&ui.grid, out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

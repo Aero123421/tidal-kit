@@ -66,7 +66,7 @@ jobs:
         if: runner.os != 'Linux'
       - run: python -m ziglang build test install -Doptimize=ReleaseSafe
         working-directory: starter
-      - run: python -m ziglang build bench bench-data -Doptimize=ReleaseSafe
+      - run: python -m ziglang build bench bench-data bench-layers -Doptimize=ReleaseSafe
       - run: python -m ziglang build soak -Doptimize=ReleaseSafe -- 15
       - name: POSIX terminal, native, Python and Wasm parity
         if: runner.os != 'Windows'

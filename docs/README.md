@@ -31,6 +31,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
 | Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
 | Highlight a row without overwriting the next column | [Clipped drawing](CANVAS.md) · [日本語](CANVAS.ja.md) | [Dialog in C](../examples/queue.c) · [Compare all bindings](../tests/interaction_parity.py) |
+| Move a pointer over a large static image | [Cell layers](LAYERS.md) · [日本語](LAYERS.ja.md) | [Measure replay cost](../bench/layers.zig) |
 | Select files across searches and pipe the original paths | [Choose](CHOOSE.md) · [日本語](CHOOSE.ja.md) · [Terminal I/O](TERMINAL.md) | [NUL-delimited filenames and filters](../examples/choose.zig) |
 | Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
 | Fit shortcuts to a changing window | [One-row keyboard hints](HINTS.md) · [日本語](HINTS.ja.md) | [Clickable export](../examples/ease_paint.zig) · [Checked counts](../src/multi_picker.zig) |

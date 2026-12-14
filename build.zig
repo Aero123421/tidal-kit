@@ -113,6 +113,7 @@ pub fn build(b: *std.Build) void {
         .{ "film", "examples/studio_film.zig", false, "Export landscape frames" },
         .{ "bench", "bench/main.zig", false, "Measure cell renderer performance" },
         .{ "bench-data", "bench/data.zig", false, "Measure virtualized data views on large inputs" },
+        .{ "bench-layers", "bench/layers.zig", false, "Compare image resampling with a frozen cell layer" },
         .{ "soak", "bench/soak.zig", false, "Stress test resizing and rendering" },
     }) |entry| {
         const review = comptime std.mem.eql(u8, entry[0], "review");

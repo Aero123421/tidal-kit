@@ -153,5 +153,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write!(out, "{}\0", ui.snapshot()?)?;
     ui.present(&mut out)?;
     out.write_all(&[0])?;
+    let layer = ui.capture_layer(Rect::new(2, 2, 6, 2))?;
+    ui.clear(0x101820);
+    ui.text(0, 1, "..海.....", style)?;
+    ui.text(0, 4, "............", style)?;
+    ui.draw_layer(Rect::new(3, 1, 6, 2), &layer, Default::default())?;
+    ui.draw_layer(
+        Rect::new(1, 4, 4, 2),
+        &layer,
+        tidal_kit::LayerOptions {
+            source_x: 2,
+            source_y: 0,
+            skip_spaces: true,
+        },
+    )?;
+    write!(out, "{}\0", ui.snapshot()?)?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
     Ok(())
 }

@@ -6,6 +6,7 @@ pub const color = @import("color.zig");
 pub const Style = core.Style;
 pub const StylePatch = core.StylePatch;
 pub const Grid = core.Grid;
+pub const Layer = core.Layer;
 pub const snapshot = @import("snapshot.zig");
 pub const Cell = core.Cell;
 pub const Canvas = core.Canvas;

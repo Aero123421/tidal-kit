@@ -128,6 +128,24 @@ int main(void) {
     invalid.label_len = 1048576;
     CHECK(tidal_hints(ui, &bar, &invalid, 1, NULL, spans) == UINT32_MAX);
     CHECK(!tidal_render(ui) && spans[1].width == 7);
+    const tidal_rect source = {2, 2, 6, 2}, full = {3, 1, 6, 2}, crop = {1, 4, 4, 2};
+    tidal_rect bounds;
+    tidal_layer *layer = tidal_layer_capture(ui, &source, &bounds);
+    CHECK(layer && bounds.x == 2 && bounds.y == 2 && bounds.w == 6 && bounds.h == 2);
+    CHECK(!tidal_layer_capture(NULL, &source, &bounds) && bounds.w == 6);
+    CHECK(!tidal_layer_draw(layer, ui, &full, 0, 0, 2));
+    CHECK(!tidal_render(ui));
+    tidal_clear(ui, 0x101820);
+    CHECK(tidal_text(ui, 0, 1, 12, "..海.....", 10, 0x90abc0, 0x101820, TIDAL_DIM) == 9);
+    CHECK(tidal_text(ui, 0, 4, 12, "............", 12, 0x90abc0, 0x101820, TIDAL_DIM) == 12);
+    CHECK(tidal_layer_draw(layer, ui, &full, 0, 0, 0));
+    CHECK(tidal_layer_draw(layer, ui, &crop, 2, 0, 1));
+    tidal_layer_destroy(layer);
+    size = tidal_snapshot(ui, snap, sizeof snap);
+    CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);
+    size = tidal_render(ui);
+    CHECK(size && size != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, size, stdout) == size);
+    CHECK(putchar(0) != EOF);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

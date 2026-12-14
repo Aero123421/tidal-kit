@@ -13,6 +13,7 @@ RECORDS += ["inline prompt", "inline idle", "back to absolute"]
 RECORDS += ["nested snapshot", "nested ANSI", "restyled ANSI", "clipped half idle"]
 RECORDS += ["derived colors", "high-contrast colors"]
 RECORDS += ["shortcut row", "held shortcut ANSI"]
+RECORDS += ["layer crops", "replayed ANSI"]
 
 
 def python_client(library):
@@ -95,8 +96,19 @@ def python_client(library):
         assert ui.snapshot().splitlines()[5] == "  F2 保存 ? "
         yield ui.snapshot().encode()
         yield ui.render()
+        with ui.capture_layer(2, 2, 6, 2) as layer:
+            ui.clear(0x101820)
+            ui.text(0, 1, "..海.....", **colors)
+            ui.text(0, 4, "............", **colors)
+            ui.draw_layer(layer, 3, 1, 6, 2)
+            ui.draw_layer(layer, 1, 4, 4, 2, source_x=2, skip_spaces=True)
+        rows = ui.snapshot().splitlines()
+        assert rows[1] == ".. A海e\u0301B    " and rows[4] == "..e\u0301B........"
+        assert rows[5] == " 👩‍💻x        "
+        yield ui.snapshot().encode()
+        yield ui.render()
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints, layers")

@@ -96,4 +96,12 @@ func main() {
 		}
 	}
 	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
+	layer := must(screen.CaptureLayer(ui.Rect{X: 2, Y: 2, Width: 6, Height: 2}))
+	defer layer.Close()
+	check(screen.Clear(0x101820))
+	must(screen.Text(0, 1, "..海.....", style))
+	must(screen.Text(0, 4, "............", style))
+	check(screen.DrawLayer(ui.Rect{X: 3, Y: 1, Width: 6, Height: 2}, layer, ui.LayerOptions{}))
+	check(screen.DrawLayer(ui.Rect{X: 1, Y: 4, Width: 4, Height: 2}, layer, ui.LayerOptions{SourceX: 2, SkipSpaces: true}))
+	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
 }

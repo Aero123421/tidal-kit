@@ -242,6 +242,23 @@ static inline uint32_t tidal_text_in(tidal_ctx *ctx, tidal_rect view, uint32_t x
 #define TIDAL_KEEP_COLOR UINT32_MAX
 uint32_t tidal_restyle(tidal_ctx *ctx, const tidal_rect *area, uint32_t fg, uint32_t bg,
                        uint32_t opacity, uint32_t add_attrs, uint32_t remove_attrs);
+
+/* A layer owns an immutable copy of the cells in the clipped area. It can
+ * outlive the source screen and be drawn on another screen in the same
+ * library instance. Rebuild when layout or content changes. A pending
+ * pixel placement cannot be captured. Returns NULL on failure and leaves
+ * out unchanged. On success optional out receives the clipped source
+ * rectangle. Empty layers are valid. Destroy each layer exactly once. */
+typedef struct tidal_layer tidal_layer;
+tidal_layer *tidal_layer_capture(tidal_ctx *ctx, const tidal_rect *area, tidal_rect *out);
+void tidal_layer_destroy(tidal_layer *layer);
+/* Draw a crop at the top left of the clipped destination, without scaling.
+ * Offsets are relative to the layer. Skip partial glyphs on both edges.
+ * Set skip_spaces to 1 to leave the cells under uncombined spaces intact
+ * (including colored spaces), or 0 to copy them. Does not move the IME
+ * anchor. Returns 1 on success and 0 for NULL or invalid flags. */
+uint32_t tidal_layer_draw(const tidal_layer *layer, tidal_ctx *ctx, const tidal_rect *area,
+                          uint32_t source_x, uint32_t source_y, uint32_t skip_spaces);
 /* Place a menu or tooltip beside the visible part of an anchor. All
  * rectangles use the same coordinate system. Keep the requested gap.
  * The candidate with the most visible cells wins, first wins ties.

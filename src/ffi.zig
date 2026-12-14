@@ -12,6 +12,7 @@ const images = @import("image_queue.zig");
 const widgets = @import("widgets.zig");
 const Pixels = @import("graphics.zig").Pixels;
 const Renderer = @import("renderer.zig").Renderer;
+const draw_abi = @import("abi_draw.zig");
 
 const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_text = 1 << 20;
@@ -241,6 +242,31 @@ export fn tidal_panel(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, fg: u32
 export fn tidal_line(handle: ?*Context, x0: u32, y0: u32, x1: u32, y1: u32, fg: u32) void {
     const ctx = handle orelse return;
     Pixels.braille(ctx.renderer.canvas()).line(point(x0), point(y0), point(x1), point(y1), rgb(fg));
+}
+
+export fn tidal_layer_capture(ctx: ?*Context, area: ?*const draw_abi.Rect, out: ?*draw_abi.Rect) ?*core.Layer {
+    const c = draw_abi.canvas(ctx, area) orelse return null;
+    const layer = allocator.create(core.Layer) catch return null;
+    layer.* = core.Layer.capture(allocator, c) catch {
+        allocator.destroy(layer);
+        return null;
+    };
+    if (out) |bounds| bounds.* = draw_abi.Rect.from(c);
+    return layer;
+}
+
+export fn tidal_layer_destroy(ptr: ?*core.Layer) void {
+    const layer = ptr orelse return;
+    layer.deinit();
+    allocator.destroy(layer);
+}
+
+export fn tidal_layer_draw(ptr: ?*const core.Layer, ctx: ?*Context, area: ?*const draw_abi.Rect, source_x: u32, source_y: u32, skip_spaces: u32) u32 {
+    if (skip_spaces > 1) return 0;
+    const c = draw_abi.canvas(ctx, area) orelse return 0;
+    const layer = ptr orelse return 0;
+    layer.draw(c, .{ .source_x = source_x, .source_y = source_y, .skip_spaces = skip_spaces == 1 });
+    return 1;
 }
 
 export fn tidal_progress(handle: ?*Context, x: u32, y: u32, w: u32, permille: u32, fg: u32, bg: u32) void {

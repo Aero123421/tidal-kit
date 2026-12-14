@@ -151,6 +151,90 @@ pub const Grid = struct {
     }
 };
 
+/// A frozen copy of a cell rectangle. Capture an expensive chart, map or
+/// text layout once, then draw it without keeping its source data alive.
+/// This value owns storage. Do not modify its cells or deinit a copy.
+pub const Layer = struct {
+    allocator: std.mem.Allocator,
+    w: usize,
+    h: usize,
+    cells: []const Cell,
+
+    pub const Options = struct {
+        source_x: usize = 0,
+        source_y: usize = 0,
+        /// Leave the destination under a plain U+0020 unchanged, even
+        /// when styled. Preserve spaces with attached combining marks.
+        skip_spaces: bool = false,
+    };
+
+    /// Copy cells only. A pending high-resolution placement belongs to its
+    /// frame and cannot be copied. Empty views produce an empty layer.
+    pub fn capture(allocator: std.mem.Allocator, source: Canvas) !Layer {
+        const cells = try allocator.alloc(Cell, source.w * source.h);
+        errdefer allocator.free(cells);
+        for (0..source.h) |y| {
+            const start = (source.oy + y) * source.grid.w + source.ox;
+            const row = source.grid.cells[start..][0..source.w];
+            for (row) |cell| if (cell.style.attrs._pad != 0) return error.PendingImage;
+            @memcpy(cells[y * source.w ..][0..source.w], row);
+        }
+        return .{ .allocator = allocator, .w = source.w, .h = source.h, .cells = cells };
+    }
+
+    pub fn deinit(self: *Layer) void {
+        self.allocator.free(self.cells);
+        self.* = undefined;
+    }
+
+    fn blank(cell: Cell) bool {
+        return cell.cp == ' ' and @as(u64, @bitCast(cell.tail)) == 0;
+    }
+
+    fn copyRun(c: Canvas, y: usize, x: usize, cells: []const Cell) void {
+        const grid = c.grid;
+        const row = grid.cells[y * grid.w ..][0..grid.w];
+        const dirty = &grid.dirty[y];
+        const end = x + cells.len;
+        // Most apps clear before a draw. Skip the comparison for a span
+        // the renderer already needs to inspect.
+        if (x < dirty.lo or end > dirty.hi) {
+            for (row[x..end], cells) |old, new| {
+                if (!old.eql(new)) break;
+            } else return;
+        }
+        Canvas.replace(row, dirty, x, end);
+        @memcpy(row[x..end], cells);
+        grid.rows.include(y, y + 1);
+    }
+
+    /// Paint a crop into the view without scaling. A glyph clipped by
+    /// capture, source offset or destination bounds is skipped as a unit.
+    /// The destination keeps its own input cursor.
+    pub fn draw(self: Layer, c: Canvas, options: Options) void {
+        const w = @min(c.w, self.w -| options.source_x);
+        const h = @min(c.h, self.h -| options.source_y);
+        if (w == 0 or h == 0) return;
+        for (0..h) |y| {
+            const start = (y + options.source_y) * self.w + options.source_x;
+            const row = self.cells[start..][0..w];
+            var x: usize = @intFromBool(row[0].cp == 0);
+            const end = w - @intFromBool(row[w - 1].tail.wide);
+            if (x >= end) continue;
+            if (!options.skip_spaces) {
+                copyRun(c, c.oy + y, c.ox + x, row[x..end]);
+                continue;
+            }
+            while (x < end) {
+                while (x < end and blank(row[x])) x += 1;
+                const first = x;
+                while (x < end and !blank(row[x])) x += 1;
+                if (x > first) copyRun(c, c.oy + y, c.ox + first, row[first..x]);
+            }
+        }
+    }
+};
+
 /// Non-owning view. Painting over just one half of a wide glyph also
 /// clears its other half to a styled space, even across a view boundary.
 pub const Canvas = struct {
@@ -369,6 +453,10 @@ pub const Canvas = struct {
         }
     };
 };
+
+test {
+    _ = @import("layer_test.zig");
+}
 
 test "invalid dimensions and partial allocation cleanup" {
     const t = std.testing;

@@ -53,6 +53,14 @@ export async function run(wasm = new Uint8Array()) {
   if (bar.shown !== 2 || bar.hit(0) !== null || bar.hit(1) !== 1 || bar.hit(9) !== 2 ||
       !bar.spans[2].compact || bar.hit(8) !== null) throw new Error("Bad shortcut row");
   frames.push(ui.snapshot(), ui.render());
+  const layer = ui.captureLayer({ x: 2, y: 2, width: 6, height: 2 });
+  ui.clear(0x101820);
+  ui.text(0, 1, "..海.....", style);
+  ui.text(0, 4, "............", style);
+  ui.drawLayer(layer, { x: 3, y: 1, width: 6, height: 2 });
+  ui.drawLayer(layer, { x: 1, y: 4, width: 4, height: 2, sourceX: 2, skipSpaces: true });
+  layer.destroy();
+  frames.push(ui.snapshot(), ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }
