@@ -1,0 +1,182 @@
+"""Run the standalone manual offline in Chromium and check its links and controls."""
+from base64 import b64decode
+from pathlib import Path
+import argparse
+import os
+
+from playwright.sync_api import sync_playwright
+
+
+PAGES = r"""async includeFiles => {
+  const pages = [...Object.keys(book.docs), 'gallery', 'index', ...Object.keys(book.dirs)];
+  if (includeFiles) pages.push(...Object.keys(book.files), ...Object.keys(book.media));
+  const refs = [], problems = [], headings = new Map();
+  let links = 0;
+  for (const path of pages) {
+    if (path !== current) {
+      const done = new Promise(resolve => window.addEventListener('hashchange',resolve,{once:true}));
+      go(url(path));
+      await done;
+    }
+    if (current !== path || !article.childElementCount) problems.push(path + ' route');
+    if (document.documentElement.scrollWidth > innerWidth) problems.push(path + ' overflow');
+    const ids = Array.from(article.querySelectorAll("[id^='section-']"), e=>e.id.slice(8));
+    if (new Set(ids).size !== ids.length) problems.push(path + ' duplicate headings');
+    headings.set(path,new Set(ids));
+    if (book.docs[path] || book.dirs[path] || ['gallery','index'].includes(path)) {
+      for (const link of document.querySelectorAll("a[href^='#/']")) {
+        const [dest,id] = link.getAttribute('href').slice(2).split('@').map(decodeURIComponent);
+        links++;
+        if (!known(dest)) problems.push([path, dest, 'missing file']);
+        else if (id) refs.push([dest,id]);
+      }
+      for (const img of article.querySelectorAll('[data-image]')) {
+        if (!book.media[img.dataset.image]) problems.push([path, img.dataset.image]);
+      }
+    }
+  }
+  for (const [path,id] of [...refs, ...book.index]) {
+    if (id && !headings.get(path)?.has(id)) problems.push([path, id, 'missing anchor']);
+  }
+  return {pages: pages.length, links, problems: problems.slice(0,20)};
+}"""
+
+GALLERY = r"""async () => {
+  let images = 0;
+  const sections = article.querySelectorAll('section');
+  for (const section of sections) {
+    for (const button of section.querySelectorAll('button')) {
+      button.click();
+      const img = section.querySelector('img');
+      await img.decode();
+      if (section.querySelectorAll('[aria-pressed=true]').length !== 1 ||
+          button.getAttribute('aria-pressed') !== 'true' || !img.naturalWidth ||
+          document.documentElement.scrollWidth > innerWidth) throw Error(img.alt);
+      images++;
+    }
+  }
+  return [sections.length,images];
+}"""
+
+
+def visit(page, path):
+    page.evaluate("""async path => {
+      if (path !== current) {
+        const done = new Promise(r => window.addEventListener('hashchange',r,{once:true}));
+        go(url(path));
+        await done;
+      }
+      if (path !== current) throw Error(path);
+    }""", path)
+
+
+def run(page, file):
+    page.set_default_timeout(15000)
+    if os.environ.get('TIDAL_IN_MEMORY') == '1':
+        page.set_content(file.read_text(encoding='utf-8'), timeout=90000)
+    else:
+        page.goto(file.resolve().as_uri(), timeout=90000)
+    page.wait_for_selector('article h1')
+    assert page.evaluate('current') == 'README.md'
+    print('Loaded', page.title())
+    page.click('#language')
+    page.wait_for_selector('html[lang=ja] article[lang=ja] h1')
+    assert page.evaluate('current') == 'README.ja.md'
+    assert page.locator('html').get_attribute('lang') == 'ja'
+    page.click('#theme')
+    assert page.locator('html').get_attribute('data-mode') == 'dark'
+    with page.expect_download() as result:
+        page.click('#save')
+    item = result.value
+    assert item.suggested_filename == 'README.ja.md'
+    assert item.path().read_bytes() == page.evaluate('book.docs[current].raw').encode()
+    print('Language, theme and original Markdown download verified')
+
+    for width in [1440, 320, 768, 390]:
+        page.set_viewport_size({'width': width, 'height': 820})
+        result = page.evaluate(PAGES, width in (320, 1440))
+        print(width, result)
+        assert not result['problems'], result['problems']
+        visit(page, 'gallery')
+        states = page.evaluate(GALLERY)
+        print('Gallery', states)
+        assert states == [11, 40]
+        if width in (1440, 768):
+            page.click('#language')
+
+    if page.locator('html').get_attribute('lang') != 'ja':
+        page.click('#language')
+    saved = page.locator('article img').first.get_attribute('data-image')
+    page.click('article summary')
+    for path in ['TidalDemo.html', 'TidalKit.html', 'TidalStudio.html', 'TidalSession.html']:
+        page.locator('article details a[href="#/' + path + '"]').click()
+        with page.expect_download() as result:
+            page.click('article button')
+        demo = result.value
+        assert demo.suggested_filename == path
+        assert demo.path().read_bytes() == b64decode(page.evaluate("book.media[current].split(',')[1]"))
+        visit(page, 'gallery')
+        page.click('article summary')
+    print('Original bytes verified for all four downloadable browser examples')
+    assert page.locator('article img').first.get_attribute('data-image') == saved
+    page.locator('article img').first.click()
+    page.wait_for_selector('.figure img')
+    page.locator('.figure img').focus()
+    page.keyboard.press('Space')
+    assert page.locator('.figure.actual img').count() == 1
+    page.click('#browse')
+    assert page.evaluate('main.inert')
+    page.keyboard.press('Escape')
+    assert not page.evaluate('main.inert')
+    page.click('#brand')
+    page.wait_for_selector('article picture img')
+    page.evaluate("article.querySelector('picture img').decode()")
+    assert page.evaluate("article.querySelector('picture img').currentSrc === book.media['docs/inspect-narrow.png']")
+    page.click('#sections')
+    assert page.locator('#results a').count() > 0
+    page.keyboard.press('Escape')
+    page.keyboard.press('Control+k')
+    page.fill('#query', 'no-result-34377688')
+    assert page.locator('#results a').count() == 0
+    page.fill('#query', '折り返し')
+    assert page.locator('#results a').count() > 1
+    page.keyboard.press('ArrowDown')
+    assert page.locator('#query').get_attribute('aria-activedescendant') == 'result-1'
+    page.keyboard.press('Escape')
+    page.keyboard.press('/')
+    page.fill('#query', 'python pick_many')
+    chosen = page.locator('#results a').first.get_attribute('href')
+    print('Selected search result', chosen)
+    assert chosen.startswith('#/docs/PYTHON.md@')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('article [id^="section-"]:focus')
+    assert page.evaluate('location.hash') == chosen
+    assert page.evaluate('current') == 'docs/PYTHON.md'
+    print('Navigation, image zoom, responsive image, outline, search and keyboard verified')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('file', type=Path)
+    args = parser.parse_args()
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM'))
+        print('Chromium', browser.version)
+        page = browser.new_page(locale='en-US', color_scheme='light', offline=True, accept_downloads=True)
+        page.on('pageerror', lambda error: errors.append(str(error)[:200]))
+        page.on('console', lambda msg: errors.append(msg.text[:200]) if msg.type == 'error' else None)
+        page.on('request', lambda req: errors.append(req.url[:120])
+                if req.url != args.file.resolve().as_uri() and not req.url.startswith(('data:', 'blob:')) else None)
+        try:
+            run(page, args.file)
+        finally:
+            browser.close()
+            if errors:
+                print('Browser errors or unexpected requests:', errors[:5])
+        assert not errors
+    print('OK')
+
+
+if __name__ == '__main__':
+    main()

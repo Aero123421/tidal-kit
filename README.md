@@ -1,8 +1,8 @@
 # Tidal Kit
 
-[日本語](README.ja.md) · [Download v2.0.0](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Languages](#start-with-your-language) · [Zig app and tests](#build-and-test-an-app) · [Documentation](docs/README.md) · [Terminal support](docs/TERMINAL.md) · [MIT](LICENSE)
+[日本語](README.ja.md) · [Download v2.0.0](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Offline guide](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html) · [Languages](#start-with-your-language) · [Zig app and tests](#build-and-test-an-app) · [Documentation](docs/README.md) · [Terminal support](docs/TERMINAL.md) · [MIT](LICENSE)
 
-Tidal Kit is a **Zig toolkit for terminal user interfaces**. Draw a map beneath a keyboard menu, drag a cursor across a graph, or put a picker in a shell pipeline. The Zig core has no third-party runtime dependencies.
+Tidal Kit is a **Zig framework for terminal user interfaces**. Draw a map beneath a keyboard menu, drag a cursor across a graph, or put a picker in a shell pipeline. The Zig core has no third-party runtime dependencies.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">

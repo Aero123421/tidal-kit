@@ -45,3 +45,18 @@ node tools/help.mjs --snapshot 42 12 python pick_many
 ## Build your own reader
 
 [Article layout](../tools/manual/article.mjs) converts Markdown tokens to styled UTF-8 ranges with link tags. [Navigation](../tools/manual/reader.mjs) stores a byte offset across resizes. It follows a selected match until the reader scrolls away. [The view](../tools/manual/view.mjs) uses weighted [tracks](ARRANGE.md) and adapts the [key hints](HINTS.md) to the available width. The [document guide](DOCUMENT.md) covers wrapping, hit tests and reflow.
+
+## Read the guide in a browser
+
+Download the [standalone HTML guide](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html) and open it with JavaScript enabled. It includes the release's articles, examples, screenshots and reference files. Press **/** or **Ctrl/⌘ K** to search. Type `python pick_many` or `折り返し`, then use the arrow keys and Enter. Escape closes search. The language switch opens a translation where available. The terminal manual reads your current checkout, so it also finds edits made after the release.
+
+Choose **Terminal gallery** to compare screenshots at different widths and color depths. Click an image to open it and click again to see its original size. **Download** saves a copy of the current file. The gallery also links to four interactive HTML demos that run separately. External links marked ↗ leave the guide.
+
+To rebuild the guide from a trusted checkout, install Pandoc on your PATH and lxml in your Python environment. The reference build uses Pandoc 3.1.11.1, Python 3.12 and lxml 6.1.1. Run from the root of a Git checkout with the changes committed.
+
+```sh
+git archive --format=tar.gz --prefix=tidal-kit/ -o source.tar.gz HEAD
+python3 -I tools/guide/build.py source.tar.gz Guide.html
+```
+
+The [generator](../tools/guide/build.py) checks local references and converts Markdown with Pandoc. To run the optional [offline browser test](../tools/guide/check.py), install Playwright and Chromium, then run `python3 -I tools/guide/check.py Guide.html`. Set `CHROMIUM` to use an existing Chromium executable. Set `TIDAL_IN_MEMORY=1` to test the contents in environments without local file navigation.

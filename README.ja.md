@@ -1,8 +1,8 @@
 # Tidal Kit
 
-[English](README.md) · [v2.0.0 をダウンロード](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別ガイド](#使いたい言語から始める) · [Zig アプリとテスト](#アプリを作ってテストする) · [ドキュメント一覧](docs/README.md) · [端末の対応範囲](docs/TERMINAL.md) · [MIT](LICENSE)
+[English](README.md) · [v2.0.0 をダウンロード](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [オフラインガイド](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html) · [最初のアプリ](docs/STARTERS.ja.md) · [ドキュメント一覧](docs/README.md) · [端末の対応範囲](docs/PLATFORMS.md) · [MIT](LICENSE)
 
-Tidal Kit は **Zig 製のターミナル UI ツールキット**です。地図にメニューを重ねたり、グラフ上のカーソルをドラッグして測定値を読んだり、シェルのパイプラインに選択画面を組み込んだりできます。Zig コアの実行に外部ライブラリは不要です。
+Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。地図にメニューを重ねたり、グラフ上のカーソルをドラッグして測定値を読んだり、シェルのパイプラインに選択画面を組み込んだりできます。Zig コアの実行に外部ライブラリは不要です。
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
