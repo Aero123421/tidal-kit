@@ -15,6 +15,19 @@ sys.path.insert(0, str(ROOT / "tools"))
 from verify import host
 
 
+def check_examples(python, cwd):
+    # The installed examples must work without the checkout or a terminal.
+    subprocess.run([python, "-I", "-c", "import sys, tidal; assert 'tidal.examples' not in sys.modules"],
+                   cwd=cwd, check=True)
+    for name, args, expected in (("counter", [], "カウント   0"),
+                                 ("snippets", ["--filter", "meeting"], "> Meeting notes")):
+        output = subprocess.check_output(
+            [python, "-I", "-m", f"tidal.examples.{name}", "--snapshot", *args],
+            stdin=subprocess.DEVNULL, cwd=cwd, timeout=10)
+        if b"\x1b" in output or expected not in output.decode("utf-8"):
+            raise ValueError(f"Unexpected {name} preview from the installed wheel")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
@@ -43,7 +56,14 @@ def main():
                 raise ValueError(f"{wheel.name}: expected a PEP 561 marker")
             metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
             info = metadata.rsplit("/", 1)[0]
-            declared = BytesParser().parsebytes(archive.read(metadata)).get_all("License-File", [])
+            fields = BytesParser().parsebytes(archive.read(metadata))
+            declared = fields.get_all("License-File", [])
+            binding = ROOT / "bindings/python"
+            if fields.get_payload(decode=True) != (binding / "WHEEL.md").read_bytes():
+                raise ValueError(f"{wheel.name}: missing or stale quick start")
+            for example in ("counter.py", "snippets.py"):
+                if archive.read("tidal/examples/" + example) != (binding / example).read_bytes():
+                    raise ValueError(f"{wheel.name}: stale example {example}")
             for path in (ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "src/fonts/LICENSE-Inter.txt"):
                 name = path.name
                 if name not in declared or archive.read(f"{info}/licenses/{name}") != path.read_bytes():
@@ -67,6 +87,7 @@ def main():
                 raise ValueError("pip wheel changed the SDK wheel contents")
         subprocess.run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
                         "install", "--no-cache-dir", "--no-index", "--no-deps", wheel], cwd=temp, check=True)
+        check_examples(python, temp)
         subprocess.run([python, "-I", ROOT / "bindings/python/test_tidal.py"],
                        cwd=temp, check=True)
         if args.types:
@@ -74,8 +95,9 @@ def main():
             # the checkout on the consumer's module search path.
             consumer = copyfile(ROOT / "tests/python_consumer.py", temp / "consumer.py")
             check = [sys.executable, "-m", "mypy", "--no-incremental", "--cache-dir", os.devnull,
-                     "--strict", "--python-executable", python, consumer]
-            subprocess.run(check, cwd=temp, check=True)
+                     "--strict", "--python-executable", python]
+            subprocess.run([*check, consumer], cwd=temp, check=True)
+            subprocess.run([*check, "-p", "tidal.examples"], cwd=temp, check=True)
             subprocess.run([python, "-I", consumer], cwd=temp, check=True)
         preview = [python, "-I", ROOT / "bindings/python/preview.py"]
         plain = subprocess.check_output(preview, cwd=temp)

@@ -54,11 +54,14 @@ def contents(libraries, tag):
     files = {
         "tidal/__init__.py": SOURCE,
         "tidal/py.typed": b"",
+        "tidal/examples/__init__.py": b'"""Standalone examples. Run with python -m tidal.examples.counter."""\n',
+        "tidal/examples/counter.py": (HERE / "counter.py").read_bytes(),
+        "tidal/examples/snippets.py": (HERE / "snippets.py").read_bytes(),
         **libraries,
         f"{INFO}/licenses/LICENSE-Inter.txt": (ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes(),
         f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{INFO}/licenses/NOTICE": (ROOT / "NOTICE").read_bytes(),
-        f"{INFO}/METADATA": metadata + (ROOT / "docs" / "PYTHON.md").read_bytes(),
+        f"{INFO}/METADATA": metadata + (HERE / "WHEEL.md").read_bytes(),
         f"{INFO}/WHEEL": wheel,
         f"{INFO}/top_level.txt": b"tidal\n",
     }

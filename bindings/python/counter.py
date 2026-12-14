@@ -1,23 +1,25 @@
 """Press Enter or click to increment the counter. Esc quits."""
 import argparse
 import sys
+from typing import Optional
 
-from tidal import Action, App, KeyEvent, MouseEvent, TestScreen
+from tidal import Action, App, Event, KeyEvent, MouseEvent, TestScreen, Tidal
 
 
 class Counter:
-    def __init__(self):
+    def __init__(self) -> None:
         self.count = 0
 
-    def on_event(self, event):
+    def on_event(self, event: Event) -> Optional[Action]:
         if event == KeyEvent("escape"):
             return Action.QUIT
         click = isinstance(event, MouseEvent) and event.button == "left" and event.kind == "press"
         if event == KeyEvent("enter") or click:
             self.count += 1
             return Action.REDRAW
+        return None
 
-    def draw(self, ui):
+    def draw(self, ui: Tidal) -> None:
         ui.clear()
         label = f"カウント   {self.count}"
         if ui.measure(label) > ui.width:
@@ -30,7 +32,7 @@ class Counter:
             ui.text(0, 1, hint)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", action="store_true", help="print a plain preview and exit")
     args = parser.parse_args()

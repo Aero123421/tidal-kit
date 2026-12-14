@@ -6,7 +6,7 @@ from tidal import Action, Focus, Picker, TestScreen, TextArea
 
 
 class ComposerTest(unittest.TestCase):
-    def test_modal_transition_retires_buttons_and_guards_shortcuts(self):
+    def test_modal_transition_retires_buttons_and_guards_shortcuts(self) -> None:
         titles = [title for title, _ in SNIPPETS]
         with Picker(titles) as picker, TextArea("unsaved") as draft, Focus(6) as focus:
             editor = Composer(picker, draft, focus)
@@ -24,7 +24,7 @@ class ComposerTest(unittest.TestCase):
                 screen.feed(b"\t\r")
                 self.assertEqual(draft.text, "")
 
-    def test_filter_insert_and_print(self):
+    def test_filter_insert_and_print(self) -> None:
         titles = [title for title, _ in SNIPPETS]
         with Picker(titles) as picker, TextArea() as draft, Focus(6) as focus:
             editor = Composer(picker, draft, focus)

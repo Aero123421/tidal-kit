@@ -1,9 +1,10 @@
 """Filter reusable snippets and compose a local draft. No file or network access."""
 import argparse
 import sys
+from typing import Optional, Union
 
-from tidal import (Action, App, Attr, Choice, Edit, Focus, FocusEvent, KeyEvent,
-                   PasteEvent, Picker, Region, TestScreen, TextArea, Theme)
+from tidal import (Action, App, Attr, Choice, Edit, Event, Focus, FocusEvent, KeyEvent,
+                   PasteEvent, Picker, Region, TestScreen, TextArea, Theme, Tidal)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -19,21 +20,22 @@ THEMES = {"dusk": Theme.DUSK, "dark": Theme.HIGH_CONTRAST_DARK, "light": Theme.H
 
 
 class Composer:
-    def __init__(self, picker, draft, focus, *, theme=None):
+    def __init__(self, picker: Picker, draft: TextArea, focus: Focus, *, theme: Optional[Theme] = None) -> None:
         self.picker, self.draft, self.focus = picker, draft, focus
         self.theme = theme or Theme()
         self.hint_color = theme.accent if theme else 0x6BEBD2
         self.divider_color = theme.edge if theme else 0x46576B
         self.saved = self.confirming = self.pending = False
-        self.suspended = None
+        self.suspended: Optional[int] = None
         self.message = ""
 
-    def draw(self, ui):
+    def draw(self, ui: Tidal) -> None:
         theme = self.theme
         ui.clear(theme.bg)
 
-        def text(x, y, value, *, fg=theme.fg, **options):
-            ui.text(x, y, value, fg=fg, bg=theme.bg, **options)
+        def text(x: int, y: int, value: str, *, fg: int = theme.fg, attrs: int = 0,
+                 max_width: Optional[int] = None) -> None:
+            ui.text(x, y, value, fg=fg, bg=theme.bg, attrs=attrs, max_width=max_width)
 
         self.pending = False
         w, h = ui.width, ui.height
@@ -68,7 +70,7 @@ class Composer:
             self.suspended = None
             active = self.focus.current
 
-        def button(region, label):
+        def button(region: Region, label: str) -> None:
             focused = active == region.id
             marker = "* " if self.focus.pressed == region.id else "> " if focused else ""
             ui.button(*region.area, marker + label, focused=focused, theme=theme)
@@ -88,6 +90,7 @@ class Composer:
         ui.fill(left, 0, 1, h - 1, "│", fg=self.divider_color, bg=theme.bg)
         self.picker.draw(ui, *search.area, focused=active == FILTER, theme=theme)
         self.draft.draw(ui, *body.area, focused=active == DRAFT, theme=theme)
+        assert active is not None  # The visible layout always includes enabled controls.
         action = {FILTER: "Enter insert", DRAFT: "Ctrl+S print",
                   CLEAR: "Enter clear", PRINT: "Enter print"}[active]
         hint = action + ("   Tab switch   Esc cancel" if w >= 57 else "  Tab  Esc cancel")
@@ -95,7 +98,7 @@ class Composer:
         button(clear, "Clear")
         button(output, "Print")
 
-    def dialog(self, opened):
+    def dialog(self, opened: bool) -> Action:
         if not opened and self.suspended in (KEEP, DISCARD):
             # Esc can dismiss the dialog while all regions are hidden.
             self.suspended = CLEAR
@@ -110,9 +113,9 @@ class Composer:
         self.message = ""
         return Action.REDRAW
 
-    def on_event(self, event):
+    def on_event(self, event: Event) -> Optional[Action]:
         if self.pending:
-            return
+            return None
         if event == KeyEvent("escape"):
             return self.dialog(False) if self.confirming else Action.QUIT
         if not self.confirming and event == KeyEvent("char", "s", ctrl=True):
@@ -125,11 +128,14 @@ class Composer:
         if old == DRAFT and route.focused != old:
             self.draft.handle(FocusEvent(False))  # End a drag, even before repaint.
         target = route.target
+        result: Optional[Union[Choice, Edit]]
         if target == FILTER:
             result = self.picker.handle(event)
             if result == Choice.CHOSEN:
                 try:
-                    self.draft.insert(SNIPPETS[self.picker.selected][1])
+                    selected = self.picker.selected
+                    assert selected is not None  # Choice.CHOSEN identifies an original row.
+                    self.draft.insert(SNIPPETS[selected][1])
                     self.focus.set(DRAFT)
                 except ValueError:
                     self.message = "Draft full"
@@ -152,17 +158,15 @@ class Composer:
                 or result not in (None, Choice.IGNORED, Edit.IGNORED)):
             self.message = ""
             return Action.REDRAW
+        return None
 
 
-def emit(text):
-    if sys.stdout.isatty():
-        print(text)
-    else:
-        # A Windows pipe may use a code page that cannot represent the draft.
-        sys.stdout.buffer.write(text.encode("utf-8") + b"\n")
+def emit(text: str) -> None:
+    # Keep the same UTF-8 as the terminal frame, even with a legacy stdout encoding.
+    sys.stdout.buffer.write(text.encode("utf-8") + b"\n")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--snapshot", action="store_true", help="print a plain 76 x 10 preview")

@@ -40,10 +40,15 @@ SDK のルートで `python3 tools/new.py python my-deps --library` を実行し
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
-.venv/bin/python -c 'from tidal import Tidal; print(Tidal)'
+.venv/bin/python -m tidal.examples.counter --snapshot
+.venv/bin/python -m tidal.examples.snippets --snapshot --filter meeting
 ```
 
 Windows では `.venv/Scripts/python.exe` を使用してください。wheel ファイルを個別に取得した場合は `python -m pip install --no-index --no-deps ファイル名.whl` でも導入できます。
+
+どちらの例も wheel に同梱されており、SDK の外でも実行できます。最初の例は 0 のカウンター、次の例は **Meeting notes** を選択した画面を出力します。端末で `--snapshot` を外すと、カウンターでは Enter またはクリックで加算でき、エディターでは Enter でスニペットを挿入できます。Esc で終了します。
+
+自分のアプリに流用するには `.venv/bin/python -c "from tidal.examples import counter; print(counter.__file__)"` で場所を調べ、表示されたファイルをプロジェクトにコピーします。同じ Python 環境でコピーしたファイルを実行してください。
 
 リポジトリまたは展開した SDK から直接導入する場合は、仮想環境を有効にし、ルートで次を実行します。ローカルでのビルドに対応した pip 21.3 以降を使います。Python のビルド用パッケージや外部レジストリへの接続は不要です。
 

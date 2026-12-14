@@ -6,7 +6,7 @@ from tidal import Action, KeyEvent, MouseEvent, TestScreen
 
 
 class CounterTest(unittest.TestCase):
-    def test_input_and_resize(self):
+    def test_input_and_resize(self) -> None:
         counter = Counter()
         with TestScreen(12, 1, counter.draw, counter.on_event, mode="mono") as screen:
             screen.assert_snapshot("カウント   0")

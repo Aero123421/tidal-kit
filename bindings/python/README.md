@@ -45,10 +45,15 @@ From the extracted SDK root, run the following on Linux or macOS.
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
-.venv/bin/python -c 'from tidal import Tidal; print(Tidal)'
+.venv/bin/python -m tidal.examples.counter --snapshot
+.venv/bin/python -m tidal.examples.snippets --snapshot --filter meeting
 ```
 
 On Windows, use `py -3 -m venv .venv` and replace `.venv/bin/python` with `.venv\Scripts\python.exe`. If you have a single wheel, pass its path to `pip install --no-index --no-deps`.
+
+Both examples ship in the wheel and run outside the SDK. The first preview shows a counter at zero. The second selects **Meeting notes**. In a terminal, omit `--snapshot` to interact. Press Enter or click to increment the counter, or press Enter in the editor to insert the snippet. Esc exits.
+
+To start from a working file, run `.venv/bin/python -c "from tidal.examples import counter; print(counter.__file__)"` and copy the printed file into your project. Use the same Python environment to run your copy.
 
 ### Install directly from a checkout
 

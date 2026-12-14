@@ -57,6 +57,15 @@ class Snapshots(unittest.TestCase):
 
 
 class Pipeline(TerminalTest):
+    def test_terminal_snapshot_is_utf8_with_a_legacy_stdout_encoding(self):
+        self.proc = subprocess.Popen([sys.executable, client, "--snapshot", "--filter", "日本"],
+                                     stdin=subprocess.DEVNULL, stdout=self.slave, stderr=self.slave,
+                                     env=dict(env, PYTHONIOENCODING="ascii"))
+        self.addCleanup(self.reap)
+        self.expect("> 日本語 / Follow-up")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertNotIn(b"\033", self.output)
+
     def test_redirected_draft_is_utf8_without_terminal_output(self):
         from tty_session import attached
 
