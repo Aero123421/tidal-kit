@@ -1,0 +1,259 @@
+"""Single and multiple selections, including real terminal sessions."""
+import os
+import struct
+import sys
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from unittest.mock import patch
+
+import tidal
+from tidal import (
+    Action, App, Choice, Focus, KeyEvent, MouseEvent, MultiPicker, PasteEvent, Picker, Region,
+    TestScreen, Tidal, pick, pick_many,
+)
+
+from .support import legacy_app_api
+
+
+class TestPick(unittest.TestCase):
+    def test_validation_before_terminal_entry(self):
+        for prompt in (pick, pick_many):
+            with self.subTest(prompt=prompt), patch.object(App, "__enter__") as enter:
+                for labels, error in [(iter(()), ValueError), (["a\0b"], ValueError),
+                                      ("abc", TypeError), (["a", 1], TypeError)]:
+                    with self.assertRaises(error):
+                        prompt(labels)
+                with self.assertRaises(TypeError):
+                    prompt(["one"], controlling_tty=1)
+                with self.assertRaises(ValueError):
+                    prompt(["one"], inline_rows=8193)
+                enter.assert_not_called()
+
+    def test_eof_and_terminal_errors(self):
+        for prompt in (pick, pick_many):
+            with self.subTest(prompt=prompt), legacy_app_api() as bind:
+                api = bind.return_value
+                api.tidal_app_open_ex.return_value = None
+                with self.assertRaisesRegex(OSError, "exclusive TTY"):
+                    prompt(["one"])
+                api.tidal_app_open_ex.return_value = 1
+                api.tidal_app_poll.return_value = 0
+                self.assertIsNone(prompt(["one"]))
+                api.tidal_app_close.return_value = 0
+                with patch.object(App, "run", side_effect=lambda draw, update: update(KeyEvent("enter"))):
+                    with self.assertRaisesRegex(OSError, "restore the terminal"):
+                        prompt(["one"])
+
+    def test_resize_and_rejected_paste_block_confirmation(self):
+        def run(draw, update):
+            with TestScreen(4, 1, draw, update) as screen:
+                screen.assert_snapshot("Grow")
+                self.assertIs(screen.feed(b"\r"), Action.IGNORE)
+                screen.resize(40, 6)
+                for data in (b"\n", b"a\nb\r\n", b"\xff", b"x" * 1025):
+                    screen.send(PasteEvent(data))
+                    self.assertIs(screen.feed(b"\r"), Action.REDRAW)
+                    self.assertIn("Input rejected", screen.snapshot())
+                    screen.feed(b"\x15")  # Ctrl+U
+                screen.send(PasteEvent(b"one\n", truncated=True))
+                self.assertIs(screen.feed(b"\r"), Action.REDRAW)
+                self.assertIs(screen.feed(b"\x15\x1b[B\r"), Action.QUIT)
+
+        with legacy_app_api(), patch.object(App, "run", side_effect=run):
+            self.assertEqual(pick(["one", "two"]), 1)
+            self.assertEqual(pick_many(["one", "two"]), (1,))
+
+
+@unittest.skipUnless(sys.platform == "linux", "Requires a Linux controlling PTY")
+class TestPickTerminal(unittest.TestCase):
+    def prompt(self, name, keys, expected, *, cli=True, redirected=True, rows=0):
+        import fcntl
+        import select
+        import signal
+        import subprocess
+        import termios
+        import time
+        from pathlib import Path
+
+        with ExitStack() as stack:
+            master, slave = os.openpty()
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 60, 0, 0))
+            before = termios.tcgetattr(slave)
+            script = f"""
+import fcntl, sys, termios
+from tidal import {name}
+fcntl.ioctl({slave}, termios.TIOCSCTTY, 0)
+labels = sys.stdin.readline().split() if {redirected} else ["Build", "Test", "Test"]
+result = {name}(iter(labels), controlling_tty={redirected}, inline_rows={rows},
+                mode="mono", handle_signals={("cli" if cli else False)!r})
+if result is not None:
+    print(result, file=sys.stdout if {redirected} else sys.stderr)
+"""
+            flag = "-I" if sys.flags.isolated else "-E"
+            pipe = subprocess.PIPE if redirected else slave
+            child = stack.enter_context(subprocess.Popen(
+                [sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                stdin=pipe, stdout=pipe, stderr=subprocess.PIPE, pass_fds=(slave,), start_new_session=True))
+            stack.callback(child.kill)
+            if redirected:
+                child.stdin.write(b"Build Test Test\n")
+                child.stdin.flush()
+            # Wait for the first frame, never race input against raw-mode setup.
+            frame = bytearray()
+            deadline = time.monotonic() + 5
+            while b"Build" not in frame and child.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.fail(f"No prompt in {frame!r}")
+                if select.select([master], [], [], min(remaining, 0.1))[0]:
+                    frame.extend(os.read(master, 4096))
+            if keys is None:
+                child.send_signal(signal.SIGTERM)
+            else:
+                os.write(master, keys)
+            out, err = child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 128 + signal.SIGTERM if keys is None else 0, err)
+            self.assertIn(b"Build", frame)
+            self.assertEqual((out, err), (expected, b"") if redirected else (None, expected))
+            self.assertEqual(termios.tcgetattr(slave), before)
+
+    def test_keyboard_mouse_and_pipeline(self):
+        self.prompt("pick", b"\r", b"0\n")
+        self.prompt("pick", b"\x1b[200~Test\r\n\x1b[201~\x1b[B\r", b"2\n")
+        self.prompt("pick", b"\x1b[<0;3;3M\x1b[<0;3;3m\r", b"1\n")
+        self.prompt("pick_many", b"\x1b[B\x1b[B\tBuild\t\r", b"(0, 2)\n")
+        self.prompt("pick_many", b"\r", b"(0,)\n", rows=3)
+
+    def test_cancellation(self):
+        self.prompt("pick", b"\x03", b"", cli=False, redirected=False)
+        self.prompt("pick_many", b"\t\x03", b"")
+        self.prompt("pick_many", b"\t\x1b", b"")
+        self.prompt("pick_many", b"\t\x1b[200~bad\nline\x1b[201~\r\x03", b"")
+        self.prompt("pick", None, b"")
+
+
+class TestMultiPicker(unittest.TestCase):
+    def test_builtin_picker_rows_need_a_readable_caption(self):
+        enter = KeyEvent("enter")
+        for widget in (Picker, MultiPicker):
+            with self.subTest(widget=widget), widget(["Ready", "      東京", "\u200b"]) as p, Tidal(8, 5) as ui:
+                p.draw(ui)
+                p.handle(MouseEvent("left", "press", 1, 2))
+                self.assertEqual(p.selected, 1)
+                self.assertEqual(p.handle(enter), Choice.IGNORED)
+                p.handle(KeyEvent("down"))
+                self.assertEqual(p.handle(enter), Choice.IGNORED)
+                if widget is MultiPicker:
+                    p.handle(KeyEvent("f2"))
+                    self.assertEqual(p.checked, ())
+                p.handle(KeyEvent("up"))
+                ui.resize(16, 5)
+                p.draw(ui)
+                self.assertIn("東京", ui.snapshot())
+                self.assertEqual(p.handle(enter), Choice.CHOSEN)
+                if widget is MultiPicker:
+                    self.assertEqual(p.checked, (1,))
+
+    def test_filter_checks_include_hidden_rows_in_original_order(self):
+        labels = ["Build", "Deploy 海", "Test", "Deploy 海", "Deploy Paris"]
+        toggle_all = KeyEvent("char", "t", ctrl=True)
+        with MultiPicker(iter(labels)) as p:
+            labels.clear()
+            p.set_checked(4)
+            p.set_checked(0)
+            p.set_checked(0)
+            self.assertEqual((p.checked_count, p.checked, p.selected), (2, (0, 4), 0))
+            self.assertEqual(p.handle(PasteEvent("海".encode())), Choice.CHANGED)
+            self.assertEqual((p.count, p.selected, p.query), (2, 1, "海"))
+            self.assertEqual(p.handle(toggle_all), Choice.CHANGED)
+            self.assertEqual(p.checked, (0, 1, 3, 4))
+            p.handle(toggle_all)
+            self.assertEqual(p.checked, (0, 4))
+            p.set_checked(4, False)
+            p.set_checked(3)
+            self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            result = p.checked
+            p.reset()
+            self.assertEqual((p.checked, p.query, p.selected, p.count), ((), "", 0, 5))
+        self.assertEqual(result, (0, 3))
+
+    def test_keys_mouse_and_rejected_paste(self):
+        with MultiPicker(["Set up", "Set up", "Review"]) as p:
+            def update(event):
+                return Action.QUIT if p.handle(event) is Choice.CHOSEN else Action.REDRAW
+
+            with TestScreen(24, 5, p.draw, update, mode="mono") as scene:
+                scene.feed(b"\t")
+                self.assertEqual((p.checked, p.selected), ((0,), 1))
+                scene.feed(b"\x1b[Z")
+                self.assertEqual((p.checked, p.selected), ((0, 1), 0))
+                scene.feed(b" ")
+                self.assertEqual((p.query, p.count), (" ", 2))
+                scene.send(MouseEvent("left", "press", 1, 2))
+                self.assertEqual(p.checked, (0,))
+                scene.send(PasteEvent(b"x", truncated=True))
+                self.assertEqual(scene.feed(b"\r"), Action.REDRAW)
+                self.assertFalse(scene.done)
+                self.assertEqual((p.query, p.checked), (" ", (0,)))
+                p.reset()
+                scene.feed(b"Review")
+                self.assertEqual(scene.feed(b"\r"), Action.QUIT)
+                self.assertEqual(p.checked, (2,))
+                self.assertTrue(scene.done)
+
+    def test_extend_range_and_confirm_with_no_visible_matches(self):
+        with MultiPicker(["A", "B", "C"]) as p, Tidal(24, 5, mode="mono") as ui:
+            p.draw(ui)
+            p.handle(KeyEvent("down", shift=True))
+            self.assertEqual(p.checked, (0, 1))
+            p.handle(MouseEvent("left", "press", 2, 3, shift=True))
+            self.assertEqual(p.checked, (0, 1, 2))
+            p.handle(KeyEvent("up", shift=True))
+            self.assertEqual(p.checked, (0, 1))
+            p.handle(PasteEvent(b"missing"))
+            p.draw(ui)
+            self.assertIn("2 hidden", ui.snapshot())
+            self.assertIsNone(p.selected)
+            self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            self.assertEqual(p.checked, (0, 1))
+
+    def test_focus_keeps_tab_traversal_and_f2_toggles_in_place(self):
+        with MultiPicker(["one", "two"]) as p, Focus() as focus, Tidal(24, 4) as ui:
+            focus.sync(ui, [Region(1, 0, 0, 24, 3), Region(2, 0, 3, 8, 1)])
+            p.draw(ui, height=3)
+            key = KeyEvent("f2")
+            self.assertEqual(focus.route(key).target, 1)
+            self.assertEqual(p.handle(key), Choice.CHANGED)
+            self.assertEqual((p.checked, p.selected), ((0,), 0))
+            self.assertEqual(focus.route(KeyEvent("tab")).focused, 2)
+            self.assertEqual(p.checked, (0,))
+
+    def test_limits_validation_and_lifetime(self):
+        with MultiPicker([]) as empty:
+            self.assertEqual((empty.selected, empty.checked), (None, ()))
+            self.assertEqual(empty.handle(KeyEvent("enter")), Choice.IGNORED)
+            self.assertEqual(empty.handle(KeyEvent("escape")), Choice.CANCELLED)
+        with self.assertRaises(ValueError):
+            MultiPicker(["x"] * 131073)
+        with MultiPicker(["x"] * 131072) as p:
+            p.set_checked(131071)
+            self.assertTrue(p.is_checked(131071))
+            self.assertFalse(p.is_checked(0))
+            for index in (-1, 131072, 0xFFFFFFFF):
+                with self.assertRaises(ValueError):
+                    p.set_checked(index)
+                with self.assertRaises(ValueError):
+                    p.is_checked(index)
+            with self.assertRaises(TypeError):
+                p.set_checked(0, 1)
+            self.assertEqual(p.checked, (131071,))
+            p.handle(KeyEvent("char", "t", ctrl=True))
+            self.assertEqual(p.checked_count, 131072)
+            self.assertEqual(p.checked[-1], 131071)
+            with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+                pool.submit(p.set_checked, 0).result()
+        with self.assertRaises(RuntimeError):
+            _ = p.checked

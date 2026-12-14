@@ -1,0 +1,575 @@
+"""Layout, overlays, form rows and controls."""
+import copy
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+
+from tidal import (
+    Action, Arrangement, Attr, Cell, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
+    HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent, Picker, Popup, Region, Slider,
+    SliderResult, Split, SplitLayout, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
+    arrange, measure_form_row, measure_hints, place_popup,
+)
+
+
+class TestArrange(unittest.TestCase):
+    def test_resize_keeps_order_and_removes_unused_gaps(self):
+        tracks = [TrackSpec(min=12, max=16, priority=1), TrackSpec(min=24),
+                  TrackSpec(min=10, max=10, priority=2)]
+
+        def layout(width):
+            return arrange((2, 3, width, 8), "columns", 2, iter(tracks))
+
+        hidden = GridRect(0, 0, 0, 0)
+        wide = layout(66)
+        self.assertEqual(wide, Arrangement((GridRect(2, 3, 16, 8), GridRect(20, 3, 36, 8),
+                                            GridRect(58, 3, 10, 8)), True, 3, 2, 0))
+        self.assertEqual(layout(35), Arrangement((hidden, GridRect(2, 3, 24, 8), GridRect(27, 3, 10, 8)),
+                                                  True, 2, 1, 0))
+        self.assertEqual(layout(33), Arrangement((hidden, GridRect(2, 3, 33, 8), hidden), True, 1, 0, 0))
+        self.assertEqual(layout(23), Arrangement((hidden,) * 3, False, 0, 0, 23))
+        with self.assertRaises(AttributeError):
+            wide.rects[0].width = 1
+
+    def test_rows_weights_caps_and_priorities(self):
+        area = [5, 10, 7, 8]
+        rows = arrange(area, "rows", 0, [TrackSpec(min=0, weight=0), TrackSpec(weight=2)])
+        self.assertEqual(rows.rects, (GridRect(5, 10, 7, 3), GridRect(5, 13, 7, 5)))
+        small = TrackSpec(min=3, max=3, priority=1)
+        rows = arrange(area, "rows", 1, [TrackSpec(min=9, priority=255), small, small, small])
+        self.assertEqual([r.height for r in rows.rects], [0, 3, 3, 0])
+        self.assertEqual((rows.shown, rows.gap, rows.spare), (2, 1, 1))
+        for bounds in ((1, 0, 0, 8), (1, 0, 2, 2), (0, 0, 1, 0)):
+            result = arrange(bounds, "rows", 0, [small])
+            self.assertEqual(result, Arrangement((GridRect(0, 0, 0, 0),), False, 0, 0, bounds[3]))
+
+    def test_limits_and_validation(self):
+        tracks = [TrackSpec(weight=65535, priority=255)] * 64
+        result = arrange((0, 8191, 8192, 1), "columns", 8192, tracks)
+        self.assertEqual((result.shown, len(result.rects)), (64, 64))
+        args = dict(bounds=(0, 0, 10, 1), axis="columns", gap=0, tracks=[TrackSpec()])
+        for bad in (dict(bounds=(1, 0, 8192, 1)), dict(axis="x"), dict(gap=8193),
+                    dict(tracks=[]), dict(tracks=tracks + [TrackSpec()])):
+            with self.assertRaises(ValueError):
+                arrange(**{**args, **bad})
+        for invalid in (TrackSpec(min=-1), TrackSpec(max=8193), TrackSpec(min=3, max=2),
+                        TrackSpec(weight=65536), TrackSpec(priority=256)):
+            with self.assertRaises(ValueError):
+                arrange(**{**args, "tracks": [invalid]})
+        for bad in (dict(bounds=(0, 1, 2)), dict(gap=False), dict(tracks=[{}]),
+                    dict(tracks=[TrackSpec(priority=True)]), dict(tracks=[TrackSpec(weight=1.5)])):
+            with self.assertRaises(TypeError):
+                arrange(**{**args, **bad})
+
+
+class TestSplit(unittest.TestCase):
+    def test_drag_rollback_and_narrow_restore(self):
+        split = Split()
+
+        def layout(width=41):
+            return split.layout((5, 2, width, 10), min_first=8, min_second=12,
+                                initial_percent=40, narrow="second")
+
+        self.assertFalse(split.handle(KeyEvent("right"), focused=True))
+        start = layout()
+        self.assertEqual(start, SplitLayout((5, 2, 16, 10), (21, 2, 1, 10), (22, 2, 24, 10)))
+        self.assertFalse(split.handle(KeyEvent("right")))
+        self.assertTrue(split.handle(KeyEvent("right", shift=True), focused=True))
+        self.assertEqual(split.position, 5250)
+        self.assertEqual(layout().first, (5, 2, 21, 10))
+        self.assertTrue(split.handle(MouseEvent("left", "press", 26, 5)))
+        self.assertTrue(split.handle(MouseEvent("left", "move", 100, 5)))
+        self.assertTrue(split.dragging)
+        self.assertEqual(layout().first[2], 28)
+        self.assertEqual(split.position, 7000)
+        self.assertTrue(split.handle(KeyEvent("escape")))
+        self.assertFalse(split.dragging)
+        self.assertEqual(split.position, 5250)
+        small = layout(20)
+        self.assertEqual(small.second, (5, 2, 20, 10))
+        self.assertFalse(small.first[2] or small.divider[2])
+        self.assertEqual(layout().first[2], 21)
+        self.assertTrue(split.handle(KeyEvent("enter"), focused=True))
+        self.assertEqual(split.position, 0)
+        self.assertEqual(layout(), start)
+
+    def test_rows_limits_persistence_and_reset(self):
+        split = Split(3000)
+        area = (2, 3, 4, 11)
+        self.assertEqual(split.layout(area, axis="rows").divider, (2, 6, 4, 1))
+        for key in (KeyEvent("left"), KeyEvent("down", alt=True), KeyEvent("up", ctrl=True)):
+            self.assertFalse(split.handle(key, focused=True))
+        for code, height in (("down", 4), ("home", 1), ("end", 9), ("up", 8)):
+            self.assertTrue(split.handle(KeyEvent(code), focused=True))
+            self.assertEqual(split.layout(area, axis="rows").first[3], height)
+        self.assertTrue(split.handle(MouseEvent("left", "press", 3, 11)))
+        self.assertTrue(split.handle(MouseEvent("left", "move", 3, 7)))
+        self.assertTrue(split.handle(MouseEvent("left", "release", 3, 7)))
+        self.assertFalse(split.dragging)
+        self.assertEqual(split.position, 4000)
+        other = Split(split.position)
+        self.assertEqual(split.layout(area, axis="rows").divider, (2, 7, 4, 1))
+        self.assertTrue(split.handle(MouseEvent("middle", "press", 3, 7)))
+        self.assertEqual(split.position, 0)
+        self.assertEqual(other.layout(area, axis="rows").first[3], 4)
+        other.position = 0
+        self.assertFalse(other.handle(KeyEvent("up"), focused=True))
+        self.assertEqual(other.layout(area, axis="rows").first[3], 5)
+
+    def test_drag_cancellation_and_hidden_area(self):
+        split = Split(5000)
+        area = (0, 0, 11, 3)
+        for cancel in (FocusEvent(False), PasteEvent(b"x"), "resize", "options", "reset"):
+            split.layout(area)
+            split.handle(MouseEvent("left", "press", 5, 1))
+            split.handle(MouseEvent("left", "move", 8, 1))
+            self.assertTrue(split.dragging)
+            self.assertEqual(split.position, 8000)
+            if cancel == "resize":
+                split.layout((8192, 8192, 0, 0))
+                self.assertFalse(split.handle(KeyEvent("home"), focused=True))
+            elif cancel == "options":
+                split.layout(area, min_first=2)
+            elif cancel == "reset":
+                split.position = 5000
+            else:
+                self.assertFalse(split.handle(cancel))
+            self.assertFalse(split.dragging)
+            self.assertEqual(split.position, 5000)
+
+    def test_validation_preserves_state(self):
+        split = Split(9999)
+        area = (8181, 8191, 11, 1)
+        self.assertEqual(split.layout(area).first[2], 9)
+        for value in (-1, True, 10000, 1 << 32):
+            with self.assertRaisesRegex((ValueError, TypeError), "position"):
+                split.position = value
+        for options in (dict(min_first=0), dict(min_second=8193), dict(initial_percent=True),
+                        dict(initial_percent=100), dict(axis="x"), dict(narrow="both")):
+            with self.assertRaisesRegex((ValueError, TypeError), next(iter(options))):
+                split.layout(area, **options)
+        for bad in (None, (1,), (0, 0, 1 << 32, 1), (-1, 0, 1, 1), (8182, 0, 11, 1),
+                    (0, 8192, 1, 1), (0, 0, True, 1)):
+            with self.assertRaisesRegex((TypeError, ValueError), "area"):
+                split.layout(bad)
+        with self.assertRaises(TypeError):
+            split.handle(KeyEvent("home"), focused=1)
+        with self.assertRaises(AttributeError):
+            split.dragging = True
+        with self.assertRaises(TypeError):
+            copy.copy(split)
+        with ThreadPoolExecutor(1) as pool:
+            with self.assertRaises(RuntimeError):
+                pool.submit(split.layout, area).result()
+        self.assertEqual(split.position, 9999)
+        self.assertTrue(split.handle(KeyEvent("home"), focused=True))
+        self.assertEqual(split.layout(area).first[2], 1)
+
+    def test_headless_drag_with_native_widgets(self):
+        split = Split()
+        with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
+            def draw(ui):
+                ui.clear()
+                panes = split.layout((0, 0, ui.width, ui.height), min_first=8,
+                                     min_second=12, initial_percent=40, narrow="second")
+                jobs.draw(ui, *panes.first, focused=False)
+                ui.fill(*panes.divider, "│")
+                log.draw(ui, *panes.second, focused=False)
+
+            def update(event):
+                if split.handle(event, focused=True):
+                    return Action.REDRAW
+
+            with TestScreen(41, 4, draw, update) as screen:
+                self.assertIn("│Build passed", screen.snapshot())
+                screen.feed(b"\x1b[<0;17;2M\x1b[<32;22;2M\x1b[<0;22;2m")
+                self.assertFalse(split.dragging)
+                self.assertEqual(split.position, 5250)
+                self.assertEqual(screen.snapshot().index("│"), 21)
+                screen.resize(20, 4)
+                self.assertNotIn("│", screen.snapshot())
+                self.assertTrue(screen.snapshot().startswith("Build passed"))
+                screen.resize(41, 4)
+                self.assertEqual(screen.snapshot().index("│"), 21)
+                screen.feed(b"\r")
+                self.assertEqual(screen.snapshot().index("│"), 16)
+
+
+class TestTiles(unittest.TestCase):
+    def test_uneven_cards_absolute_hit_and_lifetime(self):
+        with Tidal(18, 7) as ui:
+            area = ui.view(2, 1, 20, 10).bounds
+            page = ui.tiles(area, 11, min_width=4, min_height=2, gap_x=1, gap_y=1, first=1, reveal=10)
+        self.assertEqual(page.area, GridRect(2, 1, 16, 6))
+        self.assertEqual((page.first, page.end, page.columns, page.rows), (6, 11, 3, 2))
+        self.assertEqual((page.gap_x, page.gap_y, page.count), (1, 1, 11))
+        self.assertEqual(page.rect(6), GridRect(2, 1, 4, 2))
+        self.assertEqual(page.rect(10), GridRect(7, 4, 5, 3))
+        self.assertIsNone(page.rect(5))
+        self.assertIsNone(page.rect(11))
+        for i in range(page.first, page.end):
+            x, y, w, h = page.rect(i)
+            self.assertEqual(page.hit(x, y), i)
+            self.assertEqual(page.hit(x + w - 1, y + h - 1), i)
+        for miss in ((1, 1), (6, 1), (2, 3), (13, 4), (18, 5)):
+            self.assertIsNone(page.hit(*miss))
+        with self.assertRaises(AttributeError):
+            page.first = 0
+        with self.assertRaises(RuntimeError):
+            ui.tiles(area, 2, min_width=4, min_height=2)
+
+    def test_navigation_and_reflow(self):
+        page = Tiles((0, 0, 12, 4), 11, min_width=1, min_height=1, max_columns=3, max_rows=2, first=5)
+        self.assertEqual((page.first, page.end), (3, 9))
+        for start, key, target in ((1, "left", 0), (2, "right", None), (3, "left", None),
+                                   (1, "page_down", 7), (5, "page_up", 2), (8, "down", 10),
+                                   (8, "page_down", 10), (4, "end", 10), (8, "home", 0),
+                                   (10, "down", None), (11, "up", None), (0, "tab", None)):
+            self.assertEqual(page.step(start, key), target, (start, key))
+        resized = Tiles((0, 0, 8, 2), 11, min_width=4, min_height=1,
+                        first=page.first, reveal=page.step(8, "down"))
+        self.assertEqual((resized.first, resized.end), (8, 11))
+        self.assertEqual(resized.rect(10), GridRect(0, 1, 4, 1))
+
+    def test_capacity_empty_and_large_counts(self):
+        for count in (0, 1):
+            page = Tiles([0, 0, 12, 6], count, min_width=4, min_height=3)
+            self.assertEqual((page.columns, page.rows, page.first, page.end), (3, 2, 0, count))
+            self.assertEqual(page.hit(0, 0), 0 if count else None)
+            self.assertIsNone(page.hit(5, 2))
+        for width, height in ((0, 2), (2, 0)):
+            page = Tiles((0, 0, width, height), 10, min_width=1, min_height=1, reveal=9)
+            self.assertEqual((page.columns, page.rows, page.first, page.end), (0, 0, 0, 0))
+            self.assertIsNone(page.step(0, "end"))
+        limit = 2**32 - 1
+        page = Tiles((8191, 8191, 1, 1), limit, min_width=10, min_height=6, first=limit)
+        self.assertEqual((page.first, page.end), (limit - 1, limit))
+        self.assertEqual(page.hit(8191, 8191), limit - 1)
+        self.assertEqual(page.step(0, "end"), limit - 1)
+        self.assertEqual(page.rect(limit - 1), page.area)
+
+    def test_validation(self):
+        args = dict(area=(1, 0, 8, 4), count=8, min_width=2, min_height=2)
+        for bad in (dict(area=(1, 0, 8192, 1)), dict(min_width=0), dict(min_height=-1),
+                    dict(max_columns=8193), dict(gap_x=-1), dict(count=2**32), dict(first=-1),
+                    dict(reveal=2**32 - 1)):
+            with self.assertRaises(ValueError):
+                Tiles(**{**args, **bad})
+        with self.assertRaises(TypeError):
+            Tiles(**args, gap_y=False)
+        page = Tiles(**args)
+        with self.assertRaises(TypeError):
+            page.hit(True, 0)
+        with self.assertRaises(ValueError):
+            page.rect(-1)
+        with self.assertRaises(ValueError):
+            page.step(0, "diagonal")
+
+
+class TestPopup(unittest.TestCase):
+    def test_clipping_and_candidates(self):
+        bounds = (2, 3, 22, 10)
+        anchor = GridRect(20, 11, 3, 1)
+        self.assertEqual(place_popup(bounds, anchor, 9, 4), Popup(GridRect(15, 7, 9, 4), "above"))
+        self.assertIsNone(place_popup(bounds, anchor, 9, 4, policy="fixed", gap=1))
+        self.assertEqual(place_popup(bounds, (3, 6, 3, 3), 9, 5, gap=1, align="center", policy="around"),
+                         Popup(GridRect(7, 5, 9, 5), "right"))
+        self.assertEqual(place_popup(bounds, (0, 0, 6, 5), 2, 1, align="end"),
+                         Popup(GridRect(4, 5, 2, 1), "below"))
+        self.assertEqual(place_popup(bounds, anchor, 40, 20, side="right", gap=1),
+                         Popup(GridRect(2, 3, 17, 10), "left"))
+        self.assertIsNone(place_popup(bounds, (0, 0, 2, 3), 1, 1))
+        self.assertIsNone(place_popup(bounds, anchor, 0, 1))
+        self.assertIsNone(place_popup(bounds, bounds, 1, 1, policy="around"))
+
+    def test_limits(self):
+        area = (0, 0, 2, 1)
+        for bad in ((8192, 0, 1, 0), (0, 2, 1, 8191), (-1, 0, 1, 1), (0, 0, 1, True), (1,)):
+            with self.assertRaises((TypeError, ValueError)):
+                place_popup(area, bad, 1, 1)
+            with self.assertRaises((TypeError, ValueError)):
+                place_popup(bad, area, 1, 1)
+        for bad in (dict(width=-1), dict(height=8193), dict(width=1.0), dict(gap=2**32),
+                    dict(gap=True), dict(side="bottom"), dict(align="middle"), dict(policy=0)):
+            with self.assertRaisesRegex((TypeError, ValueError), next(iter(bad))):
+                place_popup(area, area, **{"width": 2, "height": 1, **bad})
+
+    def test_tooltip_tracks_current_frame(self):
+        pointer = None
+        hint = "F5 to refresh"
+        with Focus() as focus:
+            def update(event):
+                nonlocal pointer
+                if isinstance(event, MouseEvent):
+                    pointer = (event.x, event.y)
+                    return Action.REDRAW
+
+            def draw(ui):
+                ui.clear()
+                help_key = Region(1, max(0, ui.width - 3), ui.height - 1, 3, 1)
+                focus.sync(ui, [help_key])
+                ui.text(help_key.x, help_key.y, "[?]")
+                if pointer and focus.hit(*pointer) == help_key.id:
+                    width = ui.measure(hint)
+                    tip = place_popup((0, 0, ui.width, ui.height), help_key.area, width, 1)
+                    if tip and tip.area.width == width:
+                        ui.wrapped_text(*tip.area, hint, attrs=Attr.REVERSE)
+
+            with TestScreen(16, 2, draw, update) as screen:
+                screen.send(MouseEvent("none", "move", 14, 1))
+                screen.assert_snapshot("   F5 to refresh\n             [?]")
+                self.assertEqual(screen.cell_at(3, 0).attrs, Attr.REVERSE)
+                screen.resize(20, 2)
+                self.assertNotIn(hint, screen.snapshot())
+                screen.send(MouseEvent("none", "move", 17, 1))
+                self.assertIn(hint, screen.snapshot())
+                screen.resize(20, 1)
+                screen.send(MouseEvent("none", "move", 17, 0))
+                screen.assert_snapshot("                 [?]")
+                screen.resize(6, 2)
+                screen.send(MouseEvent("none", "move", 4, 1))
+                screen.assert_snapshot("      \n   [?]")
+
+
+class TestFormRow(unittest.TestCase):
+    def test_nested_layout_matches_measurement(self):
+        options = dict(message="検証中", status="pending", min_input=8)
+        stacked = FormLayout((2, 0, 4, 1), (0, 1, 14, 1), (8, 0, 6, 1), (0, 0, 1, 1),
+                             3, True, False, False)
+        inline = FormLayout((0, 0, 4, 1), (7, 0, 8, 1), (7, 1, 8, 1), (5, 0, 1, 1),
+                            2, False, False, False)
+        with Tidal(18, 4) as ui:
+            for width, layout, cursor in ((14, stacked, (6, 2)), (15, inline, (10, 1))):
+                ui.fill(0, 0, 18, 4, ".")
+                ui.set_text_cursor(*cursor)
+                view = ui.view(1, 1, width + 1, 2)
+                actual = view.form_row(1, 0, 50, 5, "名前", **options)
+                self.assertEqual(actual, layout)
+                self.assertEqual(measure_form_row("名前".encode(), width, 2, **options), layout)
+                self.assertEqual(measure_form_row("名前", width, 0, **options).height, layout.height)
+                self.assertEqual(ui.text_cursor, cursor)
+                self.assertEqual(ui.cell_at(*cursor).text, ".")
+                expected = (["..~ 名前  検証中..", "." * 18] if layout.stacked else
+                            ["..名前 ~ .........", "..       検証中  ."])
+                self.assertEqual(ui.snapshot().splitlines(), ["." * 18, *expected, "." * 18])
+            ui.resize(4, 2)
+            with self.assertRaises(RuntimeError):
+                view.form_row(0, 0, 4, 1, "old")
+
+    def test_alignment_and_reserved_message(self):
+        theme = Theme.HIGH_CONTRAST_LIGHT
+        with Tidal(24, 2, mode="mono") as ui:
+            fixed = dict(label_width=6, reserve_message=True, theme=theme)
+            for status, mark in (("invalid", "!"), ("valid", "+"), ("pending", "~"), ("normal", "")):
+                row = ui.form_row(0, 0, 24, 2, "ID", message="Check" if mark else "", status=status, **fixed)
+                self.assertEqual(row.height, 2)
+                self.assertEqual(row.input, (9, 0, 15, 1))
+                self.assertEqual(row.message, (9, 1, 15, 1))
+                self.assertEqual(ui.cell_at(7, 0).text, mark or " ")
+                if mark:
+                    self.assertEqual(row.marker, (7, 0, 1, 1))
+                    self.assertEqual(ui.cell_at(7, 0).fg, theme.accent)
+                    self.assertEqual(bool(ui.cell_at(7, 0).attrs & Attr.REVERSE), status == "invalid")
+                else:
+                    self.assertEqual(row.marker, (0, 0, 0, 0))
+                    self.assertNotIn("Check", ui.snapshot())
+            self.assertEqual(ui.form_row(0, 0, 24, 2, "Name", **fixed).input, row.input)
+            self.assertTrue(measure_form_row("Name", 18, 2).stacked)
+            self.assertFalse(measure_form_row("Name", 19, 2).stacked)
+
+    def test_small_and_invalid_rows(self):
+        with Tidal(8, 2) as ui:
+            row = ui.form_row(0, 0, 2, 1, "ID", message="Error", status="invalid")
+            self.assertEqual(row.input, (0, 0, 2, 1))
+            self.assertTrue(row.label_clipped and row.message_clipped)
+            self.assertEqual(row.marker[2], 0)
+            self.assertEqual(measure_form_row("x", 0, 2).height, 0)
+            ui.text(0, 0, "original")
+            ui.render()
+            for options in (dict(status="ok"), dict(status=1), dict(reserve_message=1), dict(min_input=True),
+                            dict(label_width=-1), dict(min_input=2**32), dict(message=b"\xff"),
+                            dict(message="x" * (1 << 20))):
+                with self.assertRaises((ValueError, TypeError)):
+                    ui.form_row(0, 0, 8, 2, "a", **options)
+            self.assertEqual(ui.render(), b"")
+            with self.assertRaises(ValueError):
+                measure_form_row(b"\xff", 10, 2)
+            with self.assertRaises(ValueError):
+                measure_form_row("x", 8193, 1)
+            with self.assertRaises(ValueError):
+                measure_form_row("x", 1, 8193)
+
+
+class TestHints(unittest.TestCase):
+    hints = [Hint("F1", "Help", ""), Hint("海", "Open", "", 10), Hint("q", "Quit")]
+
+    def test_priority_and_compact_fallback(self):
+        hidden = HintSpan(0, 0, False)
+        self.assertEqual(measure_hints(self.hints, 2),
+                         HintLayout(1, 2, (hidden, HintSpan(0, 2, True), hidden)))
+        self.assertEqual(measure_hints(self.hints, 1).shown, 0)
+        self.assertEqual(measure_hints([Hint("q", "Quit")], 1).shown, 0)
+        self.assertEqual(measure_hints([Hint("q", "Quit", "")], 1).shown, 1)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 1).hit(0), 0)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 10, gap=0).width, 3)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 10, gap=0xFFFFFFFF).width, 10)
+        for width in range(26):
+            for align in ("left", "center", "right"):
+                with Tidal(26, 1) as ui:
+                    expected = measure_hints(self.hints, width, align=align)
+                    self.assertEqual(ui.hints(0, 0, width, iter(self.hints), align=align), expected)
+
+    def test_pressed_style_retains_local_hit_ranges(self):
+        with Tidal(16, 3) as ui:
+            ui.fill(0, 0, 16, 3, ".")
+            pane = ui.view(2, 1, 12, 2)
+            geom = pane.hints(1, 0, 24, self.hints, theme=Theme.DUSK)
+            self.assertEqual(geom, HintLayout(2, 11, (HintSpan(0, 2, True),
+                                                      HintSpan(4, 7, False), HintSpan(0, 0, False))))
+            self.assertEqual(ui.snapshot().splitlines(), ["." * 16, "...F1  海 Open..", "." * 16])
+            self.assertEqual(ui.cell_at(7, 1).fg, Theme.DUSK.fg)
+            self.assertEqual(ui.cell_at(10, 1).fg, Theme.DUSK.muted)
+            self.assertEqual(pane.hints(1, 0, 24, self.hints, pressed=1, key_fg=1, key_bg=2,
+                                        key_attrs=Attr.DIM, label_fg=3, label_bg=4, label_attrs=0), geom)
+            held = Attr.REVERSE | Attr.UNDERLINE
+            self.assertEqual(ui.cell_at(7, 1), Cell("海", 2, 1, 2, held | Attr.DIM))
+            self.assertEqual(ui.cell_at(10, 1), Cell("O", 1, 3, 4, held))
+            self.assertEqual(ui.hints(0, 3, 10, self.hints).shown, 0)
+            self.assertEqual(pane.hints(1, 0, 11, []), HintLayout(0, 0, ()))
+            self.assertEqual(ui.snapshot().splitlines()[1], "..." + " " * 11 + "..")
+        self.assertEqual([geom.hit(i) for i in (-1, 0, 1, 2, 3, 4, 5, 10, 11)],
+                         [None, 0, 0, None, None, 1, 1, 1, None])
+        with self.assertRaises(TypeError):
+            geom.hit(False)
+
+    def test_unicode_and_borrowed_text(self):
+        with Tidal(7, 1) as ui:
+            hints = [Hint("👩‍💻", "日本語", "e\u0301")]
+            geom = ui.hints(0, 0, 7, hints, align="right")
+            self.assertEqual(geom.spans, (HintSpan(3, 4, True),))
+            self.assertEqual(ui.snapshot(), "   👩‍💻 e\u0301")
+            self.assertIsNone(geom.hit(2))
+            self.assertEqual(geom.hit(4), 0)
+            self.assertEqual(measure_hints([Hint("a")] * 64, 8192).shown, 64)
+
+            def resize():
+                yield Hint("q", "Quit")
+                ui.resize(8, 2)
+
+            with self.assertRaises(RuntimeError):
+                ui.view(0, 0, 7, 1).hints(0, 0, 7, resize())
+
+    def test_invalid_hints_never_replace_the_row(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for items in ([Hint("a")] * 65, ["q"], [Hint("F1", compact=False)], [Hint("q", b"Quit")],
+                          [Hint("q", priority=True)], [Hint("q", priority=256)], [Hint("q", priority=-1)],
+                          [Hint("q", "x" * (1 << 20))], [Hint("\ud800")]):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hints(0, 0, 8, items)
+            for options in (dict(pressed=True), dict(pressed=3), dict(pressed=-1), dict(gap=True),
+                            dict(gap=-1), dict(align="end"), dict(label_fg=-1), dict(key_bg=1 << 24),
+                            dict(key_attrs=64), dict(label_attrs=False)):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hints(0, 0, 8, self.hints, **options)
+            self.assertEqual(ui.snapshot(), "original")
+            with self.assertRaises(ValueError):
+                measure_hints([], 8193)
+            with self.assertRaises(TypeError):
+                measure_hints([], True)
+
+
+class TestSlider(unittest.TestCase):
+    def test_keyboard_wheel_and_vertical_track(self):
+        s = Slider(101, 50)
+        self.assertEqual((s.maximum, s.page, s.fraction), (101, 11, 50 / 101))
+        for key, expected in (("right", 51), ("down", 50), ("page_up", 61),
+                              ("page_down", 50), ("end", 101), ("home", 0)):
+            self.assertEqual(s.handle(KeyEvent(key)), SliderResult.CHANGED)
+            self.assertEqual(s.value, expected)
+        s.handle(KeyEvent("up", shift=True))
+        self.assertEqual(s.value, 11)
+        self.assertEqual(s.sync((2, 3, 1, 6), axis="rows"), SliderResult.IGNORED)
+        self.assertEqual(s.handle(MouseEvent("wheel_up", "press", 3, 3)), SliderResult.IGNORED)
+        for wheel, expected in (("wheel_up", 12), ("wheel_right", 13),
+                                ("wheel_down", 12), ("wheel_left", 11)):
+            self.assertEqual(s.handle(MouseEvent(wheel, "press", 2, 3)), SliderResult.CHANGED)
+            self.assertEqual(s.value, expected)
+        s.handle(MouseEvent("left", "press", 2, 8))
+        self.assertEqual(s.value, 0)
+        self.assertEqual(s.handle(MouseEvent("left", "release", 2, 3)), SliderResult.CHANGED)
+        self.assertEqual(s.fraction, 1.0)
+
+    def test_clip_preview_and_rollback(self):
+        s = Slider(100, 25, page=5)
+        press = MouseEvent("left", "press", 9, 2)
+        with Tidal(15, 4, mode="mono") as ui:
+            def draw():
+                return s.draw(ui, 4, 2, 100, 1, focused=False, theme=Theme.HIGH_CONTRAST_LIGHT)
+
+            self.assertEqual(draw(), SliderResult.IGNORED)
+            self.assertEqual(ui.cell_at(7, 2).text, "●")
+            for interrupt in (FocusEvent(False), KeyEvent("escape")):
+                self.assertEqual(s.handle(press), SliderResult.PREVIEW)
+                self.assertEqual((s.value, s.dragging), (50, True))
+                self.assertEqual(draw(), SliderResult.IGNORED)
+                self.assertEqual(ui.cell_at(9, 2).text, "◆")
+                self.assertTrue(s.dragging)
+                s.handle(KeyEvent("end"))
+                self.assertEqual(s.value, 50)
+                self.assertEqual(s.handle(interrupt), SliderResult.CANCELLED)
+                self.assertEqual((s.value, s.dragging), (25, False))
+            s.handle(press)
+            ui.resize(12, 4)
+            self.assertEqual(draw(), SliderResult.CANCELLED)
+            self.assertEqual(s.value, 25)
+        s.sync((4, 2, 11, 1))
+        s.handle(press)
+        self.assertEqual(s.handle(MouseEvent("left", "release", 100, 7)), SliderResult.CHANGED)
+        self.assertEqual((s.value, s.dragging), (100, False))
+        s.handle(press)
+        self.assertEqual(s.sync((4, 2, 0, 1)), SliderResult.CANCELLED)
+        self.assertEqual(s.handle(press), SliderResult.IGNORED)
+        self.assertEqual(s.value, 100)
+
+    def test_pixel_drag_and_stale_scale(self):
+        s = Slider(87, 20)
+        s.sync((4, 1, 11, 1))
+        press = MouseEvent("left", "press", 4, 1, pixel=MousePixel(35, 16, 8, 16))
+        s.handle(press)
+        self.assertEqual(s.value, 3)
+        move = replace(press, kind="move", pixel=MousePixel(36, 16, 8, 16))
+        s.handle(move)
+        self.assertEqual(s.value, 4)
+        changed = replace(move, pixel=MousePixel(40, 16, 10, 16))
+        self.assertEqual(s.handle(changed), SliderResult.CANCELLED)
+        self.assertEqual(s.value, 20)
+        s.handle(press)
+        self.assertEqual(s.cancel(), SliderResult.CANCELLED)
+        self.assertEqual(s.cancel(), SliderResult.IGNORED)
+        s.set(45)
+        thumb = MouseEvent("left", "press", 9, 1)
+        s.handle(thumb)
+        s.handle(replace(thumb, kind="release"))
+        self.assertEqual(s.value, 45)
+
+    def test_validations_lifetime_and_explicit_set(self):
+        for args in ((0,), (2**31,), (10, 11), (10, 1, 11)):
+            with self.assertRaises(ValueError):
+                Slider(*args)
+        s = Slider(100, 25)
+        s.sync((0, 0, 11, 1))
+        s.handle(MouseEvent("left", "press", 0, 0))
+        for invalid in (lambda: s.set(101), lambda: s.sync((8192, 0, 1, 1)),
+                        lambda: s.sync((0, 0, 2048, 1024)), lambda: s.sync((0, 0, 1, 1), axis="x"),
+                        lambda: s.handle(MouseEvent("left", "move", 0, 0,
+                                                    pixel=MousePixel(0, 0, 65536, 8)))):
+            with self.assertRaises(ValueError):
+                invalid()
+            self.assertEqual((s.value, s.dragging), (0, True))
+        s.set(10)
+        self.assertEqual((s.value, s.dragging), (10, False))
+        with self.assertRaises(TypeError):
+            copy.copy(s)
+        with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+            pool.submit(s.set, 9).result()

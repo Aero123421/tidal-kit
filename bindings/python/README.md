@@ -4,6 +4,11 @@
 
 Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
 
+- **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
+- **Run and test** · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
+- **Build a view** · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
+- **Draw** · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
+
 ## Generate a local app
 
 From the extracted full SDK root, use 64-bit Python 3.9+ with `ctypes`. On Windows x64 use `python` in place of `python3`. Choose a new directory. The test and snapshot run without a terminal or pip install.
@@ -1331,6 +1336,10 @@ With all four targets in `dist/`, package their shared libraries. The second com
 python3 bindings/python/build_wheels.py --prefix dist
 python3 bindings/python/test_tidal.py
 ```
+
+The [binding tests](test_tidal.py) are grouped by API in [`tidal_tests/`](tidal_tests/).
+Run a single class with `python3 bindings/python/test_tidal.py TestVectorPath`.
+Use `python3 -m unittest discover -s bindings/python` to include the counter and snippets starter tests.
 
 ## Practical limits
 
