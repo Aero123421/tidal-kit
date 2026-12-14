@@ -814,6 +814,44 @@ up to 1,048,576 labels and 64 MiB of data including embedded NULs and
 newlines. Invalid label bytes never match. Use display-safe labels when
 showing arbitrary records.
 
+## Show a virtual grid of cards
+
+For a launcher or contact sheet, store a `tidal.Tiles` snapshot, a scroll
+anchor (`first`) and a selected index on your model. Use the absolute
+bounds from the current draw. The layout keeps no per-item data, so you
+only fetch labels or thumbnails for the visible range.
+
+```go
+func (m *model) drawCards(s *tidal.Surface, area tidal.Rect) error {
+    page, err := tidal.LayoutTiles(area, len(m.labels), tidal.TileOptions{
+        MinWidth: 14, MinHeight: 3, GapX: 1, GapY: 1,
+        First: m.first, Reveal: &m.selected,
+    })
+    if err != nil {
+        return err
+    }
+    theme := tidal.DefaultTheme()
+    for i := page.First(); i < page.End(); i++ {
+        card, _ := page.Rect(i) // Every index in this range is visible.
+        if err := s.Button(card, m.labels[i], i == m.selected, theme); err != nil {
+            return err
+        }
+    }
+    m.tiles = page
+    if page.Rows() > 0 {
+        m.first = page.First()
+    }
+    return nil
+}
+```
+
+For an unmodified navigation key, use `next, ok := m.tiles.Step(m.selected, e.Code)`.
+For a pointer press, use `next, ok := m.tiles.Hit(e.X, e.Y)` with absolute
+cell coordinates. If `ok`, set `m.selected = next` and request a redraw.
+`Step` works beyond the current page. Passing `Reveal` scrolls the selection
+into view. Leave it nil to scroll independently. If the data changes, update
+the selection and repaint before using the snapshot for more input.
+
 ## Select cells in a data grid
 
 Keep your rows in Go. [DataGrid](grid.go) asks for just the visible cells

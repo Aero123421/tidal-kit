@@ -13,6 +13,26 @@ static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tida
     return out;
 }
 
+typedef struct { tidal_tiles tiles; uint32_t ok; } go_tiles_result;
+static go_tiles_result go_tiles_layout(tidal_rect area, uint32_t count, tidal_tile_options opts,
+        uint32_t first, uint32_t reveal) {
+    go_tiles_result out = {0};
+    out.ok = tidal_tiles_layout(&area, count, &opts, first, reveal, &out.tiles);
+    return out;
+}
+typedef struct { tidal_rect area; uint32_t ok; } go_tile_rect;
+static go_tile_rect go_tiles_rect(tidal_tiles tiles, uint32_t index) {
+    go_tile_rect out = {0};
+    out.ok = tidal_tiles_rect(&tiles, index, &out.area);
+    return out;
+}
+static uint32_t go_tiles_hit(tidal_tiles tiles, uint32_t x, uint32_t y) {
+    return tidal_tiles_hit(&tiles, x, y);
+}
+static uint32_t go_tiles_step(tidal_tiles tiles, uint32_t index, uint32_t code) {
+    return tidal_tiles_step(&tiles, index, code);
+}
+
 // Keep transient rectangles and themes on the C stack for form controls.
 static uint32_t go_label_style(void *ctx, tidal_rect area, const char *text, uint32_t len,
         uint32_t align, uint32_t fg, uint32_t bg, uint32_t attrs) {
@@ -127,6 +147,110 @@ func PlacePopup(bounds, anchor Rect, opts PopupOptions) (popup Popup, visible bo
 	}
 	popup = Popup{Area: rectFrom(out.popup.area), Side: PopupSide(out.popup.side)}
 	return popup, popup.Area.Width > 0 && popup.Area.Height > 0, nil
+}
+
+// TileOptions describes a grid of cards in cells. Both minimums must be
+// positive. Each size, gap and cap is at most MaxAxis. A zero cap is
+// unlimited. If the area is smaller than one card, the card shrinks to fit.
+type TileOptions struct {
+	MinWidth, MinHeight int
+	GapX, GapY          int
+	MaxColumns, MaxRows int
+	First               int  // Preferred first item, aligned down to a row and clamped to the last page.
+	Reveal              *int // Optional item to bring into view, clamped to the last item.
+}
+
+// Tiles is a read-only snapshot of a virtual grid. It stores no items and
+// retains no pointers. Paint only [First(), End()). The zero value is empty.
+type Tiles struct{ layout C.tidal_tiles }
+
+// LayoutTiles fits count items into an absolute rectangle. Pass the previous
+// First as a scroll anchor on resize. Reveal shifts the page just enough to
+// show an item. A zero width or height disables painting and navigation.
+// Rectangle endpoints must be in 0..MaxAxis. Count and First are in
+// 0..2^32-1. Reveal, if present, is in 0..2^32-2.
+func LayoutTiles(area Rect, count int, opts TileOptions) (Tiles, error) {
+	if !area.valid() || uint64(count) > math.MaxUint32 || uint64(opts.First) > math.MaxUint32 ||
+		!valid(opts.MinWidth, opts.MinHeight, opts.GapX, opts.GapY, opts.MaxColumns, opts.MaxRows) {
+		return Tiles{}, ErrRange
+	}
+	reveal := C.uint32_t(C.TIDAL_TILE_NONE)
+	if opts.Reveal != nil {
+		index := *opts.Reveal
+		if uint64(index) >= math.MaxUint32 {
+			return Tiles{}, ErrRange
+		}
+		reveal = C.uint32_t(index)
+	}
+	out := C.go_tiles_layout(area.native(), C.uint32_t(count), C.tidal_tile_options{
+		min_width: C.uint32_t(opts.MinWidth), min_height: C.uint32_t(opts.MinHeight),
+		gap_x: C.uint32_t(opts.GapX), gap_y: C.uint32_t(opts.GapY),
+		max_columns: C.uint32_t(opts.MaxColumns), max_rows: C.uint32_t(opts.MaxRows),
+	}, C.uint32_t(opts.First), reveal)
+	if out.ok != 1 {
+		return Tiles{}, ErrRange
+	}
+	return Tiles{layout: out.tiles}, nil
+}
+
+// Area returns the absolute grid bounds.
+func (t Tiles) Area() Rect { return rectFrom(t.layout.area) }
+
+// Count returns the total item count, including items off screen.
+func (t Tiles) Count() int { return int(t.layout.count) }
+
+// First returns the first visible item index.
+func (t Tiles) First() int { return int(t.layout.first) }
+
+// End returns the exclusive end of the visible range.
+func (t Tiles) End() int { return int(t.layout.end) }
+
+// Columns returns the number of columns that fit, including empty slots.
+func (t Tiles) Columns() int { return int(t.layout.columns) }
+
+// Rows returns the number of rows that fit, including empty slots.
+func (t Tiles) Rows() int { return int(t.layout.rows) }
+
+// GapX returns the horizontal gap in cells.
+func (t Tiles) GapX() int { return int(t.layout.gap_x) }
+
+// GapY returns the vertical gap in cells.
+func (t Tiles) GapY() int { return int(t.layout.gap_y) }
+
+// Rect returns the absolute cells occupied by a visible item.
+func (t Tiles) Rect(index int) (Rect, bool) {
+	if index < 0 || index >= t.Count() {
+		return Rect{}, false
+	}
+	out := C.go_tiles_rect(t.layout, C.uint32_t(index))
+	return rectFrom(out.area), out.ok == 1
+}
+
+func tileIndex(id C.uint32_t) (int, bool) {
+	if id == C.TIDAL_TILE_NONE {
+		return 0, false
+	}
+	return int(id), true
+}
+
+// Hit returns the item under an absolute cell. Gutters and empty slots miss.
+func (t Tiles) Hit(x, y int) (int, bool) {
+	if !valid(x, y) {
+		return 0, false
+	}
+	return tileIndex(C.go_tiles_hit(t.layout, C.uint32_t(x), C.uint32_t(y)))
+}
+
+// Step moves from any valid index, even off screen. Arrows never wrap.
+// PageUp and PageDown move by the row capacity. Vertical moves preserve
+// the column when possible. Home and End select the first and last item.
+// It returns false when there is no change. Pass the new index as Reveal
+// on the next layout to scroll it into view.
+func (t Tiles) Step(index int, code KeyCode) (int, bool) {
+	if index < 0 || index >= t.Count() {
+		return 0, false
+	}
+	return tileIndex(C.go_tiles_step(t.layout, C.uint32_t(index), C.uint32_t(code)))
 }
 
 // ColorScale samples 1..256 evenly spaced RGB stops in OKLab and returns
