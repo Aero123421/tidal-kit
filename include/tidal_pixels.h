@@ -278,8 +278,30 @@ uint32_t tidal_pixels_mask(tidal_pixels_ctx *ctx, const uint8_t *data, uint32_t 
                            uint32_t w, uint32_t h, int32_t x, int32_t y,
                            uint32_t rgb, uint32_t alpha);
 
-/* UTF-8 text up to 4096 bytes. Advance in pixels, -1 on rejection.
- * size 1..256 px, bold 0 or 1, tracking -64..64 px. Position is top-left. */
+/* Optional fallback for labels outside the built-in face. Install a copy of
+ * a TKA1 file (up to 16 MiB). Clear with NULL,0. Returns 1 on success.
+ * On failure (0) the previous atlas remains installed. The copy belongs to
+ * this surface through resizes and PNG loads until cleared or replaced.
+ * Both weights use masks at exact matching pixel sizes. */
+uint32_t tidal_pixels_set_atlas(tidal_pixels_ctx *ctx, const uint8_t *data, uint32_t len);
+
+/* Bounds relative to a pen at the top of the em at (0,0), ignoring clip
+ * and opacity. They enclose the outline control points and mask rectangles.
+ * All four edges are zero for empty ink. Space contributes to advance.
+ * Baseline is the y offset. fallback counts matched masks, missing counts
+ * replacement glyphs. Use NULL ctx to measure the built-in face alone.
+ * Returns 1 on success or 0 without writing out on failure. */
+typedef struct tidal_text_metrics {
+    float advance, baseline, left, top, right, bottom;
+    uint32_t fallback, missing;
+} tidal_text_metrics;
+uint32_t tidal_pixels_metrics(const tidal_pixels_ctx *ctx, const char *value, uint32_t len,
+                              float size, uint32_t bold, float tracking, tidal_text_metrics *out);
+
+/* UTF-8 text up to 4096 bytes. Nonnegative advance in pixels, -1 on rejection.
+ * size 1..256 px, bold 0 or 1, tracking -64..64 px. Position is top-left.
+ * measure uses only the built-in face. For text on a surface with an atlas
+ * pass that surface to tidal_pixels_metrics and use its advance. */
 float tidal_pixels_measure(const char *value, uint32_t len, float size, uint32_t bold,
                            float tracking);
 float tidal_pixels_text(tidal_pixels_ctx *ctx, float x, float y, const char *value,

@@ -4,6 +4,7 @@
 const std = @import("std");
 const raster = @import("raster.zig");
 const Canvas = raster.Canvas;
+pub const PackedAtlas = @import("packed_atlas.zig");
 
 pub const Style = struct {
     /// Pixels per em. Accepted range 1..256.
@@ -44,12 +45,49 @@ pub const Fallback = struct {
 /// Top of the em line box, not the baseline. Returns the logical advance in pixels.
 pub fn text(c: Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
     if (!std.math.isFinite(x) or !std.math.isFinite(y)) return 0;
-    return layout(c, x, y, str, s);
+    return layout(c, x, y, str, s, null);
 }
 
 /// The same kerning, tracking and fallback decisions as text().
 pub fn width(str: []const u8, s: Style) f32 {
-    return layout(null, 0, 0, str, s);
+    return layout(null, 0, 0, str, s, null);
+}
+
+/// Single-line geometry at (0,0), independent of opacity and clipping.
+/// Bounds enclose outline control points and the rectangles of raster masks.
+/// Space contributes to advance. Without ink all four edges are zero.
+pub const Metrics = extern struct {
+    advance: f32 = 0,
+    baseline: f32 = 0,
+    left: f32 = 0,
+    top: f32 = 0,
+    right: f32 = 0,
+    bottom: f32 = 0,
+    /// External masks found at this size.
+    fallback: u32 = 0,
+    /// Scalars drawn as the replacement glyph.
+    missing: u32 = 0,
+
+    fn include(self: *Metrics, x: f32, y: f32) void {
+        self.left = @min(self.left, x);
+        self.top = @min(self.top, y);
+        self.right = @max(self.right, x);
+        self.bottom = @max(self.bottom, y);
+    }
+};
+
+/// Use width for just the advance. This also visits the glyph outlines.
+/// Mask positions round to full pixels. Leave a pixel of padding when positioning.
+pub fn metrics(str: []const u8, s: Style) Metrics {
+    var m = Metrics{ .left = std.math.inf(f32), .top = std.math.inf(f32), .right = -std.math.inf(f32), .bottom = -std.math.inf(f32) };
+    m.advance = layout(null, 0, 0, str, s, &m);
+    if (m.left > m.right) {
+        m.left = 0;
+        m.right = 0;
+        m.top = 0;
+        m.bottom = 0;
+    }
+    return m;
 }
 
 /// Draw pixels returned by an external shaper or coverage atlas.
@@ -74,8 +112,9 @@ fn visible(c: Canvas, x: f32, y: f32, margin: f32) bool {
         x - margin <= asFloat(c.bounds.x1) and y - margin <= asFloat(c.bounds.y1);
 }
 
-fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
+fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style, bounds: ?*Metrics) f32 {
     if (!(s.size >= 1 and s.size <= 256 and s.tracking >= -64 and s.tracking <= 64)) return 0;
+    if (bounds) |b| b.baseline = s.size * 0.864;
     const f = if (s.bold) semibold else regular;
     var remaining = str;
     var pen: f32 = 0;
@@ -89,6 +128,15 @@ fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
                 if (fallback.lookup(fallback.context, cp, s.size, s.bold)) |m| {
                     if (m.valid()) {
                         if (target) |c| mask(c, x + pen, y, m, s.color, s.alpha);
+                        if (bounds) |b| {
+                            b.fallback +|= 1;
+                            if (m.w != 0 and m.h != 0) {
+                                const left = @round(pen) + asFloat(m.left);
+                                const top = asFloat(m.top);
+                                b.include(left, top);
+                                b.include(left + asFloat(m.w), top + asFloat(m.h));
+                            }
+                        }
                         pen += m.advance;
                         prev = null;
                         continue;
@@ -102,6 +150,14 @@ fn layout(target: ?Canvas, x: f32, y: f32, str: []const u8, s: Style) f32 {
             pen += asFloat(adjustment) * s.size / 256;
         }
         prev = @as(usize, entry[7]) * f.cols;
+        if (bounds) |b| {
+            if (id == f.count - 1) b.missing +|= 1;
+            const outline = f.ink[read16(entry, 4)..];
+            for (0..entry[6]) |i| {
+                const p = pointAt(outline, i, pen, b.baseline, s.size / 1024);
+                b.include(p.x, p.y);
+            }
+        }
         if (target) |c| {
             if (entry[6] > 0 and s.alpha > 0 and visible(c, x + pen, y, s.size * 2 + 2))
                 paint(c, x + pen, y, f.ink[read16(entry, 4)..], entry[6], s);
@@ -278,6 +334,16 @@ const Strip = struct {
     }
 };
 
+fn pointAt(bytes: []const u8, i: usize, x: f32, baseline: f32, scale: f32) Point {
+    const bits = std.mem.readInt(u24, bytes[i * 3 ..][0..3], .little);
+    return .{
+        .x = x + (asFloat(bits & 2047) - 256) * scale,
+        .y = baseline - (asFloat((bits >> 11) & 2047) - 384) * scale,
+        .control = bits & 0x400000 != 0,
+        .last = bits & 0x800000 != 0,
+    };
+}
+
 fn paint(c: Canvas, x: f32, y: f32, bytes: []const u8, count: usize, s: Style) void {
     var storage: [96]Point = undefined;
     const points = storage[0..count];
@@ -288,13 +354,7 @@ fn paint(c: Canvas, x: f32, y: f32, bytes: []const u8, count: usize, s: Style) v
     var top = baseline;
     var bottom = baseline;
     for (points, 0..) |*pt, i| {
-        const bits = std.mem.readInt(u24, bytes[i * 3 ..][0..3], .little);
-        pt.* = .{
-            .x = x + (asFloat(bits & 2047) - 256) * scale,
-            .y = baseline - (asFloat((bits >> 11) & 2047) - 384) * scale,
-            .control = bits & 0x400000 != 0,
-            .last = bits & 0x800000 != 0,
-        };
+        pt.* = pointAt(bytes, i, x, baseline, scale);
         left = @min(left, pt.x);
         right = @max(right, pt.x);
         top = @min(top, pt.y);
@@ -433,4 +493,67 @@ test "fixed-size external coverage, atlas lifetimes and clipping" {
     try t.expectEqual(width("�", .{}), width("海", .{ .fallback = a.fallback() }));
     mask(c, 0, 0, .{ .bytes = &.{}, .w = std.math.maxInt(usize), .h = 1, .advance = 3 }, 0xffffff, 255);
     try t.expectEqual(0, dst[0]);
+}
+
+test "metrics distinguish visible ink, advance, overhangs, external masks and substitutions" {
+    const t = std.testing;
+    const space = metrics("   ", .{});
+    try t.expect(space.advance > 0);
+    try t.expectEqual(0, space.left);
+    try t.expectEqual(0, space.right);
+    try t.expectEqual(0, space.top);
+    try t.expectEqual(0, space.bottom);
+    try t.expectEqual(16 * @as(f32, 0.864), space.baseline);
+    const pair = metrics("AV", .{ .size = 26.25, .bold = true, .alpha = 0 });
+    try t.expect(pair.right > pair.left and pair.top < pair.bottom);
+    try t.expectEqual(width("AV", .{ .size = 26.25, .bold = true }), pair.advance);
+    try t.expectEqual(0, pair.missing);
+    const bad = metrics("X", .{ .tracking = std.math.inf(f32) });
+    try t.expectEqual(Metrics{}, bad);
+
+    const atlas = Atlas{ .size = 16, .glyphs = &.{
+        .{ .scalar = '月', .mask = .{ .bytes = &.{}, .w = 0, .h = 0, .advance = 6 } },
+        .{ .scalar = '海', .mask = .{ .bytes = &.{ 200, 1 }, .w = 1, .h = 2, .left = -3, .top = -1, .advance = 9.5 } },
+    } };
+    const style = Style{ .fallback = atlas.fallback(), .tracking = 1.25 };
+    const labels = metrics("海月海", style);
+    try t.expectEqual(3, labels.fallback);
+    try t.expectEqual(-3, labels.left);
+    try t.expectEqual(16, labels.right);
+    try t.expectEqual(-1, labels.top);
+    try t.expectEqual(1, labels.bottom);
+    try t.expectEqual(27.5, labels.advance);
+    try t.expectEqual(0, labels.missing);
+    try t.expectEqual(3, metrics("空\xff\n", style).missing);
+    const overlap = metrics("ii", .{ .tracking = -32 });
+    try t.expect(overlap.left < overlap.advance and overlap.advance < 0 and overlap.right > 0);
+}
+
+test "visible pixels of every built-in shape stay inside its outline bounds" {
+    const t = std.testing;
+    const w = 96;
+    const h = 84;
+    var dst: [w * h * 3]u8 = undefined;
+    const c = (try raster.Surface.init(w, h, &dst)).canvas();
+    for ([_]Face{ regular, semibold }, 0..) |face, n| {
+        for (0..face.count) |i| {
+            var buf: [4]u8 = undefined;
+            const len = try std.unicode.utf8Encode(@intCast(read16(face.entry(i), 0)), &buf);
+            const msg = buf[0..len];
+            const style = Style{ .size = 39.75, .bold = n == 1 };
+            const m = metrics(msg, style);
+            @memset(&dst, 0);
+            try t.expectEqual(m.advance, text(c, 18, 16, msg, style));
+            for (0..w * h) |j| {
+                if (dst[3 * j] == 0) continue;
+                const x = asFloat(j % w) - 18;
+                const y = asFloat(j / w) - 16;
+                try t.expect(x < m.right and y < m.bottom and x + 1 > m.left and y + 1 > m.top);
+            }
+        }
+    }
+}
+
+test {
+    _ = PackedAtlas;
 }

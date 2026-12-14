@@ -23,12 +23,29 @@ const Context = struct {
     input: []u8 = &.{},
     output: []u8 = &.{},
     ready: usize = 0,
+    atlas: ?font.PackedAtlas = null,
 
-    fn release(ctx: *Context) void {
+    fn releaseSurface(ctx: *Context) void {
         alloc.free(ctx.surface.bytes);
         alloc.free(ctx.blur);
         alloc.free(ctx.input);
         alloc.free(ctx.output);
+    }
+
+    fn replaceSurface(ctx: *Context, pixels: gfx.Surface, keep_input: bool) void {
+        const reuse: []u8 = if (keep_input) ctx.input else &.{};
+        if (keep_input) ctx.input = &.{};
+        ctx.releaseSurface();
+        ctx.* = .{ .surface = pixels, .view = pixels.canvas(), .input = reuse, .atlas = ctx.atlas };
+    }
+
+    fn clearAtlas(ctx: *Context) void {
+        if (ctx.atlas) |a| alloc.free(a.bytes);
+        ctx.atlas = null;
+    }
+
+    fn fallback(ctx: *const Context) ?font.Fallback {
+        return if (ctx.atlas) |*a| a.fallback() else null;
     }
 
     // Kitty operations use a separate reusable output buffer.
@@ -96,13 +113,13 @@ export fn tidal_pixels_resize(handle: ?*Context, w: u32, h: u32) u32 {
     if (ctx.depth != 0) return 0;
     if (w == ctx.surface.w and h == ctx.surface.h) return 1;
     const pixels = surface(w, h) orelse return 0;
-    ctx.release();
-    ctx.* = .{ .surface = pixels, .view = pixels.canvas() };
+    ctx.replaceSurface(pixels, false);
     return 1;
 }
 export fn tidal_pixels_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
-    ctx.release();
+    ctx.releaseSurface();
+    ctx.clearAtlas();
     alloc.destroy(ctx);
 }
 export fn tidal_pixels_width(handle: ?*Context) u32 {
@@ -309,12 +326,35 @@ export fn tidal_pixels_measure(value: ?[*]const u8, len: u32, size: f32, bold: u
     const style = typeStyle(size, bold, tracking) orelse return -1;
     return @max(0, font.width(string(value, len) orelse return -1, style));
 }
+export fn tidal_pixels_set_atlas(handle: ?*Context, data: ?[*]const u8, len: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (data == null and len == 0) {
+        ctx.clearAtlas();
+        return 1;
+    }
+    if (len == 0 or len > font.PackedAtlas.max_bytes) return 0;
+    const atlas = font.PackedAtlas.init((data orelse return 0)[0..len]) catch return 0;
+    const copy = alloc.dupe(u8, atlas.bytes) catch return 0;
+    ctx.clearAtlas();
+    ctx.atlas = .{ .bytes = copy };
+    return 1;
+}
+export fn tidal_pixels_metrics(handle: ?*const Context, value: ?[*]const u8, len: u32, size: f32, bold: u32, tracking: f32, out: ?*align(1) font.Metrics) u32 {
+    const dst = out orelse return 0;
+    var style = typeStyle(size, bold, tracking) orelse return 0;
+    if (handle) |ctx| style.fallback = ctx.fallback();
+    var measured = font.metrics(string(value, len) orelse return 0, style);
+    measured.advance = @max(0, measured.advance);
+    dst.* = measured;
+    return 1;
+}
 export fn tidal_pixels_text(handle: ?*Context, x: f32, y: f32, value: ?[*]const u8, len: u32, size: f32, bold: u32, tracking: f32, rgb: u32, alpha: u32) f32 {
     const ctx = handle orelse return -1;
     if (!ink(rgb, alpha) or !position(x) or !position(y)) return -1;
     var style = typeStyle(size, bold, tracking) orelse return -1;
     style.color = rgb;
     style.alpha = @intCast(alpha);
+    style.fallback = ctx.fallback();
     return @max(0, font.text(ctx.view, x, y, string(value, len) orelse return -1, style));
 }
 export fn tidal_pixels_kitty(handle: ?*Context, id: u32, cols: u32, rows: u32) u32 {
@@ -450,10 +490,7 @@ export fn tidal_pixels_load_png_status(handle: ?*Context, data: ?[*]const u8, n:
         alloc.free(bitmap.rgb);
         return .invalid_options;
     };
-    const reuse = ctx.input;
-    ctx.input = &.{};
-    ctx.release();
-    ctx.* = .{ .surface = pixels, .view = pixels.canvas(), .input = reuse };
+    ctx.replaceSurface(pixels, true);
     return .ok;
 }
 
@@ -914,4 +951,56 @@ test "invalid gradient, transform or dimensions cannot leave a partial paint" {
     try t.expectEqual(1, tidal_pixels_fill_gradient(ctx, path, null, 1, &g, 255));
     try t.expectEqual(1, tidal_pixels_stroke_gradient(ctx, path, null, 1, &g, 255));
     try t.expect(!std.mem.eql(u8, &expected, ctx.surface.bytes));
+}
+
+test "a context owns a copy of each validated atlas across resizes and PNG replacement" {
+    const t = std.testing;
+    const data = "TKA1\x00\x00\x01\x00" ++
+        "\x77\x6d\x00\x00\x1c\x00\x00\x00\x03\x00\x02\x00\xff\xff\x02\x00\x10\x02\x10\x00" ++
+        "\xff\x80\x00\x00\x40\xff";
+    const ctx = tidal_pixels_create(4, 4) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(ctx);
+    try expect(tidal_pixels_set_atlas(null, data, data.len) == 0);
+    const staged = (tidal_pixels_input(ctx, data.len) orelse return error.OutOfMemory)[0..data.len];
+    @memcpy(staged, data);
+    try expect(tidal_pixels_set_atlas(ctx, staged.ptr, staged.len) == 1);
+    @memset(staged, 0);
+
+    const marker = font.Metrics{ .advance = 42, .fallback = 500 };
+    var m = marker;
+    try expect(tidal_pixels_metrics(ctx, "海", 3, 16, 0, 0, null) == 0);
+    try expect(tidal_pixels_metrics(ctx, "海", 2, 16, 0, 0, &m) == 0);
+    try expect(tidal_pixels_metrics(ctx, null, 1, 16, 0, 0, &m) == 0);
+    try expect(tidal_pixels_metrics(ctx, "", 4097, 16, 0, 0, &m) == 0);
+    try expect(tidal_pixels_metrics(ctx, "", 0, 16, 2, 0, &m) == 0);
+    try expect(tidal_pixels_metrics(ctx, "", 0, 16, 0, std.math.nan(f32), &m) == 0);
+    try t.expectEqual(marker, m);
+    try expect(tidal_pixels_metrics(null, "海", 3, 16, 0, 0, &m) == 1);
+    try t.expectEqual(tidal_pixels_measure("海", 3, 16, 0, 0), m.advance);
+    try expect(m.fallback == 0 and m.missing == 1);
+
+    try expect(tidal_pixels_set_atlas(ctx, null, data.len) == 0);
+    try expect(tidal_pixels_set_atlas(ctx, data, 0) == 0);
+    try expect(tidal_pixels_set_atlas(ctx, data, data.len - 1) == 0);
+    try expect(tidal_pixels_set_atlas(ctx, data, font.PackedAtlas.max_bytes + 1) == 0);
+    try expect(tidal_pixels_resize(ctx, 12, 6) == 1);
+    try expect(tidal_pixels_text(ctx, 2, 1, "海", 3, 16, 0, 0, 0xffffff, 255) == 8.25);
+    try t.expectEqual(0xffffff, tidal_pixels_color_at(ctx, 1, 3));
+    try t.expectEqual(0x808080, tidal_pixels_color_at(ctx, 2, 3));
+
+    var png: [512]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&png);
+    try @import("png_encode.zig").encode(stream.writer(), ctx.surface.image());
+    try expect(tidal_pixels_load_png_status(ctx, &png, @intCast(stream.pos), 0, 0, 0, 2) == .ok);
+    try expect(tidal_pixels_metrics(ctx, "海", 3, 16, 1, 0, &m) == 1);
+    try t.expectEqual(font.Metrics{ .advance = 8.25, .baseline = 16 * 0.864, .left = -1, .top = 2, .right = 2, .bottom = 4, .fallback = 1 }, m);
+
+    try expect(tidal_pixels_set_atlas(ctx, data, data.len) == 1);
+    try expect(tidal_pixels_set_atlas(ctx, null, 0) == 1);
+    try expect(tidal_pixels_set_atlas(ctx, null, 0) == 1);
+    try expect(tidal_pixels_metrics(ctx, "海", 3, 16, 0, 0, &m) == 1);
+    try expect(m.fallback == 0 and m.missing == 1);
+    try expect(tidal_pixels_metrics(ctx, "ii", 2, 16, 0, -32, &m) == 1);
+    try t.expectEqual(0, m.advance);
+    try expect(tidal_pixels_set_atlas(ctx, data, data.len) == 1);
 }
