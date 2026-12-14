@@ -363,6 +363,51 @@ impl FocusRouter {
         id(unsafe { ffi::tidal_focus_hit(self.handle.as_ptr(), x, y) })
     }
 
+    /// Preview where an arrow would move focus, without changing the router.
+    /// Uses the clipped bounds from [Self::sync]. Only keyboard controls in
+    /// the active scope beyond the requested edge are candidates. Overlap
+    /// on the other axis wins, then the shortest distance between edges,
+    /// smallest center offset on the other axis and earliest registration.
+    /// Returns None for other keys, stale geometry,
+    /// missing focus or no neighbor. There is no wraparound.
+    pub fn neighbor(&self, code: Key) -> Option<u32> {
+        let [_, code, ..] = Event::Key {
+            key: code,
+            mods: Default::default(),
+        }
+        .words()?;
+        // SAFETY: read-only query of a live router. The key code is a native scalar.
+        id(unsafe { ffi::tidal_focus_neighbor(self.handle.as_ptr(), code) })
+    }
+
+    /// Focus the [Self::neighbor] with [Self::set]. Returns false without
+    /// changing state if no move is possible. [Self::route] leaves arrows
+    /// to the target, so editors and sliders retain their own navigation.
+    ///
+    /// ```
+    /// use tidal_kit::{Event, FocusRegion, FocusRouter, Key, Rect, Tidal};
+    /// let ui = Tidal::new(18, 1)?;
+    /// let mut focus = FocusRouter::new(2)?;
+    /// focus.sync(&ui, &[
+    ///     FocusRegion::new(1, Rect::new(0, 0, 8, 1)),
+    ///     FocusRegion::new(2, Rect::new(10, 0, 8, 1)),
+    /// ], false)?;
+    /// let event = Event::Key { key: Key::Right, mods: Default::default() };
+    /// let routed = focus.route(event).unwrap();
+    /// // Only the toolbar buttons use plain arrows for focus.
+    /// if let (Some(1 | 2), Event::Key { key, mods }) = (routed.target, routed.event) {
+    ///     if mods == Default::default() {
+    ///         focus.move_focus(key);
+    ///     }
+    /// }
+    /// assert_eq!(focus.current(), Some(2));
+    /// assert_eq!(focus.neighbor(Key::Right), None);
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn move_focus(&mut self, code: Key) -> bool {
+        self.neighbor(code).is_some_and(|target| self.set(target))
+    }
+
     /// Focus a visible, enabled keyboard control in the active layer.
     pub fn set(&mut self, id: u32) -> bool {
         // SAFETY: exclusive access to the live router.

@@ -104,12 +104,117 @@ fn traversal_survives_reordering_and_clips_to_grid() -> Result<()> {
     ui.resize(5, 3)?;
     focus.sync(&ui, &[a, b], false)?;
     assert_eq!(focus.current(), None);
+    assert_eq!(focus.neighbor(Key::Left), None);
+    assert!(!focus.move_focus(Key::Left));
     let space = focus.route(key(Key::Character(' '))).unwrap();
     assert!(space.consumed && space.target.is_none() && focus.confirmed().is_none());
     assert!(!focus.set(b.id));
     ui.resize(8, 4)?;
     focus.sync(&ui, &[a, b], false)?;
     assert_eq!(focus.current(), Some(b.id));
+    Ok(())
+}
+
+#[test]
+fn arrows_reach_the_field_until_the_host_explicitly_moves_focus() -> Result<()> {
+    let ui = Tidal::new(18, 5)?;
+    let mut focus = FocusRouter::new(5)?;
+    let mut field = tidal_kit::Field::new("abc", 16)?;
+    let regions = [
+        FocusRegion::new(1, Rect::new(6, 2, 6, 1)),
+        FocusRegion::new(2, Rect::new(0, 2, 5, 1)),
+        FocusRegion::new(3, Rect::new(13, 2, 5, 1)),
+        FocusRegion::new(4, Rect::new(6, 0, 6, 1)),
+        FocusRegion::new(5, Rect::new(6, 4, 6, 1)),
+    ];
+    assert_eq!(focus.neighbor(Key::Left), None);
+    focus.sync(&ui, &regions, false)?;
+    let routed = focus.route(key(Key::Left)).unwrap();
+    assert_eq!(routed.target, Some(1));
+    field.handle(routed.event)?;
+    assert_eq!(field.state()?.cursor, 2);
+    assert_eq!(focus.current(), Some(1));
+    for (direction, back, id) in [
+        (Key::Left, Key::Right, 2),
+        (Key::Right, Key::Left, 3),
+        (Key::Up, Key::Down, 4),
+        (Key::Down, Key::Up, 5),
+    ] {
+        assert_eq!(focus.neighbor(direction), Some(id));
+        assert_eq!(focus.current(), Some(1));
+        assert!(focus.move_focus(direction));
+        assert!(!focus.move_focus(direction)); // No wraparound.
+        assert_eq!(focus.current(), Some(id));
+        assert!(focus.move_focus(back));
+    }
+    focus.route(key(Key::Enter)).unwrap();
+    for code in [Key::Tab, Key::Home, Key::Character('→'), Key::Function(0)] {
+        assert_eq!(focus.neighbor(code), None);
+        assert!(!focus.move_focus(code));
+    }
+    assert_eq!(focus.neighbor(Key::Right), Some(3));
+    assert_eq!(focus.confirmed(), Some(1)); // Preview is read-only.
+    assert!(focus.move_focus(Key::Right));
+    assert_eq!(focus.confirmed(), None);
+    Ok(())
+}
+
+#[test]
+fn directional_ranking_uses_overlap_then_gap_then_offset_then_order() -> Result<()> {
+    let ui = Tidal::new(16, 8)?;
+    let mut focus = FocusRouter::new(6)?;
+    let start = FocusRegion::new(1, Rect::new(1, 2, 3, 4));
+    let diagonal = FocusRegion::new(2, Rect::new(4, 1, 1, 1)); // Corners touch.
+    let centered = FocusRegion::new(3, Rect::new(8, 3, 1, 2));
+    let edge = FocusRegion::new(4, Rect::new(6, 5, 1, 1));
+    let above = FocusRegion::new(5, Rect::new(6, 3, 1, 1));
+    let below = FocusRegion::new(6, Rect::new(6, 4, 1, 1));
+    focus.sync(&ui, &[start, diagonal, centered, edge], false)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(edge.id));
+    for (first, second) in [(above, below), (below, above)] {
+        focus.sync(
+            &ui,
+            &[start, diagonal, centered, edge, first, second],
+            false,
+        )?;
+        assert_eq!(focus.neighbor(Key::Right), Some(first.id));
+    }
+    focus.sync(&ui, &[start, diagonal], false)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(diagonal.id));
+    Ok(())
+}
+
+#[test]
+fn arrows_use_current_clipped_bounds_and_eligible_controls_in_scope() -> Result<()> {
+    let mut ui = Tidal::new(16, 10)?;
+    let mut focus = FocusRouter::new(7)?;
+    let start = FocusRegion::new(1, Rect::new(0, 4, 3, 6));
+    let upper = FocusRegion::new(2, Rect::new(9, 5, 3, 1));
+    let lower = FocusRegion::new(3, Rect::new(9, 6, 3, 1));
+    let regions = [
+        start,
+        upper,
+        lower,
+        FocusRegion::new(4, Rect::new(3, 4, 2, 3)).pointer_only(),
+        FocusRegion::new(5, Rect::new(5, 4, 2, 3)),
+        FocusRegion::new(6, Rect::new(5, 4, 2, 3)).disabled(),
+    ];
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(lower.id));
+    ui.resize(16, 7)?;
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(upper.id));
+    let dialog = FocusRegion::new(7, Rect::new(12, 5, 4, 1)).modal();
+    focus.sync(&ui, &[start.modal(), upper, dialog], true)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(dialog.id));
+    focus.sync(&ui, &[upper], true)?;
+    assert_eq!(focus.current(), None);
+    assert!(!focus.move_focus(Key::Left));
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.neighbor(Key::Right), Some(upper.id));
+    focus.invalidate();
+    assert_eq!(focus.neighbor(Key::Right), None);
+    assert!(!focus.move_focus(Key::Right));
     Ok(())
 }
 

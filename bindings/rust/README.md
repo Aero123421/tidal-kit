@@ -202,6 +202,8 @@ Keep the returned layout for pointer events. Check the row and use `x.checked_su
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts.
 
+For a toolbar or grid of buttons, handle a plain arrow on the routed button with `focus.move_focus(key)` and redraw if it returns true. Use `focus.neighbor(Key::Right)` to preview the destination without moving. Arrows stop at the edge and stay within the active modal scope. The router forwards arrows normally so fields, sliders and lists can use them for editing or selection.
+
 To let users drag away to cancel, register the button with `FocusRegion::new(PRINT, area).capture()`. Immediately after `route(event)` returns `Some`, check `focus.confirmed() == Some(PRINT)` before another event, `sync` or `set`. Plain Enter or Space also confirms the focused control without requiring capture. Always compare the ID because other controls can confirm too.
 
 After syncing, use `ui.button_state(area, "Print", focus.button_state(PRINT), theme)?`. [Projects](examples/projects.rs) underlines the label while held, including in monochrome. Redraw whenever `focus.pressed()` changes. Drag outside to remove the feedback, then back over the button and release to print. A change in the clipped bounds cancels the gesture. For actions that should run immediately on a left press, use `result.activates(id)` instead.
