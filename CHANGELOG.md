@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The [Zig design system](docs/DESIGN.md) shares styles across typed views and custom drawing. Scope a theme to one subtree, override individual parts and use the same pane bounds for painting and pointer input.
+- [Files](docs/FILES.md) browses a directory, previews text and returns one absolute path. Use `--print0` with redirected output to preserve raw names. Run `zig build files -- src` from a checkout.
+
 - [Shortcut bars](docs/HINT_BARS.md) share measurements, styles and hit areas across Zig, C, Rust, Go, Python, JavaScript and TypeScript. Group actions on the right, wrap them, or render an optional high-resolution layer over text cells.
 - [Inspect](docs/INSPECT.md) keeps a one-row legend with clickable commands. Its help panel shows only Close and Quit in the footer. The [offline playground](TidalKit.html) lets you change the layout and copy the matching Node example.
 

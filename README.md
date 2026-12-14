@@ -82,6 +82,17 @@ node tools/help.mjs python pick_many
   </tr>
 </table>
 
+## Find a file without leaving the terminal
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/files-list.png">
+  <img src="docs/files.png" alt="Files in Kitty. The selected design.zig row on the left opens its source on the right, with line numbers in the gutter.">
+</picture>
+
+Run `zig build files -- src` from this checkout with Zig 0.14.1. Type **/design** to filter the directory, then **Tab** to read the source. At 56 columns, Tab switches between the [list](docs/files-list.png) and the [preview](docs/files-preview.png). Press **Enter** to send the absolute path to stdout or **Esc** to step back.
+
+[Files](docs/FILES.md) shares a [design system](docs/DESIGN.md) across both panes. Try [a light background and wider spacing](docs/files-paper.png) with `zig build files -- --theme paper --density spacious src`. In your own app, change a single part, apply a theme to a subtree or [draw the preview yourself](examples/files_preview.zig). Files and these Zig APIs are available in source after v2.0.0.
+
 ## Select data with a graph
 
 <picture>

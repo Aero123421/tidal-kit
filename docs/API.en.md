@@ -19,6 +19,8 @@ Use the first column of APIs to let Tidal manage terminal setup, events and clea
 
 The [Zig 0.17.1 adapter](../bindings/zig17/README.md) links a native archive. Its `App.run`, `Canvas` and `TestScreen` support the counter, picker, draft editor and jobs examples. Use Zig 0.14.1 for the full source framework, including [typed views](COMPONENTS.md). TypeScript uses the JavaScript runtime and the package's declarations.
 
+In this checkout, Zig 0.14.1 apps can share a [design system](DESIGN.md) between typed views and custom painters. [Files](FILES.md) uses `ui.workspace` to lay out a list and preview. These Zig extensions are outside the v2.0.0 release and the shared binding API.
+
 ## Port a screen
 
 Each row links to the operation and a runnable client or comparison. For background work, use the [worker guide](WORKERS.md) to return results to the UI thread.

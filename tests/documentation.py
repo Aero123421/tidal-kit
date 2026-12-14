@@ -140,7 +140,7 @@ test "documentation controls receive real input" {
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
     translated = ("LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR", "VECTOR-QUERIES", "PAINTS", "VIEWPORT",
-                  "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "HINT_BARS", "LAYERS",
+                  "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "HINT_BARS", "DESIGN", "LAYERS",
                   "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION", "TILES", "SCALES", "ARRANGE", "LABELS", "LIVE")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS",
                  "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "FLOW", *translated):

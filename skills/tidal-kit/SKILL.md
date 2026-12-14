@@ -62,6 +62,7 @@ test "filtered choices retain the original index" {
 
 ## Design the screen around the action
 
+- In a Zig 0.14.1 checkout that exports `ui.design.System` and `ui.workspace`, see `docs/DESIGN.md` and `examples/files.zig`. These extensions postdate 2.0.0. Share a system between `ui.view.UI` and custom painters. Patch a named part, keep selection visible when focus moves and use the same layout for drawing and hit testing.
 - For a shortcut bar, start with one text row. Check for `docs/HINT_BARS.md` and the matching host API in the checkout. The 2.0.0 archives have only one-row hints. Keep Help reachable, align it with `trailing` and use `reserve` for toggles so neighboring keys stay still. Make only unambiguous commands clickable. Let the focused field handle typing. Reuse the painted placements for input and fire on a matching release. Test drag-out, focus loss and resize during a press. If using pixel type, verify the text path with translated labels.
 - Give the main task the largest pane. Use real records and clear labels. Keep units, error locations and recovery actions visible. Drop secondary controls before truncating the primary action. Test both sides of each layout breakpoint and a resize back to the original size.
 - Recompute rectangles on each draw. Use local Canvas coordinates for painting and absolute bounds for routing. Clip at pane boundaries. Measure terminal cells, including wide characters. Use `ui.layout.arrange` for priorities, `ui.hints` for a footer and `examples/scroll_form.zig` for focus that must scroll into view.

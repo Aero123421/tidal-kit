@@ -47,6 +47,8 @@ function languages(){
       ["Python",t("bindings/python/README.md","docs/PYTHON.md")],["JavaScript · TypeScript","bindings/js/README.md"],
       ["React","bindings/react/README.md"],["Solid","bindings/solid/README.md"]]],
     [t("Build an interface","画面を組み立てる"),[
+      [t("Design system","デザインシステム"),"docs/DESIGN.md"],
+      [t("File browser","ファイルブラウザー"),"docs/FILES.md"],
       [t("Responsive layout","幅に合わせた配置"),"docs/ARRANGE.md"],
       [t("Shortcut bars","キーガイド"),"docs/HINT_BARS.md"],
       [t("Forms","フォーム"),"docs/FORM-ROWS.md"],

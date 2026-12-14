@@ -82,6 +82,17 @@ node tools/help.mjs python pick_many
   </tr>
 </table>
 
+## ファイルを探し、その場で読む
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/files-list.png">
+  <img src="docs/files.png" alt="Kitty で動く Files。左で選んだ design.zig のソースが右に行番号付きで表示されている。">
+</picture>
+
+Zig 0.14.1 で、このリポジトリのルートから `zig build files -- src` を実行します。**/design** と入力してファイルを絞り込み、**Tab** で本文へ移動します。56 列では [一覧](docs/files-list.png) と [本文](docs/files-preview.png) を同じ場所で切り替えます。**Enter** で絶対パスを標準出力に返し、**Esc** で一つ前の状態に戻ります。
+
+[Files](docs/FILES.ja.md) は左右のペインで [デザインシステム](docs/DESIGN.ja.md) を共有します。`zig build files -- --theme paper --density spacious src` で [明るい配色と広めの余白](docs/files-paper.png) に変えられます。アプリ側では見出しだけの変更、特定の領域へのテーマ適用、[本文の独自描画](examples/files_preview.zig) もできます。Files とこれらの Zig API は v2.0.0 公開後のソース版で利用できます。
+
 ## グラフからデータを選ぶ
 
 <picture>
