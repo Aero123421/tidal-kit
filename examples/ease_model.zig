@@ -65,6 +65,7 @@ focus: Focus = .a,
 history: ui.History(Settings, 32) = .{},
 drag: ?Drag = null,
 pressed: ?Shortcut = null,
+focused: bool = true,
 before_slider: ?Settings = null,
 playing: bool = false,
 playback: ?Transition = null,
@@ -167,6 +168,10 @@ fn scrub(m: *Model, plot: Plot, pos: ui.image.Viewport.Position) void {
 }
 
 fn move(m: *Model, mouse: Mouse, drag: Drag) Action {
+    if (mouse.kind == .move and mouse.button == .none) {
+        _ = m.interrupt();
+        return .redraw;
+    }
     const release = mouse.kind == .release and (mouse.button == .left or mouse.button == .none);
     if (!release and !(mouse.kind == .move and mouse.button == .left)) return .ignore;
     const plot = m.layout.plot orelse return .ignore;
@@ -342,6 +347,8 @@ fn keyEvent(m: *Model, key: ui.input.Key) Action {
 }
 
 pub fn event(m: *Model, ev: ui.input.Event) Action {
+    if (ev == .focus) m.focused = ev.focus;
+    if (!m.focused and ev != .focus) return .ignore;
     const action = m.dispatch(ev);
     // An edit may relocate Enter between header and footer before repaint.
     if (action == .redraw and m.pressed == null) m.layout.shortcuts = .initFill(.{});
@@ -379,7 +386,12 @@ fn dispatch(m: *Model, ev: ui.input.Event) Action {
 }
 
 pub fn draw(m: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
-    if (!frame.focused) m.pressed = null;
+    m.focused = frame.focused;
+    if (!frame.focused) {
+        m.pressed = null;
+        _ = m.interrupt();
+        m.stop();
+    }
     if (!paint.fits(c)) m.stop();
     if (m.playing) {
         if (m.playback == null) {
