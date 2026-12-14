@@ -19,6 +19,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    Bezier, Transition, TransitionSample, FrameInfo,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
+                   Oklch, IndexedColor, indexed_color,
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
                    DataGrid, GridEffect, GridRect, GridSpan,
@@ -604,6 +605,71 @@ def rgba_png(width, height, pixels):
 
 
 class TestStyle(unittest.TestCase):
+    def test_oklch_rgb_round_trip(self):
+        red = Oklch.from_rgb(0xff0000)
+        self.assertAlmostEqual(red.l, 0.62795536, places=7)
+        self.assertAlmostEqual(red.c, 0.25768331, places=7)
+        self.assertAlmostEqual(red.h, 29.233885, places=5)
+        for rgb in (0, 0x808080, 0xffffff, 0xff0000, 0xff00, 0xff, 0x112233):
+            color = Oklch.from_rgb(rgb)
+            self.assertTrue(color.in_gamut())
+            self.assertEqual(color.to_rgb(), rgb)
+            if rgb in (0, 0x808080, 0xffffff):
+                self.assertEqual((color.c, color.h), (0.0, 0.0))
+        with self.assertRaises(AttributeError):
+            red.h = 90
+
+    def test_oklch_boundary_and_wrapping(self):
+        self.assertAlmostEqual(Oklch.max_chroma(0.6, 90), 0.12261436, places=7)
+        for hue in (-630, 90, 450):
+            color = Oklch(0.6, 0.2, hue)
+            self.assertFalse(color.in_gamut())
+            self.assertEqual(color.to_rgb(), 0x9d7c00)
+            self.assertTrue(replace(color, c=Oklch.max_chroma(color.l, hue)).in_gamut())
+        # Near blue, a single hue can leave and re-enter sRGB.
+        blue = Oklch.from_rgb(0x0000ff)
+        self.assertGreater(blue.c, Oklch.max_chroma(blue.l, blue.h))
+        self.assertTrue(blue.in_gamut())
+        gap = replace(blue, c=0.28)
+        self.assertFalse(gap.in_gamut())
+        self.assertEqual(gap.to_rgb(), 0x0031e5)
+
+    def test_oklch_nonfinite_components(self):
+        for value in (math.nan, math.inf, -math.inf):
+            for color in (Oklch(value, 0, 0), Oklch(0.5, value, 0), Oklch(0.5, 0, value)):
+                self.assertFalse(color.in_gamut())
+            self.assertEqual(Oklch(value, 0.2, 90).to_rgb(), 0)
+            self.assertEqual(Oklch(0.5, value, 90).to_rgb(), 0x636363)
+            self.assertEqual(Oklch(0.5, 0.1, value).to_rgb(), Oklch(0.5, 0.1, 0).to_rgb())
+            self.assertEqual(Oklch.max_chroma(value, 90), 0.0)
+            self.assertEqual(Oklch.max_chroma(0.5, value), Oklch.max_chroma(0.5, 0))
+        self.assertEqual(Oklch(2, 0, 0).to_rgb(), 0xffffff)
+        self.assertEqual(Oklch(0.5, -1, 90).to_rgb(), 0x636363)
+
+    def test_indexed_color_matches_renderer(self):
+        self.assertEqual(indexed_color(0), IndexedColor(16, 0))
+        self.assertEqual(indexed_color(0xffffff), IndexedColor(231, 0xffffff))
+        self.assertEqual(indexed_color(0x0d0d0d), IndexedColor(232, 0x080808))
+        with Tidal(1, 1, mode="indexed") as ui:
+            source = 0x69e1e5
+            mapped = indexed_color(source)
+            ui.text(0, 0, "A", fg=source)
+            self.assertIn(f"38;5;{mapped.index};".encode(), ui.render())
+            self.assertEqual(contrast_ratio(source, mapped.color, Mode.INDEXED), 1)
+
+    def test_color_component_types(self):
+        for invalid in (True, None, "90"):
+            with self.assertRaises(TypeError):
+                Oklch(0.5, invalid, 0)
+            with self.assertRaises(TypeError):
+                Oklch.max_chroma(0.5, invalid)
+        for convert in (Oklch.from_rgb, indexed_color):
+            with self.assertRaises(TypeError):
+                convert(True)
+            for rgb in (-1, 0x1000000):
+                with self.assertRaises(ValueError):
+                    convert(rgb)
+
     def test_palette(self):
         black, white = 0, 0xFFFFFF
         self.assertEqual(contrast_ratio(black, white), 21)
@@ -2245,6 +2311,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
+                            "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
@@ -2262,6 +2329,10 @@ class TestCellImages(unittest.TestCase):
             with self.assertRaisesRegex(NotImplementedError, "Theme.from_colors"):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)
+            with self.assertRaisesRegex(NotImplementedError, "OKLCH"):
+                Oklch.from_rgb(0)
+            with self.assertRaisesRegex(NotImplementedError, "indexed colors"):
+                indexed_color(0)
             with DiffView("") as diff, Tidal(16, 1) as ui:
                 with self.assertRaisesRegex(NotImplementedError, "form rows"):
                     ui.form_row(0, 0, 16, 1, "old")

@@ -27,6 +27,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
+           "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
@@ -437,6 +438,81 @@ def contrast_ratio(a: int, b: int, mode: _Mode = Mode.RGB, *,
 def ink(bg: int, dark: int, light: int, mode: _Mode = Mode.RGB, *, library: _Library = None) -> int:
     """Choose the higher-contrast foreground. Ties and mono use dark."""
     return _style_api(_library(library)).tidal_color_ink(_rgb(bg), _rgb(dark), _rgb(light), _mode(mode))
+
+
+@lru_cache(maxsize=4)
+def _oklch_api(lib):
+    u, d, p = C.c_uint32, C.c_double, C.c_void_p
+
+    def bind(name, result, *args):
+        fn = getattr(lib, "tidal_" + name)
+        fn.argtypes, fn.restype = args, result
+
+    try:
+        bind("oklch_from_rgb", u, u, p)
+        bind("oklch_to_rgb", u, d, d, d)
+        bind("oklch_in_gamut", u, d, d, d)
+        bind("oklch_max_chroma", d, d, d)
+        bind("indexed_color", u, u, p)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for OKLCH and indexed colors") from err
+    return lib
+
+
+def _component(value: float) -> float:
+    # The native converters define nonfinite handling separately for each operation.
+    if type(value) not in (int, float):
+        raise TypeError("Expected a numeric OKLCH component")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class Oklch:
+    """Perceptual lightness (0..1), nonnegative chroma and hue in degrees."""
+    l: float
+    c: float
+    h: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "l", _component(self.l))
+        object.__setattr__(self, "c", _component(self.c))
+        object.__setattr__(self, "h", _component(self.h))
+
+    @classmethod
+    def from_rgb(cls, rgb: int, *, library: _Library = None) -> "Oklch":
+        """Convert 0xRRGGBB to OKLCH. Grays have zero chroma and hue."""
+        out = (C.c_double * 3)()
+        if not _oklch_api(_library(library)).tidal_oklch_from_rgb(_rgb(rgb), out):
+            raise ValueError("Tidal rejected RGB color")
+        return cls(out[0], out[1], out[2])
+
+    def to_rgb(self, *, library: _Library = None) -> int:
+        """Map to sRGB, reducing chroma as needed. Nonfinite components become zero."""
+        return _oklch_api(_library(library)).tidal_oklch_to_rgb(self.l, self.c, self.h)
+
+    def in_gamut(self, *, library: _Library = None) -> bool:
+        """True when the original color is within sRGB. Nonfinite inputs fail."""
+        return bool(_oklch_api(_library(library)).tidal_oklch_in_gamut(self.l, self.c, self.h))
+
+    @staticmethod
+    def max_chroma(l: float, h: float, *, library: _Library = None) -> float:
+        """End of the continuous sRGB chroma range from neutral at this lightness and hue."""
+        return _oklch_api(_library(library)).tidal_oklch_max_chroma(_component(l), _component(h))
+
+
+@dataclass(frozen=True)
+class IndexedColor:
+    """Standard xterm palette index (16..255) and its packed sRGB color."""
+    index: int
+    color: int
+
+
+def indexed_color(rgb: int, *, library: _Library = None) -> IndexedColor:
+    """Map 0xRRGGBB exactly as the indexed terminal renderer does."""
+    out = (C.c_uint32 * 2)()
+    if not _oklch_api(_library(library)).tidal_indexed_color(_rgb(rgb), out):
+        raise ValueError("Tidal rejected RGB color")
+    return IndexedColor(out[0], out[1])
 
 
 def _wrap(wrap):

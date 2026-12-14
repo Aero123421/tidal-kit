@@ -195,6 +195,23 @@ Build the scale once outside the draw loop. It samples 1–256 evenly spaced RGB
 
 Measure with the clipped width (0–8192) and optional `max_rows`. Both calls take up to 1 MiB of plain UTF-8 (`str` or `bytes`) and default to `wrap="word"`. Use `wrap="glyph"` on both to keep indentation. `offset` skips wrapped rows, including blank ones. A glyph too wide for the area becomes `…`. Clear old text before repainting because unused cells stay unchanged.
 
+### Preview an accent in RGB and indexed mode
+
+```python
+from tidal import Oklch, indexed_color
+
+accent = Oklch(l=0.6, c=0.2, h=90)
+assert not accent.in_gamut()
+rgb = accent.to_rgb()
+assert rgb == 0x9D7C00
+mapped = indexed_color(rgb)
+assert (mapped.index, mapped.color) == (136, 0xAF8700)
+```
+
+`Oklch.from_rgb(rgb)` returns lightness from 0 to 1, nonnegative chroma and hue in degrees. Grays have zero chroma and hue. `to_rgb()` wraps hue, clamps lightness and negative chroma, and reduces chroma as needed to fit sRGB. It treats nonfinite components as zero. `in_gamut()` rejects nonfinite components.
+
+For a chroma slider, `Oklch.max_chroma(l, h)` gives the end of the continuous range starting at gray. Near blue, a higher chroma can be in gamut again. Test individual colors with `in_gamut()`. `indexed_color(rgb)` uses the standard xterm palette entries 16–255.
+
 ## Display a colored log line and inspect the result
 
 Use `ansi_line()` for a log with ANSI styling. Ordinary `text()` keeps its existing behavior.
