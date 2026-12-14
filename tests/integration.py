@@ -237,7 +237,8 @@ class ReleaseTests(TerminalTest):
         self.command(b"\t\r", "Editing  60%")
         self.command(b"\r", "Update project")
         self.command(b"\r", "Complete  100%")
-        self.finish(b"Q")
+        self.command(b"Q", "No matches")
+        self.finish(b"\x11")
 
     def test_logs(self):
         self.start("logs", "LOGS", "LOGS")
@@ -252,6 +253,16 @@ class ReleaseTests(TerminalTest):
         output = subprocess.check_output([BIN / "logs", log, self.cwd / "absent"], timeout=TIMEOUT)
         self.assertEqual(output, b"file=1 lines=2 error_lines=1 warn_lines=1 first_error=2\n"
                                  b"file=2 failure=FileNotFound\n")
+
+    def test_editor_hidden_discard(self):
+        self.start("editor", "UTF-8", "28 x 7")
+        self.command(b"x\x11", "D  discard and exit")
+        self.resize(25, 2)
+        self.expect("Esc cancel")
+        self.command(b"D", "Esc cancel")
+        self.resize(80, 20)
+        self.expect("D  discard and exit")
+        self.finish(b"D")
 
     def test_editor_save_as_rejected_suffix(self):
         source = self.cwd / "source.txt"

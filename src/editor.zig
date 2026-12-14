@@ -669,6 +669,9 @@ pub const Editor = struct {
         var token = lexer.next();
         const r = e.selection();
         const origin = e.scanStart(row, base + data.len, left);
+        // Underline marks the selected range. Reverse marks only the caret,
+        // which is just past the last selected glyph for forward selections.
+        const highlight = core.Style{ .fg = syntax.fg, .bg = theme.selection, .attrs = .{ .underline = true } };
         const caret = core.Style{
             .fg = syntax.accent,
             .bg = bg,
@@ -689,7 +692,7 @@ pub const Editor = struct {
                 style.bg = bg;
                 const at = base + offset;
                 const has_caret = view.focused and at == e.current.cursor;
-                if (at >= r.start and at < r.end) style = .{ .fg = theme.selection, .bg = syntax.fg, .attrs = .{ .reverse = true } };
+                if (at >= r.start and at < r.end) style = highlight;
                 const x = gutter + (col -| left);
                 if (has_caret) c.setTextCursor(x, y);
                 if (data[offset] == '\t') {
@@ -712,7 +715,7 @@ pub const Editor = struct {
             if (view.focused and at == e.current.cursor) {
                 c.put(x, y, ' ', caret);
                 c.setTextCursor(x, y);
-            } else if (at >= r.start and at < r.end) c.put(x, y, ' ', .{ .fg = theme.selection, .bg = bg, .attrs = .{ .reverse = true } });
+            } else if (at >= r.start and at < r.end) c.put(x, y, ' ', highlight);
         }
     }
     /// Draw only rows in the viewport. Clipping never splits a wide glyph.
@@ -808,6 +811,24 @@ test "editor rejects unsupported input and limits history without dropping redo 
     }
     try expect(e.undo() and !e.undo());
     try eq("abcd", e.text());
+}
+test "forward selections and the following caret remain distinct without color" {
+    var g = try core.Grid.init(testing.allocator, 8, 2);
+    defer g.deinit();
+    var e = try Editor.init(testing.allocator, "a海\t\nb", .{});
+    defer e.deinit();
+    const c = g.canvas();
+    for ([_]usize{ 1, 3, 4, 8 }) |next| {
+        _ = try e.key(.{ .code = .right, .mods = .{ .shift = true } });
+        e.draw(c, .{ .numbers = false });
+        const caret = c.get(next % 8, next / 8).style.attrs;
+        try expect(caret.reverse and !caret.underline);
+        for ([_]usize{ 0, 1, 3, 4 }) |x| {
+            if (x >= next) break;
+            const selected = c.get(x, 0).style.attrs;
+            try expect(selected.underline and !selected.reverse);
+        }
+    }
 }
 test "editor viewport handles nested views, wheel, mouse drag, resize and wide glyph clipping" {
     var g = try core.Grid.init(testing.allocator, 20, 7);

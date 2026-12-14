@@ -9,7 +9,7 @@ zig build test
 zig build run
 ```
 
-Type `invoice` to filter the projects. Press Enter to review the selection, then Enter again to mark it complete. Esc cancels a review or clears a filter. Uppercase Q quits. Changes last for this session. Edit the `projects` array and the matching tests in `main.zig`. Run `zig build test install` without a terminal to check the app and produce `zig-out/bin/projects` (`.exe` on Windows).
+Type `invoice` to filter the projects. Press Enter to review the selection, then Enter again to mark it complete. Esc cancels a review or clears a filter. Ctrl+Q quits. Changes last for this session. Edit the `projects` array and the matching tests in `main.zig`. Run `zig build test install` without a terminal to check the app and produce `zig-out/bin/projects` (`.exe` on Windows).
 
 For offline previews, use `zig build run -- --snapshot 60 17` or `zig build run -- --svg 84 20 > projects.svg` in your new Projects app. Both commands read the same initial cell grid as the interactive app.
 

@@ -40,7 +40,7 @@ JavaScript and TypeScript editors share their creating screen's Wasm memory. Cal
 
 Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, keep the draft and the warning. Check for an unresolved rejection in the submit handler, since a paste and a shortcut can arrive before another draw. Clear the warning after a successful edit or explicit acknowledgment. Moving the cursor leaves the warning in place. Enter inserts a line break.
 
-Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
+Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. Underlining marks the selection. Reverse video marks the caret, including when it follows the last selected character. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
 
 ## Jump to a search result or a diagnostic
 

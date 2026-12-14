@@ -197,6 +197,7 @@ const App = struct {
     notice: Bytes = "",
     warn: bool = false,
     small: bool = false,
+    discard_visible: bool = false,
     search: [cap]u8 = undefined,
     search_len: usize = 0,
     ignore_case: bool = false,
@@ -222,6 +223,7 @@ const App = struct {
     }
     fn prompt(a: *App, mode: Mode) void {
         a.mode = mode;
+        a.discard_visible = false;
         a.prompt_ignore_case = a.ignore_case;
         _ = a.query.set("");
         a.show("");
@@ -307,7 +309,7 @@ const App = struct {
     fn keyboard(a: *App, k: ui.input.Key) action {
         const model = &a.doc.model;
         if (a.mode == .confirm) {
-            if (k.code == .char and (k.cp == 'd' or k.cp == 'D') and !k.mods.ctrl and !k.mods.alt) return .quit;
+            if (a.discard_visible and k.code == .char and (k.cp == 'd' or k.cp == 'D') and !k.mods.ctrl and !k.mods.alt) return .quit;
             if (k.code == .escape or k.isCtrl('c')) a.edit();
             if (k.isCtrl('s')) a.save(null);
             if (k.code == .f2) a.prompt(.save_as);
@@ -436,7 +438,8 @@ const App = struct {
         } else {
             _ = v.text(1, 0, "Keep your changes?", style(ink, bar));
             _ = v.text(1, 1, "Ctrl+S  save    Esc  keep editing", style(accent, bar));
-            _ = v.text(1, 2, "D  discard and exit", style(coral, bar));
+            const discard = "D  discard and exit";
+            a.discard_visible = v.text(1, 2, discard, style(coral, bar)) == discard.len;
             if (a.warn) _ = v.text(1, 4, a.notice, style(coral, bar));
         }
     }
@@ -457,13 +460,18 @@ const App = struct {
     }
     pub fn draw(a: *App, c: ui.Canvas, frame: ui.app.Frame) void {
         c.clear(style(ink, bg));
+        a.discard_visible = false;
         a.small = c.w < 28 or c.h < 7;
         if (a.small) {
             a.doc.model.cancelDrag();
             if (a.paste.active) a.paste.displaced = true;
             _ = c.text(0, 0, "Editor  /  28 x 7 minimum", style(accent, bg));
-            _ = c.text(0, 1, "Ctrl+Q  exit", style(muted, bg));
-            if (a.mode == .confirm) _ = c.text(0, 2, "D discard  /  Esc cancel", style(coral, bg));
+            if (a.mode == .confirm) {
+                _ = c.text(0, 1, "Esc cancel  /  Resize to save", style(muted, bg));
+                const discard = "D discard";
+                if (c.w >= discard.len)
+                    a.discard_visible = c.text(0, 2, discard, style(coral, bg)) == discard.len;
+            } else _ = c.text(0, 1, "Ctrl+Q  exit", style(muted, bg));
             return;
         }
         a.header(c);
@@ -568,11 +576,17 @@ test "repeated quit never discards changes, even in tiny windows" {
     var grid = try ui.Grid.init(std.testing.allocator, 80, 24);
     defer grid.deinit();
     const q: ui.input.Event = .{ .key = .{ .code = .char, .cp = 'q', .mods = .{ .ctrl = true } } };
+    const discard: ui.input.Event = .{ .key = .{ .code = .char, .cp = 'D' } };
     try d.model.insert("a");
     for (0..81) |i| {
         app.draw(grid.canvas().view(.{ .w = i, .h = i % 25 }), .{ .seconds = 0, .focused = true, .last = .{} });
         try std.testing.expect(app.event(q) == .redraw and app.mode == .confirm);
         try std.testing.expect(app.event(q) == .redraw and app.mode == .confirm);
+        // A batched Ctrl+Q D must wait for the prompt to paint, even
+        // when a previous confirmation was visible at a different size.
+        try std.testing.expect(app.event(discard) != .quit);
+        app.draw(grid.canvas().view(.{ .w = i, .h = i % 25 }), .{ .seconds = 0, .focused = true, .last = .{} });
+        try std.testing.expect((app.event(discard) == .quit) == (i >= "D discard".len and i % 25 >= 3));
         try std.testing.expect(app.event(.{ .key = .{ .code = .escape } }) == .redraw and app.mode == .editor);
     }
 }

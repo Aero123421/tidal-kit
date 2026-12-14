@@ -51,7 +51,7 @@ fn guide(template: Template) []const u8 {
     return switch (template) {
         .counter => "# Counter\n\nPress Enter or click to increment. Esc quits.\n\n" ++ body,
         .projects => "# Projects\n\nType `invoice` and press Enter to review. Press Enter again to mark the\n" ++
-            "item complete. Q quits and discards the changes. Preview without a\n" ++
+            "item complete. Ctrl+Q quits and discards the changes. Preview without a\n" ++
             "terminal with `zig build run -- --snapshot 60 17` or export an SVG with\n" ++
             "`zig build run -- --svg 84 20 > projects.svg`.\n\n" ++ body,
         .jobs => "# Jobs\n\nJump to the last of 100,000 jobs with End. Enter prints its ID.\n" ++

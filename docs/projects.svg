@@ -84,6 +84,6 @@
 <svg x="260" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
 <svg x="300" y="360" width="50" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Focus</text></svg>
 <svg x="370" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="410" y="360" width="80" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">/ Q Quit</text></svg>
+<svg x="410" y="360" width="130" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">/ Ctrl+Q Quit</text></svg>
 <svg x="670" y="360" width="140" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Type to filter</text></svg>
 </svg>

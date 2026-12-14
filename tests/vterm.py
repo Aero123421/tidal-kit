@@ -176,7 +176,7 @@ def projects(session, size, snapshot):
         session.expect("Complete  100%", keys=b"\r")
         session.expect("6 of 6 projects", keys=b"\033")
         session.expect("Project review", "Details", size=size)
-    session.finish(b"Q")
+    session.finish(b"\x11")
 
 
 def compose(session, snapshot):

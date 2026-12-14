@@ -14,7 +14,7 @@ cd my-app
 zig build run
 ```
 
-Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter to mark it complete. The progress bar fills and the action changes to **Reopen**. Press Esc to clear the filter and use the arrow keys to move. Narrow the terminal to see the details move below the list. Uppercase Q quits. The sample keeps changes in memory until you exit.
+Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter to mark it complete. The progress bar fills and the action changes to **Reopen**. Press Esc to clear the filter and use the arrow keys to move. Narrow the terminal to see the details move below the list. Ctrl+Q quits. The sample keeps changes in memory until you exit.
 
 Select a project to see its owner, completion percentage, next step and daily edits over the past week. Below 60 columns the details move under the list and the chart gives way to the next step when space is tight. The queue and review actions still work from the keyboard.
 

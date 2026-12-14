@@ -71,6 +71,8 @@ const Control = struct {
     count: usize = 0,
     first: usize = 0,
     visible: usize = 0,
+    readable_first: usize = 0,
+    readable_end: usize = 0,
 };
 
 const Custom = struct {
@@ -989,10 +991,28 @@ pub fn UI(comptime Id: type) type {
                     }
                 },
                 .list, .tabs => {
-                    _ = try binding(widgets.Selection, model, id);
+                    var sel = (try binding(widgets.Selection, model, id)).*;
                     control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
                     // A PageDown can follow Tab in the same input batch.
                     control.visible = if (control.kind == .list) c.h else @min(control.count, @max(1, c.w / 8));
+                    if (control.kind == .list) {
+                        // Include the neighboring pages so a page jump or a
+                        // scrollbar release can be followed immediately by Enter.
+                        // Keep work proportional to the viewport and never retain
+                        // borrowed label text after drawing.
+                        sel.fit(control.count, c.h);
+                        const width = widgets.listLabelWidth(c.w, control.count > c.h);
+                        control.readable_first = sel.first -| c.h;
+                        control.readable_end = @min(control.count, sel.first +| c.h +| c.h);
+                        for (control.readable_first..control.readable_end) |i| {
+                            if (widgets.actionCaption(node.content.list[i], width) != null) continue;
+                            if (i >= sel.index) {
+                                control.readable_end = i;
+                                break;
+                            }
+                            control.readable_first = i + 1;
+                        }
+                    }
                 },
                 else => {},
             }
@@ -1502,6 +1522,11 @@ pub fn UI(comptime Id: type) type {
                     const horizontal = ctrl.kind == .tabs;
                     const page: isize = @intCast(ctrl.visible);
                     if (enter) {
+                        if (!horizontal and (sel.index < ctrl.readable_first or sel.index >= ctrl.readable_end)) {
+                            result.rejected = id;
+                            result.action = .redraw;
+                            return;
+                        }
                         result.activated = id;
                         return;
                     }
@@ -1744,6 +1769,44 @@ test "view rejects a paste that loses its owner across frames and maps unsorted 
     try std.testing.expectEqualStrings("X", m.name.value());
     _ = v.handle(&m, keyEvent(.tab));
     try std.testing.expect(v.focused() == .open);
+}
+
+test "narrow lists preserve wide labels and block Enter on unreadable rows" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 6, 3);
+    defer grid.deinit();
+    var m = struct { menu: widgets.Selection = .{} }{};
+    var v = TestUI{};
+    const root = TestUI.list(.menu, &.{ "東京", "大阪", "A" });
+    const c = grid.canvas();
+    v.draw(&m, c.view(.{ .w = 5, .h = 2 }), root); // Four cells plus scrollbar.
+    try t.expect(c.get(0, 0).cp == '東' and c.get(2, 0).cp == '京');
+    _ = v.handle(&m, keyEvent(.down));
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+    v.draw(&m, c.view(.{ .w = 2, .h = 3 }), root);
+    try t.expect(c.get(0, 1).cp == '大');
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+    const narrow = c.view(.{ .w = 1, .h = 3 });
+    v.draw(&m, narrow, root);
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .menu);
+    try t.expect(v.focused() == .menu);
+    _ = v.handle(&m, keyEvent(.down));
+    v.draw(&m, narrow, root);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+    _ = v.handle(&m, keyEvent(.up));
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .menu);
+    v.draw(&m, c, root);
+    try t.expect(c.get(0, 1).cp == '›' and c.get(2, 1).cp == '大');
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+
+    // A jump beyond the checked pages needs one more draw.
+    const one = c.view(.{ .w = 6, .h = 1 });
+    _ = v.handle(&m, keyEvent(.home));
+    v.draw(&m, one, root);
+    _ = v.handle(&m, keyEvent(.end));
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .menu);
+    v.draw(&m, one, root);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
 }
 
 test "view invalidation blocks stale list submissions until the next draw" {

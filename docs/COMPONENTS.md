@@ -1,6 +1,6 @@
 # Compose a terminal app in Zig
 
-Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Use [Right](NAVIGATION.md) or Tab to reach Cancel. Esc dismisses the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
+Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Use [Right](NAVIGATION.md) or Tab to reach Cancel. Esc dismisses the dialog. Esc clears a filter before quitting. Ctrl+Q quits immediately. If you used uppercase Q to quit in an earlier version, switch to Ctrl+Q while filtering. The filter now accepts Q as text. Changes last for the session.
 
 Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. For a one-row footer, give [keyboard hints](HINTS.md) priorities and short labels. A [scrolling column](SCROLL-FORMS.md) keeps fields below the bottom edge reachable. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
 
@@ -27,7 +27,7 @@ This is the first frame at 60 × 17. Below 60 columns the queue and details stac
  0 of 6 complete
  ── ─── ─── ── ─── ───             Mark complete
 
- ↑↓ Move  Enter Review  Tab Focus  Esc / Q Quit
+ ↑↓ Move  Enter Review  Tab Focus  Esc / Ctrl+Q Quit
 ```
 
 ## Start with a form
@@ -160,7 +160,7 @@ Use `V.button(.publish, "Publish").onRelease()` when a click commits a change. A
 
 Keep the same ID and label throughout the gesture. A change to either, a clipped resize, focus loss or a new key cancels it. If the underlying record changes without affecting the label, call `screen.invalidate()` and verify the record again at commit. [Projects](../examples/projects.zig) uses this mode on its review and confirmation buttons. For custom painters, `ui.widgets.buttonState` supports `.normal`, `.focused`, `.pressed` and `.disabled`.
 
-When a list or picker overflows at three or more columns, click the scrollbar above or below its thumb to move one page. Drag the thumb to scroll while keeping the selected item at the same screen row. Release anywhere to finish. If the track moves or resizes, the item count changes, the control loses focus, or keyboard input takes over, the view cancels the drag. These gestures move the selection. Only Enter confirms it. A one-row track has no drag travel, so use the wheel or keyboard. Custom controls can call `ui.widgets.Scrollbar.init(total, rows, first)` for the same optional geometry as `ui.widgets.scrollbar`. Its `top` and `thumb` are in rows, and `firstAt(top)` converts a dragged thumb position to the first visible item.
+When a list or picker overflows at three or more columns, click the scrollbar above or below its thumb to move one page. Drag the thumb to scroll while keeping the selected item at the same screen row. Release anywhere to finish. If the track moves or resizes, the item count changes, the control loses focus, or keyboard input takes over, the view cancels the drag. These gestures move the selection. Only Enter confirms it. A list checks that a non-space glyph fits in the selected label. If a jump moves outside the checked rows before a redraw, Enter reports `r.rejected`. Redraw the list so the user can confirm the new row. A one-row track has no drag travel, so use the wheel or keyboard. Custom controls can call `ui.widgets.Scrollbar.init(total, rows, first)` for the same optional geometry as `ui.widgets.scrollbar`. Its `top` and `thumb` are in rows, and `firstAt(top)` converts a dragged thumb position to the first visible item.
 
 `r.activated` identifies a submission or button action. Read a list or tab selection from `.index`. For a picker, call `picker.confirmable()` for the original item index at activation. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
 

@@ -450,6 +450,12 @@ pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme)
     listFocused(c, names, selection, theme, true);
 }
 
+/// The same width is used to validate keyboard activation in ui.view.
+pub fn listLabelWidth(columns: usize, overflow: bool) usize {
+    const w = columns - @as(usize, @intFromBool(overflow and columns >= 3));
+    return if (w >= 6) w - 2 else w;
+}
+
 /// Keep the selected item identifiable while keyboard focus moves elsewhere.
 pub fn listFocused(c: Canvas, names: []const Text, selection: *Selection, theme: Theme, focused: bool) void {
     selection.fit(names.len, c.h);
@@ -457,7 +463,8 @@ pub fn listFocused(c: Canvas, names: []const Text, selection: *Selection, theme:
     if (c.w == 0 or c.h == 0) return;
     const scroll = names.len > c.h and c.w >= 3;
     const w = c.w - @as(usize, @intFromBool(scroll));
-    const pad: usize = if (w >= 4) 2 else 0;
+    const width = listLabelWidth(c.w, scroll);
+    const pad = w - width;
     for (0..@min(c.h, names.len)) |y| {
         const i = y + selection.first;
         const selected = i == selection.index;
@@ -466,7 +473,7 @@ pub fn listFocused(c: Canvas, names: []const Text, selection: *Selection, theme:
             row(c, y, 0, w).clear(style);
             if (pad > 0) c.put(0, y, '›', style);
         }
-        label(row(c, y, pad, w - pad), names[i], .left, style);
+        label(row(c, y, pad, width), actionCaption(names[i], width) orelse names[i], .left, style);
     }
     if (scroll) scrollbar(c, names.len, selection.first, theme);
 }

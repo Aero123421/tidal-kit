@@ -35,7 +35,12 @@ const Projects = struct {
     reviewing: ?usize = null,
 
     pub fn event(self: *Projects, ev: ui.input.Event) ui.app.Action {
-        if (ev == .key and ev.key.code == .char and ev.key.cp == 'Q' and !ev.key.mods.alt and !ev.key.mods.ctrl) return .quit;
+        if (ev == .key) {
+            const k = ev.key;
+            if (k.isCtrl('q')) return .quit;
+            // Keep the legacy shortcut outside the editable filter.
+            if (self.screen.focused() != .search and k.code == .char and k.cp == 'Q' and !k.mods.alt and !k.mods.ctrl) return .quit;
+        }
         // During a transition, block events on the old controls. A tiny
         // screen has no controls and still needs Escape to dismiss a review.
         if (self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
@@ -117,19 +122,19 @@ const Projects = struct {
 
     fn hints(self: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
         const filtered = self.search.query().len != 0;
-        const narrow = c.w < 50;
+        const narrow = c.w < 52;
         const hint: []const u8 = if (self.reviewing != null)
             (if (narrow) "←→ Swap  Enter  Esc Cancel" else "←→ Switch  Tab Cycle  Enter Select  Esc Cancel")
         else if (self.search.rejected or self.search.count == 0)
-            (if (filtered) "Esc Clear filter  Q Quit" else "↑↓ Move  Esc Quit")
+            (if (filtered) "Esc Clear  Ctrl+Q Quit" else "↑↓ Move  Esc Quit")
         else if (self.screen.focused() == .review)
-            "Tab Filter  Enter  Esc  Q"
+            "Tab Filter  Enter  Q Quit"
         else if (narrow)
-            (if (filtered) "↑↓ Move  Enter  Esc Clear  Q" else "↑↓ Move  Enter  Esc / Q Quit")
+            (if (filtered) "↑↓ Move  Enter  Esc Clear" else "↑↓ Move  Enter  Esc Quit")
         else if (filtered)
-            "↑↓ Move  Enter Review  Esc Clear filter  Q Quit"
+            "↑↓ Move  Enter Review  Esc Clear  Ctrl+Q Quit"
         else
-            "↑↓ Move  Enter Review  Tab Focus  Esc / Q Quit";
+            "↑↓ Move  Enter Review  Tab Focus  Esc / Ctrl+Q Quit";
         const key = ui.Style{ .fg = filter.accent, .bg = t.selected, .attrs = .{ .bold = true } };
         var parts = std.mem.splitSequence(u8, hint, "  ");
         var x: usize = 0;
@@ -138,7 +143,7 @@ const Projects = struct {
             x += c.text(x, 0, part[0..n], key);
             x += c.text(x, 0, part[n..], .{ .fg = t.muted, .bg = t.bg }) + 2;
         }
-        if (c.w >= 65 and self.reviewing == null and !filtered and self.screen.focused() == .search)
+        if (c.w >= 68 and self.reviewing == null and !filtered and self.screen.focused() == .search)
             ui.widgets.label(c, "Type to filter", .right, .{ .fg = t.muted, .bg = t.bg });
     }
 
@@ -424,6 +429,21 @@ test "mouse, batched input, Unicode and tiny resizes" {
         try screen.expectContains("Mark complete");
         try std.testing.expect(model.screen.focused() == .search);
     }
+    try std.testing.expect(screen.dispatch(.{ .key = .{ .code = .char, .cp = 'Q' } }) == .redraw);
+    try std.testing.expectEqualStrings("日本Q", model.search.query());
+    try std.testing.expect(screen.dispatch(.{ .key = .{ .code = .char, .cp = 'q', .mods = .{ .ctrl = true } } }) == .quit);
+}
+
+test "Q stays bound to quit when the review button has focus" {
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(std.testing.allocator, &model, 80, 22, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try std.testing.expect(model.screen.focused() == .review);
+    try screen.expectContains("Q Quit");
     try std.testing.expect(screen.dispatch(.{ .key = .{ .code = .char, .cp = 'Q' } }) == .quit);
 }
 
