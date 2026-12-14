@@ -85,7 +85,7 @@ def required_files():
             "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}
 
 
-def verify_files():
+def verify_files(*, quiet=False):
     entries = (BASE / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     seen = {}
     for line in entries:
@@ -100,11 +100,12 @@ def verify_files():
     missing = sorted(required_files() - seen.keys())
     if missing:
         raise ValueError("Incomplete release manifest: " + ", ".join(missing))
-    print(f"PASS SHA256 for {len(entries)} files")
+    if not quiet:
+        print(f"PASS SHA256 for {len(entries)} files")
     return seen
 
 
-def host():
+def target_for(system, machine):
     targets = {
         ("linux", "x86_64"): ("linux-x64", "lib/libtidal.so"),
         ("linux", "aarch64"): ("linux-arm64", "lib/libtidal.so"),
@@ -113,7 +114,11 @@ def host():
         ("win32", "amd64"): ("windows-x64", "bin/tidal.dll"),
         ("win32", "x86_64"): ("windows-x64", "bin/tidal.dll"),
     }
-    entry = targets.get((sys.platform, platform.machine().lower()))
+    return targets.get((system, machine))
+
+
+def host():
+    entry = target_for(sys.platform, platform.machine().lower())
     if entry is None:
         raise ValueError("Unsupported native host. Try --files-only.")
     return entry

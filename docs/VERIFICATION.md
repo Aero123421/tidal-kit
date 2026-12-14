@@ -8,7 +8,7 @@
 | --- | --- |
 | [12 時間の操作試験](../reports/interactive-2.0.0.json) | 開発中の `1d85ee9` で入力、編集後に届く以前の版の保存通知、取り消し、リスト選択を 172,426 回実行。4 サイズの切り替えと終了時の端末設定の復元を確認。 |
 | Zig 0.14.1 | Debug と ReleaseSafe の各 1,014 件（コア 844、アプリ 170）。starter 1 件、API リファレンス生成、整形。ソースを他の Zig でビルドした場合の診断を確認。[0.17.1 アダプター](../bindings/zig17/README.md) は Counter・Projects・Compose・Jobs の 4 例を Linux x64 と ARM64（QEMU）で実行し、macOS arm64 にクロスリンク |
-| Zig 専用 tar.gz | [外部利用試験](../tests/zig_package.py)で展開後の全テストを実行。生成した 4 アプリで計 15 件に合格。親の Git 除外設定、ローカル fetch、空白を含むパス、上書き拒否、SDK の同梱ファイル、移動後のプレビュー引数を検査 |
+| Zig 専用 tar.gz | [外部利用試験](../tests/zig_package.py)で展開後に全 1,014 件を確認。生成した 4 アプリで計 15 件に合格。親の Git 除外設定、ローカル fetch、空白を含むパス、上書き拒否、SDK の同梱ファイル、移動後のプレビュー引数を検査 |
 | [単体の静的依存](INSTALL-NATIVE.md#choose-a-package) | Rust と Go の各 4 環境向けを SDK からの生成結果と全件照合。Linux x64 向けは単体版の README から取り出したコードを、SDK を外した後でビルド・実行。Go では vendor のみのビルドも確認 |
 | ひな形の外部利用 | [Rust と Go の各 4 本](../tests/native_starters.py) を生成し、日本語と空白を含む新しい場所でテストとビルドをオフライン実行。SDK なしで動くこと、Projects、Compose、Jobs の両言語のスナップショットが一致することを確認。Go は 4 本とも `go mod vendor` の後で `sdk/` を外し、テスト・ビルド・実行を再検査。C は 2 本とも操作を再現するテストを同梱。Python の 2 本はサイトパッケージを無効にして確認 |
 | Linux x64 の端末 | [統合試験](../tests/integration.py) 15 件、Studio 10 件、[端末 I/O](../tests/terminal_io.py) 32 件。パイプ切断や出力停止、貼り付け、終了時の復元、差分、ストリームの停止と再開を確認 |

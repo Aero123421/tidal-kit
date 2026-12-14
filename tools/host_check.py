@@ -14,10 +14,17 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools"))
-from verify import host
+from verify import STATIC_TARGETS, host, target_for, verify_files
 from zig_command import zig_command
 
 PYTHON = [sys.executable, "-I", "-B", "-X", "utf8"]
+CHECKS = {"manifest", "native", "console", "compat", "session"}
+
+
+def overall_status(statuses):
+    if "fail" in statuses:
+        return "fail"
+    return "pass" if all(status == "pass" for status in statuses) else "partial"
 
 
 def inspect_release(work):
@@ -95,30 +102,80 @@ def inspect_release(work):
         runtime["node"] = version([node], "--version") if node else None
         runtime["zig"] = version(zig)
     statuses = {entry["status"] for entry in checks.values()}
-    overall = "fail" if "fail" in statuses or not target or not digest else (
-        "partial" if "skipped" in statuses else "pass")
+    overall = overall_status(statuses) if target and digest else "fail"
     return {"schema": 1, "status": overall, "target": target,
             "os": sys.platform, "arch": platform.machine().lower() if target else "unsupported",
             "runtime": runtime, "manifest_sha256": digest, "checks": checks}
 
 
+def check_report(report, digest):
+    if not isinstance(report, dict) or report.get("schema") != 1:
+        raise ValueError("Expected a schema 1 host report")
+    system, arch = report.get("os"), report.get("arch")
+    native = target_for(system, arch) if isinstance(system, str) and isinstance(arch, str) else None
+    if not native or native[0] != report.get("target"):
+        raise ValueError("Host target does not match the reported OS and architecture")
+    target = native[0]
+    if report.get("manifest_sha256") != digest:
+        raise ValueError(f"{target} was checked against a different SDK manifest")
+    checks = report.get("checks")
+    if not isinstance(checks, dict) or checks.keys() != CHECKS:
+        raise ValueError(f"Expected all five check results for {target}")
+    statuses = []
+    for name, entry in checks.items():
+        status = entry.get("status") if isinstance(entry, dict) else None
+        if status not in ("pass", "fail", "skipped"):
+            raise ValueError(f"Invalid {name} result for {target}")
+        statuses.append(status)
+    result = overall_status(statuses)
+    if report.get("status") != result:
+        raise ValueError(f"Summary disagrees with individual checks for {target}")
+    return target, result
+
+
+def compare_reports(paths):
+    """Check local files and reports without running the SDK's applications."""
+    verify_files(quiet=True)
+    digest = hashlib.sha256((ROOT / "SHA256SUMS").read_bytes()).hexdigest()
+    targets = dict.fromkeys(STATIC_TARGETS, "missing")
+    for path in paths:
+        try:
+            target, result = check_report(json.loads(path.read_bytes()), digest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{path.name}: {error}") from error
+        if targets[target] != "missing":
+            raise ValueError(f"Supply only one report for {target}")
+        targets[target] = result
+    return {"schema": 1, "status": overall_status(targets.values()),
+            "manifest_sha256": digest, "targets": targets}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="create a new JSON file instead of printing")
+    parser.add_argument("--compare", type=Path, nargs="+", metavar="REPORT",
+                        help="compare host reports with the extracted SDK, showing missing targets")
     parser.add_argument("--require-all", action="store_true",
-                        help="return exit code 1 for a partial report if any checks were skipped")
+                        help="fail on skipped checks and, with --compare, on missing targets")
     args = parser.parse_args()
     try:
-        with TemporaryDirectory(prefix="tidal host ") as folder:
-            result = inspect_release(Path(folder))
+        if args.compare:
+            result = compare_reports(args.compare)
+        else:
+            with TemporaryDirectory(prefix="tidal host ") as folder:
+                result = inspect_release(Path(folder))
         body = json.dumps(result, indent=2) + "\n"
         if args.out:
             with args.out.open("x", encoding="utf-8") as file:
                 file.write(body)
         else:
             sys.stdout.write(body)
+    except FileNotFoundError:
+        parser.error("Check the extracted SDK, SHA256SUMS and output directory")
     except OSError:
-        parser.error("Cannot use temporary storage or create a new output file")
+        parser.error("Cannot read SDK files, use temporary storage or create a new output file")
+    except ValueError as error:
+        parser.error(str(error))
     return int(result["status"] == "fail" or (args.require_all and result["status"] != "pass"))
 
 

@@ -156,6 +156,27 @@ sh tests/packages.sh --archives
 
 For the exact candidate, add `--reports` to `tests/bundles.py` to compare the binaries and benchmark inputs with the recorded hashes. Different toolchains can produce different bytes. Document the environment for any new measurements and retain the underlying reports.
 
+### Compare host reports
+
+Extract the same trusted ZIP on each machine. Save one report per target,
+for example `python3 -I tools/host_check.py --require-all --out ../linux-x64.json`.
+Bring the reports together beside one extracted `tidal-kit` directory and run
+the following from that directory.
+
+```sh
+python3 -I tools/host_check.py --compare ../linux-x64.json ../macos-arm64.json
+```
+
+The command rechecks the local files, compares the manifest hashes and
+checks each summary against its five results. It runs no sample programs.
+In this example, Linux arm64 and Windows x64 appear as `missing`. Add their
+reports and pass `--require-all` to require all four targets to pass.
+
+Missing targets or skipped checks produce `partial`, which exits with 1
+under `--require-all` and 0 otherwise. A failed check always exits with 1.
+Conflicting, duplicate or malformed reports exit with 2. Use reports from
+trusted machines. Matching hashes cannot authenticate a report.
+
 ### Record an endurance run
 
 On Linux x86-64, save the inputs before running a long test. Work from a

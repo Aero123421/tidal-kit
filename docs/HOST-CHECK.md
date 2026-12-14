@@ -39,3 +39,21 @@ python -I tools/host_check.py --out ../tidal-host.json
 5 項目すべてを必須にするには `python -I tools/host_check.py --require-all` を実行します。`partial` の JSON はそのままで、終了コードが 1 になります。配布前の CI でもこの指定を使用します。引数、出力先や一時領域のエラーでは終了コード 2 を返します。
 
 記録には OS、CPU、実行環境のバージョン、マニフェストのハッシュ、各項目の成否と失敗時の終了コードまたは理由が入ります。コンピューター名、ファイルパス、環境変数、子プロセスのログは含みません。原因を調べるときは [互換性テスト](COMPATIBILITY.md) の該当項目を個別に実行してください。実際の IME や端末の画像表示は [Windows の手動確認](WINDOWS-QA.md) や [プラットフォーム別の確認](PLATFORMS.md) を使います。
+
+## 複数の環境を照合する
+
+各マシンで同じ ZIP を展開し、`--out` で対象ごとに 1 件ずつ保存します。たとえば Linux x64 では次のように実行します。
+
+```sh
+python3 -I tools/host_check.py --require-all --out ../linux-x64.json
+```
+
+各 JSON を 1 台のマシンに集め、展開した `tidal-kit` ディレクトリと同じ階層に置きます。`tidal-kit` の中で次のコマンドを実行します。
+
+```sh
+python3 -I tools/host_check.py --compare ../linux-x64.json ../macos-arm64.json
+```
+
+マニフェストに載るすべてのファイルを再検査し、各 JSON に記録されたマニフェストのハッシュ、OS と CPU、5 項目の結果と総合判定を照合します。サンプルは起動しません。この例では Linux arm64 と Windows x64 が `missing` になり、2 件とも合格しても総合判定は `partial` です。
+
+4 環境そろったら、残り 2 件のファイル名と `--require-all` を追加すると、全 20 項目に合格したときだけ終了コード 0 が返ります。検査の失敗は 1、対象の重複、別のマニフェスト、判定の矛盾は 2 です。結果の送信元は別途確認してください。
