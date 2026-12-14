@@ -1,7 +1,7 @@
 import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, SnapshotSvgOptions, TextCursor } from "./index.js";
 
 export interface TestOptions extends Pick<AppOptions,
-  "draw" | "onEvent" | "onDispose" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "inlineRows"> {
+  "draw" | "onEvent" | "onDispose" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "focusedInput" | "inlineRows"> {
   /** Defaults to false independently of the environment. */
   reducedMotion?: boolean;
   width?: number;

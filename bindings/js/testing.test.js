@@ -4,6 +4,7 @@ import { Attr, button, column, Focus, Tidal, view } from "./index.js";
 import { LineEditor } from "./line-editor.js";
 import { TestScreen } from "./testing.js";
 import { ImageDeck } from "./attachments.js";
+import { inputSequence, tagInput } from "./input.js";
 
 test("snapshot is independent of ANSI diff state", async t => {
   const ui = await Tidal.create(6, 2);
@@ -478,4 +479,75 @@ test("onDispose requires synchronous cleanup even when no frames have run", asyn
   await assert.rejects(screen.close(), /onDispose must be synchronous/);
   assert.equal(surface.sizeRevision, undefined);
   await screen.close();
+});
+
+test("focusedInput keeps redraw and focus notifications but rejects interrupted pastes", async t => {
+  await assert.rejects(TestScreen.create({ draw() {}, focusedInput: "yes" }), /focusedInput/);
+  const events = [];
+  let redraw;
+  const app = await TestScreen.create({
+    focusedInput: true,
+    draw(grid, frame) { redraw = frame.redraw; },
+    onEvent(e) { events.push(e.focused ?? e.text); },
+  });
+  t.after(() => app.close());
+  const delayed = () => {
+    const paste = { type: "paste", text: "save", truncated: false };
+    tagInput(paste, inputSequence());
+    return paste;
+  };
+  await app.render();
+  const interrupted = delayed();
+  app.dispatch({ type: "focus", focused: false });
+  await app.render();
+  const hidden = delayed();
+  app.press("enter");
+  app.paste("save");
+  assert.equal(app.pending, false);
+  redraw();
+  assert.equal(app.pending, true);
+  app.dispatch({ type: "focus", focused: true });
+  app.dispatch(interrupted);
+  app.dispatch(hidden);
+  app.dispatch(delayed());
+  app.paste("visible");
+  app.dispatch({ type: "focus", focused: false });
+  app.press("c", { ctrl: true });
+  assert.ok(app.stopped);
+  assert.deepEqual(events, [false, true, "save", "visible", false]);
+});
+
+test("focusedInput tracks each mouse button separately across focus changes", async t => {
+  const events = [];
+  const app = await TestScreen.create({
+    focusedInput: true, draw() {},
+    onEvent(e) { if (e.type === "mouse") events.push(e.kind + " " + e.button); },
+  });
+  t.after(() => app.close());
+  const mouse = (kind, button) => app.dispatch({ type: "mouse", kind, button, x: 0, y: 0 });
+  mouse("release", "none");
+  mouse("move", "right");
+  mouse("press", "middle");
+  app.dispatch({ type: "focus", focused: false });
+  mouse("press", "right");
+  mouse("press", "wheel_up");
+  app.dispatch({ type: "focus", focused: true });
+  mouse("release", "middle");
+  mouse("move", "right");
+  mouse("press", "left");
+  mouse("press", "right");
+  mouse("release", "left");
+  mouse("move", "left");
+  mouse("move", "right");
+  mouse("release", "none");
+  mouse("release", "right");
+  assert.deepEqual(events, ["press middle", "press left", "press right", "release left", "move right", "release none"]);
+  events.length = 0;
+  mouse("press", "middle");
+  mouse("move", "none");
+  mouse("release", "middle");
+  mouse("press", "left");
+  app.resize(12, 2);
+  mouse("release", "left");
+  assert.deepEqual(events, ["press middle", "move none", "press left"]);
 });

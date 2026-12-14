@@ -1468,7 +1468,12 @@ export interface AppOptions {
   mousePixels?: "off" | "auto" | "zero-based" | "one-based";
   /** Also request unpressed motion. Requires mouse: true. Default false. */
   hover?: boolean;
+  /** Request terminal focus reports without filtering input. */
   focus?: boolean;
+  /** Request focus reports and ignore keys, paste and mouse while blurred.
+   * Drag and release require a matching press since focus returned. Focus
+   * notifications and built-in Ctrl+C termination remain active. Default false. */
+  focusedInput?: boolean;
   /** Limit retained bytes per paste. Default 65536, maximum 1 MiB. */
   maxPasteBytes?: number;
   wasm?: WasmSource;

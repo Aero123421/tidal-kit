@@ -1,7 +1,7 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { jobTerminal, streamOutput, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, inputStarts, tagInput } from "./input.js";
+import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, inputStarts, tagInput, focusedInputGate } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -146,7 +146,7 @@ function modes(motion, focus, on, inlineRows) {
 }
 
 export async function runSession(ui, wasm, {
-  draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
+  draw, onEvent, mouse = false, hover = false, focus = false, focusedInput = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0, reducedMotion,
   signal, interruptPaste = false, terminalOutput = "auto", jobControl = false,
   images = "cells", sixelCell, measureCells = false, mousePixels = "off", inlineRows = 0,
@@ -156,6 +156,7 @@ export async function runSession(ui, wasm, {
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
   if (typeof jobControl !== "boolean") throw new TypeError("jobControl");
   if (signal?.aborted) return;
+  const inputGate = focusedInputGate(focusedInput);
   const maxRows = rowLimit(inlineRows, { mouse, hover, mousePixels, overlay, images });
   if (inlineRows) {
     if (host.platform === "win32") throw new Error("inlineRows is unsupported on Windows");
@@ -333,6 +334,7 @@ export async function runSession(ui, wasm, {
     }
     if (wrongSize() || probe !== undefined) {
       layout++;
+      inputGate?.cancel();
       discardDrag ??= "cancelled";
       // A fixed pane may retain its capture even as the screen changes.
       try { cancelHold(); } catch (err) { return fail(err); }
@@ -357,13 +359,17 @@ export async function runSession(ui, wasm, {
         if (discardDrag) cancelHold();
       }
       const release = event.kind === "release" && (event.button === "left" || event.button === "none");
+      // With focusedInput an unmarked release after cancellation can
+      // still belong to a fresh middle or right press.
+      const otherRelease = inputGate && discardDrag === "cancelled" && event.button === "none";
       // A resize can cancel an already delivered press. Only a gesture
       // that started on an unseen frame also suppresses a following Enter.
       if (discardDrag === "unseen" && release) {
         stalePress = true;
         discardDrag = "cancelled";
       }
-      if (staleLayout || (discardDrag && (event.button === "left" || release))) return;
+      if (staleLayout) inputGate?.cancel();
+      if (staleLayout || (discardDrag && (event.button === "left" || (release && !otherRelease)))) return;
       if (release) held = undefined;
       else if (event.button === "left" && (event.kind === "press" || held)) held = event;
     }
@@ -487,13 +493,14 @@ export async function runSession(ui, wasm, {
 
   const createParser = () => decoder(wasm, (event, reportLayout, reportWrite) => {
     if (done) return;
-    if (event.type === "focus") {
-      focused = event.focused;
-      if (focused) invalidate();
-    }
     if (quitOnCtrlC && event.type === "key" && event.ctrl && !event.alt && !event.shift && event.text === "c") {
       stop();
       return;
+    }
+    if (inputGate && !inputGate.accepts(event, focused)) return;
+    if (event.type === "focus") {
+      focused = event.focused;
+      if (focused) invalidate();
     }
     const read = reads[0];
     if (read?.paste && event.type === "key" && event.code === "enter" && !event.ctrl && !event.alt && !event.shift)
@@ -597,8 +604,8 @@ export async function runSession(ui, wasm, {
     finally { pumping = false; }
   }
 
-  const setup = modes(motion, focus, true, inlineRows);
-  const reset = () => (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false, inlineRows);
+  const setup = modes(motion, focus || focusedInput, true, inlineRows);
+  const reset = () => (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus || focusedInput, false, inlineRows);
   let job;
   function enterInput() {
     if (job) stdin = job.stream();
@@ -630,6 +637,7 @@ export async function runSession(ui, wasm, {
   async function switchJob() {
     clearWork();
     stdin.pause();
+    inputGate?.cancel();
     cancelHold();
     // No queued keys, stale release or split sequence crosses a shell turn.
     reads.length = queued.length = pasteUnits = 0;

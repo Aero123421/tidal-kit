@@ -2778,3 +2778,47 @@ test("blur protects confirmation within one terminal read and across queued resi
     await session;
   }
 });
+
+test("focusedInput protects raw callbacks in the same read and keeps Ctrl+C active", async t => {
+  const host = terminal(), ui = await screen(t), wasm = await core(), events = [];
+  await assert.rejects(runSession(ui, wasm, { focusedInput: 1, draw() {} }, host), /focusedInput/);
+  const session = runSession(ui, wasm, {
+    mouse: true, hover: true, focusedInput: true, draw() {},
+    onEvent(e) { events.push(e.focused ?? e.button ?? e.code ?? e.text); },
+  }, host);
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  try {
+    await tick();
+    send("\x1b[<0;2;1M\x1b[O\r\x1b[<2;2;1M\x1b[200~hidden\x1b[201~\x1b[I\x1b[<34;2;1M\x1b[<0;2;1m");
+    assert.deepEqual(events, ["left", false, true]);
+    send("\x1b[<2;2;1M\x1b[<3;2;1m\x1b[<2;2;1m\x1b[<35;2;1M\x1b[<64;2;1M\x1b[200~a\x1b[Ob\x1b[201~\r");
+    assert.deepEqual(events.slice(3), ["right", "none", "none", "wheel_up", "a\x1b[Ob", "enter"]);
+    send("\x1b[O");
+  } finally {
+    send("\x03");
+    await session;
+  }
+  assert.equal(events.at(-1), false);
+  const output = Buffer.concat(host.stdout.output.map(chunk => Buffer.from(chunk))).toString();
+  assert.ok(output.includes("\x1b[?1004h") && output.includes("\x1b[?1004l"));
+});
+
+test("focusedInput filters before queuing typeahead for the first usable size", async t => {
+  const host = terminal(), ui = await screen(t), events = [];
+  host.stdout.columns = 0;
+  const session = runSession(ui, await core(), {
+    focusedInput: true, quitOnCtrlC: false, draw() {},
+    onEvent(e) { events.push(e.focused ?? e.text); },
+  }, host);
+  try {
+    await tick();
+    host.stdin.emit("data", Buffer.from("a\x1b[O\x03" + "x".repeat(5000) + "\x1b[I\x03"));
+    host.stdout.columns = 20;
+    host.stdout.emit("resize");
+    await tick();
+    assert.deepEqual(events, ["a", false, true, "c"]);
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+});

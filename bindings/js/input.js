@@ -36,6 +36,48 @@ export function tagInput(event, start, received) {
   inputStarts.set(event, tag);
   return tag;
 }
+// Apply once at receipt, before a resize can queue input. Only follow a
+// physical drag that started in this focus interval. Untagged pastes are
+// atomic; tagged input can also arrive after a browser composition finishes.
+export function focusedInputGate(enabled = false) {
+  if (typeof enabled !== "boolean") throw new TypeError("Expected boolean focusedInput");
+  if (!enabled) return;
+  let held = 0, resumed = 0;
+  return {
+    cancel() { held = 0; },
+    accepts(event, focused) {
+      if (event.type === "focus") {
+        if (!event.focused) held = 0;
+        else if (!focused) resumed = inputSequence();
+        return true;
+      }
+      if (event.type === "key") return focused;
+      if (event.type === "paste") {
+        const origin = inputStarts.get(event);
+        if (focused && !origin?.blurred && !(origin?.start < resumed)) return true;
+        if (origin) origin.stale = true;
+        return false;
+      }
+      if (event.type !== "mouse") return true;
+      if (!focused) return false;
+      const { kind, button } = event;
+      const bit = button === "left" ? 1 : button === "middle" ? 2 : button === "right" ? 4 : 0;
+      if (kind === "move" && button === "none") held = 0; // lost release
+      if (!bit && !(kind === "release" && button === "none")) return true;
+      if (kind === "press") {
+        held |= bit;
+        return true;
+      }
+      if (kind === "release") {
+        const match = button === "none" ? held : held & bit;
+        held &= ~match;
+        return match !== 0;
+      }
+      return !!(held & bit);
+    },
+  };
+}
+
 // Observe a rejected promise before throwing through the host's synchronous
 // error path. Otherwise the orphan rejection can interrupt terminal cleanup.
 export function syncResult(value, callback) {

@@ -1,7 +1,7 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
-import { codes, disposeScreen, drawFrame, rowLimit, syncResult } from "./input.js";
+import { codes, disposeScreen, drawFrame, rowLimit, syncResult, focusedInputGate } from "./input.js";
 
 const token = Symbol();
 function heightWithin(height, maxRows) {
@@ -19,6 +19,7 @@ export class TestScreen {
   #stopped = false;
   #dirty = true;
   #focused = true;
+  #gate;
   #time = 0;
   #running = () => !this.stopped;
   #controls = Object.freeze({
@@ -34,22 +35,24 @@ export class TestScreen {
     if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
       throw new TypeError("Expected an overlay with present and close");
     const { inlineRows = 0 } = options;
+    const gate = focusedInputGate(options.focusedInput);
     const maxRows = rowLimit(inlineRows, options);
     const ui = await Tidal.create(width, heightWithin(height, maxRows), wasm);
     try {
       ui.setMode(mode);
       const panes = kittyDecks.has(overlay) && await ui._deckPanes(overlay);
-      return new TestScreen(token, ui, { ...options, inlineRows, maxRows, reducedMotion, overlay: panes || overlay });
+      return new TestScreen(token, ui, { ...options, inlineRows, maxRows, reducedMotion, overlay: panes || overlay }, gate);
     } catch (err) {
       ui.destroy();
       throw err;
     }
   }
 
-  constructor(t, ui, app) {
+  constructor(t, ui, app, gate) {
     if (t !== token) throw new TypeError("Use TestScreen.create()");
     this.#ui = ui;
     this.#app = app;
+    this.#gate = gate;
   }
   get stopped() { return this.#stopped || this.#closed; }
   get pending() { return !this.stopped && this.#dirty; }
@@ -72,7 +75,9 @@ export class TestScreen {
   }
   resize(width, height) {
     this.#check();
+    const revision = this.#ui.sizeRevision;
     this.#ui.resize(width, heightWithin(height, this.#app.maxRows));
+    if (this.#ui.sizeRevision !== revision) this.#gate?.cancel();
     this.#invalidate();
   }
   #invalidate() {
@@ -85,12 +90,13 @@ export class TestScreen {
     if (this.#app.inlineRows && event.type === "mouse") return;
     this.#busy = true;
     try {
+      if ((this.#app.quitOnCtrlC ?? true) && event.type === "key" && event.ctrl &&
+          !event.alt && !event.shift && event.text === "c") return this.#controls.stop();
+      if (this.#gate && !this.#gate.accepts(event, this.#focused)) return;
       if (event.type === "focus") {
         this.#focused = event.focused;
         if (event.focused) this.#invalidate();
       }
-      if ((this.#app.quitOnCtrlC ?? true) && event.type === "key" && event.ctrl &&
-          !event.alt && !event.shift && event.text === "c") return this.#controls.stop();
       this.#dirty = true;
       const { onEvent } = this.#app;
       sync(onEvent?.(event, this.#controls));
