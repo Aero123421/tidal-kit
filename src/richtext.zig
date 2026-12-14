@@ -4,6 +4,8 @@
 const std = @import("std");
 const core = @import("core.zig");
 const uni = @import("unicode.zig");
+const widgets = @import("widgets.zig");
+const palette = @import("palette.zig");
 const Style = core.Style;
 const Color = core.Color;
 const Canvas = core.Canvas;
@@ -43,6 +45,27 @@ pub const Theme = struct {
     operator: Color = 0xb3b9d5,
     code_bg: Color = 0x151b2c,
     muted: Color = 0x96a0b8,
+
+    /// Inherit the host's text, links and surfaces. Select syntax colors
+    /// for both headings on the page and tokens on the inset code surface.
+    pub fn fromBase(base: widgets.Theme) Theme {
+        const surfaces = [_]Color{ base.bg, base.selected };
+        const minimum = palette.textMinimum(base);
+        const defaults = Theme{};
+        return .{
+            .bg = base.bg,
+            .fg = base.fg,
+            .accent = base.accent,
+            .code_bg = base.selected,
+            .muted = base.muted,
+            .keyword = palette.semantic(&surfaces, defaults.keyword, 0x5c187c, minimum),
+            .number = palette.semantic(&surfaces, defaults.number, 0x782600, minimum),
+            .string = palette.semantic(&surfaces, defaults.string, 0x004326, minimum),
+            .comment = palette.semantic(&surfaces, defaults.comment, 0x384158, minimum),
+            .function = palette.semantic(&surfaces, defaults.function, 0x0b367c, minimum),
+            .operator = palette.semantic(&surfaces, defaults.operator, 0x313648, minimum),
+        };
+    }
 
     pub fn normal(t: Theme) Style {
         return .{ .bg = t.bg, .fg = t.fg };

@@ -315,6 +315,20 @@ done:
     return status;
 }
 
+static int readable(tidal_ctx *ui, uint32_t w, uint32_t h) {
+    uint32_t cell[14], count = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            if (!tidal_cell_at(ui, x, y, cell)) return 0;
+            if (cell[0] <= ' ' || cell[0] >= 0x7f) continue;
+            ++count;
+            for (uint32_t mode = 0; mode < 2; ++mode)
+                if (tidal_contrast_ratio(cell[11], cell[12], mode) < 7) return 0;
+        }
+    }
+    return count > 20;
+}
+
 static int check_diff(void) {
     uint8_t patch[] = "--- a/海\n+++ b/海\n"
                       "@@ -1,2 +1,3 @@\n 同じ\n-古い\n+新しい 🌊\n+extra\n"
@@ -346,6 +360,16 @@ static int check_diff(void) {
     CHECK(!tidal_diff_select_at(diff, 4, 3));
     CHECK(!tidal_diff_draw_dusk(diff, NULL, &area));
     CHECK(!tidal_diff_draw_dusk(diff, ui, NULL));
+    {
+        const char doc[] = "## Guide\nRead `help`\n```rust\nlet item = open(42, \"map\"); // note\n```";
+        const tidal_theme presets[] = {TIDAL_THEME_HIGH_CONTRAST_LIGHT, TIDAL_THEME_HIGH_CONTRAST_DARK};
+        for (unsigned i = 0; i < 2; ++i) {
+            CHECK(tidal_markdown(ui, &area, doc, sizeof doc - 1, 0, &presets[i]) == 5);
+            CHECK(readable(ui, 71, 5));
+            CHECK(tidal_diff_draw(diff, ui, &area, &presets[i]));
+            CHECK(readable(ui, 71, 11));
+        }
+    }
 
     /* Select the addition in unified mode. The clipped width determines
      * whether it shares a display row with the preceding deletion. */

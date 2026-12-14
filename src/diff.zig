@@ -2,6 +2,7 @@
 const std = @import("std");
 const core = @import("core.zig");
 const widgets = @import("widgets.zig");
+const palette = @import("palette.zig");
 const input = @import("input.zig");
 const uni = @import("unicode.zig");
 const LineQuery = @import("casefold.zig").LineQuery;
@@ -408,6 +409,19 @@ pub const Theme = struct {
     /// In narrow panes, use one number column and fold shared leading
     /// spaces on overflowing hunks. A vertical guide marks the fold.
     compact: bool = false,
+
+    /// Use change colors suited to the host surface and selected row.
+    /// As with the default view, richer syntax and inline edits are opt-in.
+    pub fn fromBase(base: widgets.Theme) Theme {
+        const surfaces = [_]core.Color{ base.bg, base.selected };
+        const minimum = palette.textMinimum(base);
+        const defaults = Theme{};
+        return .{
+            .base = base,
+            .added = palette.semantic(&surfaces, defaults.added, 0x004326, minimum),
+            .removed = palette.semantic(&surfaces, defaults.removed, 0x780026, minimum),
+        };
+    }
 
     pub const dusk = Theme{
         .base = widgets.Theme.dusk,

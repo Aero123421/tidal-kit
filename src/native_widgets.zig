@@ -80,14 +80,7 @@ export fn tidal_paragraph(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8,
 }
 
 export fn tidal_markdown(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len: u32, first: u32, colors: ?*const Theme) u32 {
-    const t = theme(colors);
-    return @intCast(richtext.markdownAt(canvas(ctx, area) orelse return failed, text(raw, len) orelse return failed, first, .{
-        .bg = t.bg,
-        .fg = t.fg,
-        .accent = t.accent,
-        .muted = t.muted,
-        .code_bg = t.selected,
-    }));
+    return @intCast(richtext.markdownAt(canvas(ctx, area) orelse return failed, text(raw, len) orelse return failed, first, richtext.Theme.fromBase(theme(colors))));
 }
 
 const charts = @import("charts.zig");

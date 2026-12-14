@@ -363,6 +363,12 @@ uint32_t tidal_split_layout(tidal_split *split, const tidal_rect *area, uint32_t
 uint32_t tidal_split_event(tidal_split *split, const uint32_t event[6], uint32_t focused);
 
 typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } tidal_theme;
+/* Initializers for a local or static tidal_theme. The last color is the
+ * surface for buttons, selections and inline code. */
+#define TIDAL_THEME_DEFAULT {0x0b0e18, 0xf2f1fc, 0x959fbc, 0x303a55, 0x69e1e5, 0x24223d}
+#define TIDAL_THEME_DUSK {0x101321, 0xe5e8f4, 0x9da8ca, 0x343e59, 0xffc18f, 0x252c45}
+#define TIDAL_THEME_HIGH_CONTRAST_DARK {0x000000, 0xffffff, 0xbcd6ed, 0x626e79, 0x7cfff6, 0x101528}
+#define TIDAL_THEME_HIGH_CONTRAST_LIGHT {0xffffff, 0x081420, 0x30184a, 0x72798a, 0x001756, 0xe5f0ff}
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 
 /* Virtual data grid, native and WebAssembly. The host owns all records,

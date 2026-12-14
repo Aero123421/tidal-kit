@@ -214,7 +214,7 @@ export fn tidal_diff_event(handle: ?*OwnedDiff, raw: ?*const [6]u32) u32 {
 
 export fn tidal_diff_draw(handle: ?*OwnedDiff, ctx: ?*Context, area: ?*const Rect, colors: ?*const Theme) u32 {
     const self = handle orelse return 0;
-    self.view.draw(native.canvas(ctx, area) orelse return 0, .{ .base = native.theme(colors) });
+    self.view.draw(native.canvas(ctx, area) orelse return 0, diff.Theme.fromBase(native.theme(colors)));
     return 1;
 }
 
