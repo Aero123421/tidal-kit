@@ -11,7 +11,9 @@
 
 **遊歩道はどこで変わった？** 境界線をドラッグするか **← →** で動かします。**d** で[変わった部分](docs/inspect-difference.png)を浮かび上がらせ、**]** で次の変更に移動し、**+** で拡大できます。地図も座標と色の表示も[ヘルプ](docs/inspect-help.png)も、ひとつの端末の中で動いています。
 
-[Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで [Inspect](docs/INSPECT.ja.md) を起動できます。[新旧の地図](examples/inspect_map.zig)は手元で描きます。終了は **q** です。
+**配布版ですぐ試す**　SDK を展開した `tidal-kit` ディレクトリで、Linux と macOS なら `sh demo.sh inspect`、Windows の PowerShell なら `.\demo.ps1 inspect` を実行します。終了は **q** です。`inspect` を `help` に替えると全 24 本の作例が表示されます。
+
+**ソースから起動する**　[Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで [Inspect](docs/INSPECT.ja.md) を起動できます。[新旧の地図](examples/inspect_map.zig)は手元で描きます。
 
 ```sh
 zig build inspect -Doptimize=ReleaseSafe

@@ -11,7 +11,9 @@ Build terminal apps in **Zig, Rust, Go, C, Python, JavaScript or TypeScript**. C
 
 **Where did the trail move?** Drag the divider or press **← →**. Press **d** to [isolate the change](docs/inspect-difference.png), **]** to jump to it and **+** to zoom. The map, the readout and the [help menu](docs/inspect-help.png) share one terminal window.
 
-Run [Inspect](docs/INSPECT.md) from a checkout with [Zig 0.14.1](https://ziglang.org/download/). It [draws both maps](examples/inspect_map.zig) locally. Press **q** to quit.
+**Try it from the full SDK.** In the extracted `tidal-kit` directory, run `sh demo.sh inspect` on Linux or macOS, or `.\demo.ps1 inspect` in Windows PowerShell. Press **q** to quit. Replace `inspect` with `help` to list all 24 examples.
+
+**Build from source.** Run [Inspect](docs/INSPECT.md) from the repository root with [Zig 0.14.1](https://ziglang.org/download/). It [draws both maps](examples/inspect_map.zig) locally.
 
 ```sh
 zig build inspect -Doptimize=ReleaseSafe
