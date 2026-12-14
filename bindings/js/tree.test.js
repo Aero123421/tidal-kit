@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Focus, Tidal, box, button, column, grid, modal, row, runApp, stack, text, view, virtualList } from "tidal-kit";
+import { Attr, Focus, Tidal, box, button, column, grid, modal, row, runApp, stack, text, view, virtualList } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 
@@ -903,4 +903,137 @@ test("clipped base focus distinguishes enabled descendants from disabled or unmo
     draw(controls(10));
     assert.equal(focus.id, next);
   }
+});
+
+test("pointer-only actions keep keyboard ownership through redraw and never join Tab order", async t => {
+  const { ui, focus, draw } = await setup(t, 18, 4);
+  const line = new LineEditor(), actions = [];
+  const paint = () => draw(column({},
+    button("F1 Keys", { id: "keys", pointerOnly: true, onActivate: () => actions.push("keys") }),
+    view(line, { id: "query", height: 1, onSubmit: () => actions.push(line.value) }),
+    button("F2 Help", { id: "help", pointerOnly: true, activateOn: "release", onActivate: () => actions.push("help") }),
+    button("Quit", { id: "quit" })));
+  paint();
+  assert.equal(focus.id, "query");
+  assert.equal(focus.focus("keys"), false);
+  assert.equal(focus.focus("help"), false);
+  assert.equal(focus.hit(3, 2), "help");
+  focus.dispatch(key("char", "A"));
+  assert.ok(focus.dispatch(press(1, 0)));
+  assert.deepEqual(actions, ["keys"]);
+  paint();
+  focus.dispatch(press(1, 2));
+  paint();
+  assert.equal(focus.id, "query");
+  assert.equal(focus.pressedId, "help");
+  assert.ok(ui.cellAt(1, 2).attrs & Attr.underline);
+  focus.dispatch(release(1, 2));
+  paint();
+  focus.dispatch(key("char", " "));
+  focus.dispatch({ type: "paste", text: "東京", truncated: false });
+  focus.dispatch(key("enter"));
+  assert.deepEqual(actions, ["keys", "help", "A 東京"]);
+  focus.dispatch(key("tab"));
+  assert.equal(focus.id, "quit");
+  focus.dispatch(key("tab"));
+  assert.equal(focus.id, "query");
+});
+
+test("pointer-only custom release actions support no keyboard target, drag out, hover recovery and modal switches", async t => {
+  const { focus, draw } = await setup(t, 12, 2);
+  const events = [];
+  const action = () => view((ui, b) => {
+    assert.equal(b.focused, false);
+    ui.text(b.x, b.y, "F2");
+  }, {
+    id: "help", pointerOnly: true, height: 1, activateOn: "release",
+    onActivate: () => events.push("help"), onPointerCancel: () => events.push("cancel"),
+  });
+  const paint = () => draw(column({}, action(), view(() => {}, {
+    id: "hover", pointerOnly: true, onEvent(e) { events.push(e.kind); },
+  })));
+  paint();
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.next(), false);
+  assert.equal(focus.focus("help"), false);
+  assert.equal(focus.dispatch(key("enter")), false);
+  assert.equal(focus.dispatch(key("char", " ")), false);
+  focus.dispatch(press(0, 0));
+  paint();
+  focus.dispatch(release(0, 1));
+  assert.deepEqual(events, []);
+  focus.dispatch(press(0, 0));
+  paint();
+  assert.equal(focus.pressedId, "help");
+  focus.dispatch(release(0, 0, "none"));
+  assert.deepEqual(events, ["help"]);
+  focus.dispatch(press(0, 0));
+  focus.dispatch(move(2, 1, "none"));
+  assert.equal(focus.capturedId, undefined);
+  assert.ok(focus.dispatch(release(2, 1)));
+  focus.dispatch(press(0, 0));
+  draw(stack({}, action(), modal({ id: "helpDialog" }, action())));
+  paint();
+  focus.dispatch(release(0, 0));
+  assert.deepEqual(events, ["help", "cancel", "move", "cancel"]);
+  assert.throws(() => draw(button("bad", { id: "bad", pointerOnly: 1 })), /pointerOnly/);
+});
+
+test("changing keyboard owner or gesture identity retires the pointer-only hold", async t => {
+  const { ui, focus, draw } = await setup(t, 12, 3);
+  const primary = new LineEditor();
+  let cancelled = 0;
+  const paint = (line = primary, overrides) => draw(column({},
+    view(line, { id: "query", height: 1 }), button("Next", { id: "next", height: 1 }),
+    button("Help", { id: "help", width: 6, pointerOnly: true, activateOn: "release",
+      onActivate: assert.fail, onPointerCancel() { cancelled++; }, ...overrides })));
+  for (const cancel of [
+    () => focus.focus("next"),
+    () => paint(new LineEditor()),
+    () => { primary.value = "replacement"; focus.dispatch(release(2, 2)); },
+    () => paint(primary, { width: 5 }),
+    () => paint(primary, { disabled: true }),
+    () => paint(primary, { pointerOnly: false }),
+    () => { ui.resize(ui.width + 1, 3); paint(); },
+    () => focus.dispatch(key("char", "a")),
+  ]) {
+    paint();
+    focus.focus("query");
+    focus.dispatch(press(2, 2));
+    assert.equal(focus.capturedId, "help");
+    const before = cancelled;
+    cancel();
+    assert.equal(cancelled, before + 1);
+    paint();
+    focus.dispatch(release(2, 2));
+  }
+  for (const kind of ["press", "release"]) {
+    paint(primary, { onEvent(e) {
+      if (e.kind === kind) { focus.focus("next"); focus.focus("query"); }
+    } });
+    focus.dispatch(press(1, 2));
+    focus.dispatch(release(1, 2));
+    assert.equal(focus.capturedId, undefined);
+  }
+});
+
+test("pointer-only controller drag can capture without taking focus and recover from a lost release", async t => {
+  const { focus, draw } = await setup(t, 16, 2);
+  const events = [];
+  const controller = {
+    draw() {}, handle(e) { events.push(e.kind); return true; },
+    cancelPointer() { events.push("cancel"); },
+  };
+  const paint = () => draw(column({}, button("Run", { id: "run", onActivate: assert.fail }),
+    view(controller, { id: "drag", pointerOnly: true })));
+  paint();
+  focus.dispatch(press(3, 1));
+  paint();
+  assert.equal(focus.capturedId, "drag");
+  assert.equal(focus.id, "run");
+  focus.dispatch(move(3, 0));
+  focus.dispatch(move(3, 1, "none"));
+  assert.equal(focus.capturedId, undefined);
+  focus.dispatch(release(2, 1));
+  assert.deepEqual(events, ["press", "move", "cancel", "move"]);
 });

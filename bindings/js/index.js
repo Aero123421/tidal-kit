@@ -2001,11 +2001,15 @@ function hitRect(ui, rec) {
   return null;
 }
 
+function interactiveNode(node) {
+  return node.kind === "button" || node.options.focusable || (node.kind === "view" && node.options.pointerOnly);
+}
+
 function popupAnchor(ctx, id, bounds) {
   const records = ctx.records ?? ctx.layers;
   if (!records) return;
   const index = records.findLastIndex(r => r.parentDialog === ctx.front &&
-    r.node.options.id === id && (r.node.kind === "button" || r.node.options.focusable));
+    r.node.options.id === id && interactiveNode(r.node));
   const target = records[index];
   if (!target || target.disabled) return;
   const x = Math.max(target.x, bounds.x), y = Math.max(target.y, bounds.y);
@@ -2059,6 +2063,20 @@ function liveButton(rec) {
     node.options.activateOn === "release" && (!rec.rowList || listCurrent(rec.rowList));
 }
 
+function livePointer(rec) {
+  const { ui, revision } = rec.pointerFrame;
+  return inputCore(ui) && inputRevision(ui) === revision && rec.node.options.pointerOnly === true &&
+    !rec.node.options.disabled && (!rec.rowList || listCurrent(rec.rowList));
+}
+
+function sameControl(prior, next) {
+  const before = prior?.node, after = next?.node;
+  return prior?.inputKey === next?.inputKey && prior?.inputFrame?.ui === next?.inputFrame?.ui &&
+    (before === after || (before && after && before.options.id === after.options.id &&
+      before.kind === after.kind && (before.painter === after.painter ||
+        (typeof before.painter === "function" && typeof after.painter === "function"))));
+}
+
 function sameBounds(a, b) {
   return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
@@ -2100,8 +2118,8 @@ function pendingEditor({ ui, tree }, active) {
   let owner;
   for (const rec of ctx.records) {
     if (rec.parentDialog !== ctx.front || rec.node.options.id !== id) continue;
-    if (owner || rec.disabled || rec.rowList || rec.node.kind !== "view" || !rec.node.options.focusable ||
-        rec.node.painter !== active.node.painter || rec.node.options.onEvent ||
+    if (owner || rec.disabled || rec.rowList || rec.node.kind !== "view" || rec.node.options.pointerOnly ||
+        !rec.node.options.focusable || rec.node.painter !== active.node.painter || rec.node.options.onEvent ||
         rec.node.painter.inputKey !== active.inputKey) return;
     owner = rec;
   }
@@ -2225,7 +2243,7 @@ export class Focus {
     const allow = !this.#pending || this.#pendingTree;
     this.#pending = !!(this.#dialog || this.#stride);
     this.#pendingTree = allow && this.#pending && this.#active?.inputKey ? current : undefined;
-    if (this.#capture?.target.release) this.#cancelPointer();
+    if (this.#capture?.target.release || this.#capture?.target.pointerFrame) this.#cancelPointer();
   }
 
   #editPending(event) {
@@ -2253,9 +2271,9 @@ export class Focus {
     if (this.#active !== item) {
       this.#changed = inputSequence();
       this.#pendingTree = undefined;
+      this.#active = item;
+      this.#cancelPointer();
     }
-    this.#active = item;
-    if (this.#capture && this.#capture.target !== item) this.#cancelPointer();
     return true;
   }
 
@@ -2275,7 +2293,10 @@ export class Focus {
     // A button requires one uninterrupted left-button gesture. Custom
     // controllers retain their own policies for keys and other buttons.
     const held = this.#capture?.target;
-    if (held?.release && (!liveButton(held) || event.type === "key" || event.type === "paste" ||
+    if (held?.pointerFrame && (!livePointer(held) || (this.#active?.inputKey && !liveInput(this.#active)) ||
+        (event.type === "mouse" && event.kind === "move" && event.button === "none")))
+      this.#cancelPointer();
+    else if (held?.release && (!liveButton(held) || event.type === "key" || event.type === "paste" ||
         (event.type === "mouse" && event.button !== "left" &&
           !(event.kind === "release" && event.button === "none"))))
       this.#cancelPointer();
@@ -2352,7 +2373,7 @@ export class Focus {
       // focus order, but never invoke its actions or scoped shortcuts blind.
       if (current.unreadable) {
         if (clicked) {
-          this.#select(current);
+          if (!current.pointerFrame) this.#select(current);
           this.#cancelled = true;
         }
         return mouse || (event.type === "key" && (event.code === "enter" || event.text === " ")) ||
@@ -2380,6 +2401,10 @@ export class Focus {
         else this.invalidate();
         return true;
       }
+      if (current.pointerFrame && !livePointer(current)) {
+        if (clicked) this.#cancelled = true;
+        return true;
+      }
       if (clicked) {
         if (list) {
           const row = event.y - list.y;
@@ -2387,14 +2412,15 @@ export class Focus {
           list.view.select(list.first + row);
         }
         if (!list || o.focusable) {
-          this.#select(current);
+          if (!current.pointerFrame) this.#select(current);
           if (o.capturePointer && !current.release) this.#capture = { target: current };
         }
       }
       // A handler may synchronously redraw or invalidate its own control.
-      const targets = this.#targets;
+      const targets = this.#targets, ownerSequence = this.#changed;
       const selected = wheel && list.view.selected;
       if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets ||
+          (current.pointerFrame && ownerSequence !== this.#changed) ||
           (o.onEvent && current.inputKey && !liveInput(current))) {
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
@@ -2407,7 +2433,8 @@ export class Focus {
       if (current.node.kind === "view" && current.node.painter.handle) {
         // Record the owner before invoking handle so even a synchronous
         // redraw can revoke or remap it. Only keep an accepted press.
-        const tentative = clicked && o.capturePointer === undefined && this.#active === current
+        const tentative = clicked && !current.release && o.capturePointer === undefined &&
+            (current.pointerFrame || this.#active === current)
           ? (this.#capture = { target: current }) : undefined;
         let handled = false;
         try {
@@ -2434,16 +2461,19 @@ export class Focus {
         }
         if (handled || this.#pending || targets !== this.#targets) return true;
       }
+      // A footer action owns its pointer gesture, never the keyboard.
+      if (current.pointerFrame && (ownerSequence !== this.#changed || !livePointer(current))) return true;
+      const eligible = current.pointerFrame || this.#active === current;
       if (clicked && current.release) {
         // An onEvent handler may consume the press or move focus instead.
-        if (this.#active === current && liveButton(current)) {
+        if (eligible && liveButton(current)) {
           const { x, y } = event;
           this.#capture = { target: current, startX: x, startY: y, x, y };
           current.armed = true;
         }
         return true;
       }
-      const commit = released && owner?.release && current.armed && this.#active === current && liveButton(current);
+      const commit = released && owner?.release && current.armed && eligible && liveButton(current);
       const activate = clicked || commit || (event.type === "key" && noMods(event) && !event.shift
         && (event.code === "enter" || (event.code === "char" && event.text === " ")));
       if (activate && list && !list.view.count) return true;
@@ -2493,7 +2523,7 @@ export class Focus {
       if (rec.disabled) {
         blocks = true;
         rec.target = -1;
-      } else if (rec.node.kind === "button" || o.focusable || rec.list) {
+      } else if (interactiveNode(rec.node) || rec.list) {
         if (typeof o.id !== "string" || !o.id || seen.has(o.id))
           throw new TypeError("Focusable controls need unique nonempty string ids");
         if (o.capturePointer !== undefined && typeof o.capturePointer !== "boolean")
@@ -2504,7 +2534,8 @@ export class Focus {
           rec.inputKey = rec.node.painter.inputKey;
           rec.inputFrame = frame;
         }
-        if (rec.node.kind === "button" && o.activateOn === "release")
+        if (o.pointerOnly && (rec.node.kind === "button" || rec.node.kind === "view")) rec.pointerFrame = frame;
+        if ((rec.node.kind === "button" || rec.pointerFrame) && o.activateOn === "release")
           rec.release = { ui, revision: inputRevision(ui), id: o.id, label: rec.node.value };
         rec.target = targets.push(rec);
         if (rec.list) {
@@ -2543,30 +2574,32 @@ export class Focus {
         if (target.rowList) target.rowList.visible = true;
       }
     }
-    this.#nodes = targets.filter(rec => rec.visible && (!rec.list || rec.node.options.focusable));
+    this.#nodes = targets.filter(rec => rec.visible && !rec.pointerFrame && (!rec.list || rec.node.options.focusable));
     this.#pending = false;
     this.#pendingTree = undefined;
     this.#stalePick = false;
     const prior = this.#active;
-    const before = prior?.node;
     // Losing the last row of a dialog must not turn Cancel into Delete.
     // Only layout clipping suspends a mounted target. Removal, disabling
     // and an intentional overlay keep their normal fallback behavior.
     const suspended = goal !== undefined && !seen.has(goal) && !!clippedIds?.get(dialog)?.has(goal);
     this.#active = suspended ? undefined :
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
-    const after = this.#active?.node;
-    const sameOwner = sameScope && prior?.inputKey === this.#active?.inputKey &&
-      prior?.inputFrame?.ui === this.#active?.inputFrame?.ui && (before === after || (before && after &&
-      before.options.id === after.options.id && before.kind === after.kind &&
-      (before.painter === after.painter || (typeof before.painter === "function" && typeof after.painter === "function"))));
+    const sameOwner = sameScope && sameControl(prior, this.#active);
     if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
       const old = this.#capture.target;
-      if (sameOwner && after && !this.#active.unreadable && before.options.capturePointer === after.options.capturePointer &&
-          (!(after.painter instanceof Slider) || (after.painter.dragging && sameBounds(old, this.#active))) &&
-          (old.release ? this.#remapButton(this.#active) : !this.#active.release))
-        this.#capture.target = this.#active;
+      // A pointer-only action has an independent target. Both it and
+      // its keyboard owner must survive repaint in the same scope.
+      const next = old.pointerFrame
+        ? targets.find(rec => rec.visible && rec.pointerFrame && sameControl(old, rec) &&
+            rec.pointerFrame.ui === old.pointerFrame.ui && livePointer(old) && sameBounds(old, rec))
+        : this.#active;
+      if (sameOwner && next && !next.unreadable &&
+          old.node.options.capturePointer === next.node.options.capturePointer &&
+          (!(next.node.painter instanceof Slider) || (next.node.painter.dragging && sameBounds(old, next))) &&
+          (old.release ? this.#remapButton(next) : !next.release))
+        this.#capture.target = next;
       else this.#cancelPointer();
     }
     return this.#active;
@@ -2697,8 +2730,9 @@ function paint(ui, rec, focused) {
     const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
     const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
     // Reverse also leaves a visible cursor on terminals without color.
-    const attrs = focused ? Attr.reverse | Attr.bold | (rec.armed ? Attr.underline : 0)
+    let attrs = focused ? Attr.reverse | Attr.bold
       : rec.disabled ? flags(style.attrs) | disabledAttrs(ui, theme) : style.attrs;
+    if (rec.armed) attrs = flags(attrs) | Attr.underline;
     const label = { fg, bg, attrs };
     ui.fill(x, y, w, h, " ", label);
     const span = textSpan(ui, rec);
@@ -2748,7 +2782,7 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
       parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
     registerDialog(ctx, parent);
     ctx.records?.push(parent);
-  } else if (ctx.records && !ctx.probe && !disabled && node.options.id &&
+  } else if (ctx.records && !ctx.probe && !disabled && !node.options.pointerOnly && node.options.id &&
              (node.kind === "button" || node.options.focusable)) {
     const dialog = parent.node?.kind === "modal" ? parent : parent.parentDialog;
     const scopes = ctx.clippedIds ??= new Map();
@@ -2763,8 +2797,11 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   const o = node.options;
   if (node.kind === "virtual" && !ctx.trace && !ctx.probe && o.viewport instanceof Viewport)
     listBindings.set(o.viewport, null);
-  if (node.kind === "button" && o.activateOn !== undefined && o.activateOn !== "press" && o.activateOn !== "release")
-    throw new TypeError("Button activateOn must be press or release");
+  if ((node.kind === "button" || node.kind === "view") && o.pointerOnly !== undefined && typeof o.pointerOnly !== "boolean")
+    throw new TypeError("pointerOnly must be a boolean");
+  if ((node.kind === "button" || (node.kind === "view" && o.pointerOnly)) &&
+      o.activateOn !== undefined && o.activateOn !== "press" && o.activateOn !== "release")
+    throw new TypeError("activateOn must be press or release");
   if (o.width !== undefined) w = Math.min(w, uint(o.width,"width"));
   if (o.height !== undefined) h = Math.min(h, uint(o.height,"height"));
   if (!w || !h) return clipped(ctx, node, parent, depth);
@@ -2784,7 +2821,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   if (node.kind === "modal") registerDialog(ctx, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {
-    const control = node.kind === "button" || o.focusable || (node.kind === "virtual" && o.pointer);
+    const control = interactiveNode(node) || (node.kind === "virtual" && o.pointer);
     rec.owner = control || rec.disabled || node.kind === "modal" ? records.length : parent.owner;
     records.push(rec);
   }

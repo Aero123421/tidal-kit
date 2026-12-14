@@ -168,6 +168,10 @@ export interface Layout extends Style, Bounds {
   onEvent?(e: InputEvent): boolean | void;
 }
 export interface ViewLayout extends Layout {
+  /** With an id, receive pointer events without taking keyboard focus. */
+  pointerOnly?: boolean;
+  /** For pointerOnly actions. Confirm on press (default) or release inside. */
+  activateOn?: "press" | "release";
   /** After an accepted TextArea edit or a change to a LineEditor value. */
   onEdit?(): void;
   /** Plain Enter on a single-line editor. A rejected edit blocks submission until recovery. */
@@ -206,6 +210,8 @@ export interface Modal extends Box {
 }
 export interface Button extends Layout {
   id: string;
+  /** Preserve keyboard focus. Provide a keyboard equivalent in the app. */
+  pointerOnly?: boolean;
   /** Default "press". "release" captures the pointer and activates only
    * on release inside the same button. Enter and Space activate immediately. */
   activateOn?: "press" | "release";

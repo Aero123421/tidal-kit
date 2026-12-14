@@ -472,6 +472,8 @@ If a resize completely clips the focused control, its ID is remembered and `focu
 
 If a resize or overlap leaves only the button background visible, focus stays on the button. This prevents Enter from activating a neighbor. Until a complete non-space glyph is visible, clicks, activation and the button’s `onEvent` are blocked, and `focus.hit` omits it. Tab still moves focus. For compatibility, an empty string keeps the rectangular target. For a custom button, prefer a `view` painter with a visible label.
 
+For a footer shortcut, use `button("F2 Help", { id: "help", pointerOnly: true, activateOn: "release", onActivate: help })` and bind F2 to `help()` in the app. A `pointerOnly` button or `view` with an ID leaves the editor focused, even across redraws. Tab and `focus.focus(id)` skip it. For a custom action, leave the press and release unconsumed so `onActivate` can run. Changing the keyboard owner cancels the gesture.
+
 A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation.
 
 ### Attach a menu to a control
