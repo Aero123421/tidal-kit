@@ -839,3 +839,31 @@ test("an unhandled shortcut schedules a repaint when it cancels a slider preview
   assert.equal(slider.value, 3);
   assert.ok(paints > before);
 });
+
+test("blur through events or frames cannot move confirmation to a different button", async t => {
+  const actions = [];
+  const cancel = { id: "cancel", height: 1, onActivate() { actions.push("cancel"); } };
+  const remove = { id: "delete", height: 1, activateOn: "release", onActivate() { actions.push("delete"); } };
+  const { attach } = await surface(t);
+  const root = attach(() => () => column({}, button("Cancel", cancel), button("Delete", remove)));
+  const press = { type: "mouse", kind: "press", button: "left", x: 1, y: 1 };
+  const dispatch = root.focus.dispatch;
+  for (const event of [true, false]) {
+    if (event) root.dispatch({ type: "focus", focused: false });
+    else root.draw({ focused: false });
+    root.draw();
+    root.dispatch(press);
+    dispatch(key("tab"));
+    dispatch(key("enter"));
+    assert.equal(root.focus.id, "cancel");
+    assert.equal(root.focus.capturedId, undefined);
+    if (event) root.dispatch({ type: "focus", focused: true });
+    else root.draw({ focused: true });
+    dispatch({ ...press, kind: "release" });
+    root.dispatch(key("enter"));
+  }
+  assert.deepEqual(actions, ["cancel", "cancel"]);
+  dispatch(press);
+  dispatch({ ...press, kind: "release" });
+  assert.deepEqual(actions, ["cancel", "cancel", "delete"]);
+});

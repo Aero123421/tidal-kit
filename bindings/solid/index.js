@@ -84,6 +84,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   }
   const first = clockFrame(initialFrame);
   try {
+    focus._windowFocus?.(initialFrame?.focused);
     const root = createRoot(cleanup => {
       dispose = cleanup;
       const [size, resize] = createSignal({ width: ui.width, height: ui.height });
@@ -108,7 +109,8 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         const current = next && clockFrame(next);
         painting = true;
         try {
-          if (next?.focused === false && focus.cancelPointer()) dirty = true;
+          const focused = next?.focused;
+          if (focus._windowFocus?.(focused) ?? (focused === false && focus.cancelPointer())) dirty = true;
           if (hover && sameSize()) dispatch(hover);
           publishingClock = !!next && next.focused !== false && sameSize();
           batch(() => {

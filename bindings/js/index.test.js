@@ -1137,7 +1137,11 @@ test("release buttons disarm on interruption or stale layout even if the same ID
   const draw = (node = apply(), ...overlays) => ui.draw(stack({}, node,
     button("Back", { id: "b", y: 1, height: 1 }), ...overlays), { focus });
   for (const interrupt of [
-    () => focus.dispatch({ type: "focus", focused: false }),
+    () => {
+      focus.dispatch({ type: "focus", focused: false });
+      assert.equal(focus.capturedId, undefined);
+      focus.dispatch({ type: "focus", focused: true });
+    },
     () => focus.dispatch({ type: "key", code: "escape" }),
     () => focus.dispatch({ type: "paste", text: "x", truncated: false }),
     () => focus.dispatch({ ...pointer("release"), cancelled: true }),
@@ -1913,6 +1917,7 @@ test("a same-size ANSI write never targets a new left click at an unseen replace
     send("a\x1b[200~海\x1b[201~\x1b[O\x1b");
     await new Promise(resolve => setTimeout(resolve, 65));
     assert.deepEqual(events.map(e => e.code ?? e.type), ["char", "paste", "focus", "escape"]);
+    send("\x1b[I"); // Regain focus while the writer is still blocked.
     send("\r");
     assert.deepEqual(actions, []);
     stdout.write = write;
@@ -1920,7 +1925,8 @@ test("a same-size ANSI write never targets a new left click at an unseen replace
     stdout.emit("drain");
     await tick();
     send("\x1b[<32;10;2M" + up + "\r"); // No orphaned gesture after the writer recovers.
-    assert.equal(events.length, 4);
+    assert.equal(events.length, 5);
+    assert.deepEqual(events.at(-1), { type: "focus", focused: true });
     send("\r"); // A fresh key is intentional.
     send(down + up + "\r");
     assert.deepEqual(actions, ["DELETE", "DELETE", "DELETE"]);
@@ -2735,5 +2741,40 @@ test("stop in a failing callback ends dispatch but still rejects after cleanup",
       assert.equal(host.stdout.listenerCount("drain"), 0);
       assert.match(host.stdout.output.at(-1), /\x1b\[\?25h/);
     }
+  }
+});
+
+test("blur protects confirmation within one terminal read and across queued resize replay", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus(), actions = [], events = [];
+  const buttonFor = id => button(id, { id, height: 1, activateOn: "release", onActivate() { actions.push(id); } });
+  const session = runSession(ui, await core(), {
+    focus: true, mouse: true,
+    draw(grid, frame) {
+      // A retained host can receive a newer frame before queued events.
+      focus._windowFocus(frame.focused);
+      grid.draw(column({}, buttonFor("Cancel"), buttonFor("Delete")), { focus });
+    },
+    onEvent(e) { events.push(e.code ?? e.kind ?? e.type); focus.dispatch(e); },
+  }, host);
+  const send = bytes => host.stdin.emit("data", Buffer.from(bytes));
+  try {
+    await tick();
+    send("\x1b[O\x1b[<0;3;2M\t\r \x1b[I\x1b[<0;3;2m\r");
+    assert.equal(focus.id, "Cancel");
+    assert.deepEqual(actions, ["Cancel"]);
+    assert.ok(events.includes("press") && events.includes("release"));
+    send("\x1b[O");
+    await tick();
+    host.stdout.columns++;
+    host.stdout.emit("resize");
+    send("\t\r\x1b[I\r");
+    await tick();
+    assert.deepEqual(actions, ["Cancel", "Cancel"]);
+    assert.equal(focus.id, "Cancel");
+    send("\t\r");
+    assert.deepEqual(actions, ["Cancel", "Cancel", "Delete"]);
+  } finally {
+    send("\x03");
+    await session;
   }
 });

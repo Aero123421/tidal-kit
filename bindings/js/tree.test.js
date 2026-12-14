@@ -247,7 +247,11 @@ test("capture cancels on blur, focus change, invalid release, removal, occlusion
   const field = () => view(edit, { id: "field", height: 1, onPointerCancel() { cancelled++; } });
   const paint = () => draw(column({}, field(), button("Other", { id: "other" })));
   const cases = [
-    () => focus.dispatch({ type: "focus", focused: false }),
+    () => {
+      focus.dispatch({ type: "focus", focused: false });
+      assert.equal(focus.capturedId, undefined);
+      focus.dispatch({ type: "focus", focused: true });
+    },
     () => focus.dispatch(key("tab")),
     () => focus.focus("other"),
     () => { focus.invalidate(); focus.dispatch(release(4, 2)); },
@@ -1328,4 +1332,63 @@ test("older Wasm keeps rectangular cover detection for one-line fields", async t
   assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
   ui.text(1, 0, "B");
   assert.equal(ui.textCursor, null);
+});
+
+test("blur blocks fresh presses, paste, wheel selection and outside dismissal across draws", async t => {
+  const { focus, draw } = await setup(t);
+  const viewport = new Viewport(), calls = [];
+  const layers = modal({ id: "confirm", width: 28, height: 7, dismissOnOutsidePress: true, onDismiss: assert.fail },
+    button("Cancel", { id: "cancel", height: 1, onActivate() { calls.push("cancel"); } }),
+    button("Delete", { id: "delete", height: 1, onActivate: assert.fail,
+      onEvent(e) { if (e.type !== "focus") assert.fail(e.type); } }),
+    virtualList({ id: "choices", count: 20, viewport, focusable: true }, i => text(String(i))));
+  draw(layers);
+  const remove = focus.bounds("delete"), choices = focus.bounds("choices");
+  focus.dispatch({ type: "focus", focused: false });
+  draw(layers);
+  for (const event of [press(remove.x, remove.y), move(remove.x, remove.y), release(remove.x, remove.y),
+    key("tab"), key("enter"), key("char", " "), { type: "paste", text: "x", truncated: false },
+    press(choices.x, choices.y, "wheel_down"), press(0, 0)]) assert.ok(focus.dispatch(event));
+  assert.equal(focus.dispatch({ ...key("char", "c"), ctrl: true }), false);
+  assert.equal(focus.dispatch(key("escape")), false);
+  assert.equal(focus.id, "cancel");
+  assert.equal(viewport.selected, 0);
+  focus.dispatch({ type: "focus", focused: true });
+  focus.dispatch(key("enter"));
+  assert.deepEqual(calls, ["cancel"]);
+  focus.dispatch(press(choices.x, choices.y, "wheel_down"));
+  assert.ok(viewport.selected > 0);
+});
+
+test("a synchronous blur inside onEvent prevents activation and rearming", async t => {
+  const { focus, draw } = await setup(t);
+  for (const activateOn of ["press", "release"]) {
+    draw(button("Save", { id: "save", activateOn, onActivate: assert.fail, onEvent(e) {
+      if (e.type !== "focus") focus.dispatch({ type: "focus", focused: false });
+    } }));
+    focus.dispatch(press(1, 0));
+    assert.equal(focus.pressedId, undefined);
+    focus.dispatch({ type: "focus", focused: true });
+    focus.dispatch(key("enter"));
+    focus.dispatch({ type: "focus", focused: true });
+  }
+});
+
+test("blur preserves passive input and unowned wheel events but never arms a background button", async t => {
+  const { focus, draw } = await setup(t);
+  draw(text("Passive"));
+  focus.dispatch({ type: "focus", focused: false });
+  assert.equal(focus.dispatch(press(0, 0)), false);
+  assert.equal(focus.dispatch(key("char", "q")), false);
+  const calls = [];
+  draw(column({}, button("Cancel", { id: "cancel", height: 1, onActivate() { calls.push("cancel"); } }),
+    button("Delete", { id: "delete", height: 1, onActivate() { calls.push("delete"); } })));
+  assert.equal(focus.dispatch(press(0, 4, "wheel_down")), false);
+  assert.ok(focus.dispatch(press(0, 1)));
+  assert.equal(focus.id, "cancel");
+  assert.deepEqual(calls, []);
+  focus.dispatch({ type: "focus", focused: true });
+  focus.dispatch(key("enter"));
+  focus.dispatch(press(0, 1));
+  assert.deepEqual(calls, ["cancel", "delete"]);
 });

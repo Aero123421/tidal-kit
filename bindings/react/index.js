@@ -211,8 +211,11 @@ function attach(ui, { stop = noop, redraw = noop }) {
   });
 
   const sameSize = () => ui.sizeRevision === sizeRevision && ui.width === size.get().width && ui.height === size.get().height;
+  function windowFocus(frame) {
+    const focused = frame?.focused;
+    if (focus._windowFocus?.(focused) ?? (focused === false && focus.cancelPointer())) dirty = true;
+  }
   function refresh(frame) {
-    if (frame?.value.focused === false && focus.cancelPointer()) dirty = true;
     const { width, height } = ui;
     const resized = !sameSize();
     if (resized) {
@@ -272,6 +275,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
       const current = frame && clockFrame(frame);
       painting = true;
       try {
+        windowFocus(frame);
         refresh(current);
         host.update(h(Session.Provider, { value: session }, element));
         paint();
@@ -285,6 +289,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
       const current = frame && clockFrame(frame);
       painting = true;
       try {
+        windowFocus(frame);
         if (hover && sameSize()) dispatch(hover);
         // An asynchronous commit can wake us before useSyncExternalStore
         // has subscribed. Deliver this tick to newly mounted children too.

@@ -2962,6 +2962,8 @@ let recordTargets;
 
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
+  #windowFocused = true;
+  #lastBlur = 0;
   #layout;
   #nodes = [];
   #active;
@@ -3068,7 +3070,7 @@ export class Focus {
 
   [pointerFrame](ui, presented) {
     const frame = this.#layout;
-    return !this.#pending && frame?.screen.deref() === ui &&
+    return this.#windowFocused && !this.#pending && frame?.screen.deref() === ui &&
       frame.painted && frame.painted <= presented && layoutLive(frame);
   }
 
@@ -3078,7 +3080,7 @@ export class Focus {
 
   [clipboardEditor]() {
     const rec = this.#active;
-    if (rec?.inputKey && !this.#pending && !this.#stale() && navigable(rec))
+    if (this.#windowFocused && rec?.inputKey && !this.#pending && !this.#stale() && navigable(rec))
       return rec.node.painter;
   }
 
@@ -3235,12 +3237,37 @@ export class Focus {
     return this.#select(this.#nodes[(i + (reverse ? n - 1 : 1)) % n]);
   }
 
+  // Retained hosts may supply focus through frames without a corresponding
+  // event. An ordinary redraw must never implicitly restore window focus.
+  _windowFocus(focused) {
+    if (focused === undefined || focused === this.#windowFocused) return false;
+    this.#windowFocused = focused;
+    this.#changed = inputSequence();
+    if (focused) return false;
+    this.#lastBlur = this.#changed;
+    return this.#cancelPointer();
+  }
+
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    const origin = inputStarts.get(event);
+    if (event.type === "focus") this._windowFocus(event.focused);
+    else if ((!this.#windowFocused || origin?.blurred) && (this.#stride || this.#dialog)) {
+      // Keep cancellation available to the host. Passive roots still expose
+      // raw input. A wheel over a control may change the next Enter target.
+      if (event.type === "key" && ((event.ctrl && !event.alt && !event.shift && event.text === "c") ||
+          (noMods(event) && event.code === "escape"))) return false;
+      if (event.type === "mouse" && event.kind === "press") {
+        if (event.button === "left") this.#cancelled = true;
+        else if (!this.#dialog && event.button?.startsWith("wheel_") && !this.#cell(event.x, event.y)) return false;
+      }
+      if (origin && event.type === "paste") origin.stale = true;
+      return true;
+    }
+    const lastBlur = this.#lastBlur;
     // A borrowed host may dispatch after resize or destruction, before a
     // new tree exists. Keep the preferred ID, never run old actions.
     if (this.#stale()) {
-      if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
       if (event.type === "mouse" && event.kind === "press" && event.button === "left")
         this.#cancelled = true;
       this.#cancelPointer();
@@ -3262,7 +3289,6 @@ export class Focus {
     // A terminal read can span redraws before its next report starts.
     // Earlier Tabs may move focus, but a repaint must not retarget that
     // report. Once started, even a temporary owner change invalidates it.
-    const origin = inputStarts.get(event);
     if (origin?.received < this.#replaced || origin?.start < this.#changed) {
       origin.stale = true;
       return true;
@@ -3271,7 +3297,6 @@ export class Focus {
     // handlers run. A delayed mouse-up must not commit the old preview.
     if ((event.type === "paste" || (event.type === "key" && event.alt)) &&
         this.#capture?.target.node.painter instanceof Slider) this.#cancelPointer();
-    if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
     const mouse = event.type === "mouse";
     const clicked = mouse && event.kind === "press" && event.button === "left";
     const released = mouse && event.kind === "release" &&
@@ -3283,9 +3308,8 @@ export class Focus {
       return consumed;
     }
     const dragging = released || (mouse && event.kind === "move" && event.button === "left");
-    if (clicked || (event.type === "focus" && !event.focused) || (released && this.#pending))
-      this.#cancelPointer();
-    if (this.#stale()) return event.type !== "focus";
+    if (clicked || (released && this.#pending)) this.#cancelPointer();
+    if (this.#stale() || lastBlur !== this.#lastBlur) return event.type !== "focus";
     if (clicked) this.#cancelled = false;
     if (dragging && this.#cancelled) {
       if (released) this.#cancelled = false;
@@ -3393,7 +3417,7 @@ export class Focus {
       const selected = wheel && list.view.selected;
       if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets ||
           this.#stale() ||
-          (current.pointerFrame && ownerSequence !== this.#changed) ||
+          lastBlur !== this.#lastBlur || (current.pointerFrame && ownerSequence !== this.#changed) ||
           (o.onEvent && current.inputKey && !liveInput(current, mouse))) {
         if (this.#stale()) this.#cancelPointer();
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
@@ -3434,7 +3458,7 @@ export class Focus {
           if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
         }
         if (this.#stale()) { this.#cancelPointer(); return true; }
-        if (handled || this.#pending || targets !== this.#targets) return true;
+        if (handled || this.#pending || targets !== this.#targets || lastBlur !== this.#lastBlur) return true;
       }
       // A footer action owns its pointer gesture, never the keyboard.
       if (current.pointerFrame && (ownerSequence !== this.#changed || !livePointer(current))) return true;

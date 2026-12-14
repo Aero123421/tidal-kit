@@ -379,6 +379,9 @@ export async function runSession(ui, wasm, {
       if (event.type === "paste") pasteUnits += event.text.length;
       if (queued.length >= 4096 || pasteUnits > 1048576)
         throw new RangeError("Too much input waiting for the terminal to repaint");
+      // A retained host may paint a newer focused frame before this queue
+      // drains. Preserve the original ownership without changing raw events.
+      if (!focused && event.type !== "focus") (inputStarts.get(event) ?? tagInput(event)).blurred = true;
       queued.push(event);
     } else {
       if (!count) deadline = performance.now() + 8;
