@@ -23,6 +23,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
                    DataGrid, GridEffect, GridRect, GridSpan, Tiles,
+                   TrackSpec, Arrangement, arrange,
                    Scale, SeriesPoint, TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
@@ -2494,7 +2495,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
-                            "tidal_tiles_layout", "tidal_scale_init",
+                            "tidal_tiles_layout", "tidal_arrange", "tidal_scale_init",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_focus_neighbor", "tidal_focus_button_caption",
                             "tidal_focus_captured",
@@ -2573,6 +2574,8 @@ class TestCellImages(unittest.TestCase):
                 with self.assertRaisesRegex(NotImplementedError, "tile layout"):
                     ui.tiles(ui.bounds, 2, min_width=4, min_height=1)
                 self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
+            with self.assertRaisesRegex(NotImplementedError, "track layout"):
+                arrange((0, 0, 1, 1), "rows", 0, [TrackSpec()])
             with Picker(["one"]) as picker:
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
             with self.assertRaisesRegex(NotImplementedError, "create_multi"):
@@ -3541,6 +3544,56 @@ class TestSplit(unittest.TestCase):
                 self.assertEqual(screen.snapshot().index("│"), 21)
                 screen.feed(b"\r")
                 self.assertEqual(screen.snapshot().index("│"), 16)
+
+
+class TestArrange(unittest.TestCase):
+    def test_resize_keeps_order_and_removes_unused_gaps(self):
+        tracks = [TrackSpec(min=12, max=16, priority=1), TrackSpec(min=24),
+                  TrackSpec(min=10, max=10, priority=2)]
+
+        def layout(width):
+            return arrange((2, 3, width, 8), "columns", 2, iter(tracks))
+
+        hidden = GridRect(0, 0, 0, 0)
+        wide = layout(66)
+        self.assertEqual(wide, Arrangement((GridRect(2, 3, 16, 8), GridRect(20, 3, 36, 8),
+                                            GridRect(58, 3, 10, 8)), True, 3, 2, 0))
+        self.assertEqual(layout(35), Arrangement((hidden, GridRect(2, 3, 24, 8), GridRect(27, 3, 10, 8)),
+                                                  True, 2, 1, 0))
+        self.assertEqual(layout(33), Arrangement((hidden, GridRect(2, 3, 33, 8), hidden), True, 1, 0, 0))
+        self.assertEqual(layout(23), Arrangement((hidden,) * 3, False, 0, 0, 23))
+        with self.assertRaises(AttributeError):
+            wide.rects[0].width = 1
+
+    def test_rows_weights_caps_and_priorities(self):
+        area = [5, 10, 7, 8]
+        rows = arrange(area, "rows", 0, [TrackSpec(min=0, weight=0), TrackSpec(weight=2)])
+        self.assertEqual(rows.rects, (GridRect(5, 10, 7, 3), GridRect(5, 13, 7, 5)))
+        small = TrackSpec(min=3, max=3, priority=1)
+        rows = arrange(area, "rows", 1, [TrackSpec(min=9, priority=255), small, small, small])
+        self.assertEqual([r.height for r in rows.rects], [0, 3, 3, 0])
+        self.assertEqual((rows.shown, rows.gap, rows.spare), (2, 1, 1))
+        for bounds in ((1, 0, 0, 8), (1, 0, 2, 2), (0, 0, 1, 0)):
+            result = arrange(bounds, "rows", 0, [small])
+            self.assertEqual(result, Arrangement((GridRect(0, 0, 0, 0),), False, 0, 0, bounds[3]))
+
+    def test_limits_and_validation(self):
+        tracks = [TrackSpec(weight=65535, priority=255)] * 64
+        result = arrange((0, 8191, 8192, 1), "columns", 8192, tracks)
+        self.assertEqual((result.shown, len(result.rects)), (64, 64))
+        args = dict(bounds=(0, 0, 10, 1), axis="columns", gap=0, tracks=[TrackSpec()])
+        for bad in (dict(bounds=(1, 0, 8192, 1)), dict(axis="x"), dict(gap=8193),
+                    dict(tracks=[]), dict(tracks=tracks + [TrackSpec()])):
+            with self.assertRaises(ValueError):
+                arrange(**{**args, **bad})
+        for invalid in (TrackSpec(min=-1), TrackSpec(max=8193), TrackSpec(min=3, max=2),
+                        TrackSpec(weight=65536), TrackSpec(priority=256)):
+            with self.assertRaises(ValueError):
+                arrange(**{**args, "tracks": [invalid]})
+        for bad in (dict(bounds=(0, 1, 2)), dict(gap=False), dict(tracks=[{}]),
+                    dict(tracks=[TrackSpec(priority=True)]), dict(tracks=[TrackSpec(weight=1.5)])):
+            with self.assertRaises(TypeError):
+                arrange(**{**args, **bad})
 
 
 class TestTiles(unittest.TestCase):

@@ -932,6 +932,26 @@ All four rectangles in `FormLayout` are local to the supplied row. Converting `p
 
 `height` reports the requested rows even with zero available height. Check `stacked`, `label_clipped` and `message_clipped` for the actual fit. Use `reserve_message=True` to keep geometry stable as validation changes. Status markers are `~` for `"pending"`, `+` for `"valid"` and `!` for `"invalid"` when space allows. The default `"normal"` has no marker. Label and message are single-line literals totalling at most 1 MiB of UTF-8.
 
+### Keep the main pane visible on resize
+
+`arrange` fits 1–64 columns or rows without a screen. Here the editor needs 24 columns. When space is tight, the status pane takes priority over the file list.
+
+```python
+from tidal import TrackSpec, arrange
+
+panes = [
+    TrackSpec(min=12, max=16, priority=1),
+    TrackSpec(min=24),
+    TrackSpec(min=10, max=10, priority=2),
+]
+layout = arrange((2, 1, 35, 8), "columns", 2, panes)
+files, editor, status = layout.rects
+assert layout.fits and layout.shown == 2 and layout.gap == 1
+assert files.width == 0 and editor.width == 24 and status.x == 27
+```
+
+Pass `ui.bounds` or a clipped view's bounds on each draw. For vertical stacking use `"rows"`. Priority zero marks required panes. Higher optional priorities fit first, with earlier entries winning ties. The gap shrinks as needed, then `weight` divides extra cells up to each `max` (zero is uncapped). `spare` counts unused trailing cells. Rectangles are absolute and stay in input order. Hidden panes have all-zero rectangles. If nothing fits, `fits` is false and you can draw a compact fallback.
+
 ### Resize a pair of panes
 
 Keep one `Split` per divider. Call `layout((x, y, width, height), ...)` on every draw. It returns a `SplitLayout` of three absolute rectangles you can unpack directly into drawing calls. In this example Shift+Right widens the job list by five cells. A narrow window shows just the log. Widen the window again to restore the split.

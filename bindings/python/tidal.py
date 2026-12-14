@@ -42,6 +42,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "pick", "pick_many", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
+           "TrackSpec", "Arrangement", "arrange",
            "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
@@ -3417,6 +3418,68 @@ class GridRect(NamedTuple):
     y: int
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class TrackSpec:
+    """One column or row. Priority zero is required. Higher optional priorities fit first."""
+    min: int = 1
+    max: int = 0
+    weight: int = 1
+    priority: int = 0
+
+
+class Arrangement(NamedTuple):
+    """Absolute rectangles in input order. Hidden tracks have all-zero rectangles."""
+    rects: tuple[GridRect, ...]
+    fits: bool
+    shown: int
+    gap: int
+    spare: int
+
+
+@lru_cache(maxsize=4)
+def _arrange_api(lib):
+    u, p = C.c_uint32, C.c_void_p
+    try:
+        fn = lib.tidal_arrange
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for track layout") from err
+    fn.argtypes, fn.restype = (p, u, u, p, u, p, p), u
+    return fn
+
+
+def arrange(bounds: _Area, axis: _Axis, gap: int, tracks: Iterable[TrackSpec], *,
+            library: _Library = None) -> Arrangement:
+    """Fit 1..64 tracks into (x, y, width, height) without a screen.
+
+    Choose "columns" or "rows". Set min=max for a fixed size. A zero max
+    leaves the track uncapped. Zero min and weight each mean one. The gap
+    can shrink before tracks are hidden. If no arrangement fits, all
+    rectangles are empty and spare is the entire extent on the chosen axis.
+    """
+    area = _layout_rect("bounds", bounds)
+    direction = _axis(axis)
+    spacing = _layout_int("gap", gap, 0, 8192)
+    if isinstance(tracks, (str, bytes)):
+        raise TypeError("Expected an iterable of TrackSpec values")
+    items = tuple(islice(tracks, 65))
+    if not 1 <= len(items) <= 64:
+        raise ValueError("Expected 1..64 tracks")
+    specs = (C.c_uint32 * 4 * len(items))()
+    for spec, item in zip(specs, items):
+        if not isinstance(item, TrackSpec):
+            raise TypeError("Expected a TrackSpec")
+        spec[:] = (_layout_int("min", item.min, 0, 8192), _layout_int("max", item.max, 0, 8192),
+                   _layout_int("weight", item.weight, 0, 65535), _layout_int("priority", item.priority, 0, 255))
+        if item.max and item.max < item.min:
+            raise ValueError("A nonzero max must be at least min")
+    rects = (C.c_uint32 * 4 * len(items))()
+    out = (C.c_uint32 * 4)()
+    compute = _arrange_api(_library(library))
+    if not compute(area, direction, spacing, specs, len(items), rects, out):
+        raise ValueError("Track bounds must fit within 8192 columns and rows")
+    return Arrangement(tuple(GridRect(*rect) for rect in rects), bool(out[0]), out[1], out[2], out[3])
 
 
 def _key_code(code: str) -> int:
