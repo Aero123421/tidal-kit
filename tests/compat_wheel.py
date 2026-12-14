@@ -15,6 +15,33 @@ sys.path.insert(0, str(ROOT / "tools"))
 from verify import host
 
 
+def check_wheel_sources(archive):
+    """Check the same Python API and instructions on every target without loading native code."""
+    wheel = Path(archive.filename).name
+    binding = ROOT / "bindings/python"
+    metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+    info = metadata.rsplit("/", 1)[0]
+    fields = BytesParser().parsebytes(archive.read(metadata))
+    dist = f"tidal_kit-{fields['Version']}"
+    if info != f"{dist}.dist-info" or not wheel.startswith(dist + "-"):
+        raise ValueError(f"{wheel}: inconsistent version metadata")
+    if fields.get_payload(decode=True) != (binding / "WHEEL.md").read_bytes():
+        raise ValueError(f"{wheel}: missing or stale quick start")
+    if archive.read("tidal/py.typed") != b"":
+        raise ValueError(f"{wheel}: expected a PEP 561 marker")
+    if archive.read("tidal/__init__.py") != (binding / "tidal.py").read_bytes():
+        raise ValueError(f"{wheel}: stale Python wrapper")
+    for example in ("counter.py", "snippets.py"):
+        entry = "tidal/examples/" + example
+        if entry not in archive.namelist() or archive.read(entry) != (binding / example).read_bytes():
+            raise ValueError(f"{wheel}: missing or stale example {example}")
+    declared = fields.get_all("License-File", [])
+    for path in (ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "src/fonts/LICENSE-Inter.txt"):
+        name = path.name
+        if name not in declared or archive.read(f"{info}/licenses/{name}") != path.read_bytes():
+            raise ValueError(f"{wheel}: missing or stale {name}")
+
+
 def check_examples(python, cwd):
     # The installed examples must work without the checkout or a terminal.
     subprocess.run([python, "-I", "-c", "import sys, tidal; assert 'tidal.examples' not in sys.modules"],
@@ -52,22 +79,7 @@ def main():
                             "--prefix", temp, "--target", target], cwd=temp, check=True)
             wheel, = (temp / "wheels").glob("*.whl")
         with ZipFile(wheel) as archive:
-            if archive.read("tidal/py.typed") != b"":
-                raise ValueError(f"{wheel.name}: expected a PEP 561 marker")
-            metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
-            info = metadata.rsplit("/", 1)[0]
-            fields = BytesParser().parsebytes(archive.read(metadata))
-            declared = fields.get_all("License-File", [])
-            binding = ROOT / "bindings/python"
-            if fields.get_payload(decode=True) != (binding / "WHEEL.md").read_bytes():
-                raise ValueError(f"{wheel.name}: missing or stale quick start")
-            for example in ("counter.py", "snippets.py"):
-                if archive.read("tidal/examples/" + example) != (binding / example).read_bytes():
-                    raise ValueError(f"{wheel.name}: stale example {example}")
-            for path in (ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "src/fonts/LICENSE-Inter.txt"):
-                name = path.name
-                if name not in declared or archive.read(f"{info}/licenses/{name}") != path.read_bytes():
-                    raise ValueError(f"{wheel.name}: missing or stale {name}")
+            check_wheel_sources(archive)
             for path in (shared, pixels):
                 entry = "tidal/" + Path(path).name
                 if not archive.read(entry):

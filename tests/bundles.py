@@ -9,7 +9,9 @@ import tarfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
+from compat_wheel import check_wheel_sources
 from versions import check
 from verify import APPS, POSIX_TARGETS
 
@@ -74,17 +76,11 @@ def bundles(version):
     ):
         wheel, = (DIST / "wheels").glob(f"tidal_kit-{version}-py3-none-{tag}.whl")
         with ZipFile(wheel) as archive:
-            require_bytes(archive.read("tidal/__init__.py"), ROOT / "bindings/python/tidal.py")
-            if archive.read("tidal/py.typed") != b"":
-                raise ValueError(f"Unexpected type marker in {wheel.name}")
+            check_wheel_sources(archive)
             require_bytes(archive.read("tidal/" + Path(library).name), DIST / target / library)
             pixels = library.replace("tidal.", "tidal_pixels.")
             require_bytes(archive.read("tidal/" + Path(pixels).name), DIST / target / pixels)
-            require_bytes(archive.read(f"tidal_kit-{version}.dist-info/licenses/LICENSE-Inter.txt"),
-                          ROOT / "src/fonts/LICENSE-Inter.txt")
-            for name in ("LICENSE", "NOTICE"):
-                require_bytes(archive.read(f"tidal_kit-{version}.dist-info/licenses/{name}"), ROOT / name)
-        print(f"PASS {wheel.name} matches the Python wrapper, libraries and licenses")
+        print(f"PASS {wheel.name} matches the Python wrapper, examples, quick start, libraries and licenses")
 
     with ZipFile(DIST / "skills/tidal-kit.zip") as archive:
         for name in ("skills/tidal-kit/SKILL.md", "LICENSE", "NOTICE"):

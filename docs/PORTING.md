@@ -35,6 +35,25 @@ The standalone packages and newly generated `--library` dependencies select the 
 
 You can keep owning terminal I/O with Rust `Tidal` or Go `Surface`. To adopt Rust `run` or Go `Run`, give that loop exclusive terminal ownership and remove your own raw-mode setup and input reader for the session.
 
+## Replace an earlier 2.0.0 candidate
+
+Two local SDKs can have the same version and different binaries. Extract the new ZIP to a fresh directory. These examples assume the app root is your current directory and the new SDK is at `../tidal-kit`.
+
+**Python wheel.** In the app’s virtual environment, pip can report “already satisfied” for an older candidate. Reinstall from the new wheel directory and check an installed example.
+
+```sh
+python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.0.0
+python -I -m tidal.examples.counter --snapshot
+```
+
+**npm tarball.** A plain `npm install` can keep the old Wasm. Pass the new tarball explicitly and review the resulting lockfile. Include any matching adapter tarballs in the same command.
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.0.0.tgz
+```
+
+**Vendored projects.** Keep your application files. Replace a generated Python app’s `tidal/` or a default Node starter’s `vendor/tidal-kit/` with the complete directory from a newly generated starter. For Rust or Go, [generate the dependency in a fresh directory](INSTALL-NATIVE.md#commit-and-update-the-dependency). Cargo can reuse an old binary if you [replace an archive in place and preserve its timestamp](INSTALL-NATIVE.md#switch-from-the-bundled-archive-to-a-local-build).
+
 ## Review Zig model methods and terminal handling
 
 The `event`, `draw` and optional `animating` methods still work. In 2.0, `ui.run` detects a public `tickIntervalMs` by name. Rename an unrelated method with that name or implement both callbacks.

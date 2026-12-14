@@ -14,6 +14,25 @@
 6. **Go の import パス** は `tidal.local/kit` から `github.com/Aero123421/tidal-kit/bindings/go/v2` に変更します。`go.mod` の `require` と `replace` も同じパスに揃え、`require` のバージョンは `v2.0.0` を指定します。[ローカル SDK の例](INSTALL-NATIVE.md) はタグやレジストリがなくても利用できます。
 7. **静的リンク** は新しいひな形・単体版・`--library` で自動的に選択します。フル SDK のバインディングを直接使うときは Rust で `features = ["static"]`、Go で `-tags tidal_static` を指定します。既存の共有ライブラリ方式は既定のままです。既存アプリには [`--library` で生成した依存ディレクトリ](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) を組み込めます。Rust では以前の SDK を指す `TIDAL_LIB_DIR` を解除し、Go ではライブラリ差し替え後の最初のビルドに `-a` を付けてください。
 
+## 同じ 2.0.0 の旧候補版から更新する場合
+
+版番号が同じでもバイナリが異なることがあります。新しい ZIP は別のディレクトリに展開します。次の例はアプリのルートで実行し、新しい SDK を `../tidal-kit` に置きます。
+
+**Python の wheel** は旧候補版でも pip がインストール済みと判定する場合があります。アプリの仮想環境で新しい wheel を入れ直し、同梱の例を確認します。
+
+```sh
+python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.0.0
+python -I -m tidal.examples.counter --snapshot
+```
+
+**npm のアーカイブ** を使う場合、`npm install` だけでは古い Wasm が残ることがあります。新しいアーカイブを明示し、ロックファイルの変更を確認します。アダプターを使っている場合は同じコマンドに対応するアーカイブも追加してください。
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.0.0.tgz
+```
+
+**ひな形に同梱した依存先** は、アプリのコードを残し、新たに生成したひな形から Python の `tidal/` または Node の既定の `vendor/tidal-kit/` を丸ごと移します。Rust と Go は[別のディレクトリに依存先を生成](INSTALL-NATIVE.md#commit-and-update-the-dependency)します。Rust で[タイムスタンプを保ったまま同じ場所のアーカイブを差し替える](INSTALL-NATIVE.md#switch-from-the-bundled-archive-to-a-local-build)と、以前のバイナリが再利用されることがあります。
+
 ## コントロールが重なる場合
 
 C、Rust、Go、Python のフォーカス管理には、描画する順にコントロールを渡します。後から指定した領域は、無効でも背面のセルを覆います。フォーカスできるのは少なくとも 1 セルが見えているコントロールです。一部だけが見える場合、座標の取得ではクリップ後の矩形全体が返ります。特定のセルについてはヒットテストを使ってください。ドラッグ元が完全に隠れた場合、残りの移動とボタン解放は消費済みになります。対象が空でも消費済みの入力をほかの操作に渡さないでください。

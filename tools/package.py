@@ -19,7 +19,12 @@ from verify import APPS as APP_NAMES, STATIC_TARGETS
 from skill_package import build as skill_package
 import versions
 VERSION = versions.sdk_version()
-SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git"}
+SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git",
+        "dist", ".mypy_cache", ".pytest_cache", ".venv-ssh"}
+# Local examples can leave executables and shared libraries beside the source.
+# The SDK's native artifacts come only from the target-specific lists below.
+BUILD_OUTPUTS = {".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pdb", ".pyc", ".so",
+                 ".tgz", ".tmp", ".whl"}
 PLATFORMS = {
     "linux-x64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
     "linux-arm64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
@@ -38,7 +43,10 @@ def collect():
             dirs[:] = [d for d in dirs if d not in SKIP]
             for name in files:
                 file = Path(root, name)
-                if file.suffix in {".pyc", ".o", ".tgz", ".whl", ".tmp"} or name == ".DS_Store":
+                if file.suffix.lower() in BUILD_OUTPUTS or name == ".DS_Store":
+                    continue
+                # On Unix, go build ./cmd/pick writes bindings/go/pick.
+                if file.parent == Path("bindings/go") and (file.parent / "cmd" / name / "main.go").is_file():
                     continue
                 if file.is_symlink():
                     raise ValueError(f"Unexpected symlink {file}")
