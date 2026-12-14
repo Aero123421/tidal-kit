@@ -204,7 +204,8 @@ Hosts that manage their own signals can opt into that same gesture. Use
 `.interrupt_paste = true` in Zig, `TIDAL_INTERRUPT_PASTE` for a C session
 or picker, and `interruptPaste: true` in Node. The C session returns
 `TIDAL_DONE`. The form of Ctrl+C outside a paste is independent. Go
-`RunCLI` and Python `handle_signals="cli"` include recovery. Leave recovery
+`RunCLI`, `PickCLI`, `PickManyCLI` and Python `handle_signals="cli"`
+include recovery. Leave recovery
 off to accept every byte of a slow, arbitrarily chunked paste as data.
 
 ## Rapid resizes
