@@ -362,12 +362,12 @@ jobs:
           python -I tests/review_parity.py --prefix dist/linux-x64
           python -I tests/review_parity.py --prefix dist/linux-x64 --static
           python tests/choose.py --prefix dist/linux-x64 -v
-          python tests/compose.py --prefix dist/linux-x64
-          python tests/compose.py --prefix dist/linux-x64 --static
-          python tests/jobs.py --prefix dist/linux-x64
-          python tests/jobs.py --prefix dist/linux-x64 --static
-          python tests/workers.py --prefix dist/linux-x64
-          python tests/workers.py --prefix dist/linux-x64 --static
+          python -I tests/compose.py --prefix dist/linux-x64
+          python -I tests/compose.py --prefix dist/linux-x64 --static
+          python -I tests/jobs.py --prefix dist/linux-x64
+          python -I tests/jobs.py --prefix dist/linux-x64 --static
+          python -I tests/workers.py --prefix dist/linux-x64
+          python -I tests/workers.py --prefix dist/linux-x64 --static
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

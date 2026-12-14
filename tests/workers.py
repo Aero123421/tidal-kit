@@ -10,6 +10,7 @@ import sys
 import termios
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tty_session import attached
 from cli_examples import build
 from integration import ROOT, TIMEOUT, TerminalTest, paste

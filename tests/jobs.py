@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_examples import Pipeline, build
 from integration import ROOT, TIMEOUT, paste
 from native_apps import TARGET, cell_width
