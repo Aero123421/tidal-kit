@@ -776,15 +776,19 @@ pub fn UI(comptime Id: type) type {
                     try self.measure(model, &pass, c, &root, dialog);
                 }
             }
-            // Offscreen children skip paint, including the usual Selection.fit.
-            // Reconcile after validation so a batched Tab + Enter cannot expose
-            // an index from the previous dataset before the reveal is painted.
-            if (pass.columns != 0) {
-                for (s.regions[0..s.len]) |r| {
-                    const index: usize = @intCast(r.id);
-                    const ctrl = self.controls[index];
-                    if (!ctrl.slot.offscreen or (ctrl.kind != .list and ctrl.kind != .tabs)) continue;
-                    const sel = try binding(widgets.Selection, model, Index.keyForIndex(index));
+            // Offscreen children skip paint. Reconcile after validation so
+            // batched focus + Enter cannot use a stale selection or preview.
+            for (s.regions[0..s.len]) |r| {
+                const index: usize = @intCast(r.id);
+                const ctrl = self.controls[index];
+                if (!ctrl.slot.offscreen and !r.hidden) continue;
+                const id = Index.keyForIndex(index);
+                if (ctrl.kind.isPicker()) {
+                    const state = try pickerBase(model, id, ctrl.kind);
+                    state.painted.confirmation = .{ .only = null };
+                    if (ctrl.kind == .multi_picker) (try binding(MultiPicker, model, id)).usable = false;
+                } else if (ctrl.slot.offscreen and (ctrl.kind == .list or ctrl.kind == .tabs)) {
+                    const sel = try binding(widgets.Selection, model, id);
                     sel.fit(ctrl.count, ctrl.visible);
                 }
             }

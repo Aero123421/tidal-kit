@@ -23,6 +23,9 @@ pub const Picker = struct {
         first: usize = 0,
         count: usize = 0,
         scrollbar: bool = false,
+        // Custom painters own their row content. Built-in layouts can
+        // check the next selection even before another draw.
+        labels: ?LabelLayout = null,
         // Before the first draw, headless clients may submit directly.
         // A compact preview permits only its painted source index.
         confirmation: union(enum) { any, only: ?usize } = .any,
@@ -112,10 +115,38 @@ pub const Picker = struct {
     /// A one-line preview must be repainted after filtering or moving.
     pub fn confirmable(self: *const Picker) ?usize {
         if (self.rejected or self.paste.active or self.stale_press) return null;
-        return switch (self.painted.confirmation) {
-            .any => self.selected(),
-            .only => |index| if (self.area.h != 0 and self.selected() == index) index else null,
-        };
+        const index = self.selected() orelse return null;
+        switch (self.painted.confirmation) {
+            .any => {},
+            .only => |shown| if (self.area.h == 0 or index != shown) return null,
+        }
+        return if (self.readable(index)) index else null;
+    }
+
+    pub const LabelLayout = enum {
+        single,
+        multi,
+
+        pub fn padding(self: LabelLayout, width: usize) usize {
+            return switch (self) {
+                .single => if (width >= 4) 2 else 0,
+                .multi => if (width >= 8) 6 else 2,
+            };
+        }
+    };
+
+    /// Check a source label against the built-in row layout. Headless
+    /// pickers and hosts drawing their own rows have no label constraint.
+    pub fn readable(self: *const Picker, index: usize) bool {
+        const layout = self.painted.labels orelse return true;
+        if (index >= self.labels.len) return false;
+        var w = self.painted.area.w;
+        if (self.painted.confirmation == .any and self.count != self.painted.count) {
+            // Filtering in this input batch can add or remove a scrollbar.
+            w += @intFromBool(self.painted.scrollbar);
+            if (w >= 3 and self.count > self.painted.area.h) w -= 1;
+        }
+        return widgets.actionCaption(self.labels[index], w -| layout.padding(w)) != null;
     }
 
     fn filter(self: *Picker) void {
@@ -291,6 +322,7 @@ pub const Picker = struct {
     /// visible when another control owns the keyboard.
     pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
         self.drawRows(c, theme, focused, self, drawLabel);
+        self.painted.labels = .single;
     }
 
     pub const Row = struct {
@@ -303,23 +335,26 @@ pub const Picker = struct {
     };
 
     fn drawLabel(self: *Picker, row: core.Canvas, item: Row) void {
-        const pad: usize = if (row.w >= 4) 2 else 0;
+        const pad = LabelLayout.single.padding(row.w);
         if (item.selected and pad > 0) row.put(0, 0, '>', item.style);
         const label = row.view(.{ .x = pad, .w = row.w - pad, .h = 1 });
         self.paintLabel(label, item);
     }
 
-    /// Draw the label after custom row decorations. At one column Enter
-    /// must wait if the first glyph does not fit on screen.
+    /// Draw the label after custom row decorations. A one-column row
+    /// requires repaint before confirming a different selection. External
+    /// matches without source labels can only be checked at paint time.
     pub fn paintLabel(self: *Picker, label: core.Canvas, item: Row) void {
-        // Prefer a complete wide glyph to a lone ellipsis. A single
-        // column may fit an ASCII label but never half a wide glyph.
+        const caption = widgets.actionCaption(item.label, label.w);
+        if (item.selected and (label.w == 1 or (caption == null and self.labels.len == 0)))
+            self.painted.confirmation = .{ .only = if (caption != null) item.index else null };
+        const text = caption orelse {
+            label.put(0, 0, '↔', item.style);
+            return;
+        };
         if (label.w <= 2) {
-            const shown = label.text(0, 0, item.label, item.style) != 0;
-            if (!shown) label.put(0, 0, '↔', item.style);
-            if (item.selected and (label.w == 1 or !shown))
-                self.painted.confirmation = .{ .only = if (shown) item.index else null };
-        } else widgets.label(label, item.label, .left, item.style);
+            _ = label.text(0, 0, text, item.style);
+        } else widgets.label(label, text, .left, item.style);
     }
 
     /// For hosts painting their own list. Call once before drawing rows.
@@ -845,4 +880,43 @@ test "tiny previews require visible results and recover through resize without l
     try t.expectEqual('東', grid.canvas().get(0, 1).cp);
     try t.expectEqualStrings("東", p.query());
     try t.expectEqual(0, p.handle(enter).chosen);
+}
+
+test "picker checks the actual caption after a click, filter, scrollbar change or resize" {
+    const t = std.testing;
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    var g = try core.Grid.init(t.allocator, 16, 6);
+    defer g.deinit();
+    const c = g.canvas();
+    var storage = Picker.Storage(5, 32){};
+    var p = try storage.init(&.{ "ok", "   削除", "　", "\u{200b}", "" });
+    const narrow = c.view(.{ .w = 6, .h = 6 });
+    p.draw(narrow, .{});
+    try t.expect(p.confirmable() == 0);
+    for (1..5) |index| {
+        try t.expect(narrow.get(2, index + 1).cp == '↔');
+        const e = input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = 0, .y = index + 1 } };
+        try t.expect(p.handle(e) == .changed and p.selected() == index);
+        try t.expect(p.confirmable() == null and p.handle(enter) == .ignored);
+    }
+    p.selection = .{ .index = 1 };
+    for (1..8) |w| {
+        p.draw(c.view(.{ .w = w, .h = 2 }), .{});
+        try t.expect(p.handle(enter) == .ignored and p.selected() == 1);
+    }
+    // Filtering removes the scrollbar. The first glyph now fits exactly.
+    try t.expect(feedPaste(&p, "削") == .changed and p.confirmable() == 1);
+    p.draw(c.view(.{ .w = 7, .h = 2 }), .{});
+    try t.expect(c.get(5, 1).cp == '削' and p.handle(enter).chosen == 1);
+    p.reset();
+    _ = p.handle(.{ .key = .{ .code = .down } });
+    try t.expect(p.handle(enter) == .ignored); // scrollbar returns
+    p.draw(c, .{});
+    try t.expect(p.handle(enter).chosen == 1);
+    _ = p.handle(.{ .key = .{ .code = .down } });
+    try t.expect(p.handle(enter) == .ignored);
+
+    // A host can supply its own identifying text, such as a row number.
+    p.beginRows(.{ .w = 5, .h = 4 });
+    try t.expect(p.handle(enter).chosen == 2);
 }

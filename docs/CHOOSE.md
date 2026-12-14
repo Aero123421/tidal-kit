@@ -43,6 +43,8 @@ for path in sys.stdin.buffer.read().split(b"\0"):
 
 **Shift+Up/Down** extends a range. Reverse direction to shrink it and restore the previous checks. Embedded pickers also accept clicks and Shift+click. Inline prompts leave mouse tracking off. Space remains searchable text. `--multi` and `--filter` are mutually exclusive.
 
+A **↔** in place of a label means no identifying character fits. Widen the terminal, move to another row or press Esc. You cannot choose or check that row. A range or Ctrl+T leaves the checks unchanged if any target is unreadable. Existing checks still count. For paths made of ASCII spaces, use `--read0 --print0` with NUL-separated input. The picker displays edge spaces as `\x20` and writes the original bytes.
+
 ## Search without opening a terminal
 
 ```sh

@@ -151,9 +151,14 @@ fn startRange(self: *MultiPicker, anchor: usize, value: bool) void {
 }
 
 fn extend(self: *MultiPicker, from: usize) void {
+    const target = self.picker.selection.index;
+    const old = if (self.range) |r| r.end else from;
+    if (!self.readableRange(@min(old, target), @max(old, target) + 1)) {
+        self.range = null;
+        return;
+    }
     if (self.range == null) self.startRange(from, true);
     const r = &self.range.?;
-    const target = self.picker.selection.index;
     while (r.end != target) {
         const step = if (r.end < target) r.end + 1 else r.end - 1;
         if ((r.end < r.anchor and target > r.end) or (r.end > r.anchor and target < r.end)) {
@@ -162,6 +167,15 @@ fn extend(self: *MultiPicker, from: usize) void {
         } else self.cover(step, r.value);
         r.end = step;
     }
+}
+
+// A range or bulk check is atomic. Never silently add an unreadable
+// item between two visible endpoints.
+fn readableRange(self: *const MultiPicker, first: usize, end: usize) bool {
+    for (self.picker.matches[first..end]) |index| {
+        if (!self.picker.readable(index)) return false;
+    }
+    return true;
 }
 
 /// Check every match unless they are all checked already. Preserve hidden
@@ -207,7 +221,10 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
                     self.range = null;
                     p.selection.move(if (k.mods.shift) -1 else 1, p.count);
                 }
-            } else self.toggleMatches();
+            } else {
+                if (!self.readableRange(0, p.count)) return .ignored;
+                self.toggleMatches();
+            }
             return .changed;
         }
     }
@@ -228,7 +245,7 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
         {
             if (p.confirmable()) |i| {
                 if (m.mods.shift) self.extend(from) else self.startRange(p.selection.index, !self.isChecked(i));
-            }
+            } else self.range = null;
         } else if (p.selection.index != from) self.range = null;
     } else if (ev == .key and p.selection.index != from and p.editor.revision == before) {
         const mods = ev.key.mods;
@@ -275,6 +292,7 @@ pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, foc
         }
     };
     self.picker.drawRows(pane, theme, focused, PaintContext{ .owner = self, .theme = theme }, PaintContext.paintRow);
+    self.picker.painted.labels = .multi;
     const x = if (inline_status) width + 1 else 0;
     const y = c.h - 1;
     c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(theme.normal());
@@ -295,9 +313,9 @@ pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, foc
 }
 
 fn paint(self: *MultiPicker, c: core.Canvas, row: Picker.Row, theme: widgets.Theme) void {
-    const full = c.w >= 8;
+    const pad = Picker.LabelLayout.multi.padding(c.w);
+    const full = pad == 6;
     const on = self.isChecked(row.index);
-    const pad: usize = if (full) 6 else 2;
     _ = c.text(0, 0, if (row.selected) ">" else " ", row.style);
     const check_style: core.Style = if (row.selected) row.style else .{ .fg = if (on) theme.accent else theme.muted, .bg = theme.bg, .attrs = .{ .bold = on } };
     _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), check_style);

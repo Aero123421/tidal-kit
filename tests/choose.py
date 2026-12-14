@@ -230,6 +230,21 @@ class Choose(unittest.TestCase):
                 with self.subTest(client=name, keys=keys):
                     self.exercise(exe, LINES, keys, expected)
 
+    def test_unreadable_result_does_not_submit(self):
+        # At 52 columns the second record has no visible text. A queued
+        # Enter must not choose it, even after a click-free batch of keys.
+        data = b"alpha\n" + b" " * 60 + b"hidden\nbeta\n"
+        for name, exe in clients.items():
+            for args in ((), ("--multi",)):
+                with self.subTest(client=name, args=args):
+                    self.exercise(exe, data, b"\x1b[B\r\x1b[B\r", b"beta\n", args=args)
+            with self.subTest(client=name):
+                self.exercise(exe, data, b"\x14\r", b"alpha\n", args=("--multi",))
+        # NUL mode gives an all-space path a visible escaped caption.
+        raw = self.exercise(clients["zig"], b"alpha\0   \0", b"\x1b[B\r", b"   \0",
+                            args=("--read0", "--print0"))
+        self.assertIn(br"\x20 \x20", raw)
+
     def test_automatic_color(self):
         # Isolate the client's terminal hints from the build host. An empty
         # NO_COLOR allows color, while even "0" requests monochrome.

@@ -5165,6 +5165,27 @@ if result is not None:
 
 
 class TestMultiPicker(unittest.TestCase):
+    def test_builtin_picker_rows_need_a_readable_caption(self):
+        enter = KeyEvent("enter")
+        for widget in (Picker, MultiPicker):
+            with self.subTest(widget=widget), widget(["Ready", "      東京", "\u200b"]) as p, Tidal(8, 5) as ui:
+                p.draw(ui)
+                p.handle(MouseEvent("left", "press", 1, 2))
+                self.assertEqual(p.selected, 1)
+                self.assertEqual(p.handle(enter), Choice.IGNORED)
+                p.handle(KeyEvent("down"))
+                self.assertEqual(p.handle(enter), Choice.IGNORED)
+                if widget is MultiPicker:
+                    p.handle(KeyEvent("f2"))
+                    self.assertEqual(p.checked, ())
+                p.handle(KeyEvent("up"))
+                ui.resize(16, 5)
+                p.draw(ui)
+                self.assertIn("東京", ui.snapshot())
+                self.assertEqual(p.handle(enter), Choice.CHOSEN)
+                if widget is MultiPicker:
+                    self.assertEqual(p.checked, (1,))
+
     def test_filter_checks_include_hidden_rows_in_original_order(self):
         labels = ["Build", "Deploy 海", "Test", "Deploy 海", "Deploy Paris"]
         toggle_all = KeyEvent("char", "t", ctrl=True)

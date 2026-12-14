@@ -27,7 +27,7 @@ pub const CommandPalette = struct {
         fn displayTitle(self: *const Command) Text {
             var title = self.title;
             while (uni.next(title)) |glyph| {
-                if (!uni.spaceSeparator(glyph.cp)) break;
+                if (widgets.captionGlyph(glyph.cp)) break;
                 title = title[glyph.len..];
             }
             return title;
@@ -399,6 +399,20 @@ test "narrow commands draw a whole glyph or wait for a visible title" {
     p.draw(c, .{});
     try t.expect(p.handle(enter) == .ignored);
     try t.expect(p.handle(.{ .key = .{ .code = .escape } }) == .cancelled);
+}
+
+test "a queued command click cannot choose a title made of invisible characters" {
+    const t = std.testing;
+    var storage: CommandPalette.Storage(2, 8) = .{};
+    var p = try storage.init(&.{
+        .{ .id = 1, .title = "Open" },
+        .{ .id = 2, .title = "\u{200b}\u{2800}" },
+    });
+    var g = try core.Grid.init(t.allocator, 12, 4);
+    defer g.deinit();
+    p.draw(g.canvas(), .{});
+    _ = p.handle(.{ .mouse = .{ .x = 2, .y = 2, .kind = .press, .button = .left } });
+    try t.expect(p.selected().?.id == 2 and p.handle(enter) == .ignored);
 }
 
 test "command scrollbar pages, wheels and drags without choosing or hitting the footer" {

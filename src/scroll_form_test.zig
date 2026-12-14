@@ -609,3 +609,35 @@ test "nested modal pages a hidden list by its measured height and restores a val
     v.draw(&m, c, root);
     try t.expect(v.focused() == .save and v.bounds(.menu) == null);
 }
+
+test "a hidden picker waits for a fresh preview after a shortcut or Tab" {
+    const Picker = @import("picker.zig").Picker;
+    const MultiPicker = @import("multi_picker.zig");
+    var g = try core.Grid.init(t.allocator, 24, 8);
+    defer g.deinit();
+    inline for (.{ Picker, MultiPicker }) |P| {
+        var storage = P.Storage(1, 8){};
+        var m = struct { menu: P }{ .menu = try storage.init(&.{"東京"}) };
+        var v = V{};
+        var window = view.Scroll{};
+        const root = V.scrollColumn(&window, .{}, &.{
+            V.button(.one, "First"), V.picker(.menu).fixed(4).shortcut('m'),
+        });
+        const short = g.canvas().view(.{ .w = 24, .h = 1 });
+        for ([_]input.Event{ tab, alt('m') }) |ev| {
+            v.draw(&m, g.canvas(), root);
+            try t.expect(v.focus(.one));
+            v.draw(&m, short, root);
+            _ = v.handle(&m, ev);
+            try t.expect(v.focused() == .menu and v.bounds(.menu) == null);
+            try t.expect(v.handle(&m, enter).activated == null);
+            if (P == MultiPicker) {
+                _ = v.handle(&m, .{ .key = .{ .code = .f2 } });
+                try t.expect(m.menu.total == 0);
+            } else try t.expect(m.menu.confirmable() == null);
+            v.draw(&m, short, root);
+            try t.expect(v.handle(&m, enter).activated == .menu);
+            if (P == MultiPicker) m.menu.clearChecked();
+        }
+    }
+}

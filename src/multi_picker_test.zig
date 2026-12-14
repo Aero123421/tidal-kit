@@ -248,3 +248,29 @@ test "a narrow multi picker keeps count and essential hints without advertising 
     try t.expect(m.handle(shift(.enter)) == .ignored);
     try t.expect(m.handle(key(.enter)) == .confirmed);
 }
+
+test "unreadable results cannot be checked by click, range, key or bulk operation" {
+    var f = Fixture{};
+    var m = try f.init(&.{ "One", "   東京", "Three" });
+    var g = try core.Grid.init(t.allocator, 24, 5);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .w = 8, .h = 5 });
+    m.draw(c, .{});
+    try t.expect(c.get(6, 2).cp == '↔');
+    try t.expect(m.handle(char('t', true)) == .ignored);
+    _ = m.handle(click(0, 3, true)); // Unreadable item between endpoints.
+    try verify(&m, &.{}, 0);
+    _ = m.handle(shift(.up));
+    _ = m.handle(click(1, 2, false));
+    for ([_]input.Code{ .f2, .tab, .enter }) |code| {
+        try t.expect(m.handle(key(code)) == .ignored and m.picker.selected() == 1);
+    }
+    try verify(&m, &.{}, 0);
+    m.draw(g.canvas(), .{});
+    _ = m.handle(key(.f2));
+    try verify(&m, &.{1}, 1);
+    // Existing checks are preserved across resizing and filtering.
+    m.draw(c, .{});
+    try t.expect(m.handle(key(.enter)) == .confirmed);
+    try verify(&m, &.{1}, 1);
+}
