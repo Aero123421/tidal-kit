@@ -56,6 +56,9 @@ DLL の検査には `bin/tidal.dll` が必要です。Wine 10 では `GetProcess
 | C11 | インポートライブラリ、DLL 直接リンク、静的リンクの 25 本を実行。うち [9 分野](../tests/portable_outputs.py)の描画と編集の出力は共有・静的の各 60,015 バイトが Linux x64 と一致。追加で [Queue](../examples/test_queue.c) と [Counter](../examples/test_counter.c) の操作試験が通り、ヘルプとスナップショットも改行コードを揃えると一致 |
 | Rust 1.74.0 | `pixels` 有効。DLL 版と静的版のそれぞれで 42 本の実行ファイル、258 件に合格 |
 | Go 1.24.4 | `tidal_pixels` 有効。DLL 版と静的版のそれぞれでバインディング 248 件、6 作例 31 件に合格。Compose 内のサブテスト 3 件を別に数えると 282 件 |
+| Python 3.12.10 | 配布用 wheel を仮想環境にオフラインで導入。282 件が通過し、POSIX 端末などを使う 8 件を除外。Counter と Snippets、画像プレビュー、端末がない状態での `-i` の拒否を確認 |
+
+Windows の仮想環境では `DETACHED_PROCESS` で起動したランチャーが次の Python プロセスにコンソールを割り当てる場合があります。端末なしの試験では、実際にプレビューを開くテスト用子プロセスでコンソールがないことを確かめます。端末ありの試験では専用コンソールを新しく作ります。どちらも親プロセスのコンソールを変更しません。
 
 これらは Linux でのクロスビルドです。C と cgo は Zig 0.14.1 の `zig cc`、Rust は `x86_64-pc-windows-msvc` の標準ライブラリと `rust-lld`、テスト用の CRT とインポートライブラリを使いました。Visual Studio でのビルドと実行は別に確認が必要です。
 

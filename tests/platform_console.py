@@ -534,8 +534,11 @@ def main():
     args = parser.parse_args()
     exe = (args.prefix / "bin" / ("editor.exe" if os.name == "nt" else "editor")).resolve(strict=True)
     if os.name == "nt":
-        # Keep the parent entirely separate from the worker's console.
-        subprocess.run([sys.executable, "-c",
+        # This worker only needs the standard library. Bypass the Windows
+        # venv redirector, which may give its child a fresh console even
+        # when the redirector itself was started with DETACHED_PROCESS.
+        python = getattr(sys, "_base_executable", None) or sys.executable
+        subprocess.run([python, "-c",
                         "import sys, platform_console as p; p.windows_worker(p.Path(sys.argv[1]))",
                         str(exe)], cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
                        stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)

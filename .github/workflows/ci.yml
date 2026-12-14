@@ -65,6 +65,13 @@ jobs:
       - run: python tests/native_sixel.py --prefix zig-out -v
         if: runner.os != 'Windows'
       - run: python tests/platform_console.py
+      - name: Check the Win32 console through the Python virtual environment launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP 'Tidal Console'
+          python -m venv --without-pip $venv
+          & (Join-Path $venv 'Scripts\python.exe') -I tests/platform_console.py
       - name: Install a typed Python wheel and check an external application
         if: runner.os == 'Linux'
         run: |

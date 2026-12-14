@@ -120,8 +120,23 @@ def main():
         if not ppm.startswith(header) or len(ppm) != len(header) + 384 * 144 * 3:
             raise ValueError("Unexpected PPM preview")
         # A pipe alone still permits the viewer to open the caller's console.
-        detached = (dict(creationflags=subprocess.DETACHED_PROCESS) if os.name == "nt"
-                    else dict(start_new_session=True))
+        if os.name == "nt":
+            # DETACHED_PROCESS applies to the venv launcher. It can start the
+            # actual interpreter with a new console. Detach in that child only
+            # and verify the precondition before exercising the installed wheel.
+            child = """
+import ctypes, runpy, sys
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+if kernel.GetConsoleCP() and not kernel.FreeConsole():
+    raise ctypes.WinError(ctypes.get_last_error())
+if kernel.GetConsoleCP():
+    raise RuntimeError("The preview child still has a console")
+runpy.run_path(sys.argv.pop(1), run_name="__main__")
+"""
+            preview = [python, "-I", "-c", child, preview[-1]]
+            detached = dict(creationflags=subprocess.DETACHED_PROCESS)
+        else:
+            detached = dict(start_new_session=True)
         no_tty = subprocess.run([*preview, "-i"], input=b"", capture_output=True,
                                 cwd=temp, timeout=10, **detached)
         if not no_tty.returncode or no_tty.stdout or b"exclusive TTY" not in no_tty.stderr:
