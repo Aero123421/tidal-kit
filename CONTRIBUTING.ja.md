@@ -41,15 +41,14 @@ zig build changes -- --sample --split --svg --height 13 > docs/changes.svg
 zig build changes -- --sample --split --svg --width 48 --height 15 > docs/changes-narrow.svg
 sh tests/check.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && python3 test-session.py)
-python3 -I tests/grid_parity.py --prefix zig-out
-python3 -I tests/grid_parity.py --prefix zig-out --static
-python3 -I tests/editor_parity.py --prefix zig-out
-python3 -I tests/editor_parity.py --prefix zig-out --static
+python3 -I tests/cross_language.py --prefix zig-out
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
 sh tests/packages.sh
 ```
 
-上の手順は POSIX、Python 3.9 以上、C11 コンパイラ、Node 20 以上、npm を使います。React と Solid の依存パッケージを取得するにはレジストリまたは既存の npm キャッシュが必要です。`npm_config_offline=true` でキャッシュに限定できます。ブラウザ試験は [playground](playground/README.md)、ネイティブの追加試験は [Rust](docs/RUST.md) と [Go](docs/GO.md) の手順に従ってください。
+[言語間の比較](tests/cross_language.py)には Linux、Zig 0.14.1、C11、C++17、Rust、cgo、Python、Node.js 24 を使います。上の React の開発用依存を使うか、`TSC` に `tsc` のパスを指定してください。`python3 -I tests/cross_language.py --list` で対象を確認できます。編集とレイアウトを共有ライブラリで比較するには `python3 -I tests/cross_language.py --only editor --only arrange --link shared` を使います。Python は常に共有ライブラリ、JavaScript と TypeScript は Wasm を使います。
+
+ほかの手順は POSIX、Python 3.9 以上、C11 コンパイラ、Node 20 以上、npm を使います。React と Solid の依存パッケージを取得するにはレジストリまたは既存の npm キャッシュが必要です。`npm_config_offline=true` でキャッシュに限定できます。ブラウザ試験は [playground](playground/README.md)、ネイティブの追加試験は [Rust](docs/RUST.md) と [Go](docs/GO.md) の手順に従ってください。
 
 ## 配布物を手元で作る
 
@@ -80,10 +79,11 @@ python3 tests/static_clients.py
 python3 tests/link_clients.py --all-targets
 python3 tests/link_clients.py --run
 python3 tools/package.py --out release
-(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256)
+(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256 tidal-kit-*-2.0.0-*.tar.gz.sha256)
+python3 -I tests/native_library.py --archives release -v
 ```
 
-Linux x86-64 で 4 環境のアプリと共有ライブラリ、3 環境の静的ライブラリ、Wasm と HTML を作成します。`tools/package.py` は wheel、npm、Zig ソース、AI 向けスキルを同梱します。Zig のテンプレートやビルドスクリプトだけを直したときは `python3 tools/zig_package.py` で小さいソースアーカイブを再生成できます。
+Linux x86-64 で 4 環境のアプリと共有・静的ライブラリ、Wasm と HTML を作成します。`tools/package.py` は wheel、npm、Zig ソース、AI 向けスキルを同梱し、ZIP の隣に Rust と Go 向けの単体アーカイブを各 4 本作成します。Zig のテンプレートやビルドスクリプトだけを直したときは `python3 tools/zig_package.py` で小さいソースアーカイブを再生成できます。
 
 ZIP の展開先でホストと端末の試験を再実行します。`mktemp` が返した新しいディレクトリを使います。
 

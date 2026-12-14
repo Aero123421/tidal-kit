@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from control_clients import ROOT, compare
 
 sys.path.insert(0, str(ROOT / "bindings/python"))

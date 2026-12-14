@@ -190,42 +190,6 @@ jobs:
           export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig17-cache"
           "$ZIG17" fmt --check bindings/zig17/*.zig
           python tests/zig17.py -v
-      - name: Rehearse the full release without publishing
-        if: matrix.target == 'linux-x64' && github.event_name == 'workflow_dispatch'
-        run: |
-          sh tools/build_dist.sh
-          git diff --exit-code -- bindings/js/*.wasm TidalDemo.html TidalKit.html TidalSession.html TidalStudio.html
-          python tests/link_clients.py --all-targets
-          python tests/static_clients.py
-          python tests/image_parity.py --prefix dist/linux-x64 --static
-          python tests/link_clients.py --run
-          python tools/package.py
-          (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
-          python -I tests/native_library.py --archives release -v
-          unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
-          cd "$RUNNER_TEMP/rehearsal/tidal-kit"
-          python tools/verify.py --terminal --expect-host linux-x64
-          python -I tests/doctor.py
-          python -I tools/doctor.py --template jobs --json
-          python -I tools/host_check.py --require-all
-          python tests/bundles.py
-          python tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl
-          sh tests/packages.sh --archives
-          python tests/zig_package.py
-          python tests/native_apps.py --static -v
-          python tests/install_native.py
-          python -I tests/native_starters.py
-          python -I tests/native_library.py
-          python tests/widgets_parity.py --prefix dist/linux-x64
-          python -I tests/review_parity.py --prefix dist/linux-x64
-          python -I tests/review_parity.py --prefix dist/linux-x64 --static
-          python tests/choose.py --prefix dist/linux-x64 -v
-          python tests/compose.py --prefix dist/linux-x64
-          python tests/compose.py --prefix dist/linux-x64 --static
-          python tests/jobs.py --prefix dist/linux-x64
-          python tests/jobs.py --prefix dist/linux-x64 --static
-          python tests/workers.py --prefix dist/linux-x64
-          python tests/workers.py --prefix dist/linux-x64 --static
       - name: Rust and cgo on Linux
         if: runner.os == 'Linux'
         run: |
@@ -237,42 +201,11 @@ jobs:
           python tests/rust_standalone.py --prefix zig-out --static -v
           python tests/rust_session.py --prefix zig-out -v
           python tests/rust_session.py --prefix zig-out --static -v
-          python -I tests/search_parity.py --prefix zig-out
-          python -I tests/search_parity.py --prefix zig-out --static
           npm ci --prefix bindings/react --ignore-scripts
           export TSC="$PWD/bindings/react/node_modules/.bin/tsc"
           (cd bindings/js && "$TSC" --strict --noEmit --module nodenext --target es2022 view.types.mts typescript-starter.mts)
           python -I tests/coverage_atlas.py
-          python tests/image_parity.py --prefix zig-out --typescript
-          python tests/image_parity.py --prefix zig-out --static
-          python -I tests/grid_parity.py --prefix zig-out
-          python -I tests/grid_parity.py --prefix zig-out --static
-          python -I tests/editor_parity.py --prefix zig-out
-          python -I tests/editor_parity.py --prefix zig-out --static
-          python -I tests/live_parity.py --prefix zig-out
-          python -I tests/live_parity.py --prefix zig-out --static
-          python -I tests/picker_parity.py --prefix zig-out
-          python -I tests/picker_parity.py --prefix zig-out --static
-          python -I tests/interaction_parity.py --prefix zig-out
-          python -I tests/interaction_parity.py --prefix zig-out --static
-          python tests/color_parity.py --prefix zig-out
-          python tests/color_parity.py --prefix zig-out --static
-          python tests/gesture_parity.py --prefix zig-out
-          python tests/gesture_parity.py --prefix zig-out --static
-          python tests/navigation_parity.py --prefix zig-out
-          python tests/navigation_parity.py --prefix zig-out --static
-          python -I tests/arrange_parity.py --prefix zig-out
-          python -I tests/arrange_parity.py --prefix zig-out --static
-          python tests/tiles_parity.py --prefix zig-out
-          python tests/tiles_parity.py --prefix zig-out --static
-          python tests/scale_parity.py --prefix zig-out
-          python tests/scale_parity.py --prefix zig-out --static
-          python tests/palette_clients.py --prefix zig-out
-          python tests/palette_clients.py --prefix zig-out --static
-          python -I tests/document_parity.py --prefix zig-out
-          python -I tests/document_parity.py --prefix zig-out --static
-          python -I tests/trace_parity.py --prefix zig-out
-          python -I tests/trace_parity.py --prefix zig-out --static
+          python -I tests/cross_language.py --prefix zig-out
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --examples
@@ -327,6 +260,59 @@ jobs:
           python tests/native_apps.py --prefix zig-out --static -v
           python tests/workers.py --prefix zig-out --static
           python -I tests/review_parity.py --prefix zig-out --static
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned Zig compiler
+        run: |
+          python -m pip install --only-binary=:all: ziglang==0.14.1
+          python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+      - name: Rehearse the full release without publishing
+        run: |
+          sh tools/build_dist.sh
+          git diff --exit-code -- bindings/js/*.wasm TidalDemo.html TidalKit.html TidalSession.html TidalStudio.html
+          python tests/link_clients.py --all-targets
+          python tests/static_clients.py
+          python tests/image_parity.py --prefix dist/linux-x64 --static
+          python tests/link_clients.py --run
+          python tools/package.py
+          (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
+          python -I tests/native_library.py --archives release -v
+          unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
+          cd "$RUNNER_TEMP/rehearsal/tidal-kit"
+          python tools/verify.py --terminal --expect-host linux-x64
+          python -I tests/doctor.py
+          python -I tools/doctor.py --template jobs --json
+          python -I tools/host_check.py --require-all
+          python tests/bundles.py
+          python tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl
+          sh tests/packages.sh --archives
+          python tests/zig_package.py
+          python tests/native_apps.py --static -v
+          python tests/install_native.py
+          python -I tests/native_starters.py
+          python -I tests/native_library.py
+          python tests/widgets_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64 --static
+          python tests/choose.py --prefix dist/linux-x64 -v
+          python tests/compose.py --prefix dist/linux-x64
+          python tests/compose.py --prefix dist/linux-x64 --static
+          python tests/jobs.py --prefix dist/linux-x64
+          python tests/jobs.py --prefix dist/linux-x64 --static
+          python tests/workers.py --prefix dist/linux-x64
+          python tests/workers.py --prefix dist/linux-x64 --static
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

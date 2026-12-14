@@ -66,19 +66,18 @@ zig build changes -- --sample --split --svg --width 48 --height 15 > docs/change
 sh tests/check.sh
 sh tests/pixel_smoke.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && npm run build:example && python3 test-session.py)
-python3 -I tests/grid_parity.py --prefix zig-out
-python3 -I tests/grid_parity.py --prefix zig-out --static
-python3 -I tests/editor_parity.py --prefix zig-out
-python3 -I tests/editor_parity.py --prefix zig-out --static
+python3 -I tests/cross_language.py --prefix zig-out
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
 sh tests/packages.sh
 ```
+
+[Cross-language checks](tests/cross_language.py) use Linux, Zig 0.14.1, C11, C++17, Rust, cgo, Python and Node.js 24. Set `TSC` to the path to `tsc` or install the React development dependencies as above. Run `python3 -I tests/cross_language.py --list` for the cases. To check a change to editing and layout with just the shared library use `python3 -I tests/cross_language.py --only editor --only arrange --link shared`. Python always loads the shared library. JavaScript and TypeScript use Wasm.
 
 React, Solid and the package tests need their npm dependencies. Set `npm_config_offline=true` to use an already populated cache. The [browser tests](playground/README.md) also need Playwright and Chromium.
 
 ## Rehearse a release
 
-These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for the three POSIX targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive.
+These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for all four targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive.
 
 ```sh
 sh tools/build_dist.sh
@@ -102,7 +101,7 @@ python3 tools/package.py --out release
 python3 -I tests/native_library.py --archives release -v
 ```
 
-The six [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit beside the SDK ZIP. The archive test compares each member with its SDK source, unpacks the host archives and builds the Rust and Go examples in their READMEs. It moves the local dependencies, runs without a shared Tidal library and exercises Go vendoring.
+The eight [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit beside the SDK ZIP. The archive test compares each member with its SDK source, unpacks the host archives and builds the Rust and Go examples in their READMEs. It moves the local dependencies, runs without a shared Tidal library and exercises Go vendoring.
 
 Extract the SDK ZIP to a new directory and test the copies a user would receive.
 
