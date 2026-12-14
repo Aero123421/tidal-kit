@@ -65,6 +65,28 @@ pub fn main() !void {
     try std.testing.expect(!area.modified() and area.revision() == writing);
     try frame(&area, &renderer, narrow);
 
+    const wrapped = t.Rect{ .x = 2, .y = 1, .w = 6, .h = 3 };
+    const all = std.math.maxInt(usize);
+    try std.testing.expect(area.wrap() == null);
+    try area.setWrap(.word);
+    try area.set("abc defg\r\n海\tZ");
+    const saved = area.revision();
+    try area.selectBytes(13, 5);
+    try std.testing.expect(area.wrap() == .word and area.heightForWidth(6, all) == 3);
+    try std.testing.expect(area.heightForWidth(0, all) == 0 and area.heightForWidth(6, 0) == 0);
+    try std.testing.expect(area.heightForWidth(6, 2) == 2);
+    try frame(&area, &renderer, wrapped);
+    try std.testing.expect(area.heightForWidth(12, all) == 2);
+    _ = try area.handle(.{ .key = .{ .code = .up, .mods = .{ .shift = true } } });
+    try frame(&area, &renderer, wrapped);
+    try area.setWrap(.glyph);
+    try frame(&area, &renderer, wrapped);
+    _ = try area.handle(.{ .key = .{ .code = .down, .mods = .{ .shift = true } } });
+    try frame(&area, &renderer, wrapped);
+    try frame(&area, &renderer, full);
+    try area.setWrap(null);
+    try std.testing.expect(area.heightForWidth(6, all) == 2 and !area.modified() and area.revision() == saved);
+
     const text = "a\r\n\u{1faea}क्षि";
     try area.set(text);
     _ = try area.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = true } } });

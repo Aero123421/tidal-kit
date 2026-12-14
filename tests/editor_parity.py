@@ -12,7 +12,8 @@ from control_clients import compare
 from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find, graphemes
 
 FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
-          "previous match", "edit during save", "undo to saved", "select cluster", "delete cluster")
+          "previous match", "edit during save", "undo to saved", "word wrap", "visual up",
+          "glyph wrap", "visual down", "widen", "select cluster", "delete cluster")
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
 RECORDS.extend(["ASCII", "CRLF", "Unicode 17 emoji", "Indic conjunct"])
 
@@ -27,7 +28,8 @@ def python_client(library):
             editor.draw(screen, *box)
             s = editor.state
             actual = (s.row, s.column, s.line_count, s.selection_start, s.selection_end, *screen.text_cursor)
-            assert actual == state and editor.text == document
+            assert actual == state, (actual, state)
+            assert editor.text == document, (editor.text, document)
             if s.selection_start != s.selection_end:
                 attrs = screen.cell_at(*screen.text_cursor).attrs
                 assert attrs & Attr.UNDERLINE and attrs & Attr.REVERSE
@@ -84,10 +86,38 @@ def python_client(library):
         assert not editor.modified and editor.revision == writing
         yield from frame((1, 3, 3, 7, 7, 5, 2), "ks\n海A\nkS")
 
+        # Six cells break after "abc " in word mode and "abc de" in glyph mode.
+        # Keep the selection anchored after 海, across the original CRLF.
+        assert editor.wrap is None
+        editor.wrap = "word"
+        editor.text = text = "abc defg\r\n海\tZ"
+        saved = editor.revision
+        editor.select_bytes(13, 5)
+        box = (2, 1, 6, 3)
+        assert editor.wrap == "word" and editor.height_for_width(6) == 3
+        assert editor.height_for_width(0) == editor.height_for_width(6, 0) == 0
+        assert editor.height_for_width(6, 2) == 2
+        yield from frame((0, 5, 2, 5, 13, 3, 2), text)
+        assert editor.selected_text == "efg\r\n海" and screen.cell_at(6, 3).text == "Z"
+        # Measuring a different width must not change the painted navigation map.
+        assert editor.height_for_width(12) == 2
+        editor.handle(KeyEvent("up", shift=True))
+        yield from frame((0, 1, 2, 1, 13, 3, 1), text)
+        assert screen.cell_at(5, 1).attrs & Attr.UNDERLINE and screen.cell_at(2, 2).text == "d"
+        editor.wrap = "glyph"
+        yield from frame((0, 1, 2, 1, 13, 3, 1), text)
+        assert screen.cell_at(2, 2).text == "f"
+        editor.handle(KeyEvent("down", shift=True))
+        yield from frame((0, 7, 2, 7, 13, 3, 2), text)
+        box = (2, 1, 12, 3)
+        yield from frame((0, 7, 2, 7, 13, 9, 1), text)
+        editor.wrap = None
+        assert editor.height_for_width(6) == 2 and editor.selected_text == "g\r\n海"
+        assert not editor.modified and editor.revision == saved
+
         # A single Shift+Left selects all 12 bytes across three display cells.
         parts = ["a", "\r\n", "\U0001faea", "क्षि"]
         editor.text = text = "".join(parts)
-        box = (2, 1, 12, 3)
         if editor.handle(KeyEvent("left", shift=True)) != Edit.MOVED:
             raise AssertionError("Shift+Left failed")
         assert editor.selected_text == parts[-1]

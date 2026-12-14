@@ -46,9 +46,13 @@ static void checkpoints(void) {
     CHECK(event(e, TIDAL_PASTE_END, 0, 0, 0, 0, 0) == TIDAL_EDIT_REJECTED);
     CHECK(tidal_textarea_state(e, before) && before[0] == 0 && before[1] == 1 && before[3] == 5 && before[4] == 7);
 
-    /* Misses and invalid searches preserve both selection and pending paste. */
+    /* Reflow and failed searches preserve both selection and pending paste. */
     CHECK(event(e, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0) == TIDAL_EDIT_IGNORED);
     CHECK(event(e, TIDAL_PASTE_BYTE, 0, '!', 0, 0, 0) == TIDAL_EDIT_IGNORED);
+    CHECK(!tidal_textarea_set_wrap(NULL, TIDAL_WRAP_WORD) && tidal_textarea_wrap(NULL) == UINT32_MAX);
+    CHECK(tidal_textarea_height(NULL, 1, 1) == UINT32_MAX && tidal_textarea_height(e, 8193, 1) == UINT32_MAX);
+    CHECK(tidal_textarea_set_wrap(e, TIDAL_WRAP_WORD));
+    CHECK(!tidal_textarea_set_wrap(e, 3) && tidal_textarea_wrap(e) == TIDAL_WRAP_WORD);
     CHECK(!tidal_textarea_find(e, NULL, 0, 0) && !tidal_textarea_find(e, long_query, 512, 0));
     CHECK(tidal_textarea_find(e, NULL, 1, 0) == UINT32_MAX);
     CHECK(tidal_textarea_find(e, long_query, 513, 0) == UINT32_MAX);
@@ -159,6 +163,28 @@ int main(void) {
     CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_CHAR, 'z', TIDAL_CTRL, 0, 0) == TIDAL_EDIT_EDITED);
     CHECK(tidal_textarea_modified(editor) == 0 && tidal_textarea_revision(editor) == writing);
     frame(editor, ui, &small);
+
+    const tidal_rect wrapped = {2, 1, 6, 3};
+    const uint8_t lines[] = "abc defg\r\n海\tZ";
+    CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_NONE);
+    CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_WORD));
+    CHECK(tidal_textarea_set(editor, lines, sizeof lines - 1));
+    const uint64_t saved = tidal_textarea_revision(editor);
+    CHECK(tidal_textarea_select(editor, 13, 5));
+    CHECK(tidal_textarea_wrap(editor) == TIDAL_WRAP_WORD && tidal_textarea_height(editor, 6, UINT32_MAX) == 3);
+    CHECK(!tidal_textarea_height(editor, 0, UINT32_MAX) && !tidal_textarea_height(editor, 6, 0));
+    CHECK(tidal_textarea_height(editor, 6, 2) == 2);
+    frame(editor, ui, &wrapped);
+    CHECK(tidal_textarea_height(editor, 12, UINT32_MAX) == 2);
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_UP, 0, TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_MOVED);
+    frame(editor, ui, &wrapped);
+    CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_GLYPH));
+    frame(editor, ui, &wrapped);
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_DOWN, 0, TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_MOVED);
+    frame(editor, ui, &wrapped);
+    frame(editor, ui, &area);
+    CHECK(tidal_textarea_set_wrap(editor, TIDAL_WRAP_NONE) && tidal_textarea_height(editor, 6, UINT32_MAX) == 2);
+    CHECK(tidal_textarea_revision(editor) == saved && !tidal_textarea_modified(editor));
 
     const char text[] = "a\r\n\U0001faeaक्षि";
     CHECK(tidal_textarea_set(editor, (const uint8_t *)text, sizeof text - 1));

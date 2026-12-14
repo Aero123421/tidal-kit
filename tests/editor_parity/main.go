@@ -104,9 +104,38 @@ func main() {
 	}
 	frame()
 
+	if must(editor.Wrap()) != ui.WrapNone {
+		panic("unexpected default wrap")
+	}
+	check(editor.SetWrap(ui.WrapWord))
+	check(editor.Set("abc defg\r\n海\tZ"))
+	saved := must(editor.Revision())
+	check(editor.SelectBytes(13, 5))
+	area.Width, area.Height = 6, 3
+	height := func(width, maxRows int) int { return must(editor.HeightForWidth(width, maxRows)) }
+	if must(editor.Wrap()) != ui.WrapWord || height(6, ui.MaxText) != 3 || height(0, ui.MaxText) != 0 ||
+		height(6, 0) != 0 || height(6, 2) != 2 {
+		panic("incorrect word wrap height")
+	}
+	frame()
+	if height(12, ui.MaxText) != 2 {
+		panic("incorrect wide height")
+	}
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Up, Mods: ui.Shift}))
+	frame()
+	check(editor.SetWrap(ui.WrapGlyph))
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Down, Mods: ui.Shift}))
+	frame()
+	area.Width = 12
+	frame()
+	check(editor.SetWrap(ui.WrapNone))
+	if height(6, ui.MaxText) != 2 || must(editor.Modified()) || must(editor.Revision()) != saved {
+		panic("wrap changed logical state")
+	}
+
 	const text = "a\r\n\U0001faeaक्षि"
 	check(editor.Set(text))
-	area.Width, area.Height = 12, 3
 	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Left, Mods: ui.Shift}))
 	frame()
 	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Delete}))

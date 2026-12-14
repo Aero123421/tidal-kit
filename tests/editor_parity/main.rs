@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, TextArea, Theme, Tidal,
+    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, TextArea, Theme, Tidal, Wrap,
 };
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -104,6 +104,38 @@ fn main() -> Result {
     assert!(!draft.modified()? && draft.revision()? == writing);
     frame(&mut out, &mut ui, &mut draft, area)?;
 
+    let wrapped = Rect::new(2, 1, 6, 3);
+    let full = Rect::new(2, 1, 12, 3);
+    assert_eq!(draft.wrap()?, None);
+    draft.set_wrap(Some(Wrap::Word))?;
+    draft.set("abc defg\r\n海\tZ")?;
+    let saved = draft.revision()?;
+    draft.select_bytes(13, 5)?;
+    assert_eq!(draft.wrap()?, Some(Wrap::Word));
+    assert_eq!(draft.height_for_width(6, None)?, 3);
+    assert_eq!(draft.height_for_width(0, None)?, 0);
+    assert_eq!(draft.height_for_width(6, Some(0))?, 0);
+    assert_eq!(draft.height_for_width(6, Some(2))?, 2);
+    frame(&mut out, &mut ui, &mut draft, wrapped)?;
+    assert_eq!(draft.height_for_width(12, None)?, 2);
+    let extend = |key| Event::Key {
+        key,
+        mods: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    draft.handle(extend(Key::Up))?;
+    frame(&mut out, &mut ui, &mut draft, wrapped)?;
+    draft.set_wrap(Some(Wrap::Glyph))?;
+    frame(&mut out, &mut ui, &mut draft, wrapped)?;
+    draft.handle(extend(Key::Down))?;
+    frame(&mut out, &mut ui, &mut draft, wrapped)?;
+    frame(&mut out, &mut ui, &mut draft, full)?;
+    draft.set_wrap(None)?;
+    assert_eq!(draft.height_for_width(6, None)?, 2);
+    assert!(!draft.modified()? && draft.revision()? == saved);
+
     let text = "a\r\n\u{1faea}क्षि";
     draft.set(text)?;
     for (key, shift) in [(Key::Left, true), (Key::Delete, false)] {
@@ -114,7 +146,7 @@ fn main() -> Result {
                 ..Default::default()
             },
         })?;
-        frame(&mut out, &mut ui, &mut draft, Rect::new(2, 1, 12, 3))?;
+        frame(&mut out, &mut ui, &mut draft, full)?;
     }
     for cluster in tidal_kit::graphemes(text)? {
         write!(out, "{cluster}\0")?;

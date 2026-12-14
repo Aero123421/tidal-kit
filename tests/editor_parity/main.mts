@@ -64,10 +64,32 @@ export async function run(wasm = new Uint8Array()) {
   if (editor.modified || editor.revision !== writing) throw new Error("Undo did not restore saved revision");
   result.push(...frame());
 
+  if (editor.wrap !== null) throw new Error("Unexpected default wrap");
+  editor.wrap = "word";
+  editor.value = "abc defg\r\n海\tZ";
+  const saved = editor.revision;
+  editor.selectBytes(13, 5);
+  box.width = 6;
+  box.height = 3;
+  if (editor.wrap !== "word" || editor.heightForWidth(6) !== 3 || editor.heightForWidth(0) !== 0 ||
+      editor.heightForWidth(6, 0) !== 0 || editor.heightForWidth(6, 2) !== 2)
+    throw new Error("Incorrect word wrap height");
+  result.push(...frame());
+  if (editor.heightForWidth(12) !== 2) throw new Error("Incorrect wide height");
+  editor.handle({ type: "key", code: "up", text: "", ctrl: false, shift: true, alt: false });
+  result.push(...frame());
+  editor.wrap = "glyph";
+  result.push(...frame());
+  editor.handle({ type: "key", code: "down", text: "", ctrl: false, shift: true, alt: false });
+  result.push(...frame());
+  box.width = 12;
+  result.push(...frame());
+  editor.wrap = null;
+  if (editor.heightForWidth(6) !== 2 || editor.modified || editor.revision !== saved)
+    throw new Error("Wrap changed logical state");
+
   const text = "a\r\n\u{1faea}क्षि";
   editor.value = text;
-  box.width = 12;
-  box.height = 3;
   editor.handle({ type: "key", code: "left", text: "", ctrl: false, shift: true, alt: false });
   result.push(...frame());
   editor.handle({ type: "key", code: "delete", text: "", ctrl: false, shift: false, alt: false });
