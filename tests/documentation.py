@@ -12,6 +12,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from skill_package import build as skill_package
+from zig_command import zig_command
 
 
 def blocks(name, language):
@@ -27,7 +28,7 @@ def command(work, args, env=None, expected=None):
 
 
 def zig_docs(work):
-    zig = ["zig"] if shutil.which("zig") else [sys.executable, "-m", "ziglang"]
+    zig = zig_command()
     sdk = ROOT / "src" / "root.zig"
     zipped = skill_package(work / "skills")
     with ZipFile(zipped) as package:

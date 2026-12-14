@@ -1,5 +1,4 @@
 """Verify the vendored source package and an independent Zig 0.14.1 consumer."""
-from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -12,11 +11,12 @@ import tarfile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 from versions import sdk_version
+from zig_command import zig_command
 
 version = sdk_version()
 name = "tidal-" + version
 source = root / ("dist/zig/" + name + ".tar.gz")
-zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+zig = zig_command()
 
 
 def file_set(base):

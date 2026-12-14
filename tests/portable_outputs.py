@@ -5,7 +5,6 @@ Pass --prefix dist/linux-arm64 --qemu-sysroot /usr/aarch64-linux-gnu to test
 the Linux ARM64 release on Linux x86-64.
 """
 import argparse
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from image_parity import ATLAS
 from link_clients import LIBRARIES, ROOT, TARGETS, TESTS, host
 from doctor import archive_names
+from zig_command import zig_command
 
 CASES = ("document", "editor", "interaction", "live", "picker", "scale", "svg", "trace", "image")
 
@@ -56,7 +56,7 @@ def wasm_clients(work, prefix):
 
 
 def check(prefix, target, runner, static):
-    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    zig = zig_command()
     triple, shared = TARGETS[target]
     windows = target == "windows-x64"
     if static:

@@ -1,5 +1,4 @@
 """Compile the embedding guide as two independent, offline Zig 0.14.1 apps."""
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import re
@@ -11,6 +10,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from versions import sdk_version
+from zig_command import zig_command
 
 
 def check_terminal(binary):
@@ -52,7 +52,7 @@ def main():
     archive = ROOT / f"dist/zig/tidal-{sdk_version()}.tar.gz"
     guide = (ROOT / "docs/EMBED.md").read_text(encoding="utf-8")
     entry, build, renderer, interactive = re.findall(r"^```zig\n(.*?)^```$", guide, re.M | re.S)
-    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    zig = zig_command()
     env = os.environ.copy()
     env.pop("ZIG_LOCAL_CACHE_DIR", None)
 

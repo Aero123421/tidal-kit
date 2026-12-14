@@ -1,5 +1,4 @@
 """Link separate and combined C clients against each shipped static archive."""
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_clients import HEADERS, ROOT, TARGETS, TESTS, baseline
 from doctor import archive_names
 from verify import STATIC_TARGETS, host
+from zig_command import zig_command
 
 
 def check(target, execute, zig):
@@ -56,7 +56,7 @@ def check(target, execute, zig):
 
 
 if __name__ == "__main__":
-    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    zig = zig_command()
     native = host()[0]
     for target in STATIC_TARGETS:
         check(target, target == native, zig)

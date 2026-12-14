@@ -1,7 +1,6 @@
 """Local diagnostics for an unpacked release. No installs or uploads."""
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools"))
 from verify import host
+from zig_command import zig_command
 
 PYTHON = [sys.executable, "-I", "-B", "-X", "utf8"]
 
@@ -82,8 +82,7 @@ def inspect_release(work):
     check("console", [*PYTHON, ROOT / "tests/platform_console.py", "--prefix", prefix], native)
 
     node = shutil.which("node")
-    zig = ([*PYTHON, "-m", "ziglang"] if importlib.util.find_spec("ziglang") else
-           ["zig"] if shutil.which("zig") else None)
+    zig = zig_command(python=PYTHON, optional=True)
     needs_node = blocked or (None if node else "node-unavailable")
     check("compat", [*PYTHON, ROOT / "tests/compat.py", "--prefix", prefix,
                      "--wasm-dir", ROOT / "bindings/js"],

@@ -1,7 +1,6 @@
 """Check the ABI 1 baseline against installed headers, native libraries and Wasm."""
 import argparse
 import ctypes
-from importlib.util import find_spec
 import json
 from pathlib import Path
 import re
@@ -10,6 +9,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from zig_command import zig_command
+
 CLIENT = ROOT / "tests/compat.c"
 LIBS = {
     "win32": ("bin/tidal.dll", "bin/tidal_pixels.dll"),
@@ -25,7 +27,7 @@ def main():
     args = parser.parse_args()
     prefix = args.prefix.resolve()
     wasm = args.wasm_dir or prefix / "lib"
-    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    zig = zig_command()
     headers = prefix / "include"
     declared = set()
     inline = set()

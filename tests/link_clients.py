@@ -1,7 +1,6 @@
 """Build real C11 consumers of Tidal's shipped libraries. Runtime checks are opt-in."""
 import argparse
 from hashlib import sha256
-from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 sys.path.insert(0, str(ROOT / "tools"))
 from verify import host
+from zig_command import zig_command
 
 TARGETS = {
     "linux-x64": ("x86_64-linux-gnu", "lib/lib{}.so"),
@@ -104,7 +104,7 @@ def main():
     if args.run and args.target and args.target != host()[0]:
         parser.error("--run requires a matching host")
     targets = list(TARGETS) if args.all_targets else [args.target or host()[0]]
-    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    zig = zig_command()
     version = subprocess.check_output([*zig, "version"], text=True, timeout=15).strip()
     checks = [check(t, (args.prefix or ROOT / "dist" / t).resolve(), args.run, zig)
               for t in targets]
