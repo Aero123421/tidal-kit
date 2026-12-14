@@ -1712,7 +1712,8 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
         for kwargs in (dict(mouse=1), dict(inline_rows=1, mouse=True), dict(tick_ms=-1),
                        dict(controlling_tty=1), dict(inline_rows=8193), dict(tick_ms=2**32),
                        dict(max_paste_bytes=1048577), dict(images="invalid"), dict(images=True),
-                       dict(images="kitty", inline_rows=1), dict(images="kitty", controlling_tty=True)):
+                       dict(images="kitty", inline_rows=1), dict(images="kitty", controlling_tty=True),
+                       dict(images="sixel", inline_rows=1), dict(images="sixel", controlling_tty=True)):
             with self.assertRaises((TypeError, ValueError)):
                 App(**kwargs)
         with patch.dict("os.environ", TERM="xterm-256Color", NO_COLOR="", COLORTERM="", WT_SESSION=""):
@@ -1877,11 +1878,75 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             api.tidal_app_poll.return_value = 0
             with App(images="auto") as app:
                 app.run(lambda ui: None, lambda e: None)
-            with self.assertRaisesRegex(RuntimeError, "Kitty"):
-                with App(images="kitty"):
-                    self.fail("Expected an unsupported protocol error")
+            for protocol in ("kitty", "sixel"):
+                with self.assertRaisesRegex(RuntimeError, protocol.title()):
+                    with App(images=protocol):
+                        self.fail("Expected an unsupported protocol error")
             api.tidal_app_open_ex.assert_called_once()
             api.tidal_app_close.assert_called_once()
+
+    def test_older_frame_api_rejects_sixel_and_restores_session(self):
+        def poll(session, redraw, words, waker, timeout):
+            words[0], words[1] = 20, 8
+            return 3
+
+        with legacy_app_api() as bind:
+            api = bind.return_value
+            api.tidal_app_poll.side_effect = poll
+            api.tidal_app_prepare_frame.return_value = 0
+            with self.assertRaisesRegex(OSError, "Rebuild Tidal with Sixel"):
+                with App(images="sixel") as app:
+                    app.run(lambda ui: self.fail("Frame was rejected"), lambda e: None)
+            self.assertEqual(api.tidal_app_prepare_frame.call_args.args[-1], 3)
+            api.tidal_app_present.assert_not_called()
+            api.tidal_app_close.assert_called_once()
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_sixel_only_on_request_with_measured_grid(self):
+        import subprocess
+        from pathlib import Path
+
+        script = r"""
+import fcntl, os, re, select, struct, termios
+from tidal import Action, App
+master, slave = os.openpty()
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+def frame(images="sixel", mode="rgb", pixels=(160, 96)):
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 20, *pixels))
+    targets = []
+    def draw(ui):
+        targets.append(ui.measure_image(1, 1, 18, 6))
+        ui.draw_rgb(b"\x00\x90\xff", 1, 1, 1, 1, 18, 6, fit="stretch")
+        os.write(master, b"q")
+    with App(images=images, mode=mode) as app:
+        app.run(draw, lambda event: Action.QUIT)
+    assert termios.tcgetattr(slave) == before
+    raw = bytearray()
+    while select.select([master], [], [], 0)[0]:
+        raw.extend(os.read(master, 65536))
+    assert b"\x1b[?1049l" in raw
+    sent = re.search(rb'\x1bP[0-9;]*q"1;1;(\d+);(\d+)', raw)
+    if images == "sixel":
+        target = targets[-1]
+        assert target.kind == ("measured" if sent else "cells"), target
+        if sent:
+            assert tuple(map(int, sent.groups())) == (target.width, target.height)
+    return sent is not None
+
+assert frame()
+assert frame(pixels=(160, 48))  # Exactly six pixels remain below the pane.
+assert not frame(images="auto")
+assert not frame(mode="mono")
+# No pixel grid, fractional cells, too little bottom clearance, oversized
+# cells, too wide a pane, and too many total pixels respectively.
+for size in [(0, 0), (161, 96), (160, 40), (160, 8*257), (20*256, 96), (20*128, 8*128)]:
+    assert not frame(pixels=size), size
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       env=dict(os.environ, TERM="xterm-256color", NO_COLOR=""), check=True, timeout=10)
 
     def test_stop_discards_draw(self):
         def request(app, redraw, words, waker, timeout):

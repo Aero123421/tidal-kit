@@ -445,11 +445,13 @@ python3 bindings/python/preview.py -i --images=cells
 ```
 
 - Auto uses local Kitty or Ghostty environment hints without probing. It falls back to cells over SSH, under a multiplexer, with nonempty `NO_COLOR`, in inline or controlling TTY sessions, and on older app libraries without pane support.
-- Only use `images="kitty"` or `--images=kitty` when the terminal is known to support Kitty Graphics. This setting requires a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
+- Force `images="kitty"` or `images="sixel"` only on a terminal known to support that protocol. Both require a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
+- Auto never selects Sixel. On Linux or macOS, try `python3 bindings/python/preview.py -i --images=sixel` if the terminal supports private color registers, cursor-relative graphics and erasing images by writing text.
+- Sixel needs a cell size of 1–256 whole pixels on each axis, reported through `TIOCGWINSZ` without probing. Limit panes to 4096 pixels per axis and 1,048,576 pixels total. Leave at least six pixels below the pane. Tidal uses cells when any condition fails or on Windows.
 - Redraw the full scene each frame. Tidal manages up to eight pixel panes. Extra images use cells.
-- Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+- Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. With Kitty Graphics, moving a menu alone can update placements without uploading cached RGB tiles again.
 - The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
-- Tidal captures the source during the draw call, deletes retired placements, and removes remaining images on exit. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits Kitty commands. Leave presentation to `App` for live graphics.
+- Tidal captures the source during the draw call and manages cleanup. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits graphics commands. Leave presentation to `App` for live graphics.
 
 ### Size a generated image
 

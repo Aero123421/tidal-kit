@@ -73,7 +73,8 @@ _Area = Union[tuple[int, int, int, int], list[int]]
 _Fit = Literal["contain", "stretch", "cover"]
 _ImageMode = Literal["quadrants", "half", "mono"]
 _MousePixels = Literal["off", "auto", "zero_based", "one_based"]
-_Images = Literal["cells", "auto", "kitty"]
+_Images = Literal["cells", "auto", "kitty", "sixel"]
+_IMAGE_PROTOCOLS = {"cells": 0, "auto": 1, "kitty": 2, "sixel": 3}
 _ALIGNMENTS = ("left", "center", "right")
 
 # Python 3.9 has no runtime Buffer ABC. Keep type hints introspectable
@@ -1123,7 +1124,7 @@ class Tidal(_Owned, _Controls):
 
         fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
         screen always uses luminance characters. App can also present this
-        image as pixels when images="auto" or images="kitty". Draw menus
+        image as pixels with images="auto", "kitty" or "sixel". Draw menus
         afterwards. A partly covered pane can keep pixels in up to 16 visible
         rectangles if each cell spans whole pixels on both axes of the
         transferred bitmap. Other partial overlaps use cells.
@@ -2420,7 +2421,8 @@ class App:
     It opens the attached Windows console or the foreground /dev/tty on
     Linux and macOS. Inline rows are available only on Linux and macOS.
     images="cells" is portable. "auto" allows image panes on supported
-    local terminals. Use "kitty" only when compatibility is known.
+    local Kitty-compatible terminals. Force "kitty" or "sixel" only on
+    compatible terminals. Sixel needs a measured POSIX pixel grid.
     With mouse=True, hover=True also reports motion without a button.
     mouse_pixels="auto" requests subcell input on supported local terminals.
     Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
@@ -2446,12 +2448,11 @@ class App:
             raise ValueError("Inline sessions are unavailable on Windows")
         if self._rows and mouse:
             raise ValueError("Inline sessions do not support mouse input")
-        protocols = ("cells", "auto", "kitty")
-        if type(images) is not str or images not in protocols:
-            raise ValueError("Expected images to be cells, auto or kitty")
-        if images == "kitty" and (inline_rows or controlling_tty):
-            raise ValueError("Kitty images require a full-screen stdin/stdout session")
-        self._images = protocols.index(images)
+        if type(images) is not str or images not in _IMAGE_PROTOCOLS:
+            raise ValueError("Expected images to be cells, auto, kitty or sixel")
+        if images in ("kitty", "sixel") and (inline_rows or controlling_tty):
+            raise ValueError(f"{images.title()} images require a full-screen stdin/stdout session")
+        self._images = _IMAGE_PROTOCOLS[images]
         self._mouse = int(mouse)
         self._hover = hover
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
@@ -2558,8 +2559,10 @@ class App:
             self._prepare = getattr(self._lib, "tidal_app_prepare_frame", None)
             if self._prepare is not None:
                 self._frame = _FrameData()
+            elif self._images == _IMAGE_PROTOCOLS["sixel"]:
+                raise RuntimeError("Rebuild Tidal for Sixel image placement")
             elif self._images and not hasattr(self._lib, "tidal_app_images"):
-                if self._images == 2:
+                if self._images == _IMAGE_PROTOCOLS["kitty"]:
                     raise RuntimeError("Rebuild Tidal for Kitty image placement")
                 self._images = 0  # Auto on older ABI 1 builds uses cells.
             if (self._hover or self._mouse_pixels) and not hasattr(self._lib, "tidal_app_mouse_pixels"):
@@ -2743,6 +2746,8 @@ class App:
                 self._ui.resize(*_EVENT.unpack_from(words)[:2])
                 if self._prepare is not None:
                     if not self._prepare(self._session, self._ui._ctx, self._images):
+                        if self._images == _IMAGE_PROTOCOLS["sixel"]:
+                            raise OSError("Could not prepare the frame. Rebuild Tidal with Sixel support")
                         raise OSError("Tidal could not prepare the terminal frame")
                 elif self._images and not self._lib.tidal_app_images(
                         self._session, self._ui._ctx, self._images):

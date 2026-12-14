@@ -116,8 +116,8 @@ def main():
     output.add_argument("--ppm", action="store_true", help="emit a binary PPM image")
     output.add_argument("-i", "--interactive", action="store_true",
                         help="open the attached terminal viewer even with redirected streams (q to quit)")
-    parser.add_argument("--images", choices=("auto", "cells", "kitty"),
-                        help="interactive display (default auto, force kitty only on compatible terminals)")
+    parser.add_argument("--images", choices=("auto", "cells", "kitty", "sixel"),
+                        help="interactive display (default auto, force kitty or sixel only on compatible terminals)")
     args = parser.parse_args()
     if args.images and not args.interactive:
         parser.error("--images requires --interactive")
@@ -150,7 +150,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit(f"preview: {error}") from None
     except KeyboardInterrupt:
         raise SystemExit(130)
