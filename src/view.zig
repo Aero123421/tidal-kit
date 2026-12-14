@@ -1018,6 +1018,14 @@ pub fn UI(comptime Id: type) type {
                         if (state.submission() == null)
                             r.input_issue = if (state.paste.active) .pending_paste else .rejected;
                     },
+                    .text_area => {
+                        const state = binding(TextArea, model, id) catch continue;
+                        r.input_issue = switch (state.submissionState()) {
+                            .ready => null,
+                            .pending_paste => .pending_paste,
+                            .rejected => .rejected,
+                        };
+                    },
                     .list, .tabs => {
                         const sel = binding(widgets.Selection, model, id) catch continue;
                         if (ctrl.count == 0) {

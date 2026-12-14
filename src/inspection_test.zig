@@ -232,3 +232,45 @@ test "inspection only reports a rejected field while the value cannot be submitt
     v.draw(&model, grid.canvas(), field);
     try t.expect(out.records()[0].input_issue == null);
 }
+
+test "a multiline save reads current input even if the last frame offered Save" {
+    const Draft = @import("textarea.zig");
+    var model = struct { first: Draft }{ .first = try Draft.init(t.allocator, "a\nb\nc", 5) };
+    defer model.first.deinit();
+    var grid = try core.Grid.init(t.allocator, 20, 5);
+    defer grid.deinit();
+    var recorder = inspection.Recorder(3){};
+    const sink = recorder.sink();
+    var v = V{ .inspector = sink };
+    const body = V.textArea(.first);
+    const save = V.button(.last, "Save");
+    const root = V.column(.{}, &.{ body, save });
+    const tab = @import("input.zig").Event{ .key = .{ .code = .tab } };
+    const enter = @import("input.zig").Event{ .key = .{ .code = .enter } };
+
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(sink.records()[1].input_issue == null);
+    try t.expect(v.handle(&model, enter).rejected == .first);
+    _ = v.handle(&model, tab);
+    // The view still routes the button press. Only the model knows
+    // which fields are required to complete this action.
+    try t.expect(v.handle(&model, enter).activated == .last);
+    try t.expect(model.first.submission() == null);
+    const disabled = V.column(.{}, &.{ body, save.disabled(model.first.submission() == null) });
+    try v.tryDraw(&model, grid.canvas(), disabled, null);
+    try t.expect(sink.records()[1].input_issue == .rejected);
+    try t.expect(sink.records()[2].disabled);
+    try t.expectEqualStrings("a\nb\nc", model.first.text());
+    try t.expect(model.first.acknowledgeRejection());
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(sink.records()[1].input_issue == null);
+    try t.expect(v.focus(.first));
+    _ = v.handle(&model, .paste_begin);
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(sink.records()[1].input_issue == .pending_paste);
+    _ = v.handle(&model, .{ .focus = false });
+    _ = v.handle(&model, .{ .focus = true });
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(sink.records()[1].input_issue == .rejected);
+    try t.expect(model.first.submission() == null);
+}

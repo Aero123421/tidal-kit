@@ -121,6 +121,19 @@ export fn tidal_textarea_text(handle: ?*const TextArea, out: ?[*]u8, capacity: u
     return @import("ffi.zig").copyText(h.text(), out, capacity);
 }
 
+export fn tidal_textarea_submission_state(handle: ?*const TextArea) u32 {
+    return @intFromEnum((handle orelse return 0).submissionState());
+}
+
+export fn tidal_textarea_submission(handle: ?*const TextArea, out: ?[*]u8, capacity: u32) u32 {
+    const h = handle orelse return failed;
+    return @import("ffi.zig").copyText(h.submission() orelse return failed, out, capacity);
+}
+
+export fn tidal_textarea_acknowledge_rejection(handle: ?*TextArea) u32 {
+    return @intFromBool((handle orelse return 0).acknowledgeRejection());
+}
+
 export fn tidal_textarea_state(handle: ?*const TextArea, out: ?*[5]u32) u32 {
     const h = handle orelse return 0;
     const dest = out orelse return 0;
@@ -144,4 +157,37 @@ export fn tidal_textarea_draw(handle: ?*TextArea, ctx: ?*Context, area: ?*const 
     if (focused > 1) return 0;
     h.draw(canvas(ctx, area) orelse return 0, focused == 1, theme(colors));
     return 1;
+}
+
+test "guarded textarea copies preserve sizing, valid empties and the caller's output on failure" {
+    const t = std.testing;
+    var output = [_]u8{0xa5} ** 5;
+    const before = output;
+    try t.expectEqual(0, tidal_textarea_submission_state(null));
+    try t.expectEqual(failed, tidal_textarea_submission(null, &output, output.len));
+    try t.expectEqual(0, tidal_textarea_acknowledge_rejection(null));
+    const draft = tidal_textarea_create("海x", 4, 4) orelse return error.OutOfMemory;
+    defer tidal_textarea_destroy(draft);
+    try t.expectEqual(1, tidal_textarea_submission_state(draft));
+    try t.expectEqual(4, tidal_textarea_submission(draft, null, 0));
+    try t.expectEqual(4, tidal_textarea_submission(draft, &output, 3));
+    const token = tidal_textarea_revision(draft);
+    const begin = [6]u32{ std.mem.nativeToLittle(u32, 4), 0, 0, 0, 0, 0 };
+    try t.expectEqual(0, tidal_textarea_event(draft, &begin));
+    try t.expectEqual(2, tidal_textarea_submission_state(draft));
+    try t.expectEqual(failed, tidal_textarea_submission(draft, &output, output.len));
+    try t.expectEqual(0, tidal_textarea_acknowledge_rejection(draft));
+    tidal_textarea_cancel_paste(draft);
+    try t.expectEqual(3, tidal_textarea_submission_state(draft));
+    try t.expectEqual(failed, tidal_textarea_submission(draft, &output, output.len));
+    try t.expectEqual(before, output);
+    try t.expectEqual(1, tidal_textarea_acknowledge_rejection(draft));
+    try t.expectEqual(0, tidal_textarea_acknowledge_rejection(draft));
+    try t.expectEqual(token, tidal_textarea_revision(draft));
+    try t.expectEqual(4, tidal_textarea_submission(draft, &output, output.len));
+    try t.expectEqualStrings("海x\xa5", &output);
+    try t.expectEqual(3, tidal_textarea_paste(draft, null, 0, 1));
+    try t.expectEqual(failed, tidal_textarea_submission(draft, null, 0));
+    try t.expectEqual(1, tidal_textarea_set(draft, null, 0));
+    try t.expectEqual(0, tidal_textarea_submission(draft, null, 0));
 }

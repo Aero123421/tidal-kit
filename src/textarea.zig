@@ -11,6 +11,8 @@ const Theme = @import("widgets.zig").Theme;
 const TextArea = @This();
 pub const limit = 1 << 20;
 pub const Result = enum(u32) { ignored, moved, edited, rejected };
+/// The numeric values are shared with the C ABI.
+pub const SubmissionState = enum(u32) { ready = 1, pending_paste = 2, rejected = 3 };
 pub const SearchOptions = editor.SearchOptions;
 pub const Wrap = editor.Wrap;
 pub const State = struct {
@@ -22,6 +24,7 @@ pub const State = struct {
 
 model: editor.Editor,
 paste: Paste,
+edit_rejected: bool = false,
 
 /// UTF-8 with tabs, LF or CRLF. The cursor starts at the end.
 /// The maximum applies independently to the document and paste buffer.
@@ -47,6 +50,27 @@ pub fn deinit(self: *TextArea) void {
 /// Borrows the current document until the next edit.
 pub fn text(self: *const TextArea) []const u8 {
     return self.model.text();
+}
+
+/// Check again in the save callback. The last painted button can predate
+/// the latest edit or paste. The revision alone cannot detect a rejection.
+pub fn submissionState(self: *const TextArea) SubmissionState {
+    if (self.paste.active) return .pending_paste;
+    return if (self.edit_rejected) .rejected else .ready;
+}
+
+/// Borrow a complete draft, including an empty one, until the next edit.
+/// Use text() for unconditional reads such as previews and recovery copies.
+pub fn submission(self: *const TextArea) ?[]const u8 {
+    return if (self.submissionState() == .ready) self.text() else null;
+}
+
+/// A separate user action can keep the previous draft after a failed edit.
+/// Never interrupts a paste, changes history or marks anything as saved.
+pub fn acknowledgeRejection(self: *TextArea) bool {
+    if (self.submissionState() != .rejected) return false;
+    self.edit_rejected = false;
+    return true;
 }
 
 /// Use null for horizontal scrolling. A change cancels any old drag.
@@ -121,6 +145,7 @@ pub fn set(self: *TextArea, value: []const u8) !void {
     try self.model.reload(value);
     self.model.moveTo(.{ .row = self.model.lineCount() - 1, .column = std.math.maxInt(usize) }, false);
     self.cancelPaste();
+    self.edit_rejected = false;
 }
 
 /// End a pointer gesture and insert at the cursor. Empty or rejected input
@@ -129,15 +154,30 @@ pub fn insert(self: *TextArea, value: []const u8) !void {
     self.model.cancelDrag();
     try self.model.insert(value);
     self.cancelPaste();
+    if (value.len != 0) self.edit_rejected = false;
 }
 
+/// Abandoning an incomplete edit leaves the previous text available for
+/// review. A later save requires an edit or explicit acknowledgement.
 pub fn cancelPaste(self: *TextArea) void {
+    if (self.paste.active) self.edit_rejected = true;
     self.paste = .{ .storage = self.paste.storage };
 }
 
-fn rejected(err: anyerror) error{OutOfMemory}!Result {
-    if (err == error.OutOfMemory) return error.OutOfMemory;
+fn reject(self: *TextArea) Result {
+    self.edit_rejected = true;
     return .rejected;
+}
+
+fn failedEdit(self: *TextArea, err: anyerror) error{OutOfMemory}!Result {
+    const result = self.reject();
+    if (err == error.OutOfMemory) return error.OutOfMemory;
+    return result;
+}
+
+fn edited(self: *TextArea) Result {
+    self.edit_rejected = false;
+    return .edited;
 }
 
 /// Submit one completed paste. This cancels any incomplete stream or drag.
@@ -145,7 +185,7 @@ fn rejected(err: anyerror) error{OutOfMemory}!Result {
 pub fn pasteBytes(self: *TextArea, bytes: []const u8, truncated: bool) error{OutOfMemory}!Result {
     self.model.cancelDrag();
     self.cancelPaste();
-    if (truncated or bytes.len > self.paste.storage.len) return .rejected;
+    if (truncated or bytes.len > self.paste.storage.len) return self.reject();
     @memcpy(self.paste.storage[0..bytes.len], bytes);
     return self.commitPaste(bytes.len);
 }
@@ -157,25 +197,26 @@ fn commitPaste(self: *TextArea, len: usize) error{OutOfMemory}!Result {
     for (bytes, 0..) |*b, i| {
         if (b.* == '\r' and (i + 1 == len or bytes[i + 1] != '\n')) b.* = '\n';
     }
-    self.model.insert(bytes) catch |err| return rejected(err);
-    return .edited;
+    self.model.insert(bytes) catch |err| return self.failedEdit(err);
+    return self.edited();
 }
 
 /// Pass paste events intact. Bytes accumulate without redrawing. Only the
 /// final event can edit the document. A host action can call cancelPaste().
 pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
     if (event == .paste_begin or (event == .focus and !event.focus)) self.model.cancelDrag();
+    if (event == .paste_begin and self.paste.active) self.cancelPaste();
     switch (self.paste.feed(event)) {
         .pending => return .ignored,
-        .rejected => return .rejected,
+        .rejected => return self.reject(),
         .complete => |bytes| return self.commitPaste(bytes.len),
         .other => {},
     }
     // A displaced paste must never replace a selection made since it began.
     if (self.paste.active) self.cancelPaste();
     switch (event) {
-        .key => |key| return switch (self.model.key(key) catch |err| return rejected(err)) {
-            .edited, .cut => .edited,
+        .key => |key| return switch (self.model.key(key) catch |err| return self.failedEdit(err)) {
+            .edited, .cut => self.edited(),
             .moved, .copied => .moved,
             else => .ignored,
         },
@@ -631,4 +672,83 @@ test "ZWNJ validation uses retained text and rolls back a rejected paste" {
     }
     try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
     try t.expectEqualStrings("ب\u{651}", area.text());
+}
+
+test "submission tracks user edits independently of saved revisions and focus" {
+    var area = try init(t.allocator, "draft", 5);
+    defer area.deinit();
+    const before = area.revision();
+    try t.expectEqualStrings("draft", area.submission().?);
+    try t.expect(!area.acknowledgeRejection());
+    try t.expectEqual(Result.rejected, try area.handle(.{ .key = .{ .code = .enter } }));
+    try t.expectEqual(SubmissionState.rejected, area.submissionState());
+    try t.expect(area.submission() == null and !area.modified());
+    try t.expectEqual(before, area.revision());
+
+    // A cursor move, validation result, no-op or failed programmatic write
+    // must not resurrect the old draft as a submit candidate.
+    _ = try area.handle(.{ .key = .{ .code = .left } });
+    _ = try area.handle(.{ .focus = false });
+    _ = try area.handle(.{ .focus = true });
+    try area.setWrap(.prose);
+    try area.markSavedAt(before);
+    try area.insert("");
+    try t.expectEqual(Result.ignored, try sendPaste(&area, ""));
+    try t.expectError(error.DocumentTooLarge, area.set("bigger"));
+    try t.expectError(error.DocumentTooLarge, area.insert("!"));
+    try t.expect(try area.find("raf", .{}));
+    const selection = area.state().selection;
+    _ = try area.handle(ctrl('c'));
+    try t.expect(area.submission() == null);
+    try t.expect(area.acknowledgeRejection());
+    try t.expect(!area.acknowledgeRejection());
+    try t.expectEqual(before, area.revision());
+    try t.expectEqualStrings("draft", area.submission().?);
+    try t.expectEqual(selection, area.state().selection);
+
+    try t.expectEqual(Result.rejected, try area.pasteBytes("?", true));
+    try t.expectEqualStrings("raf", area.selected());
+    try area.insert("猫");
+    try t.expectEqualStrings("d猫t", area.submission().?);
+    for ([_]u21{ 'z', 'y' }, [_][]const u8{ "draft", "d猫t" }) |key, value| {
+        try t.expectEqual(Result.rejected, try area.pasteBytes("\xff", false));
+        try t.expectEqual(Result.edited, try area.handle(ctrl(key)));
+        try t.expectEqualStrings(value, area.submission().?);
+    }
+    try t.expectEqual(Result.rejected, try area.pasteBytes("extra", false));
+    try area.set("");
+    try t.expectEqualStrings("", area.submission().?);
+    try t.expect(!area.modified());
+    try t.expectEqual(Result.rejected, try area.pasteBytes("too long", false));
+    try t.expectEqual(Result.edited, try area.pasteBytes("ok", false));
+    try t.expectEqualStrings("ok", area.submission().?);
+}
+
+test "a paste blocks submission immediately and cannot be acknowledged in flight" {
+    var area = try init(t.allocator, "a", 8);
+    defer area.deinit();
+    var g = try Grid.init(t.allocator, 5, 2);
+    defer g.deinit();
+    for (0..6) |case| {
+        _ = try area.handle(.paste_begin);
+        _ = try area.handle(.{ .paste_byte = 'b' });
+        try t.expect(area.submission() == null);
+        try t.expectEqual(SubmissionState.pending_paste, area.submissionState());
+        try t.expect(!area.acknowledgeRejection());
+        try t.expectEqual(SubmissionState.pending_paste, area.submissionState());
+        switch (case) {
+            0 => area.cancelPaste(),
+            1 => _ = try area.handle(.{ .focus = false }),
+            2 => area.draw(g.canvas(), false, .{}),
+            3 => try area.selectBytes(0, 1),
+            4 => area.moveTo(.{ .row = 0, .column = 1 }, false),
+            5 => _ = try sendPaste(&area, ""),
+            else => unreachable,
+        }
+        try t.expectEqual(SubmissionState.rejected, area.submissionState());
+        try t.expect(area.submission() == null);
+        try t.expectEqualStrings("a", area.text());
+    }
+    try t.expectEqual(Result.edited, try sendPaste(&area, "b"));
+    try t.expectEqualStrings("ab", area.submission().?);
 }

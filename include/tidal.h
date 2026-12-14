@@ -877,6 +877,11 @@ uint32_t tidal_grid_paint(tidal_grid *grid, tidal_ctx *ctx, uint32_t ticket,
  * each handle from one thread at a time, and destroy it once. */
 typedef struct tidal_textarea tidal_textarea;
 enum tidal_edit_event { TIDAL_EDIT_IGNORED = 0, TIDAL_EDIT_MOVED, TIDAL_EDIT_EDITED, TIDAL_EDIT_REJECTED };
+enum tidal_submission_state {
+    TIDAL_SUBMIT_READY = 1,
+    TIDAL_SUBMIT_PENDING_PASTE = 2,
+    TIDAL_SUBMIT_REJECTED = 3
+};
 tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
 void tidal_textarea_destroy(tidal_textarea *editor);
 uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
@@ -895,6 +900,18 @@ uint32_t tidal_textarea_wrap(const tidal_textarea *editor);
  * Does not move the viewport. NULL or width >8192 yields UINT32_MAX. */
 uint32_t tidal_textarea_height(tidal_textarea *editor, uint32_t width, uint32_t max_rows);
 uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+/* Recheck on submit, even before another frame. State returns a
+ * tidal_submission_state value or 0 for NULL. Rejected input or a cancelled
+ * paste blocks submission until a successful edit, set, or explicit Keep.
+ * Moving the cursor and marking a revision saved do not clear a rejection.
+ * Check programmatic set/insert failures separately. */
+uint32_t tidal_textarea_submission_state(const tidal_textarea *editor);
+/* Like tidal_textarea_text, but returns UINT32_MAX without writing while
+ * blocked or for a NULL editor. An empty draft returns 0 when ready. */
+uint32_t tidal_textarea_submission(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
+/* Return 1 only when clearing a rejection. Leaves an active paste alone.
+ * Does not save the draft, change the revision or affect undo history. */
+uint32_t tidal_textarea_acknowledge_rejection(tidal_textarea *editor);
 /* Revisions belong to one live editor. Read the token and text together
  * on the owning thread. Undo/redo restore the original token. After a
  * successful write, pass that snapshot's token to mark_saved, even if

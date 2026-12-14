@@ -5,7 +5,6 @@ const ui = @import("tidal");
 const Compose = struct {
     draft: ui.TextArea,
     submitted: bool = false,
-    rejected: bool = false,
     failed: bool = false,
 
     pub fn event(self: *Compose, ev: ui.input.Event) ui.app.Action {
@@ -14,12 +13,10 @@ const Compose = struct {
             // Keep a full draft without editing it. Acknowledging the
             // warning and submitting are separate, deliberate actions.
             const key = ev.key;
-            if (self.rejected and key.code == .f2 and !key.mods.ctrl and !key.mods.alt and !key.mods.shift and !self.draft.paste.active) {
-                self.rejected = false;
-                return .redraw;
-            }
+            if (key.code == .f2 and !key.mods.ctrl and !key.mods.alt and !key.mods.shift)
+                return if (self.draft.acknowledgeRejection()) .redraw else .ignore;
             if (key.isCtrl('s')) {
-                if (self.rejected or self.draft.paste.active) return .redraw;
+                if (self.draft.submission() == null) return .redraw;
                 self.submitted = true;
                 return .quit;
             }
@@ -28,23 +25,18 @@ const Compose = struct {
             self.failed = true;
             return .quit;
         };
-        switch (result) {
-            .ignored => return .ignore,
-            .rejected => self.rejected = true,
-            .edited => self.rejected = false,
-            .moved => {},
-        }
-        return .redraw;
+        return if (result == .ignored) .ignore else .redraw;
     }
 
     pub fn draw(self: *Compose, canvas: ui.Canvas, _: ui.app.Frame) void {
         const theme: ui.widgets.Theme = .{};
         canvas.clear(theme.normal());
         const rows = ui.layout.split(canvas, .vertical, 0, &.{ .{ .flex = 1 }, .{ .fixed = 1 } });
-        if (canvas.h == 1 and !self.rejected) return self.draft.draw(canvas, true, theme);
+        const rejected = self.draft.submissionState() == .rejected;
+        if (canvas.h == 1 and !rejected) return self.draft.draw(canvas, true, theme);
         const inner = if (rows[0].h >= 3 and rows[0].w >= 5) ui.widgets.panel(rows[0], "Compose", theme) else rows[0];
         self.draft.draw(inner, true, theme);
-        ui.widgets.label(rows[1], footerHint(rows[1].w, self.rejected), .center, theme.normal());
+        ui.widgets.label(rows[1], footerHint(rows[1].w, rejected), .center, theme.normal());
     }
 };
 
@@ -155,7 +147,7 @@ test "a paste cannot submit, Enter edits and Ctrl+S submits" {
     _ = app.event(.paste_begin);
     for ("bad\x13") |b| _ = app.event(.{ .paste_byte = b });
     _ = app.event(.paste_end);
-    try t.expect(app.rejected and !app.submitted);
+    try t.expect(app.draft.submission() == null and !app.submitted);
     try app.draft.insert("一");
     _ = app.event(.{ .key = .{ .code = .enter } });
     try app.draft.insert("二");
@@ -173,7 +165,7 @@ test "only an edit or an explicit F2 acknowledgment unblocks submission" {
     _ = screen.step(0);
     try screen.expectContains("draft");
     screen.feed("!\x13\x1b[D\x1b[C\x13");
-    try t.expect(app.rejected and !app.submitted);
+    try t.expect(app.draft.submission() == null and !app.submitted);
     _ = screen.step(0);
     try screen.expectContains("F2 Keep");
     try screen.resize(24, 1);
@@ -182,7 +174,7 @@ test "only an edit or an explicit F2 acknowledgment unblocks submission" {
     _ = screen.press(.f2);
     _ = screen.step(0);
     try screen.expectContains("draft");
-    try t.expect(!app.rejected and !app.submitted);
+    try t.expect(app.draft.submission() != null and !app.submitted);
     _ = screen.dispatch(.paste_begin);
     screen.feed("\x13");
     try t.expect(!app.submitted);
@@ -203,7 +195,7 @@ test "a paste interrupted by blur cannot submit the old draft on return" {
     _ = screen.dispatch(.{ .focus = true });
     _ = screen.dispatch(.paste_end);
     screen.feed("\x13");
-    try t.expect(!screen.finished() and app.rejected and !app.draft.paste.active);
+    try t.expect(!screen.finished() and app.draft.submissionState() == .rejected);
     try t.expectEqualStrings("ready", app.draft.text());
     _ = screen.press(.f2);
     screen.feed("\x13");
