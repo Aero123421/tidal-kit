@@ -1,5 +1,5 @@
 import type { Accessor } from "solid-js";
-import type { AppOptions, Controls, Focus, Frame, InputEvent, Tidal, Tree } from "tidal-kit";
+import type { AppOptions, Controls, DrawOptions, Focus, Frame, InputEvent, Tidal, Tree } from "tidal-kit";
 export {
   batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
 } from "solid-js";
@@ -34,5 +34,5 @@ export interface Root {
   /** Idempotent. Releases the Solid owner but leaves the surface usable. */
   dispose(): void;
 }
-export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls>, initialFrame?: Clock): Root;
-export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw">): Promise<void>;
+export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls> & Pick<DrawOptions, "recorder">, initialFrame?: Clock): Root;
+export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw"> & Pick<DrawOptions, "recorder">): Promise<void>;

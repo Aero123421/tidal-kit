@@ -181,3 +181,31 @@ test("recorder fails closed on aborted or invalid draws and honors reset during 
   assert.equal(recorder.records.length, 0);
   assert.ok(recorder.stats.failed);
 });
+
+test("only the clipped keyboard owner in the active scope reports suspended focus", async t => {
+  const { ui, focus, recorder } = await setup(t);
+  const tree = stack({},
+    button("Back", { id: "cancel" }),
+    modal({ id: "confirm", width: 32, height: 4 },
+      button("Delete", { id: "delete", onActivate: assert.fail }),
+      button("Cancel", { id: "cancel" })));
+  const draw = () => ui.draw(tree, { focus, recorder });
+  draw();
+  assert.ok(focus.focus("cancel"));
+  ui.resize(36, 3);
+  draw();
+  const prior = recorder.records;
+  assert.equal(focus.id, undefined);
+  assert.deepEqual(prior.filter(r => r.focusSuspended).map(r => r.index), [4]);
+  assert.equal(prior[4].reason, "track");
+  assert.ok(prior[4].hidden && !prior[4].focused);
+  assert.ok(focus.dispatch({ type: "key", code: "enter", text: "" }));
+  draw();
+  assert.ok(recorder.records[4].focusSuspended);
+  ui.resize(36, 4);
+  draw();
+  assert.equal(focus.id, "cancel");
+  assert.ok(recorder.records[4].focused);
+  assert.ok(!recorder.records.some(r => r.focusSuspended));
+  assert.ok(prior[4].focusSuspended);
+});

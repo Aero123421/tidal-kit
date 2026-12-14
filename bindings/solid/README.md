@@ -221,6 +221,8 @@ try {
 
 `mount` draws the first frame on a caller-owned surface. Use `root.dispatch(event)` for input and `root.draw(frame)` to repaint. Call `ui.render()` to commit each ANSI diff. An optional third argument to `mount` accepts a `redraw` callback for an external scheduler. Dispose the root before destroying the surface.
 
+Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `mount(ui, setup, { recorder })` or `render(setup, { recorder })`. Skipped paints leave the last snapshot intact. Use `recorder.hit(x, y)` for the pointer target index and `recorder.records.find(r => r.focusSuspended)` to find a clipped control awaiting keyboard focus. IDs are recorded, so use fixed names without sensitive data.
+
 `root.dispose()` cancels any active pointer capture before Solid cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
 
 ## From a source checkout

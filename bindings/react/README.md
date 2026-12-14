@@ -247,6 +247,8 @@ try {
 
 `createRoot(ui, { redraw })` works with a caller-owned surface. For an external event loop, call `root.dispatch(event)`, `root.draw(frame)` and `ui.render()` in order. After `ui.resize`, call `root.draw` again. Unmount the root before destroying the surface.
 
+Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `createRoot(ui, { recorder })` or `render(element, { recorder })`. Skipped paints leave the last snapshot intact. Use `recorder.hit(x, y)` for the pointer target index and `recorder.records.find(r => r.focusSuspended)` to find a clipped control awaiting keyboard focus. IDs are recorded, so use fixed names without sensitive data.
+
 `root.unmount()` cancels any active pointer capture before component cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
 
 ## From a source checkout

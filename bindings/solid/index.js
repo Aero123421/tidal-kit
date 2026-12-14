@@ -45,7 +45,7 @@ function bindControls(focus, route) {
   return { handle, detach() { route = undefined; } };
 }
 
-function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
+function attach(ui, setup, { stop = noop, redraw = noop, recorder }, initialFrame) {
   const focus = new Focus();
   // A borrowed screen can resize away and back between frames, clearing
   // the cells and retiring every hit even when width and height match.
@@ -129,7 +129,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           publishingClock = false;
           // A deck needs its placements on every frame, including idle redraws.
           if (dirty || focus.hasViews || paintedId !== focus.id || paintedPress !== focus.pressedId) {
-            track(() => ui.draw(sync(view(), "Solid view"), { focus }));
+            track(() => ui.draw(sync(view(), "Solid view"), { focus, recorder }));
             paintedId = focus.id;
             paintedPress = focus.pressedId;
             dirty = false;
@@ -174,12 +174,12 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
 
 /** Use Tidal's Node session for input decoding, terminal restoration and pacing. */
 export async function render(setup, options = {}) {
-  const { onDispose } = options;
+  const { onDispose, recorder, ...settings } = options;
   if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
   let root, hover, held = false;
   try {
     await runApp({
-      ...options,
+      ...settings,
       onDispose(ui) {
         // Component cleanup must still be able to use screen-owned controls.
         try { root?.dispose(); }
@@ -190,7 +190,7 @@ export async function render(setup, options = {}) {
         return onDispose?.(ui);
       },
       draw(ui, frame) {
-        if (!root) root = attach(ui, setup, frame, frame);
+        if (!root) root = attach(ui, setup, { stop: frame.stop, redraw: frame.redraw, recorder }, frame);
         else root.draw(frame, hover);
         hover = undefined;
       },

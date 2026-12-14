@@ -170,7 +170,7 @@ function bindControls(focus, route) {
   return { handle, detach() { route = undefined; } };
 }
 
-function attach(ui, { stop = noop, redraw = noop }) {
+function attach(ui, { stop = noop, redraw = noop, recorder }) {
   let dirty = true, closed = false, painting = false, failure;
   let publishingClock = false;
   const listeners = new Set();
@@ -238,7 +238,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
     // Custom views may read mutable controllers and reserve image placements
     // between overlay.begin() and overlay.prepare(), even on a clean commit.
     if (!dirty && !focus.hasViews && paintedId === focus.id && paintedPress === focus.pressedId) return;
-    ui.draw(hostTree(root), { focus });
+    ui.draw(hostTree(root), { focus, recorder });
     paintedId = focus.id;
     paintedPress = focus.pressedId;
     dirty = false;
@@ -325,12 +325,12 @@ function attach(ui, { stop = noop, redraw = noop }) {
 
 /** A caller-owned surface for tests, embedded views, and custom transports. */
 export function createRoot(ui, controls = {}) {
-  return attach(ui, { stop: controls.stop, redraw: controls.redraw });
+  return attach(ui, controls);
 }
 
 /** Node owns the terminal. With no explicit fps the clock runs only while observed. */
 export async function render(element, options = {}) {
-  const { fps, animating, onDispose, ...settings } = options;
+  const { fps, animating, onDispose, recorder, ...settings } = options;
   if (animating !== undefined && typeof animating !== "function")
     throw new TypeError("Expected an animating() function");
   if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
@@ -350,7 +350,7 @@ export async function render(element, options = {}) {
       },
       draw(ui, frame) {
         if (!root) {
-          root = createRoot(ui, frame);
+          root = createRoot(ui, { stop: frame.stop, redraw: frame.redraw, recorder });
           root.render(element, frame);
         } else root.draw(frame, hover);
         hover = undefined;

@@ -264,6 +264,8 @@ try {
 
 独自ループからは `root.dispatch(event)`、`root.draw(frame)`、`ui.render()` の順で呼びます。別の画面サイズを使う場合は ui.resize の後に root.draw を実行します。非同期の state 更新は createRoot の第 2 引数の redraw コールバックで次の描画を予約できます。画面は呼び出し側が所有し、root.unmount 後に ui.destroy が必要です。
 
+`tidal-kit` の `ViewRecorder` を使うと実際の描画を調べられます。`const recorder = new ViewRecorder()` を一度作り、`createRoot(ui, { recorder })` または `render(element, { recorder })` に渡します。再描画を省略した場合は直前の記録が残ります。`recorder.hit(x, y)` で入力先の添字、`recorder.records.find(r => r.focusSuspended)` で領域不足によりフォーカスが保留された部品を確認できます。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
+
 `root.unmount()` はコンポーネントの後処理の前にドラッグを取り消します。スライダーは確定前の値に戻り、別のルートで再利用できます。呼び出し側の画面は消去しません。
 
 ## 対応範囲と確認方法

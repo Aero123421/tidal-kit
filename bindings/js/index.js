@@ -3625,6 +3625,14 @@ export class Focus {
     // Only layout clipping suspends a mounted target. Removal, disabling
     // and an intentional overlay keep their normal fallback behavior.
     const suspended = goal !== undefined && !seen.has(goal) && !!clippedIds?.get(dialog)?.has(goal);
+    if (suspended && recording) {
+      // Only identify the clipped target in this scope. Its ID may also
+      // occur behind a modal. Never sample application getters for a trace.
+      const scope = recording.byNode.get(dialog)?.index;
+      const item = recording.records.find(r => r.scope === scope && r.id === goal &&
+        r.hidden && r.focusable && !r.disabled);
+      if (item) item.focusSuspended = true;
+    }
     this.#active = suspended ? undefined :
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const sameOwner = sameScope && previousLayout?.screen.deref() === ui && sameControl(prior, this.#active);

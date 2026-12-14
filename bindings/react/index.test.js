@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useState } from "react";
-import { Tidal, Attr, themes } from "tidal-kit";
+import { Tidal, Attr, themes, ViewRecorder } from "tidal-kit";
 import { bindTextInput } from "tidal-kit/browser-input";
 import { TestScreen } from "tidal-kit/testing";
 import { LineEditor } from "tidal-kit/line-editor";
@@ -970,4 +970,34 @@ test("a scoped system reaches a React picker without replacing its query or focu
   assert.equal(ui.cellAt(0, 1).fg, 0x88ccdd);
   assert.equal(picker.query, "s");
   assert.equal(root.focus.id, "search");
+});
+
+test("the recorder follows real paints, hover targets and clipped keyboard focus", async t => {
+  const recorder = new ViewRecorder(), events = [];
+  function onEvent(e) { events.push(e.kind); }
+  const { ui, root } = await harness(t, { recorder });
+  root.render(h(Column, {},
+    h(Button, { id: "first" }, "First"),
+    h(Button, { id: "second", onEvent }, "private caption")));
+  const first = recorder.stats.generation;
+  assert.ok(first > 0);
+  root.draw();
+  assert.equal(recorder.stats.generation, first);
+  const i = recorder.find("second");
+  assert.equal(recorder.hit(1, 1), i);
+  assert.equal(root.focus.hit(1, 1), "second");
+  root.dispatch({ type: "mouse", kind: "move", button: "none", x: 1, y: 1 });
+  assert.deepEqual(events, ["move"]);
+  assert.equal(root.focus.id, "first");
+  root.dispatch(key("tab"));
+  root.draw();
+  assert.ok(recorder.records[i].focused);
+  assert.ok(!JSON.stringify(recorder.records).includes("private caption"));
+  ui.resize(32, 1);
+  root.draw();
+  assert.ok(recorder.records[i].focusSuspended);
+  assert.equal(recorder.hit(1, 1), undefined);
+  ui.resize(32, 2);
+  root.draw();
+  assert.ok(recorder.records[i].focused);
 });

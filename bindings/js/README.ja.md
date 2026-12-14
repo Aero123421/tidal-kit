@@ -1095,6 +1095,7 @@ React と Solid ではアダプターが自動で処理します。自分で描�
 - `stack` 直下の `modal` に `anchor` を渡すと、`x` と `y` の代わりに毎回その位置を基準にします。先に配置した表示中の部品の ID、画面上の点 `{ x, y }`、または矩形 `{ x, y, width, height }` を使えます。部品が消えた、無効になった、完全に隠れた、または 1 セルも確保できない場合は背面への入力を遮ったまま非表示になります。`onDismiss` を設定するか、部品と一緒に閉じてください。`dismissOnOutsidePress: true` なら枠の外で左ボタンを押すと閉じ、離す操作も背面に届きません。
 - 自作のレイヤーには `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })` を使えます。領域または矩形と、画面上の点または矩形を渡します。描画せず、絶対座標の `{ area, side }` または `null` を返します。`ui.region(area)` に描画できます。`side` は `"below"`（既定）、`"above"`、`"right"`、`"left"`。既定の `"flip"` は反対側も、`"around"` は四方向、`"fixed"` は指定方向だけを試し、`gap`（既定 0）を保って最も広く表示できる面を選びます。`align` は `"start"`（既定）、`"center"`、`"end"` です。
 - `focus.hit(x, y)` はキャプチャ中もフォーカスを変えずに絶対座標のセルにある部品の ID を返します。隠れた部品、無効な部品、対象範囲外、または入力先の再計算待ちでは `undefined` です。
+- `tidal-kit` から `ViewRecorder` を読み込み、`const recorder = new ViewRecorder()` を一度作って `ui.draw(tree, { focus, recorder })` に渡すと、直前の描画を調べられます。`recorder.hit(x, y)` は絶対座標の入力先の添字、`recorder.pick(x, y)` は入力先がなければ装飾も含めた添字を返します。該当なしは `undefined` です。`recorder.records.find(r => r.focusSuspended)` で、画面から隠れてフォーカスが保留された部品を探せます。たとえば確認画面で「キャンセル」が収まらないとき、Enter で隣の「削除」を実行しないようにしています。本文や入力値は記録しません。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
 
 ## ドラッグでペインの幅を変える
 

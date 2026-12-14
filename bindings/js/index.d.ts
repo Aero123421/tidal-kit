@@ -597,6 +597,9 @@ export interface ViewRecord {
   readonly focusable: boolean;
   readonly pointer: boolean;
   readonly focused: boolean;
+  /** This clipped control retains keyboard focus for restoration. Enter
+   * cannot activate a replacement while no control has focus. */
+  readonly focusSuspended?: true;
   readonly captured: boolean;
   readonly pressed: boolean;
 }
