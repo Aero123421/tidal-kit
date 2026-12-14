@@ -45,7 +45,12 @@ def run(case):
             child.stdin.write(b"\x8c\x8a\r\n\x1b]2;injected\x07\nfinal")
             child.stdin.close()
             data = read(b"final")
-            assert "split-🌊".encode() in data and b"\x1b]2;injected" not in data, data
+            # ECH clears the two cells reserved for an emoji without moving
+            # the cursor. Permit only that guard between prefix and scalar.
+            wave = "🌊".encode()
+            assert any(b"split-" + guard + wave in data for guard in (b"", b"\x1b[2X")), data
+            assert data.count(wave) == 1 and b"]2;injected" in data, data
+            assert b"\x1b]2;injected" not in data and b"\x07" not in data, data
             os.write(master, b"q")
         elif case == "long":
             child.stdin.write(("prefix " + "海" * 60 + " ERROR reason\n").encode())

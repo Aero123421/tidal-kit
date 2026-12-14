@@ -39,6 +39,8 @@ both with and without `NO_COLOR=1`.
   empty draft, across a wide character and after each resize.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
+Add `--stream` for two checks of a pipe reader with a separate controlling terminal. The test writes the UTF-8 bytes for a wave emoji across two writes, an embedded terminal title sequence and a final unterminated line. It compares the three visible rows, including the replacement characters. The [pipe test](../tests/streaming.py) separately checks that partial records are withheld and no title command reaches the terminal.
+
 Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). This additional case starts on the bottom row with normal wrapping, inserts twelve permanent log records above a two-row status, shrinks it, commits the result and confirms that the next shell prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
 
 The comparisons cover visible characters and spaces, including trailing

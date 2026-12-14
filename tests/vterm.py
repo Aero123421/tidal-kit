@@ -1,4 +1,4 @@
-"""Optional Linux screen checks for Projects and Compose. See docs/VTERM.md."""
+"""Optional Linux screen checks for interactive apps. See docs/VTERM.md."""
 import argparse
 from contextlib import ExitStack
 import ctypes as c
@@ -57,7 +57,7 @@ def paste(text):
 
 def attach():
     os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    fcntl.ioctl(0 if os.isatty(0) else 1, termios.TIOCSCTTY, 0)
 
 
 class Session:
@@ -79,9 +79,10 @@ class Session:
         stack.callback(os.close, self.slave)
         self.resize(size)
         self.before = termios.tcgetattr(self.slave)
-        # Exercise Compose's controlling tty with a separate stdout pipe.
+        # Compose pipes stdout and Stream pipes stdin. Both use the
+        # controlling terminal for interaction.
         self.proc = stack.enter_context(subprocess.Popen(
-            [exe], env=env, preexec_fn=attach, stdin=self.slave,
+            [exe], env=env, preexec_fn=attach, stdin=subprocess.PIPE if exe.name == "stream" else self.slave,
             stdout=subprocess.PIPE if exe.name == "compose" else self.slave,
             stderr=subprocess.PIPE))
         stack.callback(self.reap)
@@ -159,6 +160,20 @@ class Session:
             raise AssertionError(f"exit={self.proc.returncode}, stdout={out!r}, stderr={err!r}")
         if termios.tcgetattr(self.slave) != self.before:
             raise AssertionError("terminal settings were not restored")
+
+
+def stream(session):
+    session.expect("quit")
+    source = session.proc.stdin
+    source.write(b"split-\xf0\x9f")
+    source.flush()
+    source.write(b"\x8c\x8a\r\n\x1b]2;injected\x07\nfinal")
+    source.close()
+    session.proc.stdin = None  # communicate() must not flush a closed pipe.
+    lines = session.expect("split-🌊", "]2;injected", "final").splitlines()
+    if [line.rstrip() for line in lines[1:4]] != ["split-🌊", "�]2;injected�", "final"]:
+        raise AssertionError(f"unexpected stream rows {lines[1:4]!r}")
+    session.finish(b"q")
 
 
 def projects(session, size, snapshot):
@@ -315,6 +330,7 @@ def main():
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out", help="directory containing bin/")
     parser.add_argument("--library", type=Path, help="path to the libvterm shared library")
     parser.add_argument("--live", action="store_true", help="also verify output-only CLI status and scrollback")
+    parser.add_argument("--stream", action="store_true", help="also verify split UTF-8 and sanitized pipe output")
     parser.add_argument("--width", action="store_true", help="also compare full and sparse frames using libtidal.so")
     args = parser.parse_args()
     try:
@@ -331,6 +347,10 @@ def main():
         env.pop("NO_COLOR", None)
         if mode == "NO_COLOR":
             env["NO_COLOR"] = "1"
+        if args.stream:
+            with ExitStack() as stack:
+                stream(Session(stack, lib, args.prefix.resolve() / "bin/stream", (98, 18), env))
+            print("PASS Stream split UTF-8 and sanitized output", mode)
         for name, sizes in (("projects", SIZES), ("compose", [(60, 12)])):
             exe = args.prefix.resolve() / "bin" / name
             for size in sizes:
