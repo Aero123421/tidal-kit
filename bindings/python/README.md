@@ -149,6 +149,36 @@ The parser skips terminal commands and hyperlink URLs, keeping the visible link 
 
 On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the grid without committing a frame. A `Cell` is an immutable copy with `text`, `width`, original RGB `fg` and `bg`, and `attrs`. A continuation column has empty text and width zero. Coordinates must be nonnegative. A position beyond the grid or under a pending high-resolution image returns `None`. The requested cursor is an in-grid `(x, y)` or `None`. Both `ui.clear()` and `ui.clear_text_cursor()` hide it.
 
+## Review a patch without opening a terminal
+
+Pass a unified UTF-8 patch to `DiffView`. This example searches the supplied text and prints a snapshot. It reads no files and runs no Git commands.
+
+```python
+from tidal import DiffView, Theme, Tidal
+
+patch = """--- a/retry.py
++++ b/retry.py
+@@ -1,2 +1,2 @@
+ def retry():
+-    limit = 3
++    limit = 5
+"""
+theme = Theme.HIGH_CONTRAST_LIGHT
+with DiffView(patch, split=True) as review, Tidal(80, 6) as ui:
+    ui.markdown(0, 0, ui.width, 1, "# Staged changes", theme=theme)
+    found = review.find("limit = 5")
+    review.draw(ui.view(0, 1, ui.width, 5), theme=theme)
+    assert found and review.info.selected == 3
+    assert review.info.additions == review.info.deletions == 1
+    print(ui.snapshot())
+```
+
+- Keep the view open across paints. `review.info` gives patch counts, the selected unified row and hunk (zero-based, `None` on an empty patch), the horizontal offset in cells and the effective split after drawing. `review.set_split(True)` requests paired lines. Below 72 columns the viewer uses unified rows. `select_row(i)` always addresses the unified patch, including hunk headers and notes.
+- `find(query, backward=False)` selects and highlights the next matching context or changed line, using Unicode simple case folding and wrapping once. Redraw even on a miss. A miss and `clear_match()` remove highlighting without moving.
+- Call `review.handle(event)` for keyboard navigation and redraw when it returns true. Use arrows, Page Up/Down, Home/End, **n** and **p** for hunks, or **0** for the left edge. On a left press, call `review.select_at(event.x, event.y)` with absolute screen coordinates from the most recent draw. In split mode the right pane selects the added line.
+- `review.draw(ui, x, y, width, height)` accepts a screen or a local canvas. Choose `theme=...` for your own palette or `dusk=True` for syntax highlighting, inline changes and a hunk overview. Patches are copied and limited to 8 MiB, 100,000 rows and 10,000 hunks.
+- `ui.markdown(x, y, width, height, text, offset=0, theme=None)` clears its area and paints a Markdown subset including headings, lists, quotes and fenced code blocks. It returns visible rows painted. The offset counts wrapped rows at the current width. Input is limited to 1 MiB.
+
 ## Run an interactive app
 
 Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.

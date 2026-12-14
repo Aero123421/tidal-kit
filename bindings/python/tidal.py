@@ -31,6 +31,7 @@ __all__ = ["Tidal", "Canvas", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
+           "DiffView", "DiffInfo",
            "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
@@ -126,6 +127,8 @@ def _load(path):
         bind("checkbox", u, p, p, b, u, u, u, p)
     if hasattr(lib, "tidal_label_style"):
         bind("label_style", u, p, p, b, u, u, u, u, u)
+    if hasattr(lib, "tidal_markdown"):
+        bind("markdown", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_draw_rgb"):
         bind("draw_rgb", u, p, u, u, u, u, p, u, u, u, u, u, u)
     if hasattr(lib, "tidal_batch"):
@@ -508,6 +511,19 @@ class _Controls:
         if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
                                            _rgb(fg), _rgb(bg), _attrs(attrs)):
             raise ValueError("Tidal rejected label")
+
+    def markdown(self, x: int, y: int, width: int, height: int, text: _Text, *,
+                 offset: int = 0, theme: Optional["Theme"] = None) -> int:
+        """Clear the area and draw Markdown from a visual row. Return visible rows painted."""
+        if not hasattr(self._lib, "tidal_markdown"):
+            raise NotImplementedError("Rebuild Tidal for Markdown")
+        data = _encode(text)
+        colors = _colors(theme)
+        rect = self._rect(x, y, width, height)
+        rows = self._lib.tidal_markdown(self._ctx, rect, data, len(data), _uint(offset, 0xFFFFFFFF), colors)
+        if rows == 0xFFFFFFFF:
+            raise ValueError("Tidal rejected Markdown")
+        return rows
 
     def button(self, x: int, y: int, width: int, height: int, label: _Text, *, focused: bool = False,
                pressed: bool = False, disabled: bool = False, theme: Optional["Theme"] = None) -> None:
@@ -2729,6 +2745,18 @@ def _widget_api(lib, kind):
         bind("event", u, p, p, p)
         return api
     bind("destroy", None, p)
+    if kind == "diff":
+        bind("create", p, b, u)
+        bind("set_split", u, p, u)
+        bind("select_row", u, p, u, optional=True)
+        bind("select_at", u, p, u, u, optional=True)
+        bind("find", u, p, b, u, u, optional=True)
+        bind("clear_match", None, p, optional=True)
+        bind("event", u, p, p)
+        bind("draw", u, p, p, p, p)
+        bind("draw_dusk", u, p, p, p, optional=True)
+        bind("get_info", u, p, p)
+        return api
     if kind == "document":
         bind("create", p, b, u, u, u)
         bind("data", p, p)
@@ -3551,6 +3579,96 @@ class _Widget(_Owned):
         if result == 0xFFFFFFFF:
             raise RuntimeError("Widget input failed")
         return result
+
+
+@dataclass(frozen=True)
+class DiffInfo:
+    """Patch statistics and viewport. Row and hunk indices are zero-based."""
+    files: int
+    hunks: int
+    additions: int
+    deletions: int
+    rows: int
+    selected: Optional[int]
+    hunk: Optional[int]
+    split: bool
+    offset: int
+
+
+class DiffView(_Widget):
+    """Read-only copy of a UTF-8 unified patch. Keep it between draws on the owner thread."""
+
+    def __init__(self, patch: _Text, *, split: bool = False, library: _Library = None) -> None:
+        if hasattr(self, "_cleanup"):
+            raise RuntimeError("DiffView is already initialized")
+        _flag(split)
+        self._open(library, "diff", _encode(patch, 8 * _MAX))
+        if split:
+            try:
+                self.set_split(True)
+            except BaseException:
+                self.close()
+                raise
+
+    @property
+    def info(self) -> DiffInfo:
+        """Read effective split after drawing. Selection always indexes unified rows."""
+        out = (C.c_uint32 * 9)()
+        if not self._api.get_info(self._ctx, out):
+            raise RuntimeError("Cannot read diff state")
+        files, hunks, added, deleted, rows, selected, hunk, split, offset = out
+        return DiffInfo(files, hunks, added, deleted, rows, selected - 1 if selected else None,
+                        hunk - 1 if hunk else None, bool(split), offset)
+
+    def set_split(self, enabled: bool) -> None:
+        """Request paired rows. Widths below 72 cells fall back to unified rows."""
+        if not self._api.set_split(self._ctx, _flag(enabled)):
+            raise MemoryError("Cannot build paired diff rows")
+
+    def select_row(self, row: int) -> bool:
+        """Select a zero-based unified row, or return False outside the patch."""
+        return bool(self._api.select_row(self._ctx, _uint(row, 0xFFFFFFFE) + 1))
+
+    def select_at(self, x: int, y: int) -> bool:
+        """Select at absolute screen coordinates from the last draw, including on a Canvas."""
+        return bool(self._api.select_at(self._ctx, _uint(x), _uint(y)))
+
+    def find(self, query: _Text, *, backward: bool = False) -> bool:
+        """Wrap once over changed and context lines. A miss clears the highlight."""
+        data = _encode(query, 0xFFFFFFFF)
+        found = self._api.find(self._ctx, data, len(data), _flag(backward))
+        if found == 0xFFFFFFFF:
+            raise ValueError("Expected a UTF-8 diff query")
+        return bool(found)
+
+    def clear_match(self) -> None:
+        """Remove the search highlight without moving."""
+        self._api.clear_match(self._ctx)
+
+    def handle(self, event: Event) -> bool:
+        """Navigate by keyboard. Return True to redraw. Route pointer presses to select_at."""
+        if isinstance(event, PasteEvent):
+            self._ctx
+            return False
+        return bool(self._dispatch(_event_words(event)))
+
+    def draw(self, ui: Union[Tidal, Canvas], x: int = 0, y: int = 0,
+             width: Optional[int] = None, height: Optional[int] = None, *,
+             theme: Optional[Theme] = None, dusk: bool = False) -> None:
+        """Paint a local rectangle. Use dusk=True for syntax colors and inline changes."""
+        if not isinstance(ui, (Tidal, Canvas)):
+            raise TypeError("Expected a Tidal screen or Canvas")
+        if _flag(dusk) and theme is not None:
+            raise ValueError("Choose a custom theme or dusk=True")
+        colors = _colors(theme)
+        area = ui._rect(x, y, ui.width if width is None else width, ui.height if height is None else height)
+        self._check_screen(ui._ui if isinstance(ui, Canvas) else ui)
+        if dusk:
+            ok = self._api.draw_dusk(self._ctx, ui._ctx, area)
+        else:
+            ok = self._api.draw(self._ctx, ui._ctx, area, colors)
+        if not ok:
+            raise RuntimeError("Cannot draw diff")
 
 
 class DocumentRange(NamedTuple):

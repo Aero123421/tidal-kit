@@ -24,7 +24,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
-                   PngError, PngStatus, Tidal, Canvas,
+                   PngError, PngStatus, Tidal, Canvas, DiffView, DiffInfo,
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
@@ -445,6 +445,127 @@ class TestStyle(unittest.TestCase):
                     ui.wrapped_text(0, 0, 2, 1, data, wrap=wrap)
             with self.assertRaises(ValueError):
                 ui.wrapped_text(0, 0, 2, 1, "x", offset=2**32)
+
+
+class TestReview(unittest.TestCase):
+    patch = "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n ready\n-limit = 3\n+limit = 5\n"
+    article = "# Plan\n```python\nprint(42) # 海\n```"
+
+    def test_markdown_offset_and_empty_canvas(self):
+        with Tidal(30, 5) as ui:
+            ui.fill(0, 0, 30, 5, ".")
+            pane = ui.view(1, 1, 28, 2)
+            self.assertEqual(pane.markdown(0, 0, 99, 3, self.article.encode(), offset=2), 2)
+            self.assertIn("print(42) # 海", ui.snapshot())
+            self.assertNotIn("Plan", ui.snapshot())
+            self.assertEqual(ui.cell_at(29, 1).text, ".")
+            self.assertEqual(ui.cell_at(2, 3).text, ".")
+            self.assertEqual(pane.markdown(0, 0, 28, 2, self.article, offset=99), 0)
+            self.assertEqual(pane.cell_at(3, 0).text, " ")
+            self.assertEqual(pane.markdown(0, 5, 28, 2, "# Hidden"), 0)
+            with self.assertRaises(ValueError):
+                ui.markdown(0, 0, 8, 1, "text", offset=-1)
+            with self.assertRaises(ValueError):
+                ui.markdown(0, 0, 8, 1, b"x" * (2**20 + 1))
+
+    def test_light_theme_on_real_code_and_changes(self):
+        theme = Theme.HIGH_CONTRAST_LIGHT
+        with DiffView(self.patch) as diff, Tidal(80, 9) as ui:
+            self.assertEqual(ui.markdown(0, 0, 80, 4, self.article, theme=theme), 4)
+            self.assertNotEqual(ui.cell_at(2, 2).fg, ui.cell_at(8, 2).fg)
+            for split in (False, True):
+                diff.set_split(split)
+                self.assertTrue(diff.select_row(3))
+                diff.draw(ui, y=4, theme=theme)
+                self.assertEqual(diff.info.split, split)
+                frame = ui.snapshot()
+                for text in ("Plan", "print(42)", "limit = 3", "limit = 5"):
+                    self.assertIn(text, frame)
+                pairs = set()
+                for y in range(ui.height):
+                    for x in range(ui.width):
+                        cell = ui.cell_at(x, y)
+                        if cell.text and cell.text not in " │─╭╰":
+                            pairs.add((cell.fg, cell.bg))
+                for ink, paper in pairs:
+                    for mode in (Mode.RGB, Mode.INDEXED):
+                        self.assertGreaterEqual(contrast_ratio(ink, paper, mode), 7)
+
+    def test_split_selection_at_absolute_pointer_and_resize(self):
+        with DiffView(self.patch.encode(), split=True) as diff, Tidal(84, 8) as ui:
+            self.assertFalse(diff.select_at(6, 5))
+            pane = ui.view(1, 1, 82, 6)
+            diff.draw(pane, 1, 1)
+            self.assertEqual(diff.info, DiffInfo(1, 1, 1, 1, 4, 0, 0, True, 0))
+            self.assertFalse(diff.select_at(1, 5))
+            self.assertTrue(diff.select_at(6, 5))
+            self.assertEqual(diff.info.selected, 2)
+            self.assertTrue(diff.select_at(79, 5))
+            self.assertEqual(diff.info.selected, 3)
+            self.assertFalse(diff.select_row(4))
+            ui.resize(71, 6)
+            with self.assertRaises(RuntimeError):
+                diff.draw(pane)
+            diff.draw(ui)
+            self.assertFalse(diff.info.split)
+            self.assertEqual(diff.info.selected, 3)
+            ui.resize(90, 8)
+            diff.draw(ui, dusk=True)
+            self.assertTrue(diff.info.split)
+            self.assertIn("limit = 5", ui.snapshot())
+            diff.draw(ui, width=0)
+            self.assertFalse(diff.select_at(6, 5))
+
+    def test_unicode_search_and_keyboard_navigation(self):
+        patch = "@@ -1 +1 @@\n-K 海\n+K 海\n@@ -8 +8 @@\n-old\n+new\n"
+        with DiffView(patch) as diff:
+            def paint(ui):
+                diff.draw(ui.view(0, 0, ui.width, ui.height))
+
+            def update(event):
+                return Action.REDRAW if diff.handle(event) else Action.IGNORE
+
+            with TestScreen(48, 8, paint, update) as screen:
+                self.assertTrue(diff.find("k 海"))
+                self.assertEqual(diff.info.selected, 1)
+                self.assertTrue(diff.find("k 海".encode(), backward=True))
+                self.assertEqual(diff.info.selected, 2)
+                self.assertFalse(diff.find("absent"))
+                self.assertEqual(diff.info.selected, 2)
+                diff.clear_match()
+                self.assertEqual(screen.feed(b"n"), Action.REDRAW)
+                self.assertEqual(diff.info.hunk, 1)
+                self.assertEqual(screen.feed(b"p"), Action.REDRAW)
+                self.assertEqual(diff.info.hunk, 0)
+                self.assertFalse(diff.handle(PasteEvent(b"n")))
+                self.assertFalse(diff.handle(MouseEvent("left", "press", 0, 1)))
+            self.assertTrue(diff.select_row(0))
+
+    def test_diff_validation_and_lifetime(self):
+        for invalid in (b"\xff", "not a unified patch", "@@ -1 +1 @@\n+missing deletion"):
+            with self.assertRaises(ValueError):
+                DiffView(invalid)
+        with self.assertRaises(TypeError):
+            DiffView("", split=1)
+        with DiffView("") as diff, Tidal(24, 2) as ui:
+            self.assertEqual(diff.info, DiffInfo(0, 0, 0, 0, 0, None, None, False, 0))
+            diff.draw(ui)
+            self.assertIn("No changes", ui.snapshot())
+            with self.assertRaises(ValueError):
+                diff.select_row(-1)
+            with self.assertRaises(ValueError):
+                diff.find(b"\xff")
+            with self.assertRaises(ValueError):
+                diff.draw(ui, theme=Theme.DUSK, dusk=True)
+            with patch.object(diff, "_lib", MagicMock(_handle=-1)), self.assertRaisesRegex(
+                    ValueError, "same native library"):
+                diff.draw(ui.view(0, 0, 1, 1))
+            with ThreadPoolExecutor(1) as worker, self.assertRaises(RuntimeError):
+                worker.submit(diff.find, "q").result()
+        with self.assertRaises(RuntimeError):
+            diff.handle(PasteEvent(b"x"))
+        with self.assertRaises(RuntimeError):
+            _ = diff.info
 
 
 class TestDocument(unittest.TestCase):
@@ -1876,7 +1997,8 @@ class TestCellImages(unittest.TestCase):
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
-                            "tidal_restyle", "tidal_theme_from_colors",
+                            "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown",
+                            "tidal_diff_find", "tidal_diff_draw_dusk",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
@@ -1893,6 +2015,15 @@ class TestCellImages(unittest.TestCase):
             with self.assertRaisesRegex(NotImplementedError, "Theme.from_colors"):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)
+            with DiffView("") as diff, Tidal(16, 1) as ui:
+                with self.assertRaisesRegex(NotImplementedError, "Markdown"):
+                    ui.markdown(0, 0, 16, 1, "test")
+                with self.assertRaisesRegex(NotImplementedError, "diff.find"):
+                    diff.find("text")
+                with self.assertRaisesRegex(NotImplementedError, "diff.draw_dusk"):
+                    diff.draw(ui, dusk=True)
+                diff.draw(ui)
+                self.assertIn("No changes", ui.snapshot())
             with Focus() as focus, Tidal(8, 1) as ui:
                 ui.button(0, 0, 8, 1, "old", focused=True)
                 self.assertEqual(ui.snapshot(), "  old   ")
