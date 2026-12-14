@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 import tarfile
 from zipfile import ZipFile
@@ -10,7 +11,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from versions import check
-from verify import POSIX_TARGETS
+from verify import APPS, POSIX_TARGETS
 
 DIST = ROOT / "dist"
 
@@ -37,7 +38,21 @@ def sources(path, prefix, base, required, overrides=None):
     print(f"PASS {path.name} matches {len(names)} source files")
 
 
+def launchers():
+    expected = {"review" if name == "tidal-review" else name for name in APPS}
+    sh = (ROOT / "demo.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "demo.ps1").read_text(encoding="utf-8")
+    shell = re.search(r"^apps='([^']+)'", sh, re.MULTILINE)
+    powershell = re.search(r"\[ValidateSet\((.*?)\)\]", ps)
+    if not shell or set(shell[1].split()) != expected:
+        raise ValueError("demo.sh commands differ from the SDK apps")
+    if not powershell or set(json.loads("[" + powershell[1] + "]")) != expected:
+        raise ValueError("demo.ps1 commands differ from the SDK apps")
+    print(f"PASS both demo launchers list all {len(expected)} SDK apps")
+
+
 def bundles(version):
+    launchers()
     zig = f"tidal-{version}"
     sources(DIST / "zig" / f"{zig}.tar.gz", zig, ROOT,
             ["build.zig", "build.zig.zon", "src/root.zig", "tools/new.zig", "skills/tidal-kit/SKILL.md",
