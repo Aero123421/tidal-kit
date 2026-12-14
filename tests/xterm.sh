@@ -93,18 +93,18 @@ finish() {
 for mode in color mono; do
     if [[ $mode == mono ]]; then export NO_COLOR=1; fi
     start projects "$BIN/projects"
-    expect projects-$mode '6 of 6 projects' 'Release notes' 'Activity'
+    expect projects-$mode '1/6' 'Release notes' 'Activity'
     resize 48 20
     xdotool type rank
-    expect filtered-$mode '1 of 6 projects' 'Search ranking' 'Research  25%' 'Enter  Esc'
+    expect filtered-$mode '1/1' 'Search ranking' 'Research  25%' 'Enter Review'
     xdotool key Return
-    expect review-$mode 'Update project' 'Cancel'
+    expect review-$mode 'Mark complete?' 'Cancel'
     xdotool key Return
     expect complete-$mode 'Complete  100%' 'Reopen'
     resize 24 10
     expect tiny-$mode 'Resize to'
     resize 98 24
-    expect restored-$mode '1 of 6 projects' 'Activity' 'Complete  100%'
+    expect restored-$mode '1/1' 'Activity' 'Complete  100%'
     # The filter still has focus. Uppercase Q belongs to the query.
     xdotool key shift+q
     expect '' 'rankQ' 'Ctrl+Q Quit'

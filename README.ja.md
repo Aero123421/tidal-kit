@@ -203,11 +203,11 @@ test "complete the invoice project" {
     _ = screen.step(0);
     screen.feed("invoice\r");
     _ = screen.step(0);
-    try screen.expectContains("Update project");
+    try screen.expectContains("Mark complete?");
 
     try screen.resize(59, 17);
     _ = screen.step(0);
-    try screen.expectContains("Update project");
+    try screen.expectContains("Mark complete?");
     screen.feed("\r");
     _ = screen.step(0);
     try screen.expectContains("Invoice export");

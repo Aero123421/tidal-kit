@@ -22,7 +22,7 @@ zig build new -- my-app --template projects
 
 `my-app` で `zig build run` を実行します。`invoice` と入力して **Invoice export** を探します。Enter で確認画面を開き、もう一度 Enter を押すと完了になり、ボタンが **Reopen** に変わります。Esc で検索を解除し、Ctrl+Q で変更を破棄して終了します。
 
-幅を 60 列未満にすると、詳細が一覧の下に移り、活動グラフが消えます。[操作例](tour.svg)を再生するか、`zig build run -- --svg 84 20 > preview.svg` で[静止画](projects.svg)を出力してみてください。
+幅を 60 列未満にすると、詳細が一覧の下に移ります。36 列 × 8 行でも次の作業を最後まで読んで、確認画面を開けます。[操作例](tour.svg)を再生するか、`zig build run -- --svg 84 20 > preview.svg` で[静止画](projects.svg)を出力してみてください。
 
 ### 最初の変更を試す
 
@@ -30,7 +30,7 @@ zig build new -- my-app --template projects
 2. `zig build test` を実行します。検索のテストはまだ `In progress  50%` を期待しているので失敗します。
 3. 該当する 2 か所を `In progress  75%` に直します。`zig build test install` で両方のレイアウトを検証し、実行ファイルを `zig-out/bin/` にインストールします。
 
-[Projects](../examples/projects.zig) を自分のデータで使うときは、名前と選択リストの作業領域を実行中ずっと保持します。プレビューには `self.search.selected()` を使います。`Projects.event` で `self.search.confirmable()` を呼ぶと、確定できる場合に元の配列の添字が得られます。貼り付けが拒否された直後や更新前の検索結果をクリックした場合は `null` になることがあります。
+[Projects](../examples/projects.zig) を自分のデータで使うときは、名前と選択リストの作業領域を実行中ずっと保持します。プレビューには `self.search.selected()` を使います。`Projects.dispatch` で `self.search.confirmable()` を呼ぶと、確定できる場合に元の配列の添字が得られます。貼り付けが拒否された直後や更新前の検索結果をクリックした場合は `null` になることがあります。
 
 ### 読み取り専用の SDK を使う
 

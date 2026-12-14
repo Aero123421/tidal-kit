@@ -22,7 +22,7 @@ zig build new -- my-app --template projects
 
 In `my-app`, run `zig build run`. Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter again to mark it complete. The action changes to **Reopen**. Esc clears the filter. Ctrl+Q quits and discards changes.
 
-Try resizing below 60 columns. Details move below the list and the activity chart disappears. [Watch the replay](tour.svg) or export a [static view](projects.svg) with `zig build run -- --svg 84 20 > preview.svg`.
+Try resizing below 60 columns. Details move below the list. At 36 × 8 you can still read the next task and open the confirmation dialog. [Watch the replay](tour.svg) or export a [static view](projects.svg) with `zig build run -- --svg 84 20 > preview.svg`.
 
 ### Make your first change
 
@@ -30,7 +30,7 @@ Try resizing below 60 columns. Details move below the list and the activity char
 2. Run `zig build test`. The filter test still expects `In progress  50%`.
 3. Change both matching assertions to `In progress  75%`. Run `zig build test install` to check both layouts and install the executable in `zig-out/bin/`.
 
-When adapting [Projects](../examples/projects.zig), keep the names and picker storage alive. Use `self.search.selected()` for the preview. In `Projects.event`, `self.search.confirmable()` gives the original array index when the selection is safe to act on. It can return `null` after a rejected paste or a click on stale results.
+When adapting [Projects](../examples/projects.zig), keep the names and picker storage alive. Use `self.search.selected()` for the preview. In `Projects.dispatch`, `self.search.confirmable()` gives the original array index when the selection is safe to act on. It can return `null` after a rejected paste or a click on stale results.
 
 ### Use a read-only SDK
 

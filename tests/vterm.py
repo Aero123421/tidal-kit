@@ -17,7 +17,8 @@ import time
 import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
-SIZES = [(1, 1), (24, 5), (30, 14), (31, 16), (59, 17), (60, 17), (84, 20), (120, 36)]
+SIZES = [(1, 1), (24, 5), (30, 9), (30, 14), (31, 16), (35, 8), (36, 8), (56, 16),
+         (59, 17), (60, 8), (60, 17), (84, 20), (120, 36)]
 DRAFT = "Release notes\n日本語のガイド"
 TIMEOUT = 5
 
@@ -233,20 +234,24 @@ def stream(session):
 
 def projects(session, size, snapshot):
     session.expect(exact=snapshot)
+    if size == (36, 8):
+        session.expect("2/6", "Mobile checkout", "Testing  70%", keys=b"\033[B")
+        session.expect("Mark complete?", "Cancel", keys=b"\r")
+        session.expect("2/6", "Testing  70%", "Esc Quit", keys=b"\t\r")
     if size == (84, 20):
-        filtered = session.expect("1 of 6 projects", "Invoice export", keys=paste("invoice"))
+        filtered = session.expect("1/1", "Invoice export", keys=paste("invoice"))
         # This burst can reach the button before the disabled state redraws.
         warning = session.expect("Edit or move", "Invoice export", keys=paste("bad\ninput") + b"\t\r")
-        if "Update project" in warning:
+        if "Mark complete?" in warning:
             raise AssertionError("review opened on the stale selection after rejected input")
         session.expect(keys=b"\x1b[B", exact=filtered)
         narrow = session.check_resize((38, 17), "In progress  50%", "Invoice export")
-        session.expect("Update project", keys=b"\r")
+        session.expect("Mark complete?", keys=b"\r")
         session.expect(keys=b"\033", exact=narrow)
-        session.expect("Update project", keys=b"\r")
+        session.expect("Mark complete?", keys=b"\r")
         session.expect("Complete  100%", keys=b"\r")
-        session.expect("6 of 6 projects", keys=b"\033")
-        session.check_resize(size, "Project review", "Details")
+        session.expect("1/6", keys=b"\033")
+        session.check_resize(size, "Project review", "Next step")
     session.finish(b"\x11")
 
 
@@ -474,7 +479,7 @@ def resize_screens(lib, prefix, env, mode):
             "logs": ((log,), "L2/2", ("Tab", "Esc", "F1")),
             "palette": ((), "Palette", ("40 × 11", "Quit")),
             "plot": ((), "Blackbody", ("28 × 9", "q Quit")),
-            "projects": ((), "Project review", ("30×14", "quit")),
+            "projects": ((), "Project review", ("30×9", "quit")),
             "scroll-form": ((), "Notifications", ("Ctrl+S save", "Esc", "Save", "Cancel")),
             "sheet": ((), "Reykjavík", ("E3", "q Quit")),
             "stream": ((), "first line", ("Space", "Esc")),

@@ -6,31 +6,35 @@ Run `zig build projects` to try the [project review queue](../examples/projects.
 
 Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. For a one-row footer, give [keyboard hints](HINTS.md) priorities and short labels. A [scrolling column](SCROLL-FORMS.md) keeps fields below the bottom edge reachable. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
 
-The [Dusk palette](ACCESSIBILITY.md#choose-a-palette) pairs a deep blue background with lavender selection and amber accents. For a file browser use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
+Projects uses the [Harbor palette](DESIGN.md) and sets `.styles.field.bg` to the page background. The selected row stays tinted as you type. Use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
 
 Run `zig build projects -- --snapshot 60 17` to reproduce the grid below. For a color preview run `zig build projects -- --svg 84 20 > projects.svg`. This captures a real grid from `ui.testing`. In your own app, `ui.snapshot.writeSvg(&grid, writer)` writes a static SVG with escaped text and 10 × 20 pixel cells. Use a buffered writer and flush it afterward. It preserves RGB values, focus and decorations. The viewer supplies fonts. Pixel overlays, the terminal's palette and IME state are outside this export. See [the rendered example](projects.svg) and [snapshot regression checks](../tests/projects.py).
 
-This is the first frame at 60 × 17. Below 60 columns the queue and details stack. At 30 × 9 you can still filter, select and update projects. Use 60 × 17 or larger to see the selected project’s activity for the week. Resizing preserves your filter and progress.
+This is the first frame at 60 × 17. The upper right shows your position among matching projects. The lower left counts completed projects across the entire queue. Type `invoice`, press Enter twice and compare the two counts. The weekly chart appears at 60 × 17 and above.
 
 ```text
- ▂▅█▅▂ Project review                       6 of 6 projects
+ Project review                                         1/6
 
- Projects                  Details
-   Filter                  Release notes          Emi Tan
- > Release notes           In review  85%    ██████████▎
+   Filter                  Release notes            Emi Tan
+ > Release notes           In review  85%
    Mobile checkout
    Search ranking          Next step
-   Invoice export          Check the upgrade steps
-   日本語ガイド            against a fresh install.
+   Invoice export          Check the upgrade steps against
+   日本語ガイド            a fresh install.
    Keyboard access
-                           Activity · 7 days     38 edits
-                           ▁▁▁ ▃▃▃ ▂▂▂▂ ▆▆▆ ████ ▆▆▆ ▄▄▄▄
-                           Mon Tue Wed  Thu Fri  Sat Sun
- 0 of 6 complete
- ── ─── ─── ── ─── ───             Mark complete
+                           Activity · 7 days       38 edits
+                                         ▅▅▅ ████ ▃▃▃▃
+                           ▂▂▂ ▆▆▆▆ ▅▅▅▅ ███ ████ ████ ████
+                           Mon Tue  Wed  Thu Fri  Sat  Sun
 
- ↑↓ Move  Enter Review  Tab Focus  Esc / Ctrl+Q Quit
+ 0 of 6 complete                    Mark complete
+
+ Enter Review  ↑↓ Move  Tab Focus                  Esc Quit
 ```
+
+Below 60 columns, the next step moves under the queue. At 56 × 16 all six projects fit. At 36 × 8 or 30 × 9, one result, the full task and its action stay visible. A smaller window suspends the dialog. Enter does nothing until the controls reappear, and Esc still cancels.
+
+The button and clickable footer wait for release inside the target. Test a pointer action with `try screen.clickId(&model.footer, .enter);` after drawing. Projects also sets [`.focused_input = true`](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) to ignore stray keystrokes when the terminal reports that it lost focus.
 
 ## Start with a form
 

@@ -19,75 +19,69 @@ const names = blk: {
 };
 pub const Storage = ui.Picker.Storage(names.len, 96);
 
-const Theme = ui.widgets.Theme;
-const melon = 0xffc18f;
-const ink = Theme{ .bg = 0x101321, .fg = 0xe5e8f4, .muted = 0xa3adca, .accent = melon, .edge = 0x575e89, .selected = 0x252c45 };
-const paper = Theme{ .bg = 0x1b2138, .fg = 0xe5e8f4, .muted = 0xa3adca, .accent = 0xfff7e7, .edge = 0x343e59, .selected = 0x3a4773 };
-const pending = Theme{ .bg = paper.bg, .accent = melon };
-const glass = 0x72e5bc;
-const complete = Theme{ .bg = paper.bg, .edge = paper.edge, .accent = glass };
-const filter = Theme{ .bg = ink.bg, .fg = ink.fg, .muted = ink.muted, .accent = 0xb1baff, .selected = ink.bg };
+const theme = ui.design.preset(.harbor);
+// Let the selected row carry the tint. Keep the cursor on the page background.
+const system = ui.design.System{ .theme = theme, .styles = .{ .field = .{ .bg = theme.bg } } };
+const Footer = ui.hints.Controller(enum { enter, tab, escape, quit });
 
 const Projects = struct {
-    screen: V = .{ .theme = ink },
+    screen: V = .{ .system = &system },
+    footer: Footer = .{},
     search: ui.Picker,
     done: [names.len]bool = @splat(false),
     reviewing: ?usize = null,
 
     pub fn event(self: *Projects, ev: ui.input.Event) ui.app.Action {
+        const bar = self.footer.handle(ev);
+        if (bar.activated) |command| return switch (command) {
+            .quit => .quit,
+            .enter => self.dispatch(.{ .key = .{ .code = .enter } }),
+            .tab => self.dispatch(.{ .key = .{ .code = .tab } }),
+            .escape => self.dispatch(.{ .key = .{ .code = .escape } }),
+        };
+        if (bar.consumed) return .redraw;
+        const result = self.dispatch(ev);
+        return if (result == .ignore and bar.redraw) .redraw else result;
+    }
+
+    fn dispatch(self: *Projects, ev: ui.input.Event) ui.app.Action {
         if (ev == .key) {
             const k = ev.key;
             if (k.isCtrl('q')) return .quit;
-            // Keep the legacy shortcut outside the editable filter.
+            // Q remains a letter while the filter owns the keyboard.
             if (self.screen.focused() != .search and k.code == .char and k.cp == 'Q' and !k.mods.alt and !k.mods.ctrl) return .quit;
         }
-        // During a transition, block events on the old controls. A tiny
-        // screen has no controls and still needs Escape to dismiss a review.
-        if (self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
+        // A second key in this read may still see the previous controls.
+        if (ev != .focus and self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
+        const editing = self.editingFilter();
         const r = self.screen.handle(self, ev);
+        // An old click on "Esc Clear" must never become "Esc Quit".
+        if (editing != self.editingFilter()) self.footer.invalidate();
         if (self.reviewing) |index| {
-            // The two dialog buttons share a row. Leave arrows in the
-            // search field to its own editor and result list.
             if (ev == .key and !ev.key.mods.ctrl and !ev.key.mods.alt and !ev.key.mods.shift and
                 self.screen.moveFocus(ev.key.code)) return .redraw;
             if (r.activated == .confirm) self.done[index] = !self.done[index];
             if (r.cancelled or r.activated == .confirm or r.activated == .back) {
                 self.reviewing = null;
+                self.footer.invalidate();
                 return .redraw;
             }
         } else if (r.cancelled) {
-            if (self.search.query().len == 0) return .quit;
+            if (self.search.query().len == 0 and !self.search.rejected) return .quit;
             self.search.reset();
             _ = self.screen.focus(.search);
+            self.footer.invalidate();
             return .redraw;
         } else if (r.activated == .search or r.activated == .review) {
-            // The old button may still be enabled after a failed paste
-            // or a click on results that have just been filtered away.
+            // Both the button and Enter validate the same visible choice.
             self.reviewing = self.search.confirmable();
+            self.footer.invalidate();
         }
         return r.action;
     }
 
-    fn sail(_: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
-        _ = c.text(0, 0, "▂▅█", .{ .fg = glass, .bg = t.bg });
-        _ = c.text(3, 0, "▅▂", .{ .fg = melon, .bg = t.bg });
-    }
-
-    fn summary(self: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
-        var n: usize = 0;
-        for (self.done) |done| n += @intFromBool(done);
-        var buf: [40]u8 = undefined;
-        const label = std.fmt.bufPrint(&buf, "{d} of {d} complete", .{ n, names.len }) catch unreachable;
-        ui.widgets.label(c, label, .left, .{ .fg = t.muted, .bg = t.bg });
-        for (self.done, 0..) |done, i| {
-            const x = i * c.w / names.len;
-            const w = (i + 1) * c.w / names.len - x -| 1;
-            c.fill(.{ .x = x, .y = 1, .w = w, .h = 1 }, if (done) '█' else '─', .{ .fg = if (done) glass else t.edge, .bg = t.bg });
-        }
-    }
-
     // A week of edits for the selected project, Monday through Sunday.
-    fn activity(p: *const Project, c: ui.Canvas, t: Theme, _: bool) void {
+    fn activity(p: *const Project, c: ui.Canvas, t: ui.widgets.Theme, _: bool) void {
         var total: usize = 0;
         for (p.activity) |value| total += value;
         var buf: [24]u8 = undefined;
@@ -102,7 +96,7 @@ const Projects = struct {
         for (p.activity, 0..) |value, i| {
             const x = i * (c.w + 1) / 7;
             const width = (i + 1) * (c.w + 1) / 7 - x - 1;
-            const top = if (value == peak) melon else filter.accent;
+            const top = if (value == peak) t.accent else t.muted;
             const eighths = (height * 8 * value + peak / 2) / peak;
             const base = c.h - 2;
             if (values) {
@@ -120,105 +114,109 @@ const Projects = struct {
         }
     }
 
-    fn hints(self: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
-        const filtered = self.search.query().len != 0;
-        const narrow = c.w < 52;
-        const hint: []const u8 = if (self.reviewing != null)
-            (if (narrow) "←→ Swap  Enter  Esc Cancel" else "←→ Switch  Tab Cycle  Enter Select  Esc Cancel")
-        else if (self.search.rejected or self.search.count == 0)
-            (if (filtered) "Esc Clear  Ctrl+Q Quit" else "↑↓ Move  Esc Quit")
-        else if (self.screen.focused() == .review)
-            "Tab Filter  Enter  Q Quit"
-        else if (narrow)
-            (if (filtered) "↑↓ Move  Enter  Esc Clear" else "↑↓ Move  Enter  Esc Quit")
-        else if (filtered)
-            "↑↓ Move  Enter Review  Esc Clear  Ctrl+Q Quit"
+    fn editingFilter(self: *const Projects) bool {
+        return self.search.query().len != 0 or self.search.rejected;
+    }
+
+    fn hints(self: *Projects, c: ui.Canvas) void {
+        const editing = self.editingFilter();
+        const button = self.screen.focused() == .review;
+        const action = Footer.Action;
+        const quit = action{ .id = .quit, .key = if (button) "Q" else "Ctrl+Q", .label = "Quit", .priority = 1 };
+        const leave = action{ .id = .escape, .key = "Esc", .label = if (editing) "Clear" else "Quit", .priority = 3 };
+        const enter = action{ .id = .enter, .key = "Enter", .label = "Review", .priority = 4 };
+        const move = action{ .key = "↑↓", .label = "Move" };
+        const next = action{ .id = .tab, .key = "Tab", .label = if (button) "Filter" else "Focus" };
+        const can_review = !self.search.rejected and self.search.count != 0;
+        const actions: []const action = if (self.reviewing != null) &.{
+            .{ .key = "←→", .label = "Switch", .compact = "Move" },
+            .{ .id = .enter, .key = "Enter", .label = "Select", .compact = "", .priority = 2 },
+            .{ .id = .escape, .key = "Esc", .label = "Cancel", .priority = 3 },
+        } else if (!can_review) &.{ leave, quit } else if (button)
+            &.{ enter, next, if (editing) leave else quit }
+        else if (editing)
+            &.{ enter, if (self.search.count > 1) move else next, leave, quit }
         else
-            "↑↓ Move  Enter Review  Tab Focus  Esc / Ctrl+Q Quit";
-        const key = ui.Style{ .fg = filter.accent, .bg = t.selected, .attrs = .{ .bold = true } };
-        var parts = std.mem.splitSequence(u8, hint, "  ");
-        var x: usize = 0;
-        while (parts.next()) |part| {
-            const n = std.mem.indexOfScalar(u8, part, ' ') orelse part.len;
-            x += c.text(x, 0, part[0..n], key);
-            x += c.text(x, 0, part[n..], .{ .fg = t.muted, .bg = t.bg }) + 2;
-        }
-        if (c.w >= 68 and self.reviewing == null and !filtered and self.screen.focused() == .search)
-            ui.widgets.label(c, "Type to filter", .right, .{ .fg = t.muted, .bg = t.bg });
+            &.{ enter, move, next, leave };
+        _ = self.footer.draw(c, actions, .{
+            .theme = system.theme,
+            .primary = if (self.reviewing == null and can_review) 0 else null,
+            .keep_gap = true,
+            .trailing = if (self.reviewing == null and editing and can_review and !button) 2 else actions.len - 1,
+        }) catch unreachable;
     }
 
     pub fn draw(self: *Projects, c: ui.Canvas, _: ui.app.Frame) void {
-        if (c.w < 30 or c.h < 9) {
-            // Suspend interaction without losing the preferred focus or
-            // the modal's return target, particularly when Cancel is focused.
+        if (c.w < 30 or c.h < (if (c.w < 36) @as(usize, 9) else 8)) {
+            // Suspend the dialog without losing the current or return focus.
             _ = self.screen.invalidate();
-            c.clear(ink.normal());
-            const hint = if (self.reviewing != null) "Esc cancels review. Resize to 30×14 for details." else "Resize to 30×14 for details. Q to quit.";
-            _ = ui.widgets.paragraph(c, hint, .{ .fg = ink.accent, .bg = ink.bg, .attrs = .{ .bold = true } });
+            self.footer.invalidate();
+            c.clear(system.style(.body, .{}));
+            const hint = if (self.reviewing != null) "Esc cancels review. Resize to 30×9." else "Resize to 30×9. Ctrl+Q quits.";
+            _ = ui.widgets.paragraph(c, hint, system.style(.title, .{}));
             return;
         }
 
         const wide = c.w >= 60;
-        const roomy = wide and c.h >= 17;
-        const margin: usize = if (c.w >= 80) 3 else 1;
-        const inset: usize = if (c.h >= 24) 2 else if (c.h >= 19) 1 else 0;
-        const gap: usize = @intFromBool(c.h >= 17);
-        const rows = c.h - 2 * (inset + gap + 1);
-        const spacious = rows >= 20;
-        const show_next = roomy or (!wide and rows >= 13);
+        const inset = system.inset(c.w);
+        const gap: usize = @intFromBool(wide and c.h >= 17);
+        const rows = c.h - 2 - 2 * gap;
+        const lines: usize = if (c.w < 36) 3 else 2;
+        // In a stack, reserve the whole task and a single action row first.
+        const results = @min(names.len + 1, rows - lines - 2);
+        const spare = rows - results - lines - 2;
+        const show_next = if (wide) rows >= 9 else spare >= 2;
+        const chart_rows = if (wide and c.h >= 17) @min(8, rows - 9) else 0;
         const selected = self.search.selected();
         const i = selected orelse 0;
-        const p = projects[i];
-        const percent = if (self.done[i]) 100 else p.percent;
+        const p = &projects[i];
+        const done = self.done[i];
+        var completed: usize = 0;
+        for (self.done) |value| completed += @intFromBool(value);
         var count_buf: [32]u8 = undefined;
         var status_buf: [48]u8 = undefined;
-        const count = std.fmt.bufPrint(&count_buf, "{d} of {d}{s}", .{ self.search.count, names.len, if (c.w >= 34) @as([]const u8, " projects") else "" }) catch unreachable;
-        const status = std.fmt.bufPrint(&status_buf, "{s}  {d}%", .{ if (self.done[i]) "Complete" else p.status, percent }) catch unreachable;
+        var total_buf: [48]u8 = undefined;
+        const count = if (selected != null) std.fmt.bufPrint(&count_buf, "{d}/{d}", .{ self.search.selection.index + 1, self.search.count }) catch unreachable else "";
+        const status = std.fmt.bufPrint(&status_buf, "{s}  {d}%", .{ if (done) "Complete" else p.status, if (done) 100 else p.percent }) catch unreachable;
+        const total = std.fmt.bufPrint(&total_buf, "{d} of {d} complete", .{ completed, names.len }) catch unreachable;
 
+        const header = V.row(.{}, &.{
+            V.text("Project review").semantic(.title),
+            V.text(count).muted().alignText(.right).fixed(ui.width(count)),
+        });
         const queue = V.column(.{}, &.{
-            V.text("Projects").muted().fixed(@intFromBool(wide)),
-            V.spacer().fixed(@intFromBool(spacious)),
-            V.picker(.search).themed(filter),
-            V.custom(null, self, summary).fixed(if (roomy) 2 else 0),
+            V.picker(.search),
+            V.text(total).muted().fixed(@intFromBool(wide and rows >= 9)),
         });
-        const action = V.button(.review, if (self.done[i]) "Reopen" else "Mark complete").onRelease().disabled(self.search.rejected);
-        // Reserve room for the title, owner, status, three lines of notes and the action.
-        const reserved: usize = if (spacious) 13 else 10;
-        const chart_rows = if (roomy) @min(10, rows - reserved) else 0;
-        const title = V.row(.{}, &.{ V.text(p.name).accent(), V.text(p.owner).muted().alignText(.right).fixed(10) });
-        const details = if (selected == null) V.text("Esc to clear the filter").muted() else V.column(.{}, &.{
-            V.text("Details").muted().fixed(@intFromBool(wide)),
-            V.spacer().fixed(@intFromBool(spacious)),
-            title.fixed(@intFromBool(wide or c.h >= 11)),
+        const state = V.text(status).semantic(if (done) .success else .accent);
+        const details = if (selected == null) V.spacer() else V.column(.{}, &.{
+            V.spacer().fixed(@intFromBool(!wide and spare >= 1)),
             V.row(.{ .gap = 1 }, &.{
-                V.text(status).accent().themed(if (self.done[i]) complete else pending).fixed(17),
-                V.progress(@as(f32, @floatFromInt(percent)) / 100).themed(complete),
+                if (wide) V.text(p.name).semantic(.title) else state,
+                V.text(p.owner).muted().alignText(.right).fixed(10),
             }).fixed(1),
-            V.spacer().fixed(@intFromBool(show_next)),
-            V.text("Next step").muted().fixed(@intFromBool(show_next and !self.done[i])),
-            V.paragraph(if (self.done[i]) "All steps completed." else p.next),
-            V.custom(null, &p, activity).fixed(chart_rows),
-            V.spacer().fixed(@intFromBool(roomy or rows >= 15)),
-            action,
+            state.fixed(@intFromBool(wide)),
+            V.spacer().fixed(@intFromBool(wide and show_next)),
+            V.text("Next step").muted().fixed(@intFromBool(show_next and !done)),
+            V.paragraph(if (done) "All steps completed." else p.next).fixed(lines),
+            V.spacer().fixed(@intFromBool(chart_rows > 0)),
+            V.custom(null, p, activity).fixed(chart_rows),
+            V.spacer(),
+            if (self.search.rejected)
+                V.text("Edit filter to review").semantic(.warning).alignText(.center)
+            else
+                V.button(.review, if (done) "Reopen" else "Mark complete").onRelease(),
         });
-        const body = V.row(.{ .gap = if (wide) 2 else @intFromBool(c.h >= 12), .stack_below = 58 }, &.{
-            queue.flex(2).padding(0, @intFromBool(spacious and wide)),
-            details.flex(3).themed(paper).padding(if (wide) 2 else 1, @intFromBool(spacious)),
-        });
-        const root = V.column(.{ .gap = gap }, &.{
-            V.row(.{}, &.{
-                V.custom(null, self, sail).fixed(if (wide) 6 else 0),
-                V.text("Project review").accent(),
-                V.text(count).muted().alignText(.right).fixed(ui.width(count)),
-            }).fixed(1),
-            body,
-            V.custom(null, self, hints).fixed(1),
-        }).padding(margin, inset);
+        const body = if (wide)
+            V.row(.{ .gap = 3 }, &.{ queue.fixed((c.w - 2 * inset) * 2 / 5), details })
+        else
+            V.column(.{}, &.{ queue.fixed(results), details });
+        const root = V.column(.{ .gap = gap }, &.{ header.fixed(1), body, V.spacer().fixed(1) }).padding(inset, 0);
         self.screen.drawModal(self, c, root, if (self.reviewing) |n| .{
-            .title = "Update project",
+            .title = if (self.done[n]) "Reopen project?" else "Mark complete?",
             .height = 6,
             .body = V.column(.{}, &.{
-                V.text(projects[n].name).accent(),
+                V.text(projects[n].name).semantic(.title),
                 V.text("Changes last until exit.").muted(),
                 V.spacer(),
                 V.row(.{ .gap = 1 }, &.{
@@ -227,6 +225,7 @@ const Projects = struct {
                 }).fixed(1),
             }).padding(1, 0),
         } else null);
+        self.hints(c.view(.{ .x = inset, .y = c.h - 1, .w = c.w - 2 * inset, .h = 1 }));
     }
 };
 
@@ -270,7 +269,7 @@ pub fn main() !void {
         }
         return buf.flush();
     }
-    try ui.run(allocator, &model, .{ .terminal = .{ .standalone = true, .focus = true, .mouse = true } });
+    try ui.run(allocator, &model, .{ .focused_input = true, .terminal = .{ .standalone = true, .mouse = true } });
 }
 
 test "spatial navigation belongs to the dialog and never wraps from Cancel to Complete" {
@@ -307,7 +306,7 @@ test "search, review, cancel, and confirm in a narrow window" {
     try screen.expectContains("38 edits");
     screen.paste("invoice");
     _ = screen.step(0);
-    try screen.expectContains("1 of 6 projects");
+    try screen.expectContains("1/1");
     try screen.expectContains("36 edits");
     try screen.expectContains("In progress  50%");
     try screen.resize(38, 17);
@@ -316,7 +315,7 @@ test "search, review, cancel, and confirm in a narrow window" {
     try screen.expectContains("In progress  50%");
     _ = screen.press(.enter);
     _ = screen.step(0);
-    try screen.expectContains("Update project");
+    try screen.expectContains("Mark complete?");
     _ = screen.press(.escape);
     _ = screen.step(0);
     try std.testing.expect(!model.done[3] and model.screen.focused() == .search);
@@ -327,7 +326,7 @@ test "search, review, cancel, and confirm in a narrow window" {
     try screen.expectContains("Complete  100%");
     _ = screen.press(.escape);
     _ = screen.step(0);
-    try screen.expectContains("6 of 6 projects");
+    try screen.expectContains("1/6");
     try screen.resize(84, 20);
     _ = screen.step(0);
     try screen.expectContains("1 of 6 complete");
@@ -397,7 +396,8 @@ test "mouse, batched input, Unicode and tiny resizes" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("Activity · 7 days");
-    _ = screen.dispatch(.{ .mouse = .{ .x = 6, .y = 6, .kind = .press, .button = .left } });
+    const picker = model.screen.bounds(.search).?;
+    screen.click(picker.x + 2, picker.y + 2);
     try std.testing.expect(model.search.selected() == 1);
     _ = screen.press(.enter);
     _ = screen.press(.down);
@@ -419,7 +419,7 @@ test "mouse, batched input, Unicode and tiny resizes" {
         _ = screen.step(0);
         try std.testing.expect(model.screen.last_error == null);
     }
-    try screen.expectContains("Resize to 30×14");
+    try screen.expectContains("Resize to 30×9");
     try std.testing.expect(model.screen.focused() == null);
     for ([_]usize{ 30, 60, 100 }) |w| {
         try screen.resize(w, 18);
@@ -452,8 +452,9 @@ test "every project keeps its full next step and review action across layout cha
     var model = try init(&storage);
     var screen = try ui.testing.init(std.testing.allocator, &model, 30, 9, .{});
     defer screen.deinit();
-    for ([_]usize{ 30, 59, 60, 84 }) |w| {
-        for (9..28) |h| {
+    for ([_]usize{ 30, 35, 36, 37, 48, 56, 59, 60, 61, 84 }) |w| {
+        const min_height: usize = if (w < 36) 9 else 8;
+        for (min_height..28) |h| {
             try screen.resize(w, h);
             for (projects) |p| {
                 _ = screen.step(0);
@@ -518,6 +519,97 @@ test "a tiny window suspends review, preserves Cancel focus and still allows Esc
     _ = screen.step(0);
     _ = screen.press(.escape);
     _ = screen.step(0);
-    try screen.expectContains("Resize to 30×14");
+    try screen.expectContains("Resize to 30×9");
     try t.expect(model.reviewing == null and !model.done[3]);
+}
+
+test "a narrow review can be opened and cancelled from the visible hints" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(t.allocator, &model, 36, 8, .{ .focused_input = true });
+    defer screen.deinit();
+    _ = screen.step(0);
+    const result = model.screen.bounds(.search).?;
+    try t.expectEqual(@as(usize, 2), result.h);
+    const canvas = screen.renderer.grid.canvas();
+    try t.expect(canvas.get(result.x, result.y).style.attrs.reverse);
+    try t.expectEqual(theme.bg, canvas.get(result.x + 2, result.y).style.bg);
+    try t.expectEqual(theme.selected, canvas.get(result.x + 2, result.y + 1).style.bg);
+    _ = screen.dispatch(.{ .mouse = .{ .x = result.x, .y = result.y + 1, .kind = .press, .button = .wheel_down } });
+    _ = screen.step(0);
+    try screen.expectContains("4/6");
+    try screen.expectContains("Invoice export");
+    _ = screen.dispatch(.{ .mouse = .{ .x = result.x, .y = result.y + 1, .kind = .press, .button = .wheel_up } });
+    _ = screen.step(0);
+    try screen.expectContains("1/6");
+    _ = screen.press(.down);
+    _ = screen.step(0);
+    try screen.expectContains("2/6");
+    try screen.expectContains("Mobile checkout");
+    try screen.clickId(&model.footer, .enter);
+    _ = screen.step(0);
+    try screen.expectContains("Mark complete?");
+    try t.expect(model.reviewing == 1 and model.screen.focused() == .confirm);
+    _ = screen.dispatch(.{ .focus = false });
+    screen.feed("\t\r");
+    _ = screen.dispatch(.{ .focus = true });
+    _ = screen.step(0);
+    try t.expect(model.reviewing == 1 and model.screen.focused() == .confirm);
+    try screen.clickId(&model.footer, .escape);
+    _ = screen.step(0);
+    try t.expect(model.reviewing == null and !model.done[1] and model.search.selected() == 1);
+    try screen.clickId(&model.screen, .review);
+    _ = screen.step(0);
+    try screen.clickId(&model.screen, .confirm);
+    _ = screen.step(0);
+    try screen.expectContains("All steps completed.");
+    try t.expect(model.done[1] and model.screen.focused() == .review);
+    try screen.clickId(&model.footer, .enter);
+    _ = screen.step(0);
+    try screen.expectContains("Reopen project?");
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try t.expect(!model.done[1] and model.search.selected() == 1);
+    try screen.expectContains("Testing  70%");
+}
+
+test "a click on Esc Clear cannot quit after a batched Backspace" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(t.allocator, &model, 56, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    for (names) |name| try screen.expectContains(name);
+    screen.feed("Q");
+    _ = screen.step(0);
+    try screen.expectContains("No matches");
+    try t.expect(model.screen.bounds(.review) == null and model.footer.bounds(.enter) == null);
+    const clear = model.footer.bounds(.escape).?;
+    _ = screen.press(.backspace);
+    screen.click(clear.x, clear.y);
+    _ = screen.step(0);
+    try t.expect(!screen.finished());
+    try screen.expectContains("1/6");
+    screen.paste("bad\ninput");
+    _ = screen.step(0);
+    try screen.expectContains("Edit filter to review");
+    try t.expect(model.search.rejected and model.search.query().len == 0);
+    try t.expectError(error.ControlUnavailable, screen.clickId(&model.screen, .review));
+    try screen.clickId(&model.footer, .escape);
+    _ = screen.step(0);
+    try t.expect(!screen.finished() and !model.search.rejected);
+    try screen.expectContains("Mark complete");
+    screen.paste("invoice");
+    _ = screen.step(0);
+    try screen.expectContains("Tab Focus");
+    try screen.clickId(&model.footer, .tab);
+    _ = screen.step(0);
+    try t.expect(model.screen.focused() == .review and model.search.selected() == 3);
+    try screen.clickId(&model.footer, .escape);
+    _ = screen.step(0);
+    try t.expect(model.screen.focused() == .search and model.search.query().len == 0);
+    try screen.clickId(&model.footer, .escape);
+    try t.expect(screen.finished());
 }

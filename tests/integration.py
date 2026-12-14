@@ -1,5 +1,6 @@
-"""Linux x86-64 release smoke tests. Run with python3 tests/integration.py -v."""
+"""Linux x86-64 release smoke tests. Add --prefix zig-out to exercise a local build."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,8 @@ class TerminalTest(unittest.TestCase):
         env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor",
                    NO_COLOR="" if color else "1", REDUCE_MOTION="0",
                    TIDAL_REDUCED_MOTION="0" if name == "demo" else "1")
+        if self.launcher:
+            self.assertEqual(self.bin_dir, BIN, "demo.sh runs the distribution. Use --prefix for a local build.")
         command = ["sh", self.launcher, name] if self.launcher else [binary]
         self.proc = subprocess.Popen(
             [*command, *args], cwd=self.cwd, env=env,
@@ -300,16 +303,16 @@ class ReleaseTests(TerminalTest):
         self.assertTrue(json.loads(self.proc.stdout.read())["mentions"])
 
     def test_projects(self):
-        self.start("projects", "Project review", "Resize to 30×14")
+        self.start("projects", "Project review", "Resize to 30×9")
         self.command(paste("日本"), "日本語ガイド")
         self.expect("Editing  60%")
-        self.command(b"\r", "Update project")
+        self.command(b"\r", "Mark complete?")
         self.resize(24, 6)
-        self.expect("Resize to 30×14")
+        self.expect("Resize to 30×9")
         self.resize(31, 16)
-        self.expect("Update project")
+        self.expect("Mark complete?")
         self.command(b"\t\r", "Editing  60%")
-        self.command(b"\r", "Update project")
+        self.command(b"\r", "Mark complete?")
         self.command(b"\r", "Complete  100%")
         self.command(b"Q", "No matches")
         self.finish(b"\x11")
@@ -402,4 +405,10 @@ class ReleaseTests(TerminalTest):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--prefix", type=Path)
+    options, args = parser.parse_known_args()
+    if options.prefix is not None:
+        ReleaseTests.bin_dir = options.prefix.resolve() / "bin"
+        ReleaseTests.launcher = None
+    unittest.main(argv=[sys.argv[0], *args])

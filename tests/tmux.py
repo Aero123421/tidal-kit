@@ -68,21 +68,21 @@ def resize_burst(run, expect, start):
 
 def projects(path):
     with pane(shlex.quote(str(path.resolve()))) as (run, expect):
-        start = expect("6 of 6 projects", "Release notes", "Type to filter")
+        start = expect("1/6", "Release notes", "Filter")
         monochrome(run)
         resize_burst(run, expect, start)
         run("send-keys", "-l", "日本")
-        expect("1 of 6 projects", "日本語ガイド", "Editing  60%")
+        expect("1/1", "日本語ガイド", "Editing  60%")
         run("send-keys", "Enter")
-        expect("Update project")
+        expect("Mark complete?")
         run("resize-window", "-x", "24", "-y", "7")
         expect("Resize to")
         run("resize-window", "-x", "30", "-y", "14")
-        expect("Update project", "日本語ガイド", "Cancel")
+        expect("Mark complete?", "日本語ガイド", "Cancel")
         for width, height in [(66, 16), (42, 18), (80, 22), (24, 7)] * 3:
             run("resize-window", "-x", str(width), "-y", str(height))
         run("resize-window", "-x", "92", "-y", "24")
-        expect("Update project", "Hana Ito", "Cancel")
+        expect("Mark complete?", "Hana Ito", "Cancel")
         run("send-keys", "Enter")
         expect("Complete  100%", "Reopen", "Activity")
         # Closing the dialog returns focus to the editable filter.

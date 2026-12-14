@@ -46,6 +46,7 @@ zig build docs
 python3 tests/compat.py
 python3 tests/portable_outputs.py
 python3 tests/projects.py
+python3 tests/integration.py --prefix zig-out
 python3 tests/terminal_io.py --prefix zig-out
 python3 tests/commands.py zig-out/bin/commands
 ```
