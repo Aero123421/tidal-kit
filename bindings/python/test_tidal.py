@@ -19,6 +19,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    Bezier, Transition, TransitionSample, FrameInfo,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
+                   Hint, HintSpan, HintLayout, measure_hints,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
@@ -29,6 +30,85 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Slider, SliderResult)
+
+
+class TestHints(unittest.TestCase):
+    hints = [Hint("F1", "Help", ""), Hint("海", "Open", "", 10), Hint("q", "Quit")]
+
+    def test_priority_and_compact_fallback(self):
+        hidden = HintSpan(0, 0, False)
+        self.assertEqual(measure_hints(self.hints, 2),
+                         HintLayout(1, 2, (hidden, HintSpan(0, 2, True), hidden)))
+        self.assertEqual(measure_hints(self.hints, 1).shown, 0)
+        self.assertEqual(measure_hints([Hint("q", "Quit")], 1).shown, 0)
+        self.assertEqual(measure_hints([Hint("q", "Quit", "")], 1).shown, 1)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 1).hit(0), 0)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 10, gap=0).width, 3)
+        self.assertEqual(measure_hints([Hint("a"), Hint("b")], 10, gap=0xFFFFFFFF).width, 10)
+        for width in range(26):
+            for align in ("left", "center", "right"):
+                with Tidal(26, 1) as ui:
+                    expected = measure_hints(self.hints, width, align=align)
+                    self.assertEqual(ui.hints(0, 0, width, iter(self.hints), align=align), expected)
+
+    def test_pressed_style_retains_local_hit_ranges(self):
+        with Tidal(16, 3) as ui:
+            ui.fill(0, 0, 16, 3, ".")
+            pane = ui.view(2, 1, 12, 2)
+            geom = pane.hints(1, 0, 24, self.hints, theme=Theme.DUSK)
+            self.assertEqual(geom, HintLayout(2, 11, (HintSpan(0, 2, True),
+                                                      HintSpan(4, 7, False), HintSpan(0, 0, False))))
+            self.assertEqual(ui.snapshot().splitlines(), ["." * 16, "...F1  海 Open..", "." * 16])
+            self.assertEqual(ui.cell_at(7, 1).fg, Theme.DUSK.fg)
+            self.assertEqual(ui.cell_at(10, 1).fg, Theme.DUSK.muted)
+            self.assertEqual(pane.hints(1, 0, 24, self.hints, pressed=1, key_fg=1, key_bg=2,
+                                        key_attrs=Attr.DIM, label_fg=3, label_bg=4, label_attrs=0), geom)
+            held = Attr.REVERSE | Attr.UNDERLINE
+            self.assertEqual(ui.cell_at(7, 1), Cell("海", 2, 1, 2, held | Attr.DIM))
+            self.assertEqual(ui.cell_at(10, 1), Cell("O", 1, 3, 4, held))
+            self.assertEqual(ui.hints(0, 3, 10, self.hints).shown, 0)
+            self.assertEqual(pane.hints(1, 0, 11, []), HintLayout(0, 0, ()))
+            self.assertEqual(ui.snapshot().splitlines()[1], "..." + " " * 11 + "..")
+        self.assertEqual([geom.hit(i) for i in (-1, 0, 1, 2, 3, 4, 5, 10, 11)],
+                         [None, 0, 0, None, None, 1, 1, 1, None])
+        with self.assertRaises(TypeError):
+            geom.hit(False)
+
+    def test_unicode_and_borrowed_text(self):
+        with Tidal(7, 1) as ui:
+            hints = [Hint("👩‍💻", "日本語", "e\u0301")]
+            geom = ui.hints(0, 0, 7, hints, align="right")
+            self.assertEqual(geom.spans, (HintSpan(3, 4, True),))
+            self.assertEqual(ui.snapshot(), "   👩‍💻 e\u0301")
+            self.assertIsNone(geom.hit(2))
+            self.assertEqual(geom.hit(4), 0)
+            self.assertEqual(measure_hints([Hint("a")] * 64, 8192).shown, 64)
+
+            def resize():
+                yield Hint("q", "Quit")
+                ui.resize(8, 2)
+
+            with self.assertRaises(RuntimeError):
+                ui.view(0, 0, 7, 1).hints(0, 0, 7, resize())
+
+    def test_invalid_hints_never_replace_the_row(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for items in ([Hint("a")] * 65, ["q"], [Hint("F1", compact=False)], [Hint("q", b"Quit")],
+                          [Hint("q", priority=True)], [Hint("q", priority=256)], [Hint("q", priority=-1)],
+                          [Hint("q", "x" * (1 << 20))], [Hint("\ud800")]):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hints(0, 0, 8, items)
+            for options in (dict(pressed=True), dict(pressed=3), dict(pressed=-1), dict(gap=True),
+                            dict(gap=-1), dict(align="end"), dict(label_fg=-1), dict(key_bg=1 << 24),
+                            dict(key_attrs=64), dict(label_attrs=False)):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hints(0, 0, 8, self.hints, **options)
+            self.assertEqual(ui.snapshot(), "original")
+            with self.assertRaises(ValueError):
+                measure_hints([], 8193)
+            with self.assertRaises(TypeError):
+                measure_hints([], True)
 
 
 class TestCanvas(unittest.TestCase):
@@ -1997,7 +2077,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
-                            "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown",
+                            "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_diff_find", "tidal_diff_draw_dusk",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
@@ -2016,6 +2096,10 @@ class TestCellImages(unittest.TestCase):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)
             with DiffView("") as diff, Tidal(16, 1) as ui:
+                with self.assertRaisesRegex(NotImplementedError, "shortcut hints"):
+                    ui.hints(0, 0, 16, [])
+                with self.assertRaisesRegex(NotImplementedError, "shortcut hints"):
+                    measure_hints([Hint("q")], 16)
                 with self.assertRaisesRegex(NotImplementedError, "Markdown"):
                     ui.markdown(0, 0, 16, 1, "test")
                 with self.assertRaisesRegex(NotImplementedError, "diff.find"):

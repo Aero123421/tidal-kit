@@ -103,6 +103,25 @@ with Tidal(12, 3) as ui:
 - On a view or the full screen, `restyle(x, y, width, height, *, fg=None, bg=None, opacity=255, add=0, remove=0)` skips partial glyphs and pending image cells. It preserves the text cursor. Omitted colors stay unchanged. Opacity from 0 to 255 affects colors only. Attributes are removed before adding. Repaint the base before repeating a translucent overlay.
 - Recreate views after resizing. A view expires when its screen closes or its `App` or `TestScreen` draw callback returns. Keep the `bounds` tuple if you need coordinates later. Accessing an expired view raises `RuntimeError`.
 
+## Fit keyboard shortcuts in one row
+
+```python
+from tidal import Hint, Tidal, measure_hints
+
+items = [Hint("Enter", "Open", "", 10), Hint("?", "Help"), Hint("q", "Quit", "")]
+with Tidal(10, 1) as ui:
+    row = ui.hints(1, 0, 8, items, pressed=2)
+    assert row == measure_hints(items, 8)
+    assert ui.snapshot() == " Enter  q "
+    assert row.hit(7) == 2 and row.hit(5) is None
+```
+
+On a screen or canvas, `hints(x, y, width, items)` replaces one row. Higher `priority` (0–255) fits first, with earlier entries winning ties. Visible hints keep their original order. Set `compact` to a shorter label, `""` to allow a bare key or `None` to require the full label. The preferred `gap` defaults to two cells and can shrink to one. Both functions accept `align="left"`, `"center"` or `"right"`. Use up to 64 hints and 1 MiB of UTF-8 text in total.
+
+`row.shown` counts visible hints. `row.width` includes gaps and excludes alignment padding. Each original item has a span with local `x`, `width` (zero when hidden) and `compact`. For clicks, check the screen row and call `row.hit(event.x - origin_x)` using the absolute start of the hints area. This returns an original zero-based index or `None`. Recompute on resize and cancel a pending click if its target moves or changes.
+
+The caller handles input. Pass `pressed=index` for feedback without moving hints. Use `theme=...` or supply `key_fg`, `key_bg`, `key_attrs`, `label_fg`, `label_bg` and `label_attrs` individually.
+
 ## Color a reading and scroll its details
 
 ```python

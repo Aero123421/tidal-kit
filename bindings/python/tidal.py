@@ -27,6 +27,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
+           "Hint", "HintSpan", "HintLayout", "measure_hints",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
@@ -129,6 +130,8 @@ def _load(path):
         bind("label_style", u, p, p, b, u, u, u, u, u)
     if hasattr(lib, "tidal_markdown"):
         bind("markdown", u, p, p, b, u, u, p)
+    if hasattr(lib, "tidal_hints"):
+        bind("hints", u, p, p, p, u, p, p)
     if hasattr(lib, "tidal_draw_rgb"):
         bind("draw_rgb", u, p, u, u, u, u, p, u, u, u, u, u, u)
     if hasattr(lib, "tidal_batch"):
@@ -454,6 +457,106 @@ def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int]
         data, len(data), _uint(width, 8192), limit, _wrap(wrap)))
 
 
+@dataclass(frozen=True)
+class Hint:
+    """A shortcut and its label. An empty compact label allows a bare key."""
+    key: str
+    label: str = ""
+    compact: Optional[str] = None
+    priority: int = 0
+
+
+class HintSpan(NamedTuple):
+    """Local cell range in a hints row. Width zero means hidden."""
+    x: int
+    width: int
+    compact: bool
+
+
+class HintLayout(NamedTuple):
+    """Immutable geometry in declaration order. Width includes gaps but excludes padding."""
+    shown: int
+    width: int
+    spans: tuple[HintSpan, ...]
+
+    def hit(self, column: int) -> Optional[int]:
+        """Return the original item index or None in gaps, padding or outside the row."""
+        if type(column) is not int:
+            raise TypeError("Expected an integer column")
+        for index, span in enumerate(self.spans):
+            if span.x <= column < span.x + span.width:
+                return index
+        return None
+
+
+class _HintData(C.Structure):
+    _fields_ = [("key", C.c_char_p), ("key_len", C.c_uint32),
+                ("label", C.c_char_p), ("label_len", C.c_uint32),
+                ("compact", C.c_char_p), ("compact_len", C.c_uint32), ("priority", C.c_uint32)]
+
+
+def _hint_items(items):
+    if isinstance(items, (str, bytes)):
+        raise TypeError("Expected an iterable of hints")
+    chosen = tuple(islice(items, 65))
+    if len(chosen) > 64:
+        raise ValueError("Expected at most 64 hints")
+    remaining = _MAX
+
+    def encode(value):
+        nonlocal remaining
+        if type(value) is not str:
+            raise TypeError("Expected a string for hint text")
+        data = _encode(value, remaining)
+        remaining -= len(data)
+        return data
+
+    # ctypes retains the encoded bytes on the array. b"" stays distinct from NULL.
+    rows = (_HintData * len(chosen))()
+    for row, item in zip(rows, chosen):
+        if not isinstance(item, Hint):
+            raise TypeError("Expected a Hint")
+        key, label = encode(item.key), encode(item.label)
+        compact = item.compact
+        row.key, row.key_len = key, len(key)
+        row.label, row.label_len = label, len(label)
+        if compact is not None:
+            short = encode(compact)
+            row.compact, row.compact_len = short, len(short)
+        row.priority = _uint(item.priority, 255)
+    return rows
+
+
+def _hint_layout(lib, ui, rect, rows, gap, align, pressed=None,
+                 key_fg=0, key_bg=0, key_attrs=0, label_fg=0, label_bg=0, label_attrs=0):
+    if not hasattr(lib, "tidal_hints"):
+        raise NotImplementedError("Rebuild Tidal for shortcut hints")
+    if type(align) is not str or align not in _ALIGNMENTS:
+        raise ValueError("Expected 'left', 'center' or 'right'")
+    held = 0 if pressed is None else _uint(pressed) + 1
+    if held > len(rows):
+        raise ValueError("Pressed hint index outside the row")
+    style = (C.c_uint32 * 9)(_uint(gap, 0xFFFFFFFF), _ALIGNMENTS.index(align), held,
+                             _rgb(key_fg), _rgb(key_bg), _attrs(key_attrs),
+                             _rgb(label_fg), _rgb(label_bg), _attrs(label_attrs))
+    out = ((C.c_uint32 * 3) * len(rows))()
+    shown = lib.tidal_hints(None if ui is None else ui._ctx, rect, rows, len(rows), style, out)
+    if shown == 0xFFFFFFFF:
+        raise ValueError("Tidal rejected shortcut hints")
+    spans = tuple(HintSpan(x, w, bool(compact)) for x, w, compact in out)
+    end = max((s.x + s.width for s in spans), default=0)
+    start = next((s.x for s in spans if s.width), 0)
+    return HintLayout(shown, end - start, spans)
+
+
+def measure_hints(items: Iterable[Hint], width: int, *, gap: int = 2,
+                  align: Literal["left", "center", "right"] = "left",
+                  library: _Library = None) -> HintLayout:
+    """Lay out a row in at most 8192 cells without a screen."""
+    rect = (C.c_uint32 * 4)(0, 0, _uint(width, 8192), 1)
+    return _hint_layout(_library(library), None, rect, _hint_items(items), gap, align)
+
+
 class FrameInfo(NamedTuple):
     """Monotonic time and preferences for one draw."""
     seconds: float
@@ -511,6 +614,22 @@ class _Controls:
         if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
                                            _rgb(fg), _rgb(bg), _attrs(attrs)):
             raise ValueError("Tidal rejected label")
+
+    def hints(self, x: int, y: int, width: int, items: Iterable[Hint], *, gap: int = 2,
+              align: Literal["left", "center", "right"] = "left", pressed: Optional[int] = None,
+              theme: Optional["Theme"] = None, key_fg: Optional[int] = None,
+              key_bg: Optional[int] = None, key_attrs: int = Attr.BOLD, label_fg: Optional[int] = None,
+              label_bg: Optional[int] = None, label_attrs: int = 0) -> HintLayout:
+        """Replace one row and return local hit ranges. Pressed is a zero-based item index."""
+        self._ctx
+        rows = _hint_items(items)
+        colors = _colors(theme)
+        bg, fg, muted = (Theme.bg, Theme.fg, Theme.muted) if colors is None else colors[:3]
+        rect = self._rect(x, y, width, 1)
+        return _hint_layout(self._lib, self, rect, rows, gap, align, pressed,
+                            fg if key_fg is None else key_fg, bg if key_bg is None else key_bg,
+                            key_attrs, muted if label_fg is None else label_fg,
+                            bg if label_bg is None else label_bg, label_attrs)
 
     def markdown(self, x: int, y: int, width: int, height: int, text: _Text, *,
                  offset: int = 0, theme: Optional["Theme"] = None) -> int:
