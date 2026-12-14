@@ -174,6 +174,29 @@ with Field("sea") as search, Focus() as focus, Tidal(16, 2) as ui:
 
 Pointer-only regions participate in `hit()` and `bounds()`. They skip Tab navigation, reject `focus.set()` and never receive keyboard activation. Set `capture=True` for held feedback and release-inside confirmation. A change of keyboard owner, a modal switch or motion with no button down cancels the gesture.
 
+### Navigate a toolbar with arrow keys
+
+`route()` leaves arrows available to editors, sliders and other controls. Call `move_focus(event.code)` only when the focused control delegates the key to navigation. For example, let two toolbar buttons share unmodified Left and Right.
+
+```python
+from tidal import Focus, KeyEvent, Region, Tidal
+
+with Focus() as focus, Tidal(18, 1) as ui:
+    focus.sync(ui, [Region(1, 0, 0, 8, 1), Region(2, 10, 0, 8, 1)])
+
+    def navigate(event):
+        route = focus.route(event)
+        if route.target in (1, 2) and event in (KeyEvent("left"), KeyEvent("right")):
+            return focus.move_focus(event.code)
+        return False
+
+    assert focus.neighbor("right") == 2 and focus.current == 1
+    moved = navigate(KeyEvent("right"))
+    assert moved and focus.current == 2
+```
+
+`neighbor(code)` previews an eligible ID or `None` within the current scope. It uses the last synced, clipped rectangles and prefers aligned targets beyond the requested edge. Navigation never wraps. Redraw when `move_focus` returns `True`.
+
 ## Color a reading and scroll its details
 
 ```python

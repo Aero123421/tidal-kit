@@ -3111,6 +3111,7 @@ def _widget_api(lib, kind):
         bind("pressed", u, p, optional=True)
         bind("confirmed", u, p, optional=True)
         bind("set", u, p, u)
+        bind("neighbor", u, p, u, optional=True)
         bind("bounds", u, p, u, p)
         bind("event", u, p, p, p)
         return api
@@ -3906,6 +3907,21 @@ class Focus(_Owned):
             return False
         self._remember(control_id)
         return True
+
+    def neighbor(self, code: str) -> Optional[int]:
+        """Preview the next eligible ID for an arrow key without moving focus."""
+        if not isinstance(code, str):
+            raise TypeError("Expected a KeyEvent code string")
+        try:
+            key = _KEYS.index(code)
+        except ValueError:
+            raise ValueError(f"Unknown key code: {code!r}") from None
+        return self._api.neighbor(self._ctx, key) or None
+
+    def move_focus(self, code: str) -> bool:
+        """Move to the arrow-key neighbor, returning False at an edge or for other keys."""
+        target = self.neighbor(code)
+        return target is not None and self.set(target)
 
     def bounds(self, control_id: int) -> Optional[tuple[int, int, int, int]]:
         """Return clipped (x, y, width, height), or None if inactive."""

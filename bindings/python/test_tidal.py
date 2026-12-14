@@ -2314,7 +2314,8 @@ class TestCellImages(unittest.TestCase):
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
-                            "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
+                            "tidal_focus_invalidate", "tidal_focus_neighbor",
+                            "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_revision", "tidal_textarea_modified",
                             "tidal_textarea_mark_saved", "tidal_textarea_find",
@@ -2368,6 +2369,8 @@ class TestCellImages(unittest.TestCase):
                 focus.sync(ui, [Region(1, 0, 0, 8, 1)])
                 with self.assertRaisesRegex(NotImplementedError, "focus.invalidate"):
                     focus.invalidate()
+                with self.assertRaisesRegex(NotImplementedError, "focus.neighbor"):
+                    focus.move_focus("right")
                 self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             with Picker(["one"]) as picker:
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
@@ -3225,6 +3228,53 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_neighbor_is_opt_in_and_uses_clipped_geometry(self):
+        with Focus() as focus, Tidal(16, 5) as ui:
+            self.assertIsNone(focus.neighbor("up"))
+            regions = [Region(1, 0, 1, 4, 1), Region(2, 4, 2, 2, 1),
+                       Region(3, 4, 1, 2, 1, disabled=True), Region(4, 6, 1, 2, 1, pointer_only=True),
+                       Region(5, 12, 1, 10, 1), Region(6, 12, 3, 4, 1)]
+            self.assertEqual(focus.sync(ui, regions), 1)
+            event = KeyEvent("right")
+            self.assertEqual(focus.route(event).target, 1)
+            self.assertEqual(focus.neighbor(event.code), 5)  # Aligned beats a closer diagonal.
+            self.assertEqual(focus.current, 1)
+            self.assertTrue(focus.move_focus(event.code))
+            self.assertEqual(focus.current, 5)
+            self.assertFalse(focus.move_focus("right"))
+            self.assertFalse(focus.move_focus("tab"))
+            self.assertEqual(focus.current, 5)
+            self.assertEqual(focus.neighbor("down"), 6)
+            self.assertTrue(focus.move_focus("down"))
+            self.assertTrue(focus.move_focus("up"))
+            self.assertTrue(focus.move_focus("left"))
+            self.assertEqual(focus.current, 1)
+            with self.assertRaisesRegex(ValueError, "Unknown key code"):
+                focus.neighbor("diagonal")
+            with self.assertRaises(TypeError):
+                focus.move_focus(event)
+            focus.invalidate()
+            self.assertIsNone(focus.neighbor("right"))
+            self.assertFalse(focus.move_focus("right"))
+        with self.assertRaises(RuntimeError):
+            focus.neighbor("right")
+
+    def test_neighbor_respects_modal_scope_and_retires_pending_paste(self):
+        root = [Region(1, 4, 0, 4, 1)]
+        dialog = [Region(2, 0, 0, 4, 1, modal=True), Region(3, 8, 0, 4, 1, modal=True)]
+        with Focus() as focus, Tidal(12, 1) as ui:
+            focus.sync(ui, root)
+            self.assertEqual(focus.sync(ui, root + dialog, modal=True), 2)
+            decoder = Decoder()
+            decoder.feed(b"\x1b[200~pending")
+            self.assertTrue(focus.move_focus("right"))
+            self.assertEqual(focus.current, 3)
+            self.assertTrue(focus.move_focus("left"))
+            paste, = decoder.feed(b"\x1b[201~")
+            self.assertIsNone(focus.route(paste).target)
+            self.assertEqual(focus.sync(ui, root), 1)
+            self.assertIsNone(focus.neighbor("right"))
+
     def test_pointer_only_hint_keeps_editor_active(self):
         with Focus() as focus, Field("sea") as field, Tidal(12, 3) as ui:
             span, = ui.hints(0, 2, 12, [Hint("F1", "Help")]).spans
