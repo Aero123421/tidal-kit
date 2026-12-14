@@ -8,9 +8,9 @@ on:
         options: [linux-x64, linux-arm64, macos-arm64, windows-x64]
         required: true
       mode:
-        description: Image streaming requires a POSIX PTY
+        description: Images require a POSIX PTY. Interactive editing requires Linux.
         type: choice
-        options: [text, images, session]
+        options: [text, images, session, interactive]
         required: true
       minutes:
         description: Minutes in one continuous process
@@ -29,6 +29,10 @@ jobs:
       - name: Check requested mode
         if: inputs.mode == 'images' && runner.os == 'Windows'
         run: throw 'The image stream check requires a POSIX PTY. Select text on Windows.'
+      - name: Check availability of the process sampler
+        if: inputs.mode == 'interactive' && runner.os != 'Linux'
+        shell: python
+        run: raise SystemExit("Interactive editing samples /proc. Select a Linux target.")
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -39,6 +43,12 @@ jobs:
         with:
           node-version: '24'
       - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
+      - name: Use the pinned Zig compiler for shell and Python scripts
+        shell: python
+        run: |
+          import os, pathlib, ziglang
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
+              print(pathlib.Path(ziglang.__file__).parent, file=output)
       - run: python -m ziglang build test test-apps native apps wasm pixels -Doptimize=ReleaseSafe --summary all
       - name: Verify the selected host and native binaries
         env:
@@ -62,6 +72,7 @@ jobs:
               "text": [sys.executable, "-m", "ziglang", "build", "soak", "-Doptimize=ReleaseSafe", "--"],
               "images": [sys.executable, "tests/platform_images.py", "--seconds"],
               "session": ["node", "bench/session.mjs", "--seconds"],
+              "interactive": [sys.executable, "-I", "bench/interactive.py", "--rate", "25", "--progress", "--seconds"],
           }
           duration = {"15": 900, "60": 3600, "240": 14400}[os.environ["MINUTES"]]
           start = time.monotonic()

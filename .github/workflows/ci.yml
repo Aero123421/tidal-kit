@@ -41,8 +41,11 @@ jobs:
           node-version: '24'
       - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
       - name: Use the pinned Zig compiler for shell and Python scripts
-        if: runner.os != 'Windows'
-        run: python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+        shell: python
+        run: |
+          import os, pathlib, ziglang
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
+              print(pathlib.Path(ziglang.__file__).parent, file=output)
       - run: python tools/versions.py
       - run: python -I tests/rebuild.py
       - run: python -I tests/zig_selector.py -v

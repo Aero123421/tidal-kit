@@ -63,7 +63,7 @@ python tests/platform_images.py --seconds 60
 
 [画像ストリーム試験](../tests/platform_images.py) は 1 プロセスの Studio を擬似端末で動かし、原則 2 fps で複数のシーンを切り替え、画面サイズを変えます。Kitty の送信データを読み、各転送の Base64、zlib、RGB の長さを確認し、処理済みのフレームを破棄します。最後に Q で終了し、termios を確認します。画面全体の画素一致は Studio の初回フレーム試験で扱います。ネットワークの遅延や実際の端末エミュレータの応答時間は含みません。
 
-[通常 CI](../.github/workflows/ci.yml) の短い試験とは別に、[手動の連続試験](../.github/workflows/endurance.yml) では OS、試験の種類、15・60・240 分のいずれかを選びます。Windows は文字描画のみです。Linux ARM64 には対応ランナーが必要です。ワークフローは配布や公開を行いません。
+[通常 CI](../.github/workflows/ci.yml) の短い試験とは別に、[手動の連続試験](../.github/workflows/endurance.yml) では OS、試験の種類、15・60・240 分のいずれかを選びます。文字描画とセッション再生は全対象で選択できます。画像転送は POSIX、[入力・編集・非同期保存](../bench/interactive.py) は `/proc` を使うため Linux が対象です。Linux ARM64 には対応ランナーが必要です。ワークフローは配布や公開を行いません。
 
 さらに長い連続運転には持続時間を確保できるホストを利用します。以下は 72 時間を指定する例です。それぞれ独立した試験で、複数回の短い試験は連結しません。
 
