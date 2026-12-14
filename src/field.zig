@@ -455,3 +455,28 @@ test "host selection validates before cancelling and cannot accept stale text" {
     try t.expectEqual(Result.edited, f.insert("岸"));
     try t.expectEqualStrings("海岸", f.submission().?);
 }
+
+test "ZWNJ at the insertion boundary belongs to the preceding Arabic letter" {
+    const word = "می\u{200c}خواهم";
+    var buf: [2 * word.len]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("میخواهم"));
+    try f.selectBytes("می".len, "می".len);
+    try t.expectEqual(Result.edited, f.handle(typeChar(0x200c)));
+    try t.expectEqualStrings(word, f.submission().?);
+    try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .left } }));
+    try t.expectEqual("م".len, f.editor.cursor);
+    try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .right } }));
+    try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .backspace } }));
+    try t.expectEqualStrings("مخواهم", f.value());
+    try t.expectEqual(Result.edited, try pasteText(&f, "ی\u{200c}"));
+    try t.expectEqualStrings(word, f.value());
+    try f.selectBytes(0, word.len);
+    for ([_][]const u8{ "\u{200c}", "a\u{200c}", "ی\u{200c}\u{200c}", "ی\u{202e}", word ++ "+" }) |bad| {
+        try t.expectEqual(Result.rejected, try pasteText(&f, bad));
+        try t.expectEqualStrings(word, f.selected());
+        try t.expect(f.submission() == null);
+    }
+    try t.expectEqual(Result.edited, try pasteText(&f, word));
+    try t.expectEqualStrings(word, f.submission().?);
+}

@@ -631,3 +631,25 @@ test "indexed colors match a full xterm palette search including ties" {
     var prng = std.Random.DefaultPrng.init(0);
     for (0..1024) |_| try Reference.verify(prng.random().int(u24));
 }
+
+test "ZWNJ survives clipped snapshots and ANSI repaint without an extra cell" {
+    const t = std.testing;
+    const joined = "می\u{200c}";
+    var r = try Renderer.init(t.allocator, 2, 1);
+    defer r.deinit();
+    var buf: [256]u8 = undefined;
+    var out = std.io.fixedBufferStream(&buf);
+    try t.expectEqual(2, r.canvas().text(0, 0, joined ++ "خواهم", .{}));
+    try t.expectEqualStrings(joined, buf[0..@import("snapshot.zig").copy(&r.grid, &buf)]);
+    const stats = try r.present(out.writer());
+    try t.expectEqual(2, stats.glyphs);
+    try t.expect(std.mem.indexOf(u8, out.getWritten(), joined) != null);
+    out.reset();
+    _ = r.canvas().text(0, 0, "می", .{});
+    try t.expectEqual(1, (try r.present(out.writer())).glyphs);
+    try t.expect(std.mem.indexOf(u8, out.getWritten(), "\u{200c}") == null);
+    out.reset();
+    _ = r.canvas().text(0, 0, "x\u{200c}", .{});
+    _ = try r.present(out.writer());
+    try t.expect(std.mem.indexOf(u8, out.getWritten(), "x�") != null);
+}

@@ -7,6 +7,7 @@ Use terminal columns for layout and UTF-8 byte offsets for slicing. A single ste
 | `A` | 1 | 1 | 1 |
 | `И` + U+0306 (Cyrillic short I) | 4 | 1 | 1 |
 | `ب` + U+0651 + U+064E (Arabic marks) | 6 | 1 | 1 |
+| `می‌خواهم` (Persian with U+200C) | 17 | 7 | 7 |
 | `कु` (nonspacing vowel) | 6 | 1 | 1 |
 | `कि` (spacing vowel) | 6 | 2 | 2 |
 | `한` (U+D55C) | 3 | 2 | 1 |
@@ -43,7 +44,8 @@ test "select the whole Korean syllable" {
 
 - Tidal uses Unicode 15.0 width and mark data. East Asian ambiguous characters count as one column. Modern conjoining Hangul initials and vowels, with an optional final, count as one wide glyph. A precomposed syllable without a final can also absorb a final. Compatibility jamo and historical clusters have no such rule.
 - The iterator groups nonspacing and enclosing marks with a base. Spacing vowel signs and consonants in Indic conjuncts can take separate steps. Tidal keeps logical order. Arabic shaping, right-to-left visual order and font coverage depend on the display environment. Test on the terminals your users run.
-- Isolated nonspacing marks, unpaired zero-width joiners, zero-width non-joiners (U+200C), bidi controls and tag characters display as U+FFFD. Each malformed UTF-8 byte also produces a replacement. The [Zig editor](EDITOR.md) rejects malformed input and unsupported controls, including U+200C used in Persian. Use its line and column methods for tabs and line endings.
+- In `می‌خواهم`, the zero-width non-joiner (ZWNJ, U+200C) belongs to the preceding Persian letter. One ZWNJ may follow an Arabic-script letter in the Arabic, Supplement or Extended-A/B blocks, with up to two intervening combining marks. It can end the current input while you type. Cursor motion and Backspace treat the letter and its suffix as one unit.
+- Unattached or repeated ZWNJ, isolated nonspacing marks, unpaired zero-width joiners, bidi controls and tag characters display as U+FFFD. Each malformed UTF-8 byte also produces a replacement. The [Zig editor](EDITOR.md) rejects malformed input, unsupported controls and ZWNJ that cannot attach within the glyph's capacity. Use its line and column methods for tabs and line endings.
 - Each glyph has one base and three continuation tokens. Selected emoji pairs and triples fit in a single token. The upper bound is ten scalars. Use `ui.unicode.max_glyph_bytes` (40 bytes) to size a lookahead buffer. Longer sequences and combinations that cannot be packed split into multiple units. The iterator implements a bounded subset of [Unicode grapheme segmentation](https://www.unicode.org/reports/tr29/). Terminals can also disagree about the width of joined emoji.
 
 When reading raw cell data, stop at the first zero token. Call `ui.unicode.expand(token)` and read its up to three nonzero scalars in order. The older `unpack(token)` has two output slots and returns U+FFFD for a triple. The built-in renderer and snapshot writers use `expand`.

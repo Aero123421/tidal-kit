@@ -569,3 +569,46 @@ test "failed search and marking saved preserve an in-flight paste, a hit cancels
     try t.expectEqualStrings("sea!", area.text());
     try t.expectEqualStrings("sea", area.selected());
 }
+
+test "Persian ZWNJ survives typed input, paste, glyph selection, undo and redo" {
+    const word = "می\u{200c}خواهم";
+    var area = try TextArea.init(t.allocator, "", word.len);
+    defer area.deinit();
+    var chars = (try std.unicode.Utf8View.init(word)).iterator();
+    while (chars.nextCodepoint()) |cp| {
+        try t.expectEqual(Result.edited, try area.handle(.{ .key = .{ .code = .char, .cp = cp } }));
+    }
+    try t.expectEqualStrings(word, area.text());
+    try t.expectEqual(7, area.state().column);
+    try area.selectBytes("می".len, "می\u{200c}".len);
+    try t.expectEqualStrings("ی\u{200c}", area.selected());
+    try t.expectEqual(Result.edited, try area.handle(.{ .key = .{ .code = .backspace } }));
+    try t.expectEqualStrings("مخواهم", area.text());
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try t.expectEqualStrings(word, area.text());
+    try t.expectEqual(Result.edited, try area.handle(ctrl('y')));
+    try t.expectEqualStrings("مخواهم", area.text());
+    try area.set("");
+    try t.expectEqual(Result.edited, try sendPaste(&area, word));
+    try t.expectEqualStrings(word, area.text());
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try t.expectEqualStrings("", area.text());
+}
+
+test "ZWNJ validation uses retained text and rolls back a rejected paste" {
+    const z = "\u{200c}";
+    var area = try init(t.allocator, "ب\u{651}", 32);
+    defer area.deinit();
+    try t.expectEqual(Result.edited, try sendPaste(&area, "\u{64e}" ++ z));
+    try t.expectEqual(1, area.state().column);
+    try t.expectEqual(Result.rejected, try area.handle(.{ .key = .{ .code = .char, .cp = 0x200c } }));
+    try area.selectBytes(0, area.text().len);
+    const rev = area.revision();
+    for ([_][]const u8{ z, "ب\n" ++ z, "ب\t" ++ z, "ب" ++ "\u{64e}" ** 3 ++ z, "ب" ++ z ++ "\x1b", "ب" ++ z ++ "\u{2066}" }) |bad| {
+        try t.expectEqual(Result.rejected, try sendPaste(&area, bad));
+        try t.expectEqualStrings("ب\u{651}\u{64e}" ++ z, area.selected());
+        try t.expectEqual(rev, area.revision());
+    }
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try t.expectEqualStrings("ب\u{651}", area.text());
+}

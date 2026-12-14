@@ -598,17 +598,20 @@ pub const Editor = struct {
         editor.moveTo(offset, extend);
     }
 
-    fn valid(bytes: Text) bool {
+    fn valid(retained: Text, bytes: Text) bool {
         const view = std.unicode.Utf8View.init(bytes) catch return false;
         var it = view.iterator();
-        while (it.nextCodepoint()) |cp| if (uni.continuation(cp) != cp) return false;
+        while (it.i < bytes.len) {
+            const inserted = bytes[0..it.i];
+            if (!uni.validEditScalar(it.nextCodepoint().?, retained, inserted)) return false;
+        }
         return true;
     }
 
     /// Replace the entire value atomically, accepting slices of the current
     /// value. The cursor moves to the end and selection and scroll reset.
     pub fn set(self: *Editor, bytes: Text) bool {
-        if (bytes.len > self.storage.len or !valid(bytes)) return false;
+        if (bytes.len > self.storage.len or !valid("", bytes)) return false;
         const dest = self.storage[0..bytes.len];
         if (@intFromPtr(bytes.ptr) < @intFromPtr(dest.ptr)) {
             std.mem.copyBackwards(u8, dest, bytes);
@@ -635,7 +638,7 @@ pub const Editor = struct {
         if (bytes.len > self.storage.len - remaining) return false;
         if (@intFromPtr(bytes.ptr) < @intFromPtr(self.storage.ptr) + self.storage.len and
             @intFromPtr(self.storage.ptr) < @intFromPtr(bytes.ptr) + bytes.len) return false;
-        if (!valid(bytes)) return false;
+        if (!valid(self.text()[0..range.start], bytes)) return false;
         const after = range.start + bytes.len;
         const new_len = remaining + bytes.len;
         const tail = self.storage[range.end..self.len];

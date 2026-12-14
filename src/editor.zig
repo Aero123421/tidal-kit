@@ -144,13 +144,15 @@ fn step(s: Bytes, col: usize, tab: usize) Step {
     return .{ .len = g.len, .width = g.width };
 }
 
-fn validate(text: Bytes) !void {
+fn validate(retained: Bytes, text: Bytes) !void {
     const utf = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
     var it = utf.iterator();
-    while (it.nextCodepoint()) |cp| {
+    while (it.i < text.len) {
+        const inserted = text[0..it.i];
+        const cp = it.nextCodepoint().?;
         if (cp == '\n' or cp == '\t') continue;
         if (cp == '\r' and it.i < text.len and text[it.i] == '\n') continue;
-        if (uni.continuation(cp) != cp) return error.UnsupportedControl;
+        if (!uni.validEditScalar(cp, retained, inserted)) return error.UnsupportedControl;
     }
 }
 
@@ -177,7 +179,7 @@ pub const Editor = struct {
     pub fn init(a: mem.Allocator, source: Bytes, options: Options) !Editor {
         if (options.max_bytes == 0 or options.max_bytes > max_size or options.tab_width == 0 or options.tab_width > 32) return error.InvalidOptions;
         if (source.len > options.max_bytes) return error.DocumentTooLarge;
-        try validate(source);
+        try validate("", source);
         var e = Editor{ .allocator = a, .options = options, .data = std.ArrayList(u8).init(a), .starts = std.ArrayList(u32).init(a), .changes = std.ArrayList(Change).init(a) };
         errdefer e.deinit();
         try e.data.appendSlice(source);
@@ -420,7 +422,7 @@ pub const Editor = struct {
     fn replace(e: *Editor, range: Range, bytes: Bytes) !void {
         const n = range.end - range.start;
         if (bytes.len > e.options.max_bytes - (e.data.items.len - n)) return error.DocumentTooLarge;
-        try validate(bytes);
+        try validate(e.text()[0..range.start], bytes);
         const old = e.data.items[range.start..range.end];
         if (mem.eql(u8, old, bytes)) {
             e.seek(range.end, false);

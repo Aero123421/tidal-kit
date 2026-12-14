@@ -9,6 +9,10 @@
 const std = @import("std");
 const replacement = 0xfffd;
 const joiner = 0x200d;
+const non_joiner = 0x200c;
+// A tagged suffix preserves a validated ZWNJ without making a raw U+200C
+// a permitted scalar or continuation in an arbitrary cell.
+const non_joiner_token = 0x1b0000;
 
 /// Enough source bytes for any display glyph, including packed emoji.
 /// Useful when looking across a streaming or formatting boundary.
@@ -48,6 +52,7 @@ fn packPair(first: u21, second: u21) ?u21 {
 /// Use expand() to preserve every supported emoji sequence.
 /// A zero in the second slot means the token contains a single scalar.
 pub fn unpack(token: u21) [2]u21 {
+    if (token == non_joiner_token) return .{ non_joiner, 0 };
     if (token >= packed_pair) {
         const index = (token - packed_pair) >> 16;
         const short = token & 0xffff;
@@ -153,8 +158,38 @@ fn mark(cp: u21) bool {
     return contains(&marks, cp);
 }
 
-/// Sanitize a continuation *inside* a glyph. The only allowed format
-/// character is ZWJ, emitted by next() only between two pictographs.
+// Arabic letters in the Arabic, Supplement and Extended-A/B blocks.
+// Exclude punctuation, digits, tatweel and presentation-form ligatures.
+fn arabicLetter(cp: u21) bool {
+    return switch (cp) {
+        0x620...0x63f, 0x641...0x64a, 0x66e...0x66f, 0x671...0x6d3, 0x6d5, 0x6ee...0x6ef, 0x6fa...0x6fc, 0x6ff => true,
+        0x750...0x77f, 0x870...0x882, 0x886, 0x889...0x88d, 0x8a0...0x8c8 => true,
+        else => false,
+    };
+}
+
+/// Validate one scalar in a UTF-8 edit. The preceding bytes are split
+/// between the retained document prefix and the edit already validated.
+/// A ZWNJ attaches to an Arabic letter, with room for up to two marks.
+pub fn validEditScalar(cp: u21, retained: []const u8, inserted: []const u8) bool {
+    if (cp != non_joiner) return continuation(cp) == cp;
+    var room: usize = 2;
+    for ([_][]const u8{ inserted, retained }) |part| {
+        var i = part.len;
+        while (i != 0) {
+            i -= 1;
+            while (i != 0 and part[i] & 0xc0 == 0x80) i -= 1;
+            const prior = decode(part[i..]).cp;
+            if (arabicLetter(prior)) return true;
+            if (room == 0 or !mark(prior)) return false;
+            room -= 1;
+        }
+    }
+    return false;
+}
+
+/// Sanitize a raw continuation inside a glyph. Only ZWJ may appear as a
+/// literal format character here. Attached ZWNJ uses a separate token.
 pub fn continuation(cp: u21) u21 {
     if (cp < 0x7f) return if (cp < 0x20) replacement else cp;
     if (cp > 0x10ffff or cp & 0xffff >= 0xfffe) return replacement;
@@ -220,6 +255,12 @@ pub fn next(bytes: []const u8) ?Glyph {
     for (g.extra[used..], used..) |*slot, i| {
         if (g.len == bytes.len or bytes[g.len] < 128) break;
         const u = decode(bytes[g.len..]);
+        if (u.cp == non_joiner) {
+            if (!arabicLetter(base) or g.extra[0] == non_joiner_token or g.extra[1] == non_joiner_token) break;
+            slot.* = non_joiner_token;
+            g.len += u.len;
+            continue;
+        }
         if (!mark(u.cp) and !hangulContinuation(g, i, u.cp)) break;
         if (u.cp == 0x20e3 and keyBase(base)) g.width = 2;
         slot.* = u.cp;
@@ -333,7 +374,7 @@ fn anchorBefore(bytes: []const u8, offset: usize) usize {
         while (i != 0 and bytes[i] & 0xc0 == 0x80) i -= 1;
         if (bytes[i] < 128) break;
         const cp = decode(bytes[i..]).cp;
-        if (mark(cp) or cp == joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
+        if (mark(cp) or cp == joiner or cp == non_joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
         if (i >= 3 and std.mem.eql(u8, bytes[i - 3 .. i], "\u{200d}") and pictographic(cp)) continue;
         break;
     }
@@ -620,6 +661,7 @@ test "halfwidth voiced kana are two cells and one editing unit" {
 
 test "reverse movement and snapping match forward iteration at every byte" {
     const parts = [_][]const u8{
+        "ب\u{651}\u{200c}", "ی\u{200c}\u{200c}",                  "ی",       "\u{200c}",                   "می\u{200c}خواهم",
         "a",                 "e\u{301}",                            "🇯",     "🇵",                       "🇨",
         "\u{200d}",          "💻",                                "🧑",     "🏿",                       "❤️",
         "\u{fe0f}",          "#️⃣",                             "か",      "ｶ",                        "ﾞ",
@@ -762,5 +804,27 @@ test "an extra combining mark cannot shrink an earlier packed glyph on backspace
         try std.testing.expectEqual(prefix.len, snap(s, prefix.len, false));
         try std.testing.expectEqual(3, width(s));
         try std.testing.expectEqual(replacement, next(s[prefix.len..]).?.cp);
+    }
+}
+
+test "ZWNJ is a bounded continuation of an Arabic letter only" {
+    const t = std.testing;
+    const z = "\u{200c}";
+    try expectUnit("ی" ++ z, 1);
+    try expectUnit("ب\u{651}\u{64e}" ++ z, 1);
+    try expectUnit("پ" ++ z ++ "\u{64e}", 1);
+    const word = "می" ++ z ++ "خواهم";
+    try t.expectEqual(7, width(word));
+    try t.expectEqual("می".len + z.len, fitPrefix(word, 2, false).bytes);
+    try t.expectEqual("م".len, snap(word, "می".len, false));
+    try t.expectEqual("می".len + z.len, snap(word, "می".len, true));
+    try t.expectEqual(replacement, continuation(non_joiner));
+    try t.expectEqual(replacement, expand(non_joiner)[0]);
+    for ([_][]const u8{ "", " ", "1", "x", "👩", "ی" ++ z, "ب" ++ "\u{64e}" ** 3 }) |prefix| {
+        var buf: [40]u8 = undefined;
+        const line = try std.fmt.bufPrint(&buf, "{s}{s}", .{ prefix, z });
+        try t.expectEqual(prefix.len, previous(line));
+        try t.expectEqual(replacement, next(line[prefix.len..]).?.cp);
+        try t.expect(!validEditScalar(non_joiner, "", prefix));
     }
 }
