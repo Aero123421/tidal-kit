@@ -492,6 +492,7 @@ const PathCommand = extern struct {
             2 => try path.quadraticTo(cmd.x1, cmd.y1, cmd.x2, cmd.y2),
             3 => try path.cubicTo(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x3, cmd.y3),
             4 => try path.close(),
+            5 => try path.arc(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x3, cmd.y3),
             else => return error.InvalidCommand,
         }
     }

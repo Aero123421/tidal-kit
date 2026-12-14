@@ -1,5 +1,5 @@
 //! Allocation-free vector paths on a raster canvas. Coordinates are pixels.
-//! Each contour starts with moveTo. Curves flatten at construction time, so
+//! Each contour starts with moveTo or arc. Curves flatten at construction time, so
 //! paths can be built once, then drawn and hit-tested with different transforms.
 const std = @import("std");
 const raster = @import("raster.zig");
@@ -269,7 +269,45 @@ pub const Path = struct {
         try self.cubic(center, mr, r, b, tol2, depth + 1);
     }
 
-    /// Join the last vertex back to the first. Begin the next contour with moveTo.
+    /// Append an axis-aligned elliptical arc. Radians start at the right,
+    /// clockwise for a positive sweep. Start a contour when needed or
+    /// connect with a straight segment. Use equal radii for a circle.
+    pub fn arc(self: *Path, cx: f32, cy: f32, rx: f32, ry: f32, start: f32, sweep: f32) Error!void {
+        const center = try Point.checked(cx, cy);
+        const radii = try Point.checked(rx, ry);
+        if (rx <= 0 or ry <= 0 or !(@abs(start) <= coordinate_limit) or !(@abs(sweep) <= @as(f32, std.math.tau)))
+            return error.InvalidPoint;
+        _ = try self.threshold();
+        const before = self.len;
+        errdefer self.len = before;
+        const ellipse = Ellipse{ .center = center, .radii = radii };
+        var q = @mod(Ellipse.quarters(start), 4.0);
+        const span = Ellipse.quarters(sweep);
+        const last = q + span;
+        const first = try ellipse.point(q);
+        if (self.current()) |here| {
+            if (here.x != first.x or here.y != first.y) try self.add(.{ .p = first });
+        } else |_| try self.add(.{ .p = first, .move = true });
+
+        // For an angle h, linear interpolation differs from the arc by
+        // at most max(rx, ry) * h² / 8. Also split at the four extrema so
+        // even a coarse full turn has the exact axis-aligned bounds.
+        const density = Ellipse.quarter * @sqrt(@as(f64, @max(rx, ry)) / (8 * @as(f64, self.tolerance)));
+        while (q != last) {
+            const end = if (span > 0) @min(last, @floor(q) + 1) else @max(last, @ceil(q) - 1);
+            const n: usize = @intFromFloat(@max(1, @ceil(@abs(end - q) * density)));
+            if (n > @min(self.storage.len, max_vertices) - self.len) return error.PathFull;
+            const step = (end - q) / @as(f64, @floatFromInt(n));
+            for (1..n) |i| {
+                try self.add(.{ .p = try ellipse.point(q + step * @as(f64, @floatFromInt(i))) });
+            }
+            const repeat = end == last and @abs(span) == 4;
+            try self.add(.{ .p = if (repeat) first else try ellipse.point(end) });
+            q = end;
+        }
+    }
+
+    /// Join the last vertex back to the first. Begin the next contour with moveTo or arc.
     pub fn close(self: *Path) Error!void {
         _ = try self.current();
         self.storage[self.len - 1].closed = true;
@@ -439,6 +477,32 @@ pub const Path = struct {
                 if (alpha != 0) c.pixel(@intCast(x), @intCast(row), if (sample) |s| s.color else paint.color, alpha);
             }
         }
+    }
+};
+
+const Ellipse = struct {
+    center: Point,
+    radii: Point,
+    const quarter: f64 = std.math.pi / 2.0;
+
+    // Recognize cardinal angles as represented by the f32 API. Tiny
+    // nonzero angles still matter for large radii.
+    fn quarters(angle: f32) f64 {
+        const q = @as(f64, angle) / quarter;
+        const nearest = @round(q);
+        if (@abs(nearest) <= 4 and angle == @as(f32, @floatCast(nearest * quarter))) return nearest;
+        return q;
+    }
+
+    fn point(self: Ellipse, q: f64) Error!Point {
+        const v: [2]f64 = if (@trunc(q) == q) blk: {
+            const axes = [4][2]f64{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 }, .{ 0, -1 } };
+            break :blk axes[@intFromFloat(@mod(q, 4.0))];
+        } else .{ @cos(q * quarter), @sin(q * quarter) };
+        return Point.checked(
+            @floatCast(self.center.x + self.radii.x * v[0]),
+            @floatCast(self.center.y + self.radii.y * v[1]),
+        );
     }
 };
 
@@ -997,4 +1061,100 @@ test "path queries check all vertices and inputs even after an exact match" {
     path.len += 1;
     try t.expectError(error.PathFull, path.bounds(.{}));
     try t.expectError(error.PathFull, path.nearest(0, 0, .{}));
+}
+
+test "arc starts contours, keeps exact extrema and joins full turns without a gap" {
+    const t = std.testing;
+    var vertices: [128]Vertex = undefined;
+    var path = Path.init(&vertices);
+    path.tolerance = 20;
+    for ([_]f32{ std.math.tau, -std.math.tau }) |sweep| {
+        for ([_]f32{ 0, 1.234, -std.math.pi, -15, 1048576 }) |start| {
+            path.reset();
+            try path.arc(40, 50, 10, 4, start, sweep);
+            try t.expect(vertices[0].move);
+            try t.expectEqual(vertices[0].p, vertices[path.len - 1].p);
+            try t.expectEqual(Bounds{ .min_x = 30, .max_x = 50, .min_y = 46, .max_y = 54 }, (try path.bounds(.{})).?);
+            try t.expect(try path.contains(40, 50, .{}));
+            try t.expect(try path.containsStroke(50, 50, .{}));
+            try t.expect(!try path.containsStroke(40, 50, .{}));
+        }
+    }
+    try path.close();
+    const next = path.len;
+    try path.arc(10, 8, 2, 3, std.math.pi / 2.0, -std.math.pi);
+    try t.expect(vertices[next].move);
+    try t.expectEqual(Point{ .x = 10, .y = 11 }, vertices[next].p);
+    try t.expectEqual(Point{ .x = 12, .y = 8 }, vertices[next + 1].p);
+    try t.expectEqual(Point{ .x = 10, .y = 5 }, vertices[next + 2].p);
+    try path.arc(10, 8, 2, 3, -std.math.pi / 2.0, -std.math.pi);
+    try t.expectEqual(next + 5, path.len);
+    try t.expectEqual(Point{ .x = 8, .y = 8 }, vertices[next + 3].p);
+    try t.expectEqual(Point{ .x = 10, .y = 11 }, vertices[next + 4].p);
+}
+
+test "arc at zero sweep positions the pen and connects only to an open path" {
+    const t = std.testing;
+    var vertices: [4]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try path.arc(8, 5, 2, 1, 0, 0);
+    try t.expectEqual(1, path.len);
+    try t.expectEqual(null, try path.bounds(.{}));
+    try path.arc(8, 5, 2, 1, std.math.pi, 0);
+    try t.expectEqual(2, path.len);
+    try t.expect(!vertices[1].move);
+    try t.expectEqual(0, (try path.nearest(8, 5, .{})).?.distance);
+    try path.close();
+    try path.arc(12, 5, 2, 1, 0, 0);
+    try t.expectEqual(3, path.len);
+    try t.expect(vertices[2].move);
+    try t.expectEqual(2, (try path.nearest(12, 5, .{})).?.distance);
+}
+
+test "arc rolls back malformed, oversized and over-budget segments" {
+    const t = std.testing;
+    var vertices: [9]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try path.moveTo(3, 2);
+    const nan = std.math.nan(f32);
+    const inf = std.math.inf(f32);
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, 0, 2, 0, 1));
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, 1, -1, 0, 1));
+    try t.expectError(error.InvalidPoint, path.arc(0, nan, 1, 2, 0, 1));
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, inf, 2, 0, 1));
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, 1, 2, nan, 0));
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, 1, 2, 0, inf));
+    try t.expectError(error.InvalidPoint, path.arc(0, 0, 1, 2, 0, -6.284));
+    try t.expectError(error.InvalidPoint, path.arc(1048575, 0, 3, 3, -std.math.pi / 2.0, std.math.pi));
+    try t.expectError(error.PathFull, path.arc(30, 10, 4, 4, 0, std.math.tau));
+    path.tolerance = 0;
+    try t.expectError(error.InvalidTolerance, path.arc(0, 0, 2, 1, 1, 1));
+    try t.expectEqual(1, path.len);
+    try t.expectEqual(Point{ .x = 3, .y = 2 }, try path.current());
+}
+
+test "arc stroke hits stay within tolerance along tilted and eccentric ellipses" {
+    const t = std.testing;
+    var storage: [256]Vertex = undefined;
+    var prng = std.Random.DefaultPrng.init(820);
+    const random = prng.random();
+    for (0..256) |_| {
+        var path = Path.init(&storage);
+        path.tolerance = 0.05 + 2 * random.float(f32);
+        const rx = 0.1 + 180 * random.float(f32);
+        const ry = 0.1 + 180 * random.float(f32);
+        const start = 27 * random.float(f32) - 9;
+        const sweep = (2 * random.float(f32) - 1) * std.math.tau;
+        const transform = (Transform{}).rotated(random.float(f32) * std.math.tau).translated(32, 20);
+        try path.arc(5, 10, rx, ry, start, sweep);
+        const width = 2 * (path.tolerance + 0.001);
+        const range = (try path.strokeBounds(.{ .width = width, .transform = transform })).?;
+        for (0..25) |i| {
+            const a = @as(f64, start) + @as(f64, @floatFromInt(i)) * sweep / 24;
+            const p = transform.apply(.{ .x = @floatCast(5 + rx * @cos(a)), .y = @floatCast(10 + ry * @sin(a)) });
+            try t.expect(range.contains(p.x, p.y));
+            try t.expect(try path.containsStroke(p.x, p.y, .{ .width = width, .transform = transform }));
+            try t.expect((try path.nearest(p.x, p.y, transform)).?.distance <= width / 2);
+        }
+    }
 }

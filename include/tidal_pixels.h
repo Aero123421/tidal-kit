@@ -112,15 +112,20 @@ uint32_t tidal_pixels_trace_point(const tidal_pixels_plot *plot, uint32_t index,
 
 /* Optional since 2.0.0. Compile one or more contours and reuse them across
  * surfaces. A path owns its points independently of both inputs and surfaces.
- * Commands begin with MOVE. CLOSE joins the current contour to its first
- * point and requires another MOVE before adding more segments.
+ * Commands begin with MOVE or ARC. CLOSE joins the current contour to its
+ * first point. Begin the next contour with MOVE or ARC.
  * MOVE, LINE use x1,y1. QUADRATIC uses the first pair as the control and
  * ends at x2,y2. CUBIC uses two controls and ends at x3,y3. CLOSE takes no
- * points. Unused coordinates are ignored. */
+ * points. Unused coordinates are ignored.
+ * ARC uses (x1,y1) as center, (x2,y2) as positive radii, x3 as the
+ * start angle and y3 as a signed sweep up to one turn, in radians.
+ * Zero points right, positive angles turn clockwise. An arc starts a
+ * contour if necessary or draws a line to the start point. Zero sweep
+ * stops there. The last point of a full turn exactly repeats its start. */
 typedef struct tidal_pixels_path tidal_pixels_path;
 enum tidal_path_kind {
     TIDAL_PATH_MOVE = 0, TIDAL_PATH_LINE = 1, TIDAL_PATH_QUADRATIC = 2,
-    TIDAL_PATH_CUBIC = 3, TIDAL_PATH_CLOSE = 4
+    TIDAL_PATH_CUBIC = 3, TIDAL_PATH_CLOSE = 4, TIDAL_PATH_ARC = 5
 };
 enum tidal_fill_rule { TIDAL_EVEN_ODD = 0, TIDAL_NON_ZERO = 1 };
 typedef struct tidal_path_command {
