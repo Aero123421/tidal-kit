@@ -466,6 +466,7 @@ def resize_screens(lib, prefix, env, mode):
             "demo": ((), "Tidal Kit", ("36 × 12 minimum", "Ctrl+C")),
             "easing": ((), "cubic-bezier", ("34 × 10", "q quit")),
             "editor": ((), "scratch.zig", ("28 x 7 minimum", "Ctrl+Q")),
+            "files": ((repo,), "notes.txt", ("project/", "notes.txt")),
             "gallery": ((), "Gallery", ("52×16", "Ctrl+C")),
             "hybrid": (("--cells",), "Paper Tide", ("38×10", "q quit")),
             "inspect": (("--images=cells",), "Sample", ("?", "q Quit")),

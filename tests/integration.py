@@ -147,7 +147,7 @@ class TerminalTest(unittest.TestCase):
     def assert_terminal_modes(self):
         for mode, on, off in [(1049, "h", "l"), (25, "l", "h"), (7, "l", "h"),
                               (2004, "h", "l"), (1004, "h", "l"),
-                              (1006, "h", "l"), (1002, "h", "l")]:
+                              (1006, "h", "l"), (getattr(self, "mouse_mode", 1002), "h", "l")]:
             start = self.output.find(f"\033[?{mode}{on}".encode())
             stop = self.output.find(f"\033[?{mode}{off}".encode())
             self.assertTrue(0 <= start < stop, f"unpaired terminal mode {mode}")

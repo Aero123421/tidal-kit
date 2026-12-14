@@ -1,0 +1,545 @@
+//! A file picker that keeps the terminal on its controlling device.
+//! The renderer never owns a path and stdout receives only the chosen record.
+const std = @import("std");
+const ui = @import("tidal");
+const cli = @import("files_cli.zig");
+const src = @import("files_source.zig");
+const view = @import("files_view.zig");
+const preview = @import("files_preview.zig");
+const Text = []const u8;
+const Action = ui.app.Action;
+const path = std.fs.path;
+
+pub const Command = enum { accept, parent, hidden, filter, back, tab, help, quit, refresh };
+pub const Footer = ui.hints.Controller(Command);
+
+const Detail = struct {
+    data: ?src.Preview = null,
+    message: Text = "",
+    first: usize = 0,
+    column: usize = 0,
+    width: usize = 0,
+
+    fn reset(self: *Detail) void {
+        if (self.data) |*data| data.deinit();
+        self.* = .{};
+    }
+
+    pub fn lines(self: *const Detail) []const Text {
+        return if (self.data) |p| p.lines else &.{};
+    }
+
+    pub fn fit(self: *Detail, w: usize, h: usize) void {
+        const rows = self.lines().len;
+        self.first = @min(self.first, rows -| @max(1, h));
+        self.column = @min(self.column, self.width -| @max(1, preview.contentWidth(rows, w)));
+    }
+};
+
+fn inside(r: ui.Rect, m: ui.input.Mouse) bool {
+    return m.x >= r.x and m.x - r.x < r.w and m.y >= r.y and m.y - r.y < r.h;
+}
+
+pub const Model = struct {
+    a: std.mem.Allocator,
+    dir: src.Directory,
+    display: Text,
+    system: ui.design.System,
+    print0: bool,
+    hidden: bool,
+    editing: bool,
+    query: ui.widgets.Editor,
+    paste: [cli.max_filter]u8 = undefined,
+    bytes: usize = 0,
+    indices: [src.max_entries]usize = undefined,
+    count: usize = 0,
+    selection: ui.widgets.Selection = .{},
+    list: ui.Rect = .{},
+    pane: ui.Rect = .{},
+    detail: Detail = .{},
+    reading: bool = false,
+    help: bool = false,
+    help_first: usize = 0,
+    focus: bool = true,
+    height: usize = 0,
+    hover: ?usize = null,
+    pressed: ?usize = null,
+    notice: Text = "",
+    footer: Footer = .{},
+    chosen: ?Text = null,
+
+    fn init(a: std.mem.Allocator, opts: cli.Options, storage: *[cli.max_filter]u8) !Model {
+        var dir = try src.Directory.open(a, opts.path);
+        errdefer dir.deinit();
+        var editor = ui.widgets.Editor.init(storage);
+        if (!editor.set(opts.filter)) return error.InvalidFilter;
+        var self = Model{
+            .a = a,
+            .dir = dir,
+            .display = try src.sanitize(a, dir.path),
+            .system = opts.system,
+            .print0 = opts.print0,
+            .hidden = opts.hidden,
+            .editing = opts.filter.len > 0,
+            .query = editor,
+        };
+        self.rebuild(null);
+        return self;
+    }
+
+    fn deinit(self: *Model) void {
+        self.detail.reset();
+        self.dir.deinit();
+        self.a.free(self.display);
+        if (self.chosen) |p| self.a.free(p);
+    }
+
+    pub fn selected(self: *const Model) ?src.Entry {
+        return if (self.selection.index < self.count) self.dir.entries[self.indices[self.selection.index]] else null;
+    }
+
+    fn rebuild(self: *Model, keep: ?Text) void {
+        self.detail.reset();
+        self.selection = .{};
+        self.count = 0;
+        self.hover = null;
+        self.pressed = null;
+        const q = ui.search.Query.init(self.query.text());
+        for (self.dir.entries, 0..) |e, i| {
+            if (!self.hidden and e.name[0] == '.') continue;
+            if (q.indexOf(e.display) == null) continue;
+            if (keep) |name| {
+                if (std.mem.eql(u8, name, e.name)) self.selection.index = self.count;
+            }
+            self.indices[self.count] = i;
+            self.count += 1;
+        }
+        if (self.count == 0) self.reading = false;
+        self.footer.invalidate();
+    }
+
+    // Keep both the old listing and the original name alive until the new
+    // directory has opened successfully and selection has been restored.
+    fn change(self: *Model, dest: Text, keep: ?Text, refresh: bool) !void {
+        var next = try src.Directory.open(self.a, dest);
+        errdefer next.deinit();
+        const display = try src.sanitize(self.a, next.path);
+        var previous = self.dir;
+        defer previous.deinit();
+        self.dir = next;
+        self.a.free(self.display);
+        self.display = display;
+        if (!refresh) {
+            self.editing = false;
+            self.reading = false;
+            self.query.clear();
+        }
+        self.rebuild(keep);
+    }
+
+    fn load(self: *Model, e: src.Entry) !src.Preview {
+        const dest = try path.join(self.a, &.{ self.dir.path, e.name });
+        defer self.a.free(dest);
+        return switch (e.kind) {
+            .directory => src.sample(self.a, dest, self.hidden),
+            .file => src.Preview.read(self.a, dest),
+            else => error.NotRegularFile,
+        };
+    }
+
+    pub fn ensureDetail(self: *Model) void {
+        const d = &self.detail;
+        if (d.data != null or d.message.len != 0) return;
+        const entry = self.selected() orelse return;
+        d.data = self.load(entry) catch |err| {
+            d.message = switch (err) {
+                error.BinaryFile => "Binary file",
+                error.AccessDenied => "Permission denied",
+                error.FileNotFound => "No longer available",
+                error.NotRegularFile => if (entry.kind == .sym_link) "Symbolic link" else "Special file",
+                else => "Preview unavailable",
+            };
+            return;
+        };
+        for (d.lines()) |line| d.width = @max(d.width, ui.width(line));
+        if (d.lines().len == 0) d.message = if (entry.kind == .directory)
+            (if (self.hidden) "Empty directory" else "No visible entries")
+        else
+            "Empty file";
+    }
+
+    fn accept(self: *Model) !Action {
+        if (self.editing and !self.reading and self.height < 2) {
+            self.notice = "Resize to choose";
+            return .redraw;
+        }
+        const e = self.selected() orelse return .redraw;
+        const dest = try path.join(self.a, &.{ self.dir.path, e.name });
+        if (e.kind == .directory) {
+            defer self.a.free(dest);
+            try self.change(dest, null, false);
+            return .redraw;
+        }
+        if (!self.print0 and !cli.safeText(dest)) {
+            self.a.free(dest);
+            self.notice = "Use --print0 with redirected output";
+            return .redraw;
+        }
+        self.chosen = dest;
+        return .quit;
+    }
+
+    fn dispatch(self: *Model, cmd: Command) !Action {
+        self.footer.invalidate();
+        self.hover = null;
+        self.pressed = null;
+        const current = if (self.selected()) |e| e.name else null;
+        switch (cmd) {
+            .accept => return self.accept(),
+            .parent => if (path.dirname(self.dir.path)) |up| {
+                try self.change(up, path.basename(self.dir.path), false);
+            },
+            .refresh => try self.change(self.dir.path, current, true),
+            .hidden => {
+                self.hidden = !self.hidden;
+                self.rebuild(current);
+            },
+            .filter => self.editing = true,
+            .tab => if (self.count > 0) {
+                self.reading = !self.reading;
+            },
+            .help => {
+                self.help = true;
+                self.help_first = 0;
+            },
+            .back => if (self.help) {
+                self.help = false;
+            } else if (self.reading) {
+                self.reading = false;
+            } else if (self.editing) {
+                self.query.clear();
+                self.editing = false;
+                self.rebuild(current);
+            } else return .quit,
+            .quit => return .quit,
+        }
+        return .redraw;
+    }
+
+    fn command(self: *Model, cmd: Command) Action {
+        self.notice = "";
+        return self.dispatch(cmd) catch |err| {
+            self.notice = switch (err) {
+                error.AccessDenied => "Permission denied",
+                error.FileNotFound => "Entry gone · Ctrl+R reloads",
+                else => "Cannot open directory",
+            };
+            return .redraw;
+        };
+    }
+
+    fn move(self: *Model, delta: isize) void {
+        const prev = self.selection.index;
+        self.selection.move(delta, self.count);
+        if (prev != self.selection.index) {
+            self.detail.reset();
+            self.footer.invalidate();
+            self.hover = null;
+            self.pressed = null;
+            self.notice = "";
+        }
+    }
+
+    fn scroll(self: *Model, delta: isize) void {
+        const row = if (self.help) &self.help_first else &self.detail.first;
+        row.* = if (delta >= 0) row.* +| @as(usize, @intCast(delta)) else row.* -| @as(usize, @intCast(-delta));
+    }
+
+    fn key(self: *Model, k: ui.input.Key) Action {
+        self.notice = "";
+        self.pressed = null;
+        if (k.code == .escape) return self.command(.back);
+        const reading = self.help or self.reading;
+        const rows: isize = @intCast(@max(1, if (reading) self.pane.h else self.list.h));
+        const delta: isize = switch (k.code) {
+            .up => -1,
+            .down => 1,
+            .page_up => -rows,
+            .page_down => rows,
+            .home => if (!reading and self.editing) 0 else -src.max_entries,
+            .end => if (!reading and self.editing) 0 else src.max_entries,
+            else => 0,
+        };
+        if (delta != 0) {
+            if (reading) self.scroll(delta) else self.move(delta);
+            return .redraw;
+        }
+        if (self.help) {
+            if (k.cp == 'q') return .quit;
+            if (k.cp == '?') return self.command(.back);
+            return .redraw;
+        }
+        if (k.code == .tab) return self.command(.tab);
+        if (k.code == .enter) return self.command(.accept);
+        if (k.isCtrl('r')) return self.command(.refresh);
+        if (self.editing and !self.reading) {
+            const revision = self.query.revision;
+            _ = self.query.handle(k);
+            if (revision != self.query.revision) self.rebuild(null);
+            return .redraw;
+        }
+        switch (k.code) {
+            .left => if (self.reading) {
+                self.detail.column -|= 4;
+            } else return self.command(.parent),
+            .right => if (self.reading) {
+                self.detail.column +|= 4;
+            },
+            .backspace => if (!self.reading) return self.command(.parent),
+            .char => if (!k.mods.alt and !k.mods.ctrl) switch (k.cp) {
+                'q' => return .quit,
+                '?' => return self.command(.help),
+                '.' => if (!self.reading) return self.command(.hidden),
+                '/' => if (!self.reading) return self.command(.filter),
+                else => {},
+            },
+            else => {},
+        }
+        return .redraw;
+    }
+
+    fn mouse(self: *Model, m: ui.input.Mouse) Action {
+        const in_list = !self.help and inside(self.list, m);
+        const in_detail = inside(self.pane, m);
+        const target = if (in_list) self.selection.first + m.y - self.list.y else self.count;
+        const old = self.hover;
+        self.hover = if (target < self.count) target else null;
+        if (m.kind == .release) self.pressed = null;
+        if (m.kind == .move and self.hover == old) return .ignore;
+        if (m.kind != .press) return .redraw;
+        switch (m.button) {
+            .wheel_down, .wheel_up => {
+                const delta: isize = if (m.button == .wheel_down) 3 else -3;
+                if (in_list) self.move(delta) else if (in_detail) self.scroll(delta);
+            },
+            .left => if (target < self.count) {
+                self.move(@as(isize, @intCast(target)) - @as(isize, @intCast(self.selection.index)));
+                self.reading = false;
+                self.pressed = target;
+                self.footer.invalidate();
+            } else if (in_detail and !self.help and !self.reading) return self.command(.tab),
+            else => {},
+        }
+        return .redraw;
+    }
+
+    pub fn event(self: *Model, ev: ui.input.Event) Action {
+        const hints = self.footer.handle(ev);
+        if (ev == .focus) {
+            self.focus = ev.focus;
+            self.hover = null;
+            self.pressed = null;
+            self.bytes = 0;
+            return .redraw;
+        }
+        if (!self.focus) return .ignore;
+        if (hints.activated) |cmd| return self.command(cmd);
+        if (hints.consumed) {
+            self.hover = null;
+            self.pressed = null;
+            return .redraw;
+        }
+        switch (ev) {
+            .key => |k| return self.key(k),
+            .mouse => |m| {
+                const result = self.mouse(m);
+                return if (result == .ignore and hints.redraw) .redraw else result;
+            },
+            .paste_begin => self.bytes = 0,
+            .paste_byte => |b| {
+                if (self.bytes < self.paste.len) self.paste[self.bytes] = b;
+                self.bytes +|= 1;
+            },
+            .paste_end => if (self.editing and !self.reading and !self.help) {
+                if (self.bytes > self.paste.len or !self.query.insert(self.paste[0..self.bytes])) {
+                    self.notice = "Paste rejected";
+                } else {
+                    self.notice = "";
+                    self.rebuild(null);
+                }
+                return .redraw;
+            },
+            else => {},
+        }
+        return if (hints.redraw) .redraw else .ignore;
+    }
+
+    pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
+        if (self.height == 1 and c.h > 1) self.notice = "";
+        self.height = c.h;
+        view.draw(self, c, frame.focused);
+    }
+};
+
+fn run(a: std.mem.Allocator, opts: cli.Options) !void {
+    var filter_storage: [cli.max_filter]u8 = undefined;
+    var model = try Model.init(a, opts, &filter_storage);
+    defer model.deinit();
+    const stdout = std.io.getStdOut();
+    if (opts.snapshot) |size| {
+        var screen = try ui.testing.init(a, &model, size.w, size.h, .{});
+        defer screen.deinit();
+        _ = screen.step(0);
+        var writer = std.io.bufferedWriter(stdout.writer());
+        try ui.snapshot.writeLines(&screen.renderer.grid, writer.writer());
+        return writer.flush();
+    }
+    var out = try ui.records.Output.init(stdout, if (opts.print0) .nul else .lines);
+    try ui.run(a, &model, .{ .terminal = .{
+        .controlling_tty = true,
+        .focus = true,
+        .standalone = true,
+        .mouse = true,
+        .hover = true,
+    } });
+    if (model.chosen) |p| {
+        try out.write(p);
+        try out.flush();
+    }
+}
+
+pub fn main() u8 {
+    const a = std.heap.page_allocator;
+    const args = std.process.argsAlloc(a) catch return 1;
+    defer std.process.argsFree(a, args);
+    const opts = cli.parse(args[1..]) catch {
+        std.debug.print("{s}", .{cli.usage});
+        return 2;
+    };
+    if (opts.help) {
+        std.io.getStdOut().writeAll(cli.usage) catch return 1;
+        return 0;
+    }
+    run(a, opts) catch |err| {
+        std.debug.print("files: {s}\n", .{switch (@as(anyerror, err)) {
+            error.RawTerminalOutput => "redirect stdout to use --print0",
+            error.NotATerminal, error.NotForeground => "a foreground terminal is required",
+            error.FileNotFound => "directory not found",
+            error.NotDir => "not a directory",
+            error.AccessDenied => "permission denied",
+            else => @errorName(err),
+        }});
+        return 1;
+    };
+    return 0;
+}
+
+const t = std.testing;
+
+test "Files keeps list and preview navigation separate through resize, refresh and parent" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makeDir("a");
+    try tmp.dir.makeDir("z");
+    try tmp.dir.writeFile(.{ .sub_path = "z/海辺.txt", .data = "abcdefgh" ** 16 ++ "\nline\n" ** 20 });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 96, 8, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("\x1b[B\r");
+    _ = s.step(0);
+    try t.expectEqualStrings("海辺.txt", m.selected().?.name);
+    s.feed("\t\x1b[B\x1b[C");
+    _ = s.step(0);
+    try t.expect(m.reading and m.detail.first == 1 and m.detail.column == 4);
+    try s.resize(45, 5);
+    _ = s.step(0);
+    try t.expect(m.list.w == 0 and m.pane.w == 45);
+    s.feed("\t\x7f");
+    _ = s.step(0);
+    try t.expectEqualStrings("z", m.selected().?.name);
+    try t.expect(m.detail.data == null and m.detail.first == 0);
+    try tmp.dir.deleteTree("z");
+    s.feed("\r");
+    _ = s.step(0);
+    try t.expectEqualStrings(base, m.dir.path);
+    try t.expect(m.notice.len != 0);
+    s.feed("\x12");
+    _ = s.step(0);
+    try t.expectEqualStrings("a", m.selected().?.name);
+    try t.expectEqual(@as(usize, 1), m.count);
+}
+
+test "Files isolates paste, clears stale contents and paints every small layout" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "a.txt", .data = "old detail\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "b.bin", .data = "\x00" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 80, 12, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    try t.expectEqualStrings("old detail", m.detail.lines()[0]);
+    s.feed("\x1b[<0;2;3M\x1b[<0;2;3m");
+    _ = s.step(0);
+    try t.expectEqualStrings("Binary file", m.detail.message);
+    try t.expect(m.detail.lines().len == 0 and m.chosen == null);
+    s.feed("/\x1b[200~x\rq\x1b[201~");
+    _ = s.step(0);
+    try t.expect(m.query.text().len == 0 and m.notice.len > 0);
+    s.feed("\x1b[200~q\x1b[201~");
+    _ = s.step(0);
+    try t.expect(m.notice.len == 0);
+    s.feed(".?");
+    _ = s.step(0);
+    try t.expect(m.editing and m.count == 0 and !m.help);
+    try t.expectEqualStrings("q.?", m.query.text());
+    try t.expect(m.detail.message.len == 0);
+    for ([_]Text{ "", "\x1b", "\t", "?" }) |keys| {
+        s.feed(keys);
+        s.timeout();
+        _ = s.step(100);
+        for ([_]usize{ 1, 2, 3, 4, 6, 12 }) |h| {
+            for ([_]usize{ 1, 2, 3, 4, 5, 7, 10, 12, 16, 20, 24, 35, 36, 44, 56, 60, 61, 79, 80, 96 }) |w| {
+                try s.resize(w, h);
+                _ = s.step(0);
+                try t.expect(m.list.w + m.pane.w <= w);
+                try t.expect(m.list.h <= h and m.pane.h <= h);
+            }
+        }
+    }
+    try t.expect(m.help);
+}
+
+test "Files never confirms an invisible filtered result in a single row" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "cat.txt", .data = "hello" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .filter = "cat" }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 36, 1, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("\r");
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.notice.len > 0);
+    try s.resize(36, 2);
+    _ = s.step(0);
+    try t.expect(m.list.h == 1);
+    const c = s.renderer.grid.canvas();
+    try t.expect(c.get(1, 1).style.attrs.reverse);
+    try t.expect(!c.get(4, 1).style.attrs.reverse);
+    s.feed("\r");
+    try t.expect(std.mem.endsWith(u8, m.chosen.?, "cat.txt"));
+}

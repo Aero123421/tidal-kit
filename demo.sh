@@ -2,11 +2,12 @@
 set -eu
 root=$(CDPATH= cd "$(dirname "$0")" && pwd)
 name=${1:-demo}
-apps='projects commands jobs worker review changes compose stream choose logs editor gallery demo studio hybrid inspect scroll-form sheet timings plot easing palette contact-sheet meter'
+apps='projects commands jobs worker review changes compose stream choose logs files editor gallery demo studio hybrid inspect scroll-form sheet timings plot easing palette contact-sheet meter'
 case "$name" in
   help|-h|--help)
     printf 'Usage: sh demo.sh [app] [arguments]\nApps: %s\n\n' "$apps"
     printf '%s\n' '  sh demo.sh gallery              Explore five interactive views' \
+                  '  sh demo.sh files                Browse the current directory' \
                   '  sh demo.sh inspect              Compare two maps' \
                   '  sh demo.sh plot                 Explore a spectrum' \
                   '  sh demo.sh projects --svg       Export the project list to stdout' \

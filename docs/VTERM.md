@@ -40,8 +40,8 @@ both with and without `NO_COLOR=1`.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
 For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
-The test drives all 23 interactive applications in both color modes, adding
-46 cases plus two burst checks. Each application stays open as the terminal changes size. It starts
+The test drives all 24 interactive applications in both color modes, adding
+48 cases plus two burst checks. Each application stays open as the terminal changes size. It starts
 at 40×10, visits 72×17, 71×17, 60×17, 59×17, 26×6, 16×4, 4×2, 1×1 and
 96×24, then returns to 40×10. It checks compact labels at 16×4 and compares
 the final screen with the original frame.

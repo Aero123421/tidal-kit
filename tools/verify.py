@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings", "plot",
+APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "files", "editor", "logs", "sheet", "timings", "plot",
         "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review", "meter")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
@@ -273,6 +273,14 @@ def check_applications(directory, work, runner=()):
     if any(label not in contact for label in (b"01 mobile.png", b"02 desktop.png", "390×790".encode())):
         raise ValueError("Unexpected contact sheet")
     print("PASS Studio frame, Inspect PNG comparison and Contact Sheet thumbnails")
+
+    folder = work / "sample files"
+    folder.mkdir()
+    (folder / "notes.txt").write_bytes(b"Example note\n")
+    listing = run("files", "--snapshot", "80", "16", folder.name)
+    if b"sample files/" not in listing or b"notes.txt" not in listing or b"\x1b" in listing:
+        raise ValueError("Unexpected Files snapshot")
+    print("PASS plain Files directory listing")
 
     output = run("logs", "--once")
     if b"file=2 lines=3 error_lines=1" not in output or b"\x1b" in output:

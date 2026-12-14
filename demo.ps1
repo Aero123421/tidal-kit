@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("projects","commands","jobs","worker","review","changes","compose","stream","choose","logs","editor","gallery","demo","studio","hybrid","inspect","scroll-form","sheet","timings","plot","easing","palette","contact-sheet","meter","help")]
+    [ValidateSet("projects","commands","jobs","worker","review","changes","compose","stream","choose","logs","files","editor","gallery","demo","studio","hybrid","inspect","scroll-form","sheet","timings","plot","easing","palette","contact-sheet","meter","help")]
     [string]$App = "demo",
     [Parameter(ValueFromRemainingArguments=$true)] [string[]]$AppArgs
 )
@@ -12,6 +12,7 @@ if ($App -eq "help" -or (-not $PSBoundParameters.ContainsKey("App") -and
     "Apps: " + (($choices.ValidValues -ne "help") -join " ")
     ""
     "  .\demo.ps1 gallery              Explore five interactive views"
+    "  .\demo.ps1 files                Browse the current directory"
     "  .\demo.ps1 inspect              Compare two maps"
     "  .\demo.ps1 plot                 Explore a spectrum"
     "  .\demo.ps1 projects --svg       Export the project list to stdout"
