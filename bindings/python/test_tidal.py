@@ -30,6 +30,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
                    PngError, PngStatus, Tidal, Canvas, Layer, DiffView, DiffInfo,
                    VectorPath, PathCommand as P, PathBounds, PathNearest, Transform, FillRule,
+                   Gradient, GradientStop,
                    TextArea, TextAreaState, Picker, MultiPicker, pick, pick_many, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Gesture, GestureResult, Slider, SliderResult)
@@ -2014,6 +2015,92 @@ for cols, expected in ((255, "measured"), (256, "cells")):
             api.tidal_app_present.assert_not_called()
 
 
+class TestGradient(unittest.TestCase):
+    def test_spreads_and_device_axes(self):
+        stops = [GradientStop(0, 0x00AA00), GradientStop(0.25, 0xFE1700, 100),
+                 GradientStop(0.75, 0x0000EE), GradientStop(1, 0x555555)]
+        for option, expected in [("pad", (0x00AA00, 255)), ("repeat", (0x0000EE, 255)),
+                                 ("reflect", (0xFE1700, 100))]:
+            g = Gradient((2, 1), (6, 1), stops, spread=option)
+            self.assertEqual(g.sample(1, 3), expected)
+        radial = Gradient((2, 1), (6, 1), stops, kind="radial")
+        self.assertEqual(radial.sample(2, -2), (0x0000EE, 255))
+        sweep = Gradient((2, 1), (6, 1), stops, kind="sweep")
+        self.assertEqual(sweep.sample(2, 1), (0x00AA00, 255))
+        self.assertEqual(sweep.sample(2, 4), (0xFE1700, 100))
+        self.assertEqual(sweep.sample(2, -4), (0x0000EE, 255))
+
+    def test_stop_copy_hard_edges_and_alpha(self):
+        stops = [GradientStop(0.5, 0xFF0000), GradientStop(0.5, 0x00FFFF)]
+        start = [0, 0]
+        g = Gradient(start, (4, 0), iter(stops))
+        stops.clear()
+        start[0] = 1
+        self.assertEqual(g.start, (0, 0))
+        self.assertEqual(g.sample(1, 0), (0xFF0000, 255))
+        self.assertEqual(g.sample(2, 0), (0x00FFFF, 255))
+        with self.assertRaises(AttributeError):
+            g.stops[0].alpha = 0
+        fade = Gradient((0, 0), (1, 0), [GradientStop(0, 0xFF0000, 0), GradientStop(1, 0xFFFFFF)])
+        self.assertEqual(fade.sample(0.5, 0), (0xFFFFFF, 128))
+        with PixelSurface(1, 1) as image:
+            image.clear()
+            image.paint_rect(0, 0, 1, 1, fade, alpha=128)
+            self.assertEqual(image.color_at(0, 0), 0x404040)
+
+    def test_paths_and_clip_share_pixel_center_samples(self):
+        g = Gradient((0, 0), (8, 0), [GradientStop(0, 0x00FF00), GradientStop(1, 0x0000FF)])
+        ops = [P.move(0, 0), P.line(4, 0), P.line(4, 4), P.line(0, 4), P.close()]
+        shift = Transform().translate(2, 2)
+        with PixelSurface(8, 8) as image, VectorPath(ops) as path:
+            image.clear()
+            with image.clip(2, 2, 4, 4):
+                image.paint_rect(0, 0, 8, 8, g, radius=1)
+            self.assertEqual(image.color_at(1, 3), 0)
+            self.assertEqual(image.color_at(3, 3), g.sample(3.5, 3.5)[0])
+            reference = image.rgb()
+            image.clear()
+            image.fill_gradient(path, g, transform=shift, rule=FillRule.NON_ZERO)
+            self.assertEqual(image.rgb(), reference)
+            image.clear()
+            image.stroke_gradient(path, g, transform=shift, width=2)
+            self.assertEqual(image.color_at(1, 3), g.sample(1.5, 3.5)[0])
+            self.assertEqual(image.color_at(3, 3), 0)
+
+    def test_invalid_descriptors_and_draws(self):
+        stops = [GradientStop(0, 0), GradientStop(1, 1)]
+        for args in ((math.nan, 0), (-1, 0), (1.1, 1), (0, 0x1000000), (0, 1, 256)):
+            with self.assertRaises(ValueError):
+                GradientStop(*args)
+        for invalid in ([], stops[:1], stops[::-1], stops[:1] * 17):
+            with self.assertRaises(ValueError):
+                Gradient((0, 0), (1, 0), invalid)
+        for end in ((math.inf, 1), (1, 2**21), (1 + 2**-26, 0)):
+            with self.assertRaises(ValueError):
+                Gradient((1, 0), end, stops)
+        for options in (dict(kind="angle"), dict(spread="mirror")):
+            with self.assertRaises(ValueError):
+                Gradient((0, 0), (1, 0), stops, **options)
+        with self.assertRaises(TypeError):
+            Gradient((0, 0), (1, 0), [stops[0], (1, 0)])
+        g = Gradient((0, 0), (1, 0), stops)
+        with PixelSurface(2, 2) as image, VectorPath([P.move(0, 0), P.line(2, 2)]) as path:
+            image.clear(0x123456)
+            before = image.rgb()
+            with self.assertRaises(ValueError):
+                image.stroke_gradient(path, g, width=0)
+            with self.assertRaises(TypeError):
+                image.fill_gradient(path, 1)
+            with self.assertRaises(ValueError):
+                image.paint_rect(0, 0, 2, 2, g, alpha=256)
+            path.close()
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                image.fill_gradient(path, g)
+            self.assertEqual(image.rgb(), before)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            image.paint_rect(0, 0, 2, 2, g)
+
+
 class TestVectorPath(unittest.TestCase):
     def test_transform_positions_displacements_and_inverse(self):
         t = Transform(0, 2, -4, 0, 7, -3)
@@ -2485,6 +2572,8 @@ class TestCellImages(unittest.TestCase):
                     raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_pixels_color_at", "tidal_pixels_path_bounds", "tidal_pixels_transform_point",
+                            "tidal_pixels_sample_gradient", "tidal_pixels_paint_rect",
+                            "tidal_pixels_fill_gradient", "tidal_pixels_stroke_gradient",
                             "tidal_split_layout", "tidal_gesture_init", "tidal_slider_init", "tidal_pane_project",
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
@@ -2513,6 +2602,7 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
             stack.enter_context(patch("tidal._path_queries", tidal._path_queries.__wrapped__))
+            stack.enter_context(patch("tidal._gradient_api", tidal._gradient_api.__wrapped__))
             with VectorPath([P.move(0, 0), P.line(2, 0)]) as path:
                 self.assertTrue(path.contains_stroke(1, 0))
                 with self.assertRaisesRegex(NotImplementedError, "vector queries"):
@@ -2609,6 +2699,12 @@ class TestCellImages(unittest.TestCase):
                 self.assertEqual("old!", editor.text)
             with Tidal(2, 1) as ui, PixelSurface(1, 1) as p:
                 ui.text(0, 0, "OK")
+                g = Gradient((0, 0), (1, 1), [GradientStop(0, 0), GradientStop(1, 1)])
+                p.gradient(0, 0, 1, 1, 0, 1)
+                with self.assertRaisesRegex(NotImplementedError, "gradient paints"):
+                    g.sample(0, 0)
+                with self.assertRaisesRegex(NotImplementedError, "gradient paints"):
+                    p.paint_rect(0, 0, 1, 1, g)
                 png = rgba_png(1, 1, b"abc\xff")
                 p.load_png(png)
                 self.assertEqual(p.rgb(), b"abc")

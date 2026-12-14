@@ -53,7 +53,7 @@ wheel と生成したプロジェクトには `py.typed` を含めています�
 | macOS Apple Silicon | libtidal.dylib、libtidal_pixels.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
 | Windows x64 | tidal.dll、tidal_pixels.dll | win_amd64 |
 
-画像用ライブラリは最初に `PixelSurface`、[画像の表示や色の選択に使う `ImageViewport`](VIEWPORT.ja.md) または `VectorPath` を作成したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
+画像用ライブラリは最初に `PixelSurface`、[画像の表示や色の選択に使う `ImageViewport`](VIEWPORT.ja.md) または `VectorPath` を作成したとき、`Transform` に問い合わせたとき、または `Gradient.sample` を呼び出したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
 ## スクリプトで候補を 1 件または複数選ぶ
 
@@ -657,6 +657,27 @@ with Tidal(40, 11) as ui:
 - `rgb()` は独立したバイト列を返します。`copy_rgb(output)` なら `bytearray(3 * width * height)` を再利用できます。`write_rgb(data)` は全画素を置き換えます。別の画像を拡大縮小して重ねるには `composite(source, x, y, width, height)`、RGB24 データには `composite_rgb(data, src_width, src_height, x, y, width, height)` を使います。
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` は 8 ビット、非インターレースの静止 PNG を読み込みます。縦横比を保ち、必要な場合だけ縮小し、透過部分を背景色と合成して寸法を更新します。入力は 16 MiB、16,777,216 画素以内で各辺 8,192 以下です。`allow_tall=True` では入力の高さだけ 32,768 まで許可します。出力の上限には画像の寸法制限が適用されます。失敗時は元の画像が残ります。`PngError` の `status` を `PngStatus` と比較して原因を判定できます。
 - `kitty(image_id, cols, rows)` と `remove_kitty(image_id)` は Kitty Graphics 用の独立したバイト列を返します。対応を確認済みの端末だけに送り、アプリが所有する重複しない 1〜4,294,967,295 の ID を使います。自動送信や端末の検出は行いません。
+
+### 複数の図形に同じグラデーションを使う
+
+角丸の帯と線に同じグラデーションを使います。`spread="reflect"` により、画像の中央で色の変化が折り返します。
+
+```python
+from tidal import Gradient, GradientStop, PathCommand as P, PixelSurface, VectorPath
+
+paint = Gradient((0, 0), (32, 0), [
+    GradientStop(0, 0x224488), GradientStop(0.5, 0x46DCC9), GradientStop(1, 0xFFF2C2),
+], spread="reflect")
+with PixelSurface(64, 24) as image, VectorPath([P.move(0, 20), P.line(64, 12)]) as line:
+    image.clear(0x101935)
+    image.paint_rect(0, 0, 64, 8, paint, radius=4)
+    image.stroke_gradient(line, paint, width=3)
+    assert image.color_at(12, 4) == paint.sample(12.5, 4.5)[0]
+```
+
+- `Gradient(start, end, stops)` は位置（0～1）の昇順に並んだ 2～16 個の色をコピーします。各 `GradientStop` に RGB 値と任意の `alpha`（既定 255）を指定します。同じ位置に複数の色を置くとそこで色が切り替わり、その位置では最後の色を使います。補間はアルファを乗じた OKLab で行います。
+- `kind` は `"linear"`（既定）、`"radial"`（始点が中心、終点までが半径）、`"sweep"`（始点から終点の方向を基準に時計回りに 1 周）です。2 点は単精度浮動小数点で区別できる座標を指定します。`spread` は端の色を保つ `"pad"`、反復する `"repeat"`、折り返す `"reflect"` です。
+- `sample(x, y)` は指定した位置の `(色, アルファ)` を返します。描画では各ピクセルの中心で色を求め、図形が占める割合と全体の `alpha`（0～255）を適用します。`fill_gradient(path, paint)` と `stroke_gradient(path, paint)` には単色描画と同じオプションを使えます。クリップやパスの変換でグラデーションの座標は変わりません。縦方向の 2 色の塗りには旧ライブラリでも `image.gradient(..., top, bottom)` を使えます。
 
 ### パスを再利用して描画と当たり判定を行う
 

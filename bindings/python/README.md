@@ -24,7 +24,7 @@ To install a wheel instead, return to the SDK root.
 
 ## Install offline
 
-Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface`, `VectorPath` or `ImageViewport`, or query a `Transform`. You can use it without Zig.
+Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface`, `VectorPath` or `ImageViewport`, query a `Transform` or sample a `Gradient`. You can use it without Zig.
 
 From the extracted SDK root, run the following on Linux or macOS.
 
@@ -1135,6 +1135,27 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `rgb()` returns owned bytes. Reuse a contiguous `bytearray(3 * width * height)` with `copy_rgb(output)` or replace all pixels with `write_rgb(data)`. Scale another surface with `composite(source, x, y, width, height)`, or use `composite_rgb(data, src_width, src_height, x, y, width, height)`.
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
+
+### Share a gradient across shapes
+
+The same paint colors a rounded bar and a line. The reflected gradient reverses direction halfway across the image.
+
+```python
+from tidal import Gradient, GradientStop, PathCommand as P, PixelSurface, VectorPath
+
+paint = Gradient((0, 0), (32, 0), [
+    GradientStop(0, 0x224488), GradientStop(0.5, 0x46DCC9), GradientStop(1, 0xFFF2C2),
+], spread="reflect")
+with PixelSurface(64, 24) as image, VectorPath([P.move(0, 20), P.line(64, 12)]) as line:
+    image.clear(0x101935)
+    image.paint_rect(0, 0, 64, 8, paint, radius=4)
+    image.stroke_gradient(line, paint, width=3)
+    assert image.color_at(12, 4) == paint.sample(12.5, 4.5)[0]
+```
+
+- `Gradient(start, end, stops)` copies 2–16 stops in nondecreasing offset order (0–1). Each stop takes an RGB color and optional `alpha=255`. Equal offsets create hard edges, with the last stop winning at the edge. Interpolation uses premultiplied OKLab.
+- Choose `kind="linear"` (default), `"radial"` (center to radius) or `"sweep"` (one clockwise turn from the start ray). The two points must differ at float32 precision. Use `spread="pad"` to hold endpoint colors, `"repeat"` to tile or `"reflect"` to alternate directions.
+- `sample(x, y)` returns `(color, alpha)` at the exact point. Drawing samples pixel centers and applies coverage and optional global `alpha` (0–255). `fill_gradient(path, paint)` and `stroke_gradient(path, paint)` accept the same options as their solid counterparts. Clips and path transforms leave paint coordinates fixed. Older libraries still support `image.gradient(..., top, bottom)` for two-color vertical fills.
 
 ### Plot irregular measurements
 

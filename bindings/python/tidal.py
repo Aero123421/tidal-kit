@@ -34,6 +34,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Gesture", "GestureResult",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
+           "Gradient", "GradientStop",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "DiffView", "DiffInfo",
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
@@ -1715,6 +1716,107 @@ def _box(x, y, width, height):
     return _number(x), _number(y), _number(width, 0), _number(height, 0)
 
 
+_GradientKind = Literal["linear", "radial", "sweep"]
+_GradientSpread = Literal["pad", "repeat", "reflect"]
+_Point = tuple[float, float]
+
+
+class _StopData(C.Structure):
+    _fields_ = [("offset", C.c_float), ("color", C.c_uint32), ("alpha", C.c_uint32)]
+
+
+class _GradientData(C.Structure):
+    _fields_ = [("kind", C.c_uint32), ("spread", C.c_uint32), ("count", C.c_uint32),
+                ("x0", C.c_float), ("y0", C.c_float), ("x1", C.c_float), ("y1", C.c_float),
+                ("stops", _StopData * 16)]
+
+
+@lru_cache(maxsize=4)
+def _gradient_api(lib):
+    if lib is None:
+        lib = _library(None, pixels=True)
+    u, p, f = C.c_uint32, C.c_void_p, C.c_float
+    bind = _pixels_binder(lib)
+    try:
+        bind("sample_gradient", u, p, f, f, p)
+        bind("paint_rect", u, p, f, f, f, f, f, p, u)
+        bind("fill_gradient", u, p, p, p, u, p, u)
+        bind("stroke_gradient", u, p, p, p, f, p, u)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal Pixels for gradient paints") from err
+    return lib
+
+
+@dataclass(frozen=True)
+class GradientStop:
+    """Color and opacity at a fractional offset in 0..1."""
+    offset: float
+    color: int
+    alpha: int = 255
+
+    def __post_init__(self) -> None:
+        _number(self.offset, 0, 1)
+        _rgb(self.color)
+        _uint(self.alpha, 255)
+
+
+@dataclass(frozen=True, init=False)
+class Gradient:
+    """Reusable paint in absolute pixel coordinates. Equal offsets give hard edges."""
+    start: _Point
+    end: _Point
+    stops: tuple[GradientStop, ...]
+    kind: _GradientKind
+    spread: _GradientSpread
+    _data: _GradientData = field(init=False, repr=False, compare=False)
+
+    def __init__(self, start: _Point, end: _Point, stops: Iterable[GradientStop], *,
+                 kind: _GradientKind = "linear", spread: _GradientSpread = "pad") -> None:
+        kinds = ("linear", "radial", "sweep")
+        spreads = ("pad", "repeat", "reflect")
+        if type(kind) is not str or kind not in kinds:
+            raise ValueError("Expected linear, radial or sweep")
+        if type(spread) is not str or spread not in spreads:
+            raise ValueError("Expected pad, repeat or reflect")
+        for point in (start, end):
+            if not isinstance(point, (tuple, list)) or len(point) != 2:
+                raise TypeError("Expected (x, y) gradient coordinates")
+        start = _number(start[0]), _number(start[1])
+        end = _number(end[0]), _number(end[1])
+        items = tuple(islice(stops, 17))
+        if not 2 <= len(items) <= 16:
+            raise ValueError("Expected 2..16 gradient stops")
+        data = _GradientData(kinds.index(kind), spreads.index(spread), len(items), *start, *end)
+        if data.x0 == data.x1 and data.y0 == data.y1:
+            raise ValueError("Gradient points must differ in float32 coordinates")
+        for i, stop in enumerate(items):
+            if not isinstance(stop, GradientStop):
+                raise TypeError("Expected a GradientStop")
+            if i and stop.offset < items[i - 1].offset:
+                raise ValueError("Gradient offsets must be nondecreasing")
+            data.stops[i] = _StopData(stop.offset, stop.color, stop.alpha)
+        object.__setattr__(self, "start", start)
+        object.__setattr__(self, "end", end)
+        object.__setattr__(self, "stops", items)
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "spread", spread)
+        object.__setattr__(self, "_data", data)
+
+    def sample(self, x: float, y: float, *, library: _Library = None) -> tuple[int, int]:
+        """Return (0xRRGGBB, alpha) at an exact position before coverage or global alpha."""
+        api = _gradient_api(None if library is None else _library(library, pixels=True))
+        out = (C.c_uint32 * 2)()
+        if not api.tidal_pixels_sample_gradient(C.byref(self._data), _number(x), _number(y), out):
+            raise ValueError("Cannot sample gradient")
+        return out[0], out[1]
+
+
+def _gradient_data(gradient):
+    if not isinstance(gradient, Gradient):
+        raise TypeError("Expected a Gradient")
+    return C.byref(gradient._data)
+
+
 def _font(value, size, bold, tracking):
     if type(bold) is not bool:
         raise TypeError("Expected bold to be a bool")
@@ -2272,6 +2374,12 @@ class PixelSurface(_Owned):
         self._draw(self._lib.tidal_pixels_gradient, *_box(x, y, width, height),
                    _number(radius, 0), _rgb(top), _rgb(bottom), _uint(alpha, 255))
 
+    def paint_rect(self, x: float, y: float, width: float, height: float, gradient: Gradient, *,
+                   radius: float = 0, alpha: int = 255) -> None:
+        """Fill a rounded rectangle with a gradient sampled at pixel centers."""
+        self._draw(_gradient_api(self._lib).tidal_pixels_paint_rect, *_box(x, y, width, height),
+                   _number(radius, 0), _gradient_data(gradient), _uint(alpha, 255))
+
     def shadow(self, x: float, y: float, width: float, height: float, color: int = 0, *,
                radius: float = 0, blur: float = 8, alpha: int = 128) -> None:
         self._draw(self._lib.tidal_pixels_shadow, *_box(x, y, width, height),
@@ -2321,11 +2429,14 @@ class PixelSurface(_Owned):
                 raise ValueError("Invalid pixel trace geometry or stroke")
         return plot
 
-    def _paint_path(self, path, name, transform, option, color, alpha):
+    def _check_path(self, path):
         if not isinstance(path, VectorPath):
             raise TypeError("Expected a VectorPath")
         if path._lib._handle != self._lib._handle:
             raise ValueError("Path and surface must use the same Tidal Pixels library")
+
+    def _paint_path(self, path, name, transform, option, color, alpha):
+        self._check_path(path)
         fn = getattr(path._lib, name)
         matrix = _matrix(transform)
         self._draw(fn, path._ctx, matrix, option, _rgb(color), _uint(alpha, 255))
@@ -2339,6 +2450,22 @@ class PixelSurface(_Owned):
                     width: float = 1, alpha: int = 255) -> None:
         """Stroke with round caps and joins. Width stays in device pixels."""
         self._paint_path(path, "tidal_pixels_stroke_path", transform, _stroke_width(width), color, alpha)
+
+    def fill_gradient(self, path: VectorPath, gradient: Gradient, *, transform: Optional[Transform] = None,
+                      rule: FillRule = FillRule.EVEN_ODD, alpha: int = 255) -> None:
+        """Fill transformed contours using a gradient fixed in device pixels."""
+        self._check_path(path)
+        matrix, paint = _matrix(transform), _gradient_data(gradient)
+        self._draw(_gradient_api(self._lib).tidal_pixels_fill_gradient, path._ctx,
+                   matrix, _fill_rule(rule), paint, _uint(alpha, 255))
+
+    def stroke_gradient(self, path: VectorPath, gradient: Gradient, *, transform: Optional[Transform] = None,
+                        width: float = 1, alpha: int = 255) -> None:
+        """Stroke transformed contours. Both width and paint stay in device pixels."""
+        self._check_path(path)
+        matrix, paint = _matrix(transform), _gradient_data(gradient)
+        self._draw(_gradient_api(self._lib).tidal_pixels_stroke_gradient, path._ctx,
+                   matrix, _stroke_width(width), paint, _uint(alpha, 255))
 
     def mask(self, data: _Buffer, width: int, height: int, x: int, y: int, color: int, *,
              alpha: int = 255) -> None:
@@ -3569,7 +3696,6 @@ class Tiles:
 
 
 _MapMode = Literal["free", "inside", "clamp"]
-_Point = tuple[float, float]
 
 
 def _map_coordinate(value):
