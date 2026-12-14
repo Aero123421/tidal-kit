@@ -43,14 +43,18 @@ def compare_build(root, checksums):
     root = root.resolve(strict=True)
     if root == BASE:
         raise ValueError("Use a separate build directory for --compare-build")
-    outputs = [*native_outputs(), *WEB_OUTPUTS]
+    outputs = {name: name for name in (*native_outputs(), *WEB_OUTPUTS)}
+    # The pixels step writes this same module to each native install prefix.
+    # The SDK ships one copy under bindings/js.
+    for target in STATIC_TARGETS:
+        outputs[f"dist/{target}/lib/pixel.wasm"] = "bindings/js/pixel.wasm"
     failures = []
-    for name in outputs:
+    for name, reference in outputs.items():
         file = root / name
         if (not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(root)
-                or file.samefile(BASE / name)):
+                or file.samefile(BASE / reference)):
             failures.append(f"{name} (missing or not a separate file)")
-        elif hashlib.sha256(file.read_bytes()).hexdigest() != checksums[name]:
+        elif hashlib.sha256(file.read_bytes()).hexdigest() != checksums[reference]:
             failures.append(f"{name} (different bytes)")
     if failures:
         raise ValueError(f"{len(failures)} of {len(outputs)} rebuild outputs failed:\n" + "\n".join(failures))

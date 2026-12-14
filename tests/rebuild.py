@@ -28,6 +28,8 @@ class Rebuild(unittest.TestCase):
                 file.parent.mkdir(exist_ok=True, parents=True)
                 file.write_bytes(content)
         self.manifest.write_text("".join(lines), encoding="utf-8")
+        for target in verify.STATIC_TARGETS:
+            (self.other / "dist" / target / "lib/pixel.wasm").write_bytes(b"bindings/js/pixel.wasm")
 
     def check(self, *args, status=1):
         result = subprocess.run([sys.executable, "-I", self.script, *args], cwd=self.sdk.parent,
@@ -50,10 +52,12 @@ class Rebuild(unittest.TestCase):
         (self.other / "dist/macos-arm64/lib/libtidal.dylib").unlink()
         (self.other / "TidalKit.html").write_bytes(b"old")
         (self.other / "bindings/js/tidal.wasm").write_bytes(b"old")
+        (self.other / "dist/linux-x64/lib/pixel.wasm").write_bytes(b"old")
         errors = self.check("--compare-build", self.other)
         self.assertIn("libtidal.dylib (missing", errors)
         self.assertIn("TidalKit.html (different bytes)", errors)
         self.assertIn("tidal.wasm (different bytes)", errors)
+        self.assertIn("linux-x64/lib/pixel.wasm (different bytes)", errors)
 
     def test_self_comparison_and_incompatible_options(self):
         self.assertIn("separate build", self.check("--compare-build", self.sdk))
