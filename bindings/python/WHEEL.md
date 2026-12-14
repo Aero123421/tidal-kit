@@ -9,7 +9,9 @@ packages are needed.
 ## Try the installed examples
 
 Use the Python interpreter where you installed `tidal-kit`. These commands
-print plain UTF-8 previews and exit, including when run in a pipeline.
+print plain UTF-8 previews and exit, even with stdin closed. Both need
+stdout. If stdout is unavailable or a write fails, the examples exit
+with status 1. Diagnostics go only to stderr.
 
 ```sh
 python -m tidal.examples.counter --snapshot
@@ -53,6 +55,8 @@ run `python -m pydoc tidal.Tidal`.
 `--snapshot` を外すと端末で操作できます。カウンターは Enter または
 クリックで加算します。スニペットエディターは Enter で挿入し、
 Ctrl+S で下書きを出力します。どちらも Esc で終了します。
+標準入力が閉じていてもプレビューを出力できます。標準出力に書き込めないときの
+終了コードは 1 です。診断メッセージは標準エラー出力だけに書き込みます。
 
 上の Python コードを `status.py` に保存し、`python status.py` を実行すると、
 端末を開かずに進捗を描画できます。作成した `status.svg` をブラウザーで開いてください。

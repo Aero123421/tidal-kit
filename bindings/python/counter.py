@@ -1,8 +1,8 @@
 """Press Enter or click to increment the counter. Esc quits."""
 import argparse
-import sys
 from typing import Optional
 
+from tidal import _example_cli, _example_tty, _example_write
 from tidal import Action, App, Event, KeyEvent, MouseEvent, TestScreen, Tidal
 
 
@@ -37,9 +37,9 @@ def main() -> None:
     parser.add_argument("--snapshot", action="store_true", help="print a plain preview and exit")
     args = parser.parse_args()
     counter = Counter()
-    if args.snapshot or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if args.snapshot or not _example_tty():
         with TestScreen(33, 2, counter.draw, counter.on_event) as screen:
-            sys.stdout.buffer.write((screen.snapshot() + "\n").encode("utf-8"))
+            _example_write((screen.snapshot() + "\n").encode("utf-8"))
         return
     with App(mouse=True, handle_signals="cli") as app:
         app.run(counter.draw, counter.on_event)
@@ -48,7 +48,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        raise SystemExit(130)
+    _example_cli(main)

@@ -1,4 +1,4 @@
-"""Signal shutdown of the live Python examples on POSIX terminals."""
+"""Signal shutdown and standard-stream handling in the POSIX Python examples."""
 import argparse
 import os
 from pathlib import Path
@@ -29,7 +29,7 @@ def setUpModule():
     tmp = tempfile.TemporaryDirectory(prefix="tidal python CLI ")
     unittest.addModuleCleanup(tmp.cleanup)
     sdk = Path(tmp.name)
-    for name in ("tidal", *EXAMPLES):
+    for name in ("tidal", "proof", "proof_board", "proof_view", "demo", *EXAMPLES):
         shutil.copyfile(ROOT / "bindings/python" / f"{name}.py", sdk / f"{name}.py")
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     for lib in ("libtidal", "libtidal_pixels"):
@@ -38,7 +38,118 @@ def setUpModule():
     env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1", PYTHONUTF8="1")
 
 
+class Streams(unittest.TestCase):
+    def without(self, fd, name, *args):
+        # CPython sets the corresponding stream to None only if the descriptor
+        # is already missing at startup. /dev/null would still be a normal file.
+        return subprocess.run([sys.executable, sdk / f"{name}.py", *args], cwd=sdk, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, start_new_session=True,
+                              preexec_fn=lambda: os.close(fd), timeout=TIMEOUT)
+
+    def test_example_imports_leave_streams_alone(self):
+        script = """
+import sys
+streams = sys.stdin, sys.stdout, sys.stderr
+import counter, snippets, proof, preview, sample_color, async_dashboard, demo
+print(streams == (sys.stdin, sys.stdout, sys.stderr) and sys.stderr is None)
+"""
+        p = subprocess.run([sys.executable, "-c", script], cwd=sdk, env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, start_new_session=True,
+                           preexec_fn=lambda: os.close(2), timeout=TIMEOUT)
+        self.assertEqual((p.returncode, p.stdout), (0, b"True\n"))
+
+    def test_no_stdin_keeps_noninteractive_output(self):
+        for name, args, marker in (("counter", [], "カウント   0"), ("snippets", ["--snapshot"], "DRAFT"),
+                                   ("async_dashboard", [], "GiB free"), ("preview", [], "Tide level")):
+            with self.subTest(name=name):
+                p = self.without(0, name, *args)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                self.assertIn(marker.encode(), p.stdout)
+                self.assertNotIn(b"\x1b", p.stdout)
+
+    def test_missing_result_stream_fails_before_interaction(self):
+        for name, args in (("counter", ["--snapshot"]), ("snippets", ["-i"]), ("async_dashboard", []),
+                           ("preview", ["--ppm"]), ("proof", ["--check", "A"]),
+                           ("sample_color", ["pixel.png", "--at", "0", "0"]), ("demo", [])):
+            with self.subTest(name=name):
+                p = self.without(1, name, *args)
+                self.assertEqual((p.returncode, p.stdout), (1, b""))
+                self.assertEqual(p.stderr, f"{name}: stdout is unavailable\n".encode())
+
+    def test_missing_stderr_never_puts_errors_into_png(self):
+        for args, code in ((["--png"], 2), (["--png", "--width", "10", "Overflow"], 1)):
+            p = self.without(2, "proof", *args)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (code, b"", b""))
+        p = self.without(2, "proof", "--png", "A")
+        self.assertEqual(p.returncode, 0)
+        self.assertTrue(p.stdout.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_closed_pipe_at_write_and_at_flush(self):
+        for name, flag in (("preview", "--ppm"), ("counter", "--snapshot")):
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as pipe:
+                p = subprocess.run([sys.executable, sdk / f"{name}.py", flag], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=pipe, stderr=subprocess.PIPE,
+                                   timeout=TIMEOUT)
+            self.assertEqual((p.returncode, p.stderr), (1, b""))
+
+    def test_pipe_closes_during_raw_write(self):
+        import select
+
+        # Force a partial write even on hosts with 64 KiB pages and 1 MiB pipes.
+        image = sdk / "large.png"
+        image.write_bytes(png(1024, 512, bytes(1024 * 512 * 3)))
+        cmd = [sys.executable, "-u", sdk / "preview.py", "--ppm", image]
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+            try:
+                self.assertTrue(select.select([p.stdout], [], [], TIMEOUT)[0])
+                self.assertEqual(p.stdout.read(3), b"P6\n")
+                p.stdout.close()
+                self.assertEqual((p.wait(timeout=TIMEOUT), p.stderr.read()), (1, b""))
+            finally:
+                if p.poll() is None:
+                    p.kill()
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "Requires /dev/full")
+    def test_other_write_error_explains_failure(self):
+        with open("/dev/full", "wb") as full:
+            p = subprocess.run([sys.executable, sdk / "counter.py", "--snapshot"], env=env,
+                               stdout=full, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        self.assertEqual(p.returncode, 1)
+        self.assertTrue(p.stderr.startswith(b"counter: "), p.stderr)
+        self.assertEqual(len(p.stderr.splitlines()), 1)
+
+
 class Shutdown(TerminalTest):
+    def attached_without(self, fd, name, ready, quit_key):
+        from tty_session import attached
+
+        command = [sys.executable, sdk / f"{name}.py", "-i"]
+        with subprocess.Popen(attached(command, self.slave), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                              start_new_session=True, pass_fds=(self.slave,),
+                              preexec_fn=lambda: os.close(fd)) as proc:
+            self.proc = proc
+            try:
+                self.expect(ready)
+                if name == "snippets":
+                    self.command(b"\r", "Completed:")
+                os.write(self.master, quit_key)
+                out, err = proc.communicate(timeout=TIMEOUT)
+                self.assertEqual((proc.returncode, err), (0, b""))
+                return out
+            finally:
+                self.reap()
+
+    def test_attached_editor_without_stdin(self):
+        out = self.attached_without(0, "snippets", "Enter insert", b"\x13")
+        self.assertEqual(out, b"Completed:\nNext steps:\nBlockers:\n\n")
+
+    def test_attached_viewer_without_stdout(self):
+        self.assertEqual(self.attached_without(1, "preview", "q quit", b"q"), b"")
+
     def interrupt(self, name, sig, *, redirected=False):
         import termios
         from tty_session import attached

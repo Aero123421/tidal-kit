@@ -224,6 +224,58 @@ def _library(path: _Library, *, pixels: bool = False) -> C.CDLL:
     raise FileNotFoundError(f"Build {name} with zig build {step} or pass library=path")
 
 
+# The bundled scripts and generated projects share these entry-point helpers.
+# Importing the SDK or a model never changes standard streams or exit status.
+def _example_tty() -> bool:
+    return all(s is not None and not s.closed and s.isatty() for s in (sys.stdin, sys.stdout))
+
+
+def _example_write(data: bytes) -> None:
+    # Under python -u a raw write can succeed with only part of the payload.
+    remaining = memoryview(data)
+    while remaining:
+        count = sys.stdout.buffer.write(remaining)
+        if not count:
+            raise OSError("stdout write made no progress")
+        remaining = remaining[count:]
+
+
+def _example_cli(main: Callable[[], Optional[int]], *, require_stdout: bool = True) -> NoReturn:
+    from contextlib import redirect_stderr, suppress
+    from io import StringIO
+
+    name = Path(sys.argv[0]).stem
+    out = sys.stdout
+    if require_stdout and (out is None or out.closed):
+        raise SystemExit(f"{name}: stdout is unavailable")
+
+    def flush() -> None:
+        if out is None or out.closed:
+            return
+        try:
+            out.flush()
+        except OSError:
+            # Avoid a second failed flush and exit code 120 at shutdown.
+            with suppress(OSError):
+                out.close()
+            raise
+
+    try:
+        with ExitStack() as stack:
+            # argparse and print(file=None) otherwise send diagnostics to stdout.
+            if sys.stderr is None or sys.stderr.closed:
+                stack.enter_context(redirect_stderr(StringIO()))
+            stack.callback(flush)
+            status = main()
+    except BrokenPipeError:
+        raise SystemExit(1) from None
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(f"{name}: {error}") from None
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    raise SystemExit(status)
+
+
 def live_size(stream: Literal["stdout", "stderr"] = "stderr", *,
               library: _Library = None) -> Optional[tuple[int, int]]:
     """Return usable (columns, rows) for live output, or None for plain text.

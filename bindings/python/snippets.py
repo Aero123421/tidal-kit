@@ -1,8 +1,8 @@
 """Filter reusable snippets and compose a local draft. No file or network access."""
 import argparse
-import sys
 from typing import Optional, Union
 
+from tidal import _example_cli, _example_tty, _example_write
 from tidal import (Action, App, Attr, Choice, Edit, Event, Focus, FocusEvent, KeyEvent,
                    PasteEvent, Picker, Region, TestScreen, TextArea, Theme, Tidal)
 
@@ -163,7 +163,7 @@ class Composer:
 
 def emit(text: str) -> None:
     # Keep the same UTF-8 as the terminal frame, even with a legacy stdout encoding.
-    sys.stdout.buffer.write(text.encode("utf-8") + b"\n")
+    _example_write(text.encode("utf-8") + b"\n")
 
 
 def main() -> None:
@@ -180,7 +180,7 @@ def main() -> None:
         composer = Composer(picker, draft, focus, theme=THEMES.get(args.theme))
         if args.filter and picker.handle(PasteEvent(args.filter.encode())) is Choice.REJECTED:
             parser.error("Use a single filter line up to 1024 UTF-8 bytes")
-        redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+        redirected = not _example_tty()
         if args.snapshot or (redirected and not args.interactive):
             with TestScreen(76, 10, composer.draw, composer.on_event) as scene:
                 emit(scene.snapshot())
@@ -194,9 +194,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except OSError as error:
-        raise SystemExit(f"snippets: {error}") from None
-    except KeyboardInterrupt:
-        raise SystemExit(130)
+    _example_cli(main)

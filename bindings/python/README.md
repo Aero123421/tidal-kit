@@ -53,6 +53,8 @@ On Windows, use `py -3 -m venv .venv` and replace `.venv/bin/python` with `.venv
 
 Both examples ship in the wheel and run outside the SDK. The first preview shows a counter at zero. The second selects **Meeting notes**. In a terminal, omit `--snapshot` to interact. Press Enter or click to increment the counter, or press Enter in the editor to insert the snippet. Esc exits.
 
+With stdin closed, both commands still print a preview. Use `python -m tidal.examples.snippets -i` with an attached terminal to edit while piping the draft to another command. These examples exit with status 1 if stdout is unavailable or a write fails, including a broken pipe. Diagnostics go only to stderr.
+
 To start from a working file, run `.venv/bin/python -c "from tidal.examples import counter; print(counter.__file__)"` and copy the printed file into your project. Use the same Python environment to run your copy.
 
 ### Install directly from a checkout
@@ -72,7 +74,11 @@ Wheels and generated projects include `py.typed`. Type an event handler as `def 
 Save this as `choose.py` and run `.venv/bin/python choose.py > job.txt` from a terminal. On Windows use `.venv\Scripts\python.exe choose.py > job.txt`. Type to filter, move with the arrows or click a row, then press Enter. The script prints only the selected job ID.
 
 ```python
+import sys
 from tidal import pick
+
+if sys.stdout is None:
+    raise SystemExit("stdout is unavailable")
 
 jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
 labels = [label for _, label in jobs]
@@ -111,6 +117,9 @@ Save this as `status.py` and run `.venv/bin/python status.py`. It writes a plain
 ```python
 import sys
 from tidal import Attr, Tidal
+
+if sys.stdout is None:
+    raise SystemExit("stdout is unavailable")
 
 with Tidal(26, 2) as ui:
     label = "東京 → 서울"
@@ -160,11 +169,13 @@ from tidal import Mode, Tidal, live_size
 
 err = sys.stderr
 out = getattr(err, "buffer", None)
-tty = err is sys.__stderr__ and err.isatty() and out is not None
+tty = out is not None and err is sys.__stderr__ and not err.closed and err.isatty()
 size = live_size() if tty else None
 plain = size is None or size[0] < 12 or size[1] < 1
 
 def emit(data):
+    if err is None or err.closed:
+        return
     if out is None:
         err.write(data.decode("utf-8"))
     else:
@@ -428,7 +439,9 @@ def on_event(event):
         count += 1
         return Action.REDRAW
 
-if sys.stdin.isatty() and sys.stdout.isatty():
+if sys.stdout is None:
+    raise SystemExit("stdout is unavailable")
+if sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty():
     with App(mouse=True, handle_signals="cli") as app:
         app.run(draw, on_event)
     if app.termination_signal is not None:

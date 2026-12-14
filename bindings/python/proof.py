@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from tidal import _example_cli, _example_tty, _example_write
 from tidal import App, Field, PixelSurface, TextMetrics, Tidal
 from proof_view import ProofView, INK, PAPER
 
@@ -154,7 +155,7 @@ def main(argv):
                 print(f"Label needs {item.width} px, limit {sheet.width} px, "
                       f"{item.metrics.missing} missing glyphs", file=sys.stderr)
                 return 1
-            sys.stdout.buffer.write(sheet.paint(item, sheet.width).encode_png())
+            _example_write(sheet.paint(item, sheet.width).encode_png())
             return 0
         if not args.check:
             with PixelSurface(1, 1) as board, Field(max_bytes=MAX_LABEL_BYTES) as field:
@@ -162,9 +163,9 @@ def main(argv):
                 if args.snapshot:
                     with Tidal(*args.snapshot) as screen:
                         view.draw(screen)
-                        sys.stdout.buffer.write((screen.snapshot() + "\n").encode("utf-8"))
+                        _example_write((screen.snapshot() + "\n").encode("utf-8"))
                     return 0
-                redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+                redirected = not _example_tty()
                 with App(mouse=True, mouse_pixels="auto", images=args.images, sixel_cell=args.cell,
                          controlling_tty=redirected, handle_signals="cli") as app:
                     app.run(view.draw, view.event)
@@ -173,16 +174,9 @@ def main(argv):
                 if not view.accepted:
                     return 0
         result = sheet.report()
-        print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+        _example_write((json.dumps(result, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8"))
         return 0 if all(row["fits"] for row in result["labels"]) else 1
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except BrokenPipeError:
-        sys.exit(1)
-    except (OSError, ValueError, RuntimeError) as error:
-        raise SystemExit(f"proof: {error}") from None
-    except KeyboardInterrupt:
-        sys.exit(130)
+    _example_cli(lambda: main(sys.argv[1:]))

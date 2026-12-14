@@ -5,6 +5,7 @@ import shutil
 import signal
 import sys
 
+from tidal import _example_cli, _example_tty
 from tidal import Action, AsyncUI, Attr, KeyEvent, run_async
 
 
@@ -77,11 +78,12 @@ async def run_cli() -> int:
     return status
 
 
+def main() -> int:
+    if _example_tty():
+        return asyncio.run(run_cli())
+    print(disk_space())
+    return 0
+
+
 if __name__ == "__main__":
-    if sys.stdin.isatty() and sys.stdout.isatty():
-        try:
-            sys.exit(asyncio.run(run_cli()))
-        except KeyboardInterrupt:
-            raise SystemExit(130)
-    else:
-        print(disk_space())
+    _example_cli(main)

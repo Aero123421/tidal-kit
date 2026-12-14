@@ -7,6 +7,7 @@ import shutil
 import sys
 import time
 
+from tidal import _example_cli, _example_write
 from tidal import Attr, Tidal
 
 
@@ -37,29 +38,26 @@ def main():
     if not out.isatty():
         with Tidal(64, 16) as ui:
             draw(ui, 3)
-            out.write(ui.render())
+            _example_write(ui.render())
         return
     with Tidal(64, 16) as ui:
         try:
-            out.write(b"\x1b[?1049h\x1b[?25l\x1b[?7l")
+            _example_write(b"\x1b[?1049h\x1b[?25l\x1b[?7l")
             start = time.monotonic()
             while True:
                 t = time.monotonic() - start
                 w, h = shutil.get_terminal_size()
                 ui.resize(min(w, 100), min(h, 26))
                 draw(ui, t)
-                out.write(ui.render())
+                _example_write(ui.render())
                 out.flush()
                 if t >= 5:
                     break
                 time.sleep(1 / 30)
         finally:
-            out.write(b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
+            _example_write(b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
             out.flush()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        pass
+    _example_cli(main)

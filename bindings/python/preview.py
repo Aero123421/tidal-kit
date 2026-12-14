@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import sys
 
+from tidal import _example_cli, _example_tty, _example_write
 from tidal import Action, App, Attr, KeyEvent, Mode, MouseEvent, PixelSurface, Tidal
 
 
@@ -100,7 +101,7 @@ def interact(image, title, images, sixel_cell=None):
             return
         return Action.REDRAW
 
-    redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+    redirected = not _example_tty()
     with App(mouse=True, images=images, sixel_cell=sixel_cell, controlling_tty=redirected,
              handle_signals="cli") as app:
         app.run(draw, on_event)
@@ -121,6 +122,8 @@ def main():
     parser.add_argument("--sixel-cell", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="override the Sixel cell size in pixels (1–256 per axis)")
     args = parser.parse_args()
+    if not args.interactive and (sys.stdout is None or sys.stdout.closed):
+        raise OSError("stdout is unavailable")
     if args.images and not args.interactive:
         parser.error("--images requires --interactive")
     if args.sixel_cell:
@@ -142,7 +145,7 @@ def main():
             return
         if args.ppm:
             header = f"P6\n{image.width} {image.height}\n255\n".encode("ascii")
-            sys.stdout.buffer.write(header + image.rgb())
+            _example_write(header + image.rgb())
             return
 
         with Tidal(64, 13, mode="rgb" if args.ansi else "mono") as ui:
@@ -150,15 +153,10 @@ def main():
             label = "PNG preview" if args.png else "Tide level   /   sample day, 00:00 to 24:00"
             ui.text(0, 12, f"{label}   |   {image.width} x {image.height} px")
             if args.ansi:
-                sys.stdout.buffer.write(ui.render() + b"\r\n")
+                _example_write(ui.render() + b"\r\n")
             else:
                 print(ui.snapshot())
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, RuntimeError) as error:
-        raise SystemExit(f"preview: {error}") from None
-    except KeyboardInterrupt:
-        raise SystemExit(130)
+    _example_cli(main, require_stdout=False)

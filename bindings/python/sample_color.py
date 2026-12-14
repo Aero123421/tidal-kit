@@ -1,9 +1,9 @@
 """Pick a pixel in a PNG. Print #RRGGBB on Enter, or pass --at X Y for a script."""
 import argparse
 from pathlib import Path
-import sys
 from typing import Optional
 
+from tidal import _example_cli, _example_tty
 from tidal import (Action, App, Attr, ImageViewport, KeyEvent, Mode, MouseEvent,
                    PaneMap, PixelSurface, ink)
 
@@ -153,7 +153,7 @@ def main():
         if args.at:
             color = image.color_at(*args.at)
         else:
-            redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+            redirected = not _example_tty()
             with PixelSurface(1, 1) as canvas:
                 picker = Picker(image, canvas)
                 with App(mouse=True, mouse_pixels="auto", images="auto", controlling_tty=redirected,
@@ -169,9 +169,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (OSError, ValueError, RuntimeError) as error:
-        raise SystemExit(f"sample_color: {error}") from None
-    except KeyboardInterrupt:
-        raise SystemExit(130)
+    _example_cli(main)
