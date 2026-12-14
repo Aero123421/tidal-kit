@@ -1243,3 +1243,27 @@ test "single-line scroll reveals the retained prefix and forward selection" {
     try expect(narrow.get(0, 0).cp == '海' and narrow.get(0, 0).style.attrs.underline);
     try expect(narrow.get(2, 0).cp == '空' and g.text_cursor.?.x == 2);
 }
+
+test "field reclaims a long cluster after deleting the scrolled suffix" {
+    const marks = "\u{301}" ** 512;
+    const tail = "👩🏻‍❤‍💋‍👨🏾";
+    const kept = "A" ++ marks ++ tail;
+    const value = kept ++ ("z" ** 256);
+    var storage: [value.len]u8 = undefined;
+    var e = Editor.init(&storage);
+    var g = try core.Grid.init(std.testing.allocator, 80, 1);
+    defer g.deinit();
+    const c = g.canvas();
+    try expect(e.set(value));
+    field(c, &e, "", true, .{});
+    try expect(e.first > kept.len);
+    try e.selectBytes(kept.len, value.len);
+    try expect(e.handle(.{ .code = .backspace }));
+    field(c, &e, "", true, .{});
+    try std.testing.expectEqualStrings(kept, e.text());
+    try std.testing.expectEqualStrings(("\u{301}" ** 77) ++ tail, e.text()[e.first..]);
+    try expect(c.get(76, 0).cp == 0xfffd and c.get(77, 0).cp == '👩');
+    try expect(g.text_cursor.?.x == 79);
+    try expect(e.handle(.{ .code = .left }) and e.cursor == kept.len - tail.len);
+    try expect(e.handle(.{ .code = .left }) and e.cursor == 0);
+}

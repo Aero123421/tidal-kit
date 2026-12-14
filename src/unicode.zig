@@ -14,9 +14,11 @@ const non_joiner = 0x200c;
 // a permitted scalar or continuation in an arbitrary cell.
 const non_joiner_token = 0x1b0000;
 
+const max_glyph_scalars = 1 + 3 * 3;
+
 /// Enough source bytes for any display glyph, including packed emoji.
 /// Useful when looking across a streaming or formatting boundary.
-pub const max_glyph_bytes = (1 + 3 * 3) * 4;
+pub const max_glyph_bytes = max_glyph_scalars * 4;
 
 pub const Glyph = struct {
     cp: u21,
@@ -429,12 +431,31 @@ fn couple(bytes: []const u8, first: Glyph, raw: []const u21, pos: usize) ?Glyph 
 // Simple CJK and ASCII therefore do not need a scan from the line start.
 fn anchorBefore(bytes: []const u8, offset: usize) usize {
     var i = offset;
+    var candidate = offset;
+    var run: usize = 0;
+    var has_base = false;
     while (i != 0) {
         i -= 1;
         while (i != 0 and bytes[i] & 0xc0 == 0x80) i -= 1;
         if (bytes[i] < 128) break;
         const cp = decode(bytes[i..]).cp;
-        if (mark(cp) or spacingMark(cp) or cp == joiner or cp == non_joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
+        const orphan = mark(cp) or spacingMark(cp) or cp == joiner or cp == non_joiner;
+        if (orphan or kanaVoice(cp) or tone(cp) or hangulVowel(cp) or hangulFinal(cp)) {
+            // Marks and joiners cannot start a multi-scalar glyph. A lone
+            // tone, kana voice mark or trailing jamo can take marks, but
+            // cannot absorb another such base. Prefer the nearest base.
+            if (run == 0 or (!orphan and !has_base)) {
+                candidate = i;
+                has_base = !orphan;
+                run = 0;
+            }
+            run += 1;
+            // No earlier starter can reach the candidate now.
+            if (run == max_glyph_scalars) return candidate;
+            continue;
+        }
+        run = 0;
+        if (regional(cp)) continue;
         if (i >= 3 and std.mem.eql(u8, bytes[i - 3 .. i], "\u{200d}") and pictographic(cp)) continue;
         break;
     }
@@ -823,19 +844,41 @@ test "reverse movement and snapping match forward iteration at every byte" {
             @memcpy(buf[n..][0..part.len], part);
             n += part.len;
         }
-        const str = buf[0..n];
-        var i: usize = 0;
-        while (next(str[i..])) |g| {
-            const end = i + g.len;
-            try std.testing.expectEqual(i, previous(str[0..end]));
-            try std.testing.expectEqual(g, next(str[i..end]).?);
-            for (i..end) |at| {
-                try std.testing.expectEqual(i, snap(str, at, false));
-                try std.testing.expectEqual(if (at == i) i else end, snap(str, at, true));
-            }
-            i = end;
-        }
+        try expectBoundaries(buf[0..n]);
     }
+}
+
+fn expectBoundaries(str: []const u8) !void {
+    var i: usize = 0;
+    while (next(str[i..])) |g| {
+        const end = i + g.len;
+        try std.testing.expectEqual(i, previous(str[0..end]));
+        try std.testing.expectEqual(g, next(str[i..end]).?);
+        for (i..end) |at| {
+            try std.testing.expectEqual(i, snap(str, at, false));
+            try std.testing.expectEqual(if (at == i) i else end, snap(str, at, true));
+        }
+        i = end;
+    }
+}
+
+test "reverse search skips exhausted continuations without losing a packed prefix" {
+    const accents = "\u{301}" ** 96;
+    for ([_][]const u8{
+        "A" ++ accents,
+        "👩🏻‍❤️‍💋‍👨🏾" ++ accents,
+        "👩🏻‍❤‍💋‍👨🏾" ++ ("\u{fe0f}🏻" ** 48),
+        "🚶🏻‍♀️‍➡️" ++ ("\u{200d}\u{e0100}ि" ** 32),
+        "🇯🇵🇨" ++ ("ﾞ\u{301}ᅡᆫ" ** 24),
+        "ب\u{651}\u{200c}" ++ ("\u{200c}" ** 96),
+        "A" ++ accents ++ "🏻\u{301}\u{301}",
+        "\xff" ++ accents ++ "\x80",
+    }) |run| {
+        try std.testing.expect(anchorBefore(run, run.len) >= run.len - max_glyph_bytes);
+        try expectBoundaries(run);
+    }
+    try expectBoundaries(("🇦" ** 17) ++ accents ++ ("🇧" ** 18));
+    try expectBoundaries(("👩‍" ** 18) ++ "👩" ++ accents ++ "👩‍💻");
 }
 
 fn expectUnit(bytes: []const u8, cols: u2) !void {
