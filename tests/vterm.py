@@ -131,11 +131,9 @@ class Session:
         if os.write(self.master, keys) != len(keys):
             raise AssertionError("short PTY write")
 
-    def expect(self, *labels, keys=None, size=None, exact=None):
+    def expect(self, *labels, keys=None, exact=None):
         if keys:
             self.send(keys)
-        if size:
-            self.resize(size)
         deadline = time.monotonic() + TIMEOUT
         pending = bytearray()
         text = ""
@@ -160,6 +158,22 @@ class Session:
                                         lineterm="")
             raise AssertionError("screen mismatch\n" + "\n".join(diff))
         raise AssertionError(f"waiting for {labels!r}, saw\n{text}")
+
+    def check_resize(self, size, *labels, exact=None, cursor=None):
+        """Compare the resize alone with a full repaint of the same app state."""
+        self.resize(size)
+        resized = self.expect(*labels, exact=exact)
+        if cursor is not None:
+            self.check_input_position(*cursor)
+        # A new app would lose the selection, scroll offsets and draft. Erase
+        # only the emulator's display, then ask the running app to redraw it.
+        clear = b"\x1b[0m\x1b[2J\x1b[H"
+        if self.lib.vterm_input_write(self.term, clear, len(clear)) != len(clear) or self.text().strip():
+            raise AssertionError("libvterm did not clear the display")
+        self.expect(keys=b"\x1b[I", exact=resized)
+        if cursor is not None:
+            self.check_input_position(*cursor)
+        return resized
 
     def finish(self, keys, expected=None):
         self.send(keys)
@@ -193,13 +207,13 @@ def projects(session, size, snapshot):
         if "Update project" in warning:
             raise AssertionError("review opened on the stale selection after rejected input")
         session.expect(keys=b"\x1b[B", exact=filtered)
-        narrow = session.expect("In progress  50%", "Invoice export", size=(38, 17))
+        narrow = session.check_resize((38, 17), "In progress  50%", "Invoice export")
         session.expect("Update project", keys=b"\r")
         session.expect(keys=b"\033", exact=narrow)
         session.expect("Update project", keys=b"\r")
         session.expect("Complete  100%", keys=b"\r")
         session.expect("6 of 6 projects", keys=b"\033")
-        session.expect("Project review", "Details", size=size)
+        session.check_resize(size, "Project review", "Details")
     session.finish(b"\x11")
 
 
@@ -216,10 +230,8 @@ def compose(session, snapshot):
     session.check_input_position(2, 15)
     session.expect(keys=b"\x1a", exact=blank)
     session.expect(keys=b"\x19", exact=snapshot)
-    session.expect("日本語のガイド", "╰" + "─" * 32 + "╯", size=(34, 7))
-    session.check_input_position(2, 15)
-    session.expect(size=(60, 12), exact=snapshot)
-    session.check_input_position(2, 15)
+    session.check_resize((34, 7), "日本語のガイド", "╰" + "─" * 32 + "╯", cursor=(2, 15))
+    session.check_resize((60, 12), exact=snapshot, cursor=(2, 15))
     session.finish(b"\x13", DRAFT.encode())
 
 
@@ -354,17 +366,17 @@ def live_output(lib, prefix):
 
 def resize_form(s):
     """Keep the checked item in view and verify the two published frames."""
-    s.expect("Notifications", size=(44, 5))
+    s.check_resize((44, 5), "Notifications")
     wide = s.expect("[x] Weekly digest", "4-6/6", keys=b"\t" * 5 + b" ")
-    small = s.expect("Ctrl+S save", "5-6 Save", "Cancel", size=(16, 4))
+    small = s.check_resize((16, 4), "Ctrl+S save", "5-6 Save", "Cancel")
     for guide in ("ARRANGE.md", "ARRANGE.ja.md"):
         doc = (ROOT / "docs" / guide).read_text(encoding="utf-8")
         for screen in (wide, small):
             if "\n".join(row.rstrip() for row in screen.splitlines()) not in doc:
                 raise AssertionError(f"{guide} differs from the terminal\n{screen}")
-    s.expect("x W", "Esc", size=(4, 2))
-    s.expect("[x] Weekly digest", size=(24, 1))
-    s.expect(exact=wide, size=(44, 5))
+    s.check_resize((4, 2), "x W", "Esc")
+    s.check_resize((24, 1), "[x] Weekly digest")
+    s.check_resize((44, 5), exact=wide)
 
 
 def resize_screens(lib, prefix, env, mode):
@@ -426,10 +438,10 @@ def resize_screens(lib, prefix, env, mode):
                     s = Session(stack, lib, prefix / "bin" / name, size, env,
                                 args=args, records=records.get(name))
                     initial = s.expect(ready)
-                    for size in ((72, 17), (26, 6), (16, 4), (4, 2), (1, 1), (96, 24), (40, 10)):
+                    for size in ((72, 17), (71, 17), (60, 17), (59, 17), (26, 6),
+                                 (16, 4), (4, 2), (1, 1), (96, 24), (40, 10)):
                         labels = compact if size == (16, 4) else ()
-                        # Focus-in forces a repaint. Wait for the resize itself.
-                        s.expect(*labels, size=size, exact=initial if size == (40, 10) else None)
+                        s.check_resize(size, *labels, exact=initial if size == (40, 10) else None)
                     if name == "scroll-form":
                         resize_form(s)
                     s.finish(b"\x03", b"" if name == "compose" else None)

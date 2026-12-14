@@ -36,17 +36,22 @@ both with and without `NO_COLOR=1`.
   (`Release notes` and `日本語のガイド`), checks undo and redo, resizes to
   34×7 and back, then verifies the exact UTF-8 bytes submitted to stdout.
   It also reads the [input cursor position](IME.md) from libvterm on the
-  empty draft, across a wide character and after each resize.
+  empty draft, across a wide character and after each resize and repaint.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
 For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
 The test drives all 23 interactive applications in both color modes, adding
 46 cases. Each application stays open as the terminal changes size. It starts
-at 40×10, visits 72×17, 26×6, 16×4, 4×2, 1×1 and 96×24, then returns to
-40×10. The test waits for each resize to trigger a redraw on its own,
-without sending focus events or keystrokes. It checks compact labels at
-16×4 and compares every visible character with the original frame after
-the last resize. The review runs on a staged file in a temporary repository.
+at 40×10, visits 72×17, 71×17, 60×17, 59×17, 26×6, 16×4, 4×2, 1×1 and
+96×24, then returns to 40×10. It checks compact labels at 16×4 and compares
+the final screen with the original frame.
+
+After each resize the test waits for the application to draw on its own.
+It saves every row, clears only the emulator's display and sends a focus-in
+event to request a full repaint. Both screens must match down to the trailing
+spaces. Keeping the application open preserves the selected cell, scroll
+position and draft. This catches stale text even when a later resize would
+erase it. The review runs on a staged file in a temporary repository.
 Stream reads a pipe that stays open.
 Animations use reduced motion so time does not change the reference screen.
 Meter is an output-only command, covered separately by the progress checks.
