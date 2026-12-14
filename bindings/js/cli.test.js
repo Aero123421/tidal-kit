@@ -1,6 +1,6 @@
 import test from "node:test";
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -68,6 +68,52 @@ test("CLI init produces an offline starter and refuses an existing path", () => 
     writeFileSync(join(project, "main.js"), main.replace("return stack(", 'return text(""); return stack('));
     assert.throws(() => launch("--check"), /AssertionError/);
   } finally { rmSync(scratch, { recursive: true }); }
+});
+
+test("offline checkout keeps both Wasm modules despite repository ignore rules", t => {
+  if (spawnSync("git", ["--version"]).status !== 0) return t.skip("needs Git");
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-checkout-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const repo = join(scratch, "new repo");
+  mkdirSync(repo);
+  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  git("init", "-q");
+  writeFileSync(join(repo, ".gitignore"), "*.wasm\nvendor/\n");
+  run("init", join(repo, "app"));
+  const file = name => join("app", "vendor", "tidal-kit", name);
+  writeFileSync(join(repo, file("other.wasm")), "ignored");
+  git("add", ".");
+  git("checkout-index", "--all", "--prefix=../clean/");
+  const checkout = join(scratch, "clean");
+  for (const name of ["tidal.wasm", "pixel.wasm"])
+    assert.deepEqual(readFileSync(join(checkout, file(name))), readFileSync(join(repo, file(name))));
+  assert.equal(existsSync(join(checkout, file("other.wasm"))), false);
+  const cwd = join(checkout, "app");
+  linkVendor(cwd);
+  execFileSync(process.execPath, ["main.js", "--check"], { cwd, stdio: "pipe" });
+});
+
+test("init checks installed and local Wasm before writing, without importing local JS", t => {
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-wasm-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const copy = join(scratch, "copy");
+  run("init", copy);
+  const sdk = join(copy, "vendor", "tidal-kit"), project = join(scratch, "new");
+  writeFileSync(join(sdk, "index.js"), "throw Error('Do not import')");
+  run("init", join(scratch, "linked"), "--local", sdk);
+  for (const [name, other] of [["tidal.wasm", "pixel.wasm"], ["pixel.wasm", "tidal.wasm"]]) {
+    const path = join(sdk, name), original = readFileSync(path);
+    for (const bad of [readFileSync(join(sdk, other)), original.subarray(0, 8), original.subarray(0, -1)]) {
+      writeFileSync(path, bad);
+      for (const args of [[cli, "init", project, "--local", sdk], [join(sdk, "cli.js"), "init", project],
+        [join(sdk, "cli.js"), "doctor"]]) {
+        assert.throws(() => execFileSync(process.execPath, args, { stdio: "pipe" }),
+          err => err.status === 1 && err.stderr.includes(name) && err.stderr.includes("WebAssembly"));
+        assert.equal(existsSync(project), false);
+      }
+    }
+    writeFileSync(path, original);
+  }
 });
 
 test("init catches missing dependencies before writing and never replaces an existing path", () => {

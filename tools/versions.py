@@ -13,12 +13,21 @@ def read_version(file, pattern):
     return match[1]
 
 
-def sdk_version():
-    return read_version("build.zig.zon", r'^\s*\.version = "(\d+\.\d+\.\d+)",')
+def sdk_version(root=ROOT):
+    return read_version(root / "build.zig.zon", r'^\s*\.version = "(\d+\.\d+\.\d+)",')
+
+
+def python_binding_version(root=ROOT):
+    """Check the binding as text, without importing it or opening the native libraries."""
+    version = sdk_version(root)
+    binding = read_version(root / "bindings/python/tidal.py", r'^__version__ = "([^"]+)"')
+    if binding != version:
+        raise ValueError(f"Restore the Python binding matching this SDK version ({version}). Found {binding}.")
+    return version
 
 
 def check():
-    version = sdk_version()
+    version = python_binding_version()
 
     def expect(file, actual, expected=version):
         if actual != expected:
@@ -27,7 +36,6 @@ def check():
     for name, pattern in (
         ("bindings/zig17/build.zig.zon", r'^\s*\.version = "([^"]+)"'),
         ("starter/build.zig.zon", r'^\s*\.version = "([^"]+)"'),
-        ("bindings/python/tidal.py", r'^__version__ = "([^"]+)"'),
         ("bindings/rust/Cargo.toml", r'^version = "([^"]+)"'),
         ("bindings/rust/Cargo.lock", r'^name = "tidal-kit"\nversion = "([^"]+)"'),
         ("bindings/react/host.js", r'^\s*rendererVersion: "([^"]+)"'),

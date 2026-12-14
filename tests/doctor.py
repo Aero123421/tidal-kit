@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,7 +55,7 @@ class Doctor(unittest.TestCase):
         for lang, names in doctor.BINDING_FILES.items():
             for name in names:
                 self.write(f"bindings/{lang}/{name}", b"fixture")
-        self.write("build.zig.zon", b'.minimum_zig_version = "0.16.2"')
+        self.write("build.zig.zon", b'.version = "2.0.0",\n.minimum_zig_version = "0.16.2"')
         self.write("bindings/rust/Cargo.toml", b'rust-version = "1.86"')
         self.write("bindings/go/go.mod", b"go 1.22\n")
 
@@ -67,6 +68,8 @@ class Doctor(unittest.TestCase):
             raise FileNotFoundError(args[0])
         if args[:2] == ("node", "-p"):
             return self.tools.get("types", "false")
+        if args[:2] == ("node", "--input-type=commonjs"):
+            return "ok"
         return json.dumps(self.go) if args[0] == "go" else self.tools[args[0]]
 
     def write(self, name, data):
@@ -264,7 +267,8 @@ class Doctor(unittest.TestCase):
         self.blocked("c", "compiler")
 
     def test_python_uses_shared_libraries_and_checks_both(self):
-        for name in ("tidal", "counter", "test_counter", "snippets", "test_snippets"):
+        self.write("bindings/python/tidal.py", b'__version__ = "2.0.0"\n')
+        for name in ("counter", "test_counter", "snippets", "test_snippets"):
             self.write(f"bindings/python/{name}.py", b"fixture")
         self.sdk()
         # A static archive cannot be loaded with ctypes.
@@ -286,6 +290,14 @@ class Doctor(unittest.TestCase):
         explicit = doctor.check("python", prefix=self.root / "dist/linux-x64")
         self.assertEqual(explicit["status"], "ready", explicit)
         self.assertIn("--prefix", explicit["commands"][0])
+        self.write("bindings/python/tidal.py", b'__version__ = "1.9.9"\n')
+        self.blocked("python", "matching this SDK version")
+        self.write("bindings/python/tidal.py", b'__version__ = "2.0.0"\nraise AssertionError("Do not import")')
+        with patch.dict(sys.modules, {"ctypes": None}):
+            self.blocked("python", "ctypes")
+        with patch("ctypes.sizeof", return_value=4):
+            self.blocked("python", "64-bit")
+        self.assertEqual(doctor.check("python")["status"], "ready")
         self.write("dist/linux-x64/lib/libtidal.so", header[:-2] + b"\xb7\0" + SYMBOLS[0])
         self.blocked("python", "linux-x64")
         self.blocked("python", "zig build native pixels")
@@ -295,9 +307,11 @@ class Doctor(unittest.TestCase):
 
     def test_node_and_typescript_start_offline(self):
         self.tools.update(node="v20.13.0", npm="npm")
-        files = ["index.js", "app.js", "cli.js", "testing.js", "index.d.ts",
+        files = ["index.js", "app.js", "cli.js", "testing.js", "index.d.ts", "starter.js", "pixel-starter.js",
+                 "pixels.js", "line-editor.js", "line-editor.d.ts", "batch.d.ts",
+                 "input.js", "batch.js", "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js",
                  "typescript-starter.mts", "typescript-run.mjs", "tidal.wasm", "pixel.wasm"]
-        self.write("bindings/js/package.json", json.dumps({"files": files}).encode())
+        self.write("bindings/js/package.json", json.dumps({"name": "tidal-kit", "files": files}).encode())
         for name in ["LICENSE", *files]:
             self.write("bindings/js/" + name, b"\0asm\1\0\0\0" if name.endswith(".wasm") else b"source")
         js = doctor.check("js")
@@ -334,6 +348,36 @@ class Doctor(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node") and shutil.which("npm"), "needs Node and npm")
+    def test_preflight_inspects_wasm_without_importing_the_package(self):
+        if int(doctor.query("node", "-p", "process.versions.node.split('.')[0]")) < 20:
+            self.skipTest("needs Node 20+")
+        source = doctor.ROOT / "bindings/js"
+        manifest = json.loads((source / "package.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(doctor, "ROOT", Path(tmp)):
+            package = doctor.ROOT / "bindings/js"
+            package.mkdir(parents=True)
+            for name in ["LICENSE", *manifest["files"]]:
+                if name.endswith(".wasm"):
+                    shutil.copyfile(source / name, package / name)
+                else:
+                    (package / name).write_text("throw Error('Do not import')", encoding="utf-8")
+            path = package / "package.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            result = doctor.check("js")
+            self.assertEqual(result["status"], "ready", result)
+            for name, other in (("tidal.wasm", "pixel.wasm"), ("pixel.wasm", "tidal.wasm")):
+                for blob in ((source / other).read_bytes(), b"\0asm\1\0\0\0", (source / name).read_bytes()[:-1]):
+                    (package / name).write_bytes(blob)
+                    result = doctor.check("js")
+                    self.assertEqual(result["status"], "blocked", result)
+                    self.assertIn(name, result["details"][-1])
+                    self.assertEqual(result["commands"], [])
+                shutil.copyfile(source / name, package / name)
+            manifest["files"].remove("starter.js")
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(doctor.check("js")["status"], "blocked")
+
     def test_generator_covers_all_binding_sources(self):
         for lang, pattern in (("go", "*.go"), ("rust", "src/*.rs")):
             binding = SCRIPT.parents[1] / "bindings" / lang

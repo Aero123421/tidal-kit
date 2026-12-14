@@ -222,6 +222,26 @@ class NativeStarters(unittest.TestCase):
         return run.stdout
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_c_checkout_keeps_the_bundled_archives(self):
+        repo = self.work / "new repo"
+        repo.mkdir()
+        self.invoke(repo, "git", "init", "-q")
+        (repo / ".gitignore").write_text("lib/\nsdk/\n*.a\n", encoding="ascii")
+        self.generate("c", repo / "app", "--prefix", PREFIX)
+        self.generate("c", repo / "dependency", "--library", "--prefix", PREFIX)
+        (repo / "app/sdk/lib/unrelated.a").write_bytes(b"ignored")
+        self.invoke(repo, "git", "add", ".")
+        checkout = self.work / "clean checkout"
+        self.invoke(repo, "git", "checkout-index", "--all", f"--prefix={checkout}/")
+        for base in ("app/sdk", "dependency"):
+            for name in ("libtidal_static.a", "libtidal_pixels_static.a"):
+                self.assertEqual((checkout / base / "lib" / name).read_bytes(), (PREFIX / "lib" / name).read_bytes())
+        self.assertFalse((checkout / "app/sdk/lib/unrelated.a").exists())
+        self.invoke(checkout / "app", "cc", "-std=c11", "-Isdk/include", "counter.c",
+                    "sdk/lib/libtidal_static.a", "-o", "counter")
+        self.assertIn(b"Count", self.invoke(checkout / "app", "./counter", "--snapshot"))
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_static_archive_is_a_source_input(self):
         # Generating under a project that ignores dist/ and *.a should
         # still leave the selected native archive visible to version control.

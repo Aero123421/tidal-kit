@@ -1,6 +1,5 @@
 """Local release checks, Python 3.9+. Does not install or send anything."""
 import argparse
-import ctypes
 import hashlib
 import json
 import os
@@ -68,6 +67,7 @@ def host():
 
 
 def check_png(pixels, surface):
+    import ctypes
     import struct
     import zlib
 
@@ -98,6 +98,8 @@ def check_png(pixels, surface):
 
 
 def smoke(build=None, expect=None):
+    import ctypes
+
     name, shared = host()
     if expect and expect != name:
         raise ValueError(f"Expected {expect} host, found {name}")

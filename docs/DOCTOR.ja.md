@@ -54,5 +54,9 @@ Rust、Go、C、Python の確認対象は実行中のホストです。Linux x64
 - **手元で再ビルドする場合**　Rust、Go、C には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を使います。`tools/doctor.py` と `tools/new.py` に `--prefix zig-out` を渡すと、`dist/` を変更せずにビルド結果を使えます。 優先される配布版が古い場合、両コマンドはローカル版のファイルを検査してから切り替えを案内します。有効なビルドを指定するまで作成先は変更しません。
 - **Rust の参照先が異なる場合**　絶対パスの `TIDAL_LIB_DIR` は生成したアプリのライブラリより優先されます。`unset TIDAL_LIB_DIR`、PowerShell では `Remove-Item Env:TIDAL_LIB_DIR` で解除します。古い `CARGO_BUILD_TARGET` も解除します。
 - **Go のターゲットが違う場合**　`go env GOOS GOARCH CGO_ENABLED CC` で確認します。クロスビルドの設定を解除し、cgo を有効にして C コンパイラの対象を確認します。
+- **Python バインディングのバージョンが違う場合**　`build.zig.zon` と同じ SDK から `bindings/python/tidal.py` を復元します。標準の `ctypes` が使える 64 ビット版 Python で環境確認とアプリの実行を行ってください。
+- **WebAssembly が無効な場合**　同じパッケージから `bindings/js/tidal.wasm` と `bindings/js/pixel.wasm` の両方を復元します。Node はパッケージのコードを読み込んだりモジュールを実行したりせずに、構造、メモリ、主要なエクスポートを確認します。別コマンドの `tidal doctor` はインストール済みのパッケージで描画テストを実行します。
 
-環境確認では SDK ファイルとインストール済みのツールを調べます。依存関係のインストール、プロジェクト作成、コンパイル、リンク、ネイティブライブラリの読み込み、端末の起動は行いません。PATH 上のツール管理ソフトやラッパーはそれぞれの設定で動作します。実際の動作は表示されたコマンドで確認します。配布物については[リリース検証](COMPATIBILITY.md)を参照してください。
+C、JS、TS のアプリをコミットするときは、生成された `.gitignore` も残してください。親リポジトリで `lib/`、`*.a`、`*.wasm` を除外していても、同梱ライブラリを Git で管理できます。
+
+環境確認では SDK ファイルとインストール済みのツールを調べます。依存関係のインストール、プロジェクト作成、アプリのビルド、ネイティブライブラリの読み込み、端末の起動は行いません。PATH 上のツール管理ソフトやラッパーはそれぞれの設定で動作します。実際の動作は表示されたコマンドで確認します。配布物については[リリース検証](COMPATIBILITY.md)を参照してください。

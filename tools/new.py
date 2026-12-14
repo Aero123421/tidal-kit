@@ -12,7 +12,7 @@ try:
                         python_commands, require_file, starter_inputs)
     from native_artifacts import TARGETS as LIBRARIES
     from verify import STATIC_TARGETS, host
-    from versions import read_version, sdk_version
+    from versions import python_binding_version, read_version, sdk_version
 except ImportError as exc:
     raise SystemExit(f"Cannot load generator helper ({exc}). Restore the SDK tools directory.") from None
 
@@ -188,12 +188,10 @@ import "C"
 
 def portable_library(lang, prefix, target):
     """C headers and archives or a Python package with adjacent shared libraries."""
-    version = sdk_version()
+    version = python_binding_version(ROOT) if lang == "python" else sdk_version()
     notices = {name: require_file(ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")}
     notices["LICENSE-Inter.txt"] = require_file(ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes()
     if lang == "python":
-        if read_version("bindings/python/tidal.py", r'^__version__ = "([^"]+)"') != version:
-            raise ValueError("Restore the Python binding matching this SDK version.")
         files, tag = starter_inputs(lang, prefix, target)
         keep = list(files)
         files["tidal/__init__.py"] = (ROOT / "bindings/python/tidal.py").read_bytes()
@@ -213,7 +211,8 @@ To update, replace the whole `tidal` folder with the one for your target."""
         files.update(notices)
         core, pixels = archive_names(target)
         keep = ["lib/" + core, "lib/" + pixels]
-        ignore = ""
+        # Git cannot re-include individual archives under an ignored directory.
+        ignore = "!/lib/\n"
         description = f"""Add `include` to the compiler search path and link [the core archive](lib/{core}).
 [tidal_app.h](include/tidal_app.h) supplies a callback loop over [tidal.h](include/tidal.h).
 For raster drawing, also include [tidal_pixels.h](include/tidal_pixels.h) and
@@ -248,7 +247,7 @@ Keep it beside the program when moving this project."""
         entry = template + ".c"
         files = {"sdk/" + name: data for name, data in dep.items()}
         files[entry] = require_file(ROOT / "examples" / entry).read_bytes()
-        files[".gitignore"] = f"/{template}\n/{template}.exe\n/{template}.obj\n".encode()
+        files[".gitignore"] = f"!/sdk/\n/{template}\n/{template}.exe\n/{template}.obj\n".encode()
         compiler = ("a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK"
                     if target == "windows-x64" else "a C11 compiler and the system linker")
         usage = f"""Use {compiler}. Compile with the

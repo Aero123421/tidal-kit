@@ -26,6 +26,24 @@ function integer(value, fallback) {
 
 const install = "npm install --offline --ignore-scripts --no-audit --no-fund";
 
+// Check the exact bytes we are about to copy. Never instantiate a module
+// from --local, where even its start function is outside the CLI's control.
+function checkWasm(name, bytes, path = join(root, name)) {
+  const pixels = name === "pixel.wasm";
+  if (!pixels && name !== "tidal.wasm") return;
+  let module;
+  try { module = new WebAssembly.Module(bytes); }
+  catch { throw new Error(`Invalid WebAssembly file ${path}. Restore the matching package.`); }
+  const entries = new Map(WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]));
+  const prefix = pixels ? "tidal_pixels_" : "tidal_";
+  const required = ["version", "create", "destroy", "clear",
+    ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render"])];
+  if (WebAssembly.Module.imports(module).length || entries.get("memory") !== "memory" ||
+      required.some(fn => entries.get(prefix + fn) !== "function"))
+    throw new Error(`Incompatible WebAssembly file ${path}. Restore the matching package.`);
+  return module;
+}
+
 async function asset(name) {
   const path = join(root, name);
   const bytes = await readFile(path).catch(err => {
@@ -52,6 +70,7 @@ async function localDependency(source, target, required) {
       const entry = await stat(path).catch(() => null);
       if (!entry?.isFile() || !entry.size)
         throw new Error(`Missing or empty ${path}. Point --local at a complete tidal-kit package.`);
+      if (file.endsWith(".wasm")) checkWasm(file, await readFile(path), path);
     }
   } else if (!info.isFile() || !info.size || extname(source) !== ".tgz") {
     throw new Error("Expected a local package directory or nonempty .tgz");
@@ -102,13 +121,27 @@ async function init(args) {
   const dashboard = !pixels && !agent && !session && !embed && !typescript;
   const files = new Map();
   const required = dashboard || typescript ? ["testing.js"] : ["pixel.wasm", "pixels.js"];
-  if (typescript) required.push("line-editor.js", "index.d.ts", "line-editor.d.ts");
+  if (typescript) required.push("line-editor.js", "index.d.ts", "line-editor.d.ts", "batch.d.ts");
+  if (agent || session || embed) required.push("attachments.js");
+  if (session || embed) required.push("session.js", "line-editor.js", "captures.js", "transcript.js", "session-wrap.js");
+  if (embed) required.push("testing.js");
   const dependency = args[2]
     ? await localDependency(resolve(args[2]), target, required)
     : "file:./vendor/tidal-kit";
   if (!args[2]) {
-    for (const file of new Set(["package.json", "LICENSE", ...pkg.files]))
-      files.set(join("vendor", pkg.name, file), await asset(file));
+    if (pkg.name !== "tidal-kit" || !Array.isArray(pkg.files) ||
+        pkg.files.some(name => typeof name !== "string" || /[\\/]/.test(name) || !name || name === ".."))
+      throw new Error("Invalid package.json. Reinstall the complete tidal-kit package.");
+    for (const name of ["index.js", "app.js", "tidal.wasm", "pixel.wasm", "cli.js", "input.js", "batch.js",
+      "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js", ...required]) {
+      if (!pkg.files.includes(name))
+        throw new Error(`Missing ${name} in package.json. Reinstall the complete tidal-kit package.`);
+    }
+    for (const file of new Set(["package.json", "LICENSE", ...pkg.files])) {
+      const bytes = await asset(file);
+      if (file.endsWith(".wasm")) checkWasm(file, bytes);
+      files.set(join("vendor", pkg.name, file), bytes);
+    }
   }
   const project = {
     name: "tidal-app", private: true, type: "module",
@@ -144,7 +177,8 @@ async function init(args) {
     files.set("main.js", (await asset(file)).toString("utf8") + "\nawait start();\n");
   }
   files.set("package.json", JSON.stringify(project, null, 2) + "\n");
-  files.set(".gitignore", "node_modules/\ndist/\n");
+  files.set(".gitignore", "node_modules/\ndist/\n" + (args[2] ? "" :
+    "!/vendor/\n!/vendor/tidal-kit/\n!/vendor/tidal-kit/tidal.wasm\n!/vendor/tidal-kit/pixel.wasm\n"));
   let guide = "Edit main.js to customize this example.";
   if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
 
@@ -229,14 +263,17 @@ async function main([command, ...args]) {
   }
   const w = integer(args[0], 120), h = integer(args[1], 40);
   if (command !== "inspect" && args.length || args.length > 2) throw new Error(usage);
+  const [core, pixel] = command === "doctor"
+    ? await Promise.all(["tidal.wasm", "pixel.wasm"].map(async name => checkWasm(name, await asset(name))))
+    : [];
   const { Tidal } = await import("./index.js");
-  const ui = await Tidal.create(w, h);
+  const ui = await Tidal.create(w, h, core);
   try {
     const { stdin, stdout } = process;
     let pixels = false;
     if (command === "doctor") {
       const { PixelSurface } = await import("./pixels.js");
-      const sample = await PixelSurface.create(1, 1);
+      const sample = await PixelSurface.create(1, 1, pixel);
       try { pixels = sample.clear(0xff0000).rgb()[0] === 255; }
       finally { sample.destroy(); }
     }

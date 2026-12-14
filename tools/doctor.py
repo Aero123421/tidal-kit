@@ -210,6 +210,19 @@ def native(language, details, commands, host, prefix=None):
     core, pixels = archive_names(target)
     details.append(target)
     shared = language == "python"
+    if shared:
+        try:
+            from versions import python_binding_version
+        except ImportError as exc:
+            raise ValueError("Restore the SDK version checks in tools/versions.py.") from exc
+        version = python_binding_version(ROOT)
+        try:
+            import ctypes
+        except (ImportError, OSError) as exc:
+            raise ValueError("Use a Python installation with ctypes.") from exc
+        if sys.version_info < (3, 9) or ctypes.sizeof(ctypes.c_void_p) != 8:
+            raise ValueError("Use 64-bit Python 3.9 or newer.")
+        details.append(f"64-bit Python {platform.python_version()} with ctypes and local tidal {version}")
     primary = LIBRARIES[target] if shared else Path("lib") / core
     if prefix is None:
         prefix = Path("dist") / target
@@ -234,9 +247,6 @@ def native(language, details, commands, host, prefix=None):
         step = "native pixels" if shared else "native-static"
         commands.append(f"zig build {step} -Doptimize=ReleaseSafe -j2")
     if shared:
-        if sys.version_info < (3, 9):
-            raise ValueError("Use Python 3.9 or newer.")
-        details.append(f"Python {platform.python_version()} with a local tidal package")
         return "build" if build else "ready"
     if language == "c":
         if sys.platform == "win32":
@@ -293,15 +303,53 @@ def native(language, details, commands, host, prefix=None):
     return "build" if build else "ready"
 
 
+# Inspect the two binaries using only Node built-ins. In particular, do not
+# import any JS from the package or instantiate a module to call its exports.
+WASM_CHECK = """
+const { readFileSync } = require("node:fs");
+for (const name of ["tidal.wasm", "pixel.wasm"]) {
+  try {
+    const module = new WebAssembly.Module(readFileSync("bindings/js/" + name));
+    const entries = new Map(WebAssembly.Module.exports(module).map(e => [e.name, e.kind]));
+    const pixels = name === "pixel.wasm";
+    const prefix = pixels ? "tidal_pixels_" : "tidal_";
+    const required = ["version", "create", "destroy", "clear",
+      ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render"])];
+    if (!WebAssembly.Module.imports(module).length && entries.get("memory") === "memory" &&
+        required.every(fn => entries.get(prefix + fn) === "function")) continue;
+  } catch {}
+  console.log(name);
+  process.exit(0);
+}
+console.log("ok");
+"""
+
+
 def node_project(language, template, details, commands):
     base = ROOT / "bindings/js"
     package = json.loads(require_file(base / "package.json").read_text(encoding="utf-8"))
     assets = package["files"]
-    required = {"index.js", "cli.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm"}
-    if language == "ts":
-        required.update(("index.d.ts", "typescript-starter.mts", "typescript-run.mjs"))
-    if not isinstance(assets, list) or not required.issubset(assets):
+    required = {"index.js", "cli.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm",
+                "input.js", "batch.js", "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js"}
+    required.update({
+        "dashboard": ("starter.js",),
+        "palette": ("index.d.ts", "line-editor.js", "line-editor.d.ts", "batch.d.ts",
+                    "typescript-starter.mts", "typescript-run.mjs"),
+        "pixels": ("pixels.js", "pixel-starter.js"),
+        "agent": ("pixels.js", "attachments.js", "agent-starter.js", "sources.js", "review-view.js"),
+        "session": ("session-starter.js", "sources.js", "session-sample.js"),
+        "embed": ("embed-app.js", "embed-main.js", "embed-check.js", "sources.js"),
+    }[template])
+    if template in ("session", "embed"):
+        required.update(("pixels.js", "attachments.js", "session.js", "line-editor.js", "captures.js",
+                         "transcript.js", "session-wrap.js"))
+    if (package.get("name") != "tidal-kit" or not isinstance(assets, list) or
+            any(not isinstance(name, str) or not name or "/" in name or "\\" in name or name == ".."
+                for name in assets)):
         raise ValueError("Restore the complete Tidal Kit npm package manifest.")
+    missing = required.difference(assets)
+    if missing:
+        raise ValueError(f"Missing {min(missing)} in package.json. Restore the complete Tidal Kit npm package manifest.")
     for name in [*assets, "LICENSE"]:
         path = require_file(base / name)
         if path.stat().st_size == 0:
@@ -309,6 +357,9 @@ def node_project(language, template, details, commands):
         if path.suffix == ".wasm" and path.read_bytes()[:8] != b"\0asm\1\0\0\0":
             raise ValueError(f"Invalid WebAssembly file {path}. Restore the matching package.")
     details.append("Node.js " + minimum("Node.js", query("node", "--version").lstrip("v"), "20.0"))
+    invalid = query("node", "--input-type=commonjs", "-e", WASM_CHECK)
+    if invalid != "ok":
+        raise ValueError(f"Invalid WebAssembly module or incompatible exports in {invalid}. Restore the matching package.")
     if not shutil.which("npm"):
         raise ValueError("Put npm on PATH to install the vendored package offline.")
     if language == "ts":
