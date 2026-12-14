@@ -49,6 +49,32 @@ class TerminalTest(unittest.TestCase):
     def resize(self, cols, rows):
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
+    def present_frame(self, ctx):
+        """Discard a frame while the in-process client writes it to the PTY."""
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        # A full 80x24 frame exceeds the Darwin PTY output queue. Reading
+        # only after present returns leaves both sides waiting for the other.
+        done = Event()
+
+        def drain():
+            while True:
+                finished = done.is_set()
+                if select.select([self.master], [], [], 0 if finished else .01)[0]:
+                    if not os.read(self.master, 65536):
+                        raise EOFError("PTY closed during presentation")
+                elif finished:
+                    return
+
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            drained = reader.submit(drain)
+            try:
+                self.assertEqual(self.lib.tidal_app_present(self.app, ctx), 1)
+            finally:
+                done.set()
+                drained.result(timeout=TIMEOUT)
+
     def start(self, name, first, minimum, *args, color=False):
         # Fail on missing release files instead of testing a fallback executable.
         binary = self.bin_dir / name

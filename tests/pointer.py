@@ -60,8 +60,7 @@ class Pointer(TerminalTest):
                 self.assertIn(b"\x1b[?1003h" if flags & HOVER else b"\x1b[?1002h", startup)
                 self.assertNotIn(b"\x1b[?1002h" if flags & HOVER else b"\x1b[?1003h", startup)
                 self.assertEqual(self.poll()[0], DRAW)
-                self.assertEqual(self.lib.tidal_app_present(self.app, ctx), 1)
-                self.read()
+                self.present_frame(ctx)
                 yield
             finally:
                 self.lib.tidal_destroy(ctx)

@@ -77,9 +77,7 @@ class NativeResize(TerminalTest):
         geometry(self.slave, w, h)
         self.assertEqual(self.poll(packet, 100), (DRAW, (w, h, 0, 0, 0, 0)))
         self.assertEqual(self.lib.tidal_resize(self.ctx, w, h), 1)
-        self.assertEqual(self.lib.tidal_app_present(self.app, self.ctx), 1)
-        while select.select([self.master], [], [], 0)[0]:
-            os.read(self.master, 65536)
+        self.present_frame(self.ctx)
 
     def focus(self):
         self.start()
@@ -136,7 +134,7 @@ class NativeResize(TerminalTest):
                 self.lib.tidal_focus_invalidate(self.router)
             self.assertEqual(self.poll(redraw=1)[0], DRAW)
             self.layout()
-            self.assertEqual(self.lib.tidal_app_present(self.app, self.ctx), 1)
+            self.present_frame(self.ctx)
             click = b"M\x1b[<0;1;1m"
             if invalidated:
                 self.assertEqual(self.route(click + b"!")[0], (1, 0, 33))
