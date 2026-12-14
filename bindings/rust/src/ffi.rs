@@ -810,6 +810,7 @@ extern "C" {
         attrs: u32,
     ) -> u32;
     pub fn tidal_width(text: *const u8, len: u32) -> u32;
+    pub fn tidal_grapheme_ends(text: *const u8, len: u32, ends: *mut u32, capacity: u32) -> u32;
     pub fn tidal_fitted_width(text: *const u8, len: u32, limit: u32) -> u32;
     pub fn tidal_ansi_line(
         ctx: Context,

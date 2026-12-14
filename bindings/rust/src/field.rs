@@ -133,7 +133,7 @@ impl Field {
     }
 
     /// Select a half-open UTF-8 byte range in either direction. The second
-    /// offset is the caret. Ranges expand to whole display glyphs and equal
+    /// offset is the caret. Ranges expand to whole [graphemes](crate::graphemes) and equal
     /// offsets snap left. Offsets past the end or inside a scalar return
     /// [Error::Field] without changes. Success ends a drag, rejects any
     /// pending paste and leaves earlier rejections in effect.

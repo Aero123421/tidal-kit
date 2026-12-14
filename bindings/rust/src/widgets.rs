@@ -856,7 +856,7 @@ impl TextArea {
     }
 
     /// Select the next literal match after the selection, expanding to whole
-    /// display glyphs and CRLF. A hit cancels any pending paste or drag.
+    /// [graphemes](crate::graphemes). A hit cancels any pending paste or drag.
     /// A miss or empty query returns false without changes. Queries over
     /// 512 UTF-8 bytes return [Error::TextArea] without changes.
     pub fn find(&mut self, query: &str, options: SearchOptions) -> Result<bool> {
@@ -927,7 +927,7 @@ impl TextArea {
     }
 
     /// Select a half-open UTF-8 byte range in either direction. The second
-    /// offset is the caret. Ranges expand to whole display glyphs and CRLF.
+    /// offset is the caret. Ranges expand to whole [graphemes](crate::graphemes), including CRLF.
     /// Equal offsets place the caret at the left boundary. Offsets past the
     /// end or inside a UTF-8 scalar return [Error::TextArea] without changes.
     /// A successful call ends any drag or unfinished paste.
@@ -954,7 +954,7 @@ impl TextArea {
     }
 
     /// Move to a zero-based logical row and terminal cell column, clamped
-    /// to the document. Inside a tab or wide glyph the caret stops at its
+    /// to the document. Inside a tab or grapheme the caret stops at its
     /// left edge. Set `extend` to keep the anchor. Ends a drag or pending paste.
     pub fn move_to(&mut self, row: usize, column: usize, extend: bool) -> Result<()> {
         let row = u32::try_from(row).unwrap_or(u32::MAX);

@@ -403,6 +403,95 @@ fn permille(value: f32) -> u32 {
     (value.clamp(0.0, 1.0) * 1000.0).round() as u32
 }
 
+/// Borrowed editing units from [graphemes]. The iterator owns a compact
+/// index of byte offsets. Each slice borrows the original string directly.
+#[derive(Debug)]
+pub struct Graphemes<'a> {
+    text: &'a str,
+    start: u32,
+    ends: std::vec::IntoIter<u32>,
+}
+
+impl<'a> Iterator for Graphemes<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let end = self.ends.next()?;
+        let start = std::mem::replace(&mut self.start, end);
+        Some(&self.text[start as usize..end as usize])
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.ends.size_hint()
+    }
+
+    fn count(self) -> usize {
+        self.ends.len()
+    }
+}
+
+impl DoubleEndedIterator for Graphemes<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let end = self.ends.next_back()?;
+        let start = self.ends.as_slice().last().copied().unwrap_or(self.start);
+        Some(&self.text[start as usize..end as usize])
+    }
+}
+
+impl ExactSizeIterator for Graphemes<'_> {}
+impl std::iter::FusedIterator for Graphemes<'_> {}
+
+/// Split up to 1 MiB of UTF-8 into Unicode 17 extended grapheme clusters
+/// (UAX #29), preserving the exact spelling. Counts editing units for
+/// [Field] and [TextArea]. Use [measure] for terminal columns.
+///
+/// ```
+/// use tidal_kit::{graphemes, measure};
+/// let mut units = graphemes("क्षि\r\n海")?;
+/// assert_eq!(units.len(), 3);
+/// assert_eq!(units.next(), Some("क्षि"));
+/// assert_eq!(measure(units.next_back().unwrap())?, 2);
+/// assert_eq!(units.next(), Some("\r\n"));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn graphemes(text: &str) -> Result<Graphemes<'_>> {
+    let len = size(text)?;
+    check_abi()?;
+    let mut ends = Vec::new();
+    if len != 0 {
+        // A UTF-8 scalar contributes at most one boundary. Use this upper
+        // bound to segment in one native pass, at most 4 MiB of offsets.
+        let capacity = text.chars().count();
+        ends.try_reserve_exact(capacity)
+            .map_err(|_| Error::Allocation)?;
+        ends.resize(capacity, 0);
+        // SAFETY: the input and initialized output are distinct and both
+        // bounded by len. The native routine retains neither pointer.
+        let n = unsafe {
+            ffi::tidal_grapheme_ends(text.as_ptr(), len, ends.as_mut_ptr(), capacity as u32)
+        };
+        if n as usize > capacity {
+            return Err(Error::WrongAbi);
+        }
+        ends.truncate(n as usize);
+        let mut prev = 0;
+        for &end in &ends {
+            if end <= prev || !text.is_char_boundary(end as usize) {
+                return Err(Error::WrongAbi);
+            }
+            prev = end;
+        }
+        if prev != len {
+            return Err(Error::WrongAbi);
+        }
+    }
+    Ok(Graphemes {
+        text,
+        start: 0,
+        ends: ends.into_iter(),
+    })
+}
+
 /// Measure display columns with the same Unicode policy as the renderer.
 pub fn measure(text: &str) -> Result<u32> {
     check_abi()?;
