@@ -310,18 +310,20 @@ fn stats(self: *View, c: Canvas) void {
 }
 
 fn footer(c: Canvas) void {
-    c.clear(style(muted, rail, false));
-    for ([_]Text{
-        "←→ move   Shift extend   [ ] slow   z zoom   0 reset   l scale   Enter JSON   ? keys   q quit",
-        "←→ move   Shift extend   z zoom   0 reset   Enter JSON   ? keys   q quit",
-        "←→ move   z zoom   0 reset   Enter JSON   ?   q quit",
-        "←→ move   z zoom   ? keys   q quit",
-        "←→   z   ?   q quit",
-    }) |s| {
-        if (ui.width(s) + 2 > c.w) continue;
-        _ = c.text(1, 0, s, style(muted, rail, false));
-        break;
-    }
+    const text = style(muted, rail, false);
+    c.clear(text);
+    const row = c.view(c.bounds().inset(1, 0));
+    _ = ui.hints.draw(row, &.{
+        .{ .key = "←→", .label = "move", .priority = 6 },
+        .{ .key = "Shift", .label = "extend", .priority = 3 },
+        .{ .key = "[ ]", .label = "slow", .priority = 2 },
+        .{ .key = "z", .label = "zoom", .priority = 5 },
+        .{ .key = "0", .label = "reset", .priority = 4 },
+        .{ .key = "l", .label = "scale" },
+        .{ .key = "Enter", .label = "JSON", .priority = 8 },
+        .{ .key = "?", .label = "keys", .compact = "", .priority = 7 },
+        .{ .key = "q", .label = "quit", .priority = 9 },
+    }, .{ .gap = 3, .key = style(ink, rail, true), .label = text }) catch unreachable;
 }
 
 pub fn frameView(self: *View, c: Canvas, frame: ui.app.Frame) void {

@@ -137,6 +137,9 @@ test "gaps, subnormal values and day-long outliers stay navigable at layout brea
             _ = screen.step(0);
             try screen.expectContains("Timings");
             try screen.expectContains("q quit");
+            try screen.expectContains("Enter JSON");
+            if (w >= 32) try screen.expectContains("←→ move");
+            if (w >= 39) try screen.expectContains("z zoom");
             screen.feed("a\x1b[H\x1b[1;2Cz");
             _ = screen.step(0);
             try t.expectEqual(0, v.summary().count);

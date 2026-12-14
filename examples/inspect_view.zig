@@ -311,23 +311,19 @@ fn status(self: *const Viewer, c: Canvas, mono: bool) void {
 }
 
 fn hints(self: *const Viewer, c: Canvas) void {
-    const list = [_][]const u8{
-        if (self.mode == .wipe)
-            "Left/Right wipe   +/- zoom   d changes   [ ] jump   0 fit   ? help   q quit"
-        else
-            "Arrows inspect   +/- zoom   w wipe   [ ] jump   0 fit   ? help   q quit",
-        "Arrows  +/- zoom  [ ] jump  0 fit  ? help  q quit",
-        "+/- zoom  0 fit  ? help  q quit",
-        "Tab mode  ?  q quit",
-        "? help  q quit",
-        "q quit",
-        "q",
-    };
-    for (list) |text| {
-        if (text.len > c.w) continue;
-        _ = c.text(@min(1, c.w - text.len), 0, text, style(muted, ink, false));
-        return;
-    }
+    const wipe = self.mode == .wipe;
+    const row = if (c.w >= 8) c.view(c.bounds().inset(1, 0)) else c;
+    const text = style(muted, ink, false);
+    _ = ui.hints.draw(row, &.{
+        .{ .key = if (wipe) "←→" else "Arrows", .label = if (wipe) "wipe" else "inspect", .priority = 4 },
+        .{ .key = "+/-", .label = "zoom", .priority = 6 },
+        .{ .key = if (wipe) "d" else "w", .label = if (wipe) "changes" else "wipe", .priority = 2 },
+        .{ .key = "[ ]", .label = "jump", .priority = 3 },
+        .{ .key = "0", .label = "fit", .priority = 5 },
+        .{ .key = "Space", .label = "A/B" },
+        .{ .key = "?", .label = "help", .compact = "", .priority = 7 },
+        .{ .key = "q", .label = "quit", .compact = if (row.w < 6) "" else null, .priority = 8 },
+    }, .{ .gap = 3, .key = style(paper, ink, true), .label = text }) catch unreachable;
 }
 
 fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
@@ -480,6 +476,9 @@ test "screen, pointer, jump, zoom, tabs, help and resize" {
         try screen.resize(w, @min(12, w));
         _ = screen.step(17);
         try testing.expect(!screen.finished());
+        if (w >= 6) try screen.expectContains("q quit");
+        if (w >= 32) try screen.expectContains("+/- zoom");
+        if (w >= 40) try screen.expectContains("←→ wipe");
     }
     screen.feed("D");
     try testing.expectEqual(Mode.difference, view.mode);

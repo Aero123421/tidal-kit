@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import select
 import struct
 import subprocess
@@ -233,8 +234,11 @@ class Viewer(TerminalTest):
         self.command(b"\x1b[<0;15;5M", "Threshold 0   4x")
         self.command(b"+", "Threshold 0   8x")
         self.expect("\x1b[0m")  # Drain the old footer before waiting for the compact one.
+        start = self.cursor
         self.resize(12, 3)
-        self.expect("q quit")
+        self.expect("quit")
+        # The key is now bold. Verify the same visible phrase with SGR removed.
+        self.assertIn(b"q quit", re.sub(rb"\x1b\[[0-9;]*m", b"", self.output[start:self.cursor]))
         self.resize(100, 20)
         self.expect("2 px changed")
         self.expect("Threshold 0   8x")
