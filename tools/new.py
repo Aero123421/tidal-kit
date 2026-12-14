@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 try:
     from doctor import (BINDING_FILES, SNAPSHOT_COMMANDS, TEMPLATES as SUPPORTED, archive_names, c_commands,
-                        native_files, python_commands, require_file)
-    from native_artifacts import TARGETS as LIBRARIES, python_libraries
+                        python_commands, require_file, starter_inputs)
+    from native_artifacts import TARGETS as LIBRARIES
     from verify import STATIC_TARGETS, host
     from versions import read_version, sdk_version
 except ImportError as exc:
@@ -149,11 +149,7 @@ python3 /path/to/tidal-kit/tools/new.py {lang} third_party/tidal-next --library 
 
 
 def dependency_files(lang, prefix, target):
-    archive = prefix / "lib" / archive_names(target)[0]
-    if not archive.is_file():
-        raise ValueError(f"Missing {archive}. Use the full SDK or run "
-                         "zig build native-static -Doptimize=ReleaseSafe at the SDK root.")
-    files = native_files(prefix, target)
+    files, _ = starter_inputs(lang, prefix, target)
     binding = ROOT / "bindings" / lang
     # Only write a destination after every input has been read successfully.
     files.update({name: require_file(binding / name).read_bytes() for name in BINDING_FILES[lang]})
@@ -198,7 +194,7 @@ def portable_library(lang, prefix, target):
     if lang == "python":
         if read_version("bindings/python/tidal.py", r'^__version__ = "([^"]+)"') != version:
             raise ValueError("Restore the Python binding matching this SDK version.")
-        files, tag = python_libraries(ROOT, prefix, target)
+        files, tag = starter_inputs(lang, prefix, target)
         keep = list(files)
         files["tidal/__init__.py"] = (ROOT / "bindings/python/tidal.py").read_bytes()
         files["tidal/py.typed"] = b""
@@ -211,7 +207,7 @@ Keep `py.typed` for type discovery in editors and static checks.
 `PixelSurface` loads the separate drawing library on first use.
 To update, replace the whole `tidal` folder with the one for your target."""
     else:
-        dependency = native_files(prefix, target, app_header=True)
+        dependency, _ = starter_inputs(lang, prefix, target)
         files = {("include/" if name.endswith(".h") else "lib/") + name: data
                  for name, data in dependency.items()}
         files.update(notices)

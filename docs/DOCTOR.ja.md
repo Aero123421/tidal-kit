@@ -51,7 +51,7 @@ CI では `--json` を使います。出力には `host` と、言語をキー�
 Rust、Go、C、Python の確認対象は実行中のホストです。Linux x64 と ARM64、macOS ARM64、Windows x64 に対応します。別の環境用に用意するには `tools/new.py` に `--target` を指定し、対象環境でテストします。
 
 - **ライブラリが古い、または見つからない場合**　`dist/<target>` を優先し、ホスト用のコアライブラリが必要な形式で存在しないときだけ `zig-out` を探します。同じ SDK のコアと画像用の両方をそろえます。Rust、Go、C は静的ライブラリと対応するヘッダー、C はさらに `tidal_app.h` が必要です。Python は同じ対象環境の共有ライブラリを使います。Windows の DLL 用インポートライブラリは静的ライブラリの代わりには使えません。
-- **手元で再ビルドする場合**　Rust、Go、C には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を使います。`tools/doctor.py` と `tools/new.py` に `--prefix zig-out` を渡すと、`dist/` を変更せずにビルド結果を使えます。
+- **手元で再ビルドする場合**　Rust、Go、C には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を使います。`tools/doctor.py` と `tools/new.py` に `--prefix zig-out` を渡すと、`dist/` を変更せずにビルド結果を使えます。 優先される配布版が古い場合、両コマンドはローカル版のファイルを検査してから切り替えを案内します。有効なビルドを指定するまで作成先は変更しません。
 - **Rust の参照先が異なる場合**　絶対パスの `TIDAL_LIB_DIR` は生成したアプリのライブラリより優先されます。`unset TIDAL_LIB_DIR`、PowerShell では `Remove-Item Env:TIDAL_LIB_DIR` で解除します。古い `CARGO_BUILD_TARGET` も解除します。
 - **Go のターゲットが違う場合**　`go env GOOS GOARCH CGO_ENABLED CC` で確認します。クロスビルドの設定を解除し、cgo を有効にして C コンパイラの対象を確認します。
 

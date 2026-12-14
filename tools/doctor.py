@@ -169,6 +169,42 @@ def native_host():
     return host
 
 
+def starter_inputs(language, prefix, target):
+    """Check one SDK as a unit and suggest a verified local alternative."""
+    def read(folder):
+        if language == "python":
+            return python_libraries(ROOT, folder, target)
+        return native_files(folder, target, app_header=language == "c"), None
+
+    try:
+        return read(prefix)
+    except (ValueError, OSError) as error:
+        # Never switch a requested build or target. A stale dist/ can
+        # otherwise conceal a successful local build in a source checkout.
+        local = ROOT / "zig-out"
+        if prefix not in (ROOT / "dist" / target, local):
+            raise
+        try:
+            host = native_host()[0]
+        except ValueError:
+            host = None
+        if host != target:
+            raise
+        if prefix != local:
+            try:
+                read(local)
+            except (ValueError, OSError):
+                pass
+            else:
+                raise ValueError(f"{error} The local SDK files for this starter passed these checks. "
+                                 "From the SDK root, retry with --prefix zig-out.") from error
+        if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():
+            raise
+        steps = "native pixels" if language == "python" else "native-static"
+        raise ValueError(f"{error} From the SDK root, run zig build {steps} "
+                         "-Doptimize=ReleaseSafe and retry with --prefix zig-out.") from error
+
+
 def native(language, details, commands, host, prefix=None):
     target, go_target, rust_target = host
     core, pixels = archive_names(target)
@@ -183,13 +219,13 @@ def native(language, details, commands, host, prefix=None):
     else:
         # An explicit prefix must stand on its own, just as in new.py.
         build = False
-    if not build and shared:
-        files, tag = python_libraries(ROOT, ROOT / prefix, target)
-        details.append(tag)
-        details.extend(str(prefix / primary.parent / Path(name).name) for name in files)
-    elif not build:
-        native_files(ROOT / prefix, target, app_header=language == "c")
-        details.extend(str(prefix / "lib" / lib) for lib in (core, pixels))
+    if not build:
+        files, tag = starter_inputs(language, ROOT / prefix, target)
+        if shared:
+            details.append(tag)
+            details.extend(str(prefix / primary.parent / Path(name).name) for name in files)
+        else:
+            details.extend(str(prefix / "lib" / lib) for lib in (core, pixels))
     else:
         details.append("No host library. Build from source or use the full SDK ZIP.")
         if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():

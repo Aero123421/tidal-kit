@@ -163,12 +163,17 @@ class Doctor(unittest.TestCase):
         self.sdk("zig-out")
         self.write("dist/linux-x64/include/tidal.h", b"other")
         self.blocked("go", "differs")
+        self.blocked("go", "passed these checks")
         self.write("dist/linux-x64/lib/" + doctor.LIB, b"invalid")
         self.blocked("rust", "Expected a Tidal")
+        self.blocked("rust", "--prefix zig-out")
         for lang in ("go", "rust"):
             result = doctor.check(lang, prefix=self.root / "zig-out")
             self.assertEqual(result["status"], "ready", result)
             self.assertEqual(shlex.split(result["commands"][0])[-2:], ["--prefix", str(self.root / "zig-out")])
+        self.write("zig-out/lib/" + doctor.PIXEL_LIB, b"invalid")
+        self.blocked("rust", "zig build native-static")
+        self.assertNotIn("passed these checks", " ".join(doctor.check("rust")["details"]))
 
     def test_explicit_prefix_never_substitutes_a_default_or_source_build(self):
         self.sdk()
@@ -283,6 +288,10 @@ class Doctor(unittest.TestCase):
         self.assertIn("--prefix", explicit["commands"][0])
         self.write("dist/linux-x64/lib/libtidal.so", header[:-2] + b"\xb7\0" + SYMBOLS[0])
         self.blocked("python", "linux-x64")
+        self.blocked("python", "zig build native pixels")
+        self.write("zig-out/lib/libtidal.so", header + SYMBOLS[0])
+        self.write("zig-out/lib/libtidal_pixels.so", header + SYMBOLS[1])
+        self.blocked("python", "passed these checks")
 
     def test_node_and_typescript_start_offline(self):
         self.tools.update(node="v20.13.0", npm="npm")
