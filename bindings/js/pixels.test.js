@@ -88,6 +88,113 @@ test("glass, glow, geometry, font metrics and compositing work together", async 
   assert.deepEqual([...layer.rgb().slice(0, 3)], [102, 153, 204]);
 });
 
+// One TKA1 mask for 海 at size 16. Advance 8.25, offset (-1, 2).
+function labelAtlas() {
+  return Uint8Array.of(
+    0x54, 0x4b, 0x41, 0x31, 0, 0, 1, 0,
+    0x77, 0x6d, 0, 0, 28, 0, 0, 0, 3, 0, 2, 0, 255, 255, 2, 0, 16, 2, 16, 0,
+    255, 128, 0, 0, 64, 255);
+}
+
+test("a surface copies its own atlas and uses it consistently across resizes and layers", async t => {
+  const p = await surface(t, 8, 8);
+  const builtin = p.metrics("海");
+  assert.equal(builtin.missing, 1);
+  const original = p.clear(0x123456).rgb();
+  const bytes = Buffer.alloc(40).subarray(3, 37);
+  bytes.set(labelAtlas());
+  assert.equal(p.setAtlas(bytes), p);
+  bytes.fill(0);
+  assert.deepEqual(p.rgb(), original);
+  const layer = p.layer(8, 8);
+  t.after(() => layer.destroy());
+  assert.deepEqual(layer.metrics("海"), builtin);
+  const metrics = p.metrics("海");
+  assert.ok(Object.isFrozen(metrics));
+  assert.deepEqual(metrics, {
+    advance: 8.25, baseline: Math.fround(16 * 0.864), left: -1, top: 2, right: 2, bottom: 4,
+    fallback: 1, missing: 0,
+  });
+  assert.deepEqual(p.metrics("海", { bold: true }), metrics);
+  assert.deepEqual(p.metrics("海", { size: 16.5 }), layer.metrics("海", { size: 16.5 }));
+  p.resize(64, 32);
+  assert.equal(p.measure("海"), metrics.advance);
+  assert.equal(p.text(1, 0, "海"), metrics.advance);
+  assert.equal(p.colorAt(0, 2), 0xffffff);
+  assert.equal(p.colorAt(2, 2), 0);
+  assert.equal(p.colorAt(2, 3), 0xffffff);
+  const style = { bold: true, tracking: 0.5 };
+  const mixed = p.metrics("A海月", style);
+  assert.equal(mixed.fallback, 1);
+  assert.equal(mixed.missing, 1);
+  assert.equal(p.measure("A海月", style), mixed.advance);
+  assert.equal(p.text(2, 0, "A海月", style), mixed.advance);
+  const painted = p.rgb();
+  assert.equal(p.clearAtlas(), p);
+  assert.deepEqual(p.rgb(), painted);
+  assert.deepEqual(p.metrics("海"), builtin);
+  assert.equal(p.measure("海"), builtin.advance);
+  assert.equal(metrics.advance, 8.25);
+});
+
+test("failed atlas replacements preserve the previous font and metrics validate input", async t => {
+  const p = await surface(t);
+  p.setAtlas(labelAtlas());
+  for (const invalid of [null, undefined, [], new Uint16Array(17), Object.create(Uint8Array.prototype)])
+    assert.throws(() => p.setAtlas(invalid), TypeError);
+  for (const n of [0, 16 * 1024 * 1024 + 1])
+    assert.throws(() => p.setAtlas(new Uint8Array(n)), RangeError);
+  assert.throws(() => p.setAtlas(labelAtlas().subarray(0, 33)), /atlas/);
+  assert.equal(p.measure("海"), 8.25);
+  assert.equal(p.metrics("海海", { tracking: -64 }).advance, 0);
+  assert.deepEqual(p.metrics(""), {
+    advance: 0, baseline: Math.fround(16 * 0.864), left: 0, top: 0, right: 0, bottom: 0,
+    fallback: 0, missing: 0,
+  });
+  assert.throws(() => p.metrics(5), TypeError);
+  assert.throws(() => p.metrics("A", { bold: 1 }), TypeError);
+  assert.throws(() => p.metrics("A", { size: NaN }), RangeError);
+  assert.throws(() => p.metrics("A", { tracking: 65 }), RangeError);
+  const full = "海".repeat(1365) + "A";
+  assert.equal(p.metrics(full).fallback, 1365);
+  for (const op of ["metrics", "measure"]) {
+    assert.throws(() => p[op](full + "A"), RangeError);
+    assert.throws(() => p[op]("海".repeat(4096)), RangeError);
+  }
+  p.destroy();
+  assert.throws(() => p.metrics("海"), /closed/);
+  assert.throws(() => p.setAtlas(labelAtlas()), /closed/);
+  assert.throws(() => p.clearAtlas(), /closed/);
+});
+
+test("text metrics handle unaligned staging and memory growth, older modules still measure", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let legacy = false;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: {
+      ...api,
+      tidal_pixels_input: (ctx, n) => api.tidal_pixels_input(ctx, n + 1) + 1,
+      tidal_pixels_set_atlas: legacy ? undefined : api.tidal_pixels_set_atlas,
+      tidal_pixels_metrics: legacy ? undefined : (...args) => {
+        assert.equal(args.at(-1) % 4, 0);
+        const status = api.tidal_pixels_metrics(...args);
+        api.memory.grow(1);
+        return status;
+      },
+    } };
+  });
+  const p = await surface(t);
+  const full = "海".repeat(1365) + "A";
+  assert.equal(p.setAtlas(labelAtlas()).metrics(full).fallback, 1365);
+  legacy = true;
+  const old = await surface(t);
+  assert.equal(old.measure("Tidal"), old.text(0, 0, "Tidal"));
+  assert.throws(() => old.metrics("Tidal"), /matching pixel.wasm/);
+  assert.throws(() => old.setAtlas(labelAtlas()), /matching pixel.wasm/);
+  assert.throws(() => old.clearAtlas(), /matching pixel.wasm/);
+});
+
 test("invalid inputs are rejected before touching pixels", async t => {
   const ui = await surface(t);
   const before = ui.rgb();

@@ -120,6 +120,23 @@ export declare class VectorPath {
   destroy(): void;
 }
 export interface FontStyle { size?: number; tracking?: number; bold?: boolean }
+/** Measurements in pixels relative to the text origin at the top of the em box.
+ * The conservative ink bounds ignore clipping and opacity. All four are zero
+ * for a string with no ink. */
+export interface TextMetrics {
+  /** Horizontal advance, clamped to zero for negative totals. */
+  readonly advance: number;
+  /** Distance from the origin to the baseline. */
+  readonly baseline: number;
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  /** Number of glyphs supplied by this surface's fallback atlas. */
+  readonly fallback: number;
+  /** Number of substitutions for unavailable glyphs. */
+  readonly missing: number;
+}
 /** Defaults to half blocks for compatibility. Quadrants require Tidal.drawRGB. */
 export interface PixelPlacement extends RGBPlacement {
   /** Legacy alias. True overrides mode with "mono". */
@@ -213,7 +230,16 @@ export declare class PixelSurface {
   strokePath(path: VectorPath, style?: PathPaint & PathStroke): this;
   /** Exclusive synchronous callback, coordinates stay absolute. */
   clip(x: number, y: number, w: number, h: number, draw: (surface: this) => void): this;
+  /** Copy a nonempty .tka fallback atlas (up to 16 MiB) for this surface.
+   * Exact sizes only, both weights. Survives resize. No repaint.
+   * A rejected atlas leaves the previous one in use. */
+  setAtlas(bytes: Uint8Array): this;
+  /** Remove the fallback atlas without repainting. */
+  clearAtlas(): this;
+  /** Horizontal advance using the current atlas. At most 4096 UTF-8 bytes. */
   measure(value: string, style?: FontStyle): number;
+  /** Immutable measurements using the current atlas. At most 4096 UTF-8 bytes. */
+  metrics(value: string, style?: FontStyle): TextMetrics;
   /** Top left position. Returns horizontal advance in pixels. */
   text(x: number, y: number, value: string, style?: FontStyle & Paint): number;
   /** An independent RGB24 snapshot. */

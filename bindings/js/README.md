@@ -980,6 +980,37 @@ await runApp({
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
 - With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`.
 
+### Measure and center a localized pixel label
+
+For a fixed set of labels, bake a fallback atlas once from a font that covers the characters and permits redistribution of the masks. Run this from the SDK source root with Pillow and FreeType installed. Repeat `--size` for each pixel size you use.
+
+```sh
+python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --size 24 --chars '海月' --out labels.tka
+```
+
+In Node, run this module alongside `labels.tka`. The built-in Inter subset draws the Latin letters. At size 16 the atlas supplies two glyphs.
+
+```js
+import { readFile } from "node:fs/promises";
+import { PixelSurface } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(160, 32);
+try {
+  pixels.setAtlas(await readFile(new URL("./labels.tka", import.meta.url)));
+  const label = "Sea 海月", style = { size: 16 };
+  const m = pixels.metrics(label, style);
+  const x = Math.round((pixels.width - m.left - m.right) / 2);
+  pixels.text(x, 6, label, style);
+  console.log(m.advance, m.fallback, m.missing);
+} finally {
+  pixels.destroy();
+}
+```
+
+`metrics` returns conservative ink bounds and a baseline relative to the drawing origin at the top of the em box. `measure` returns just the advance. `fallback` counts atlas glyphs and `missing` counts substitutions. All three text operations accept up to 4,096 UTF-8 bytes.
+
+`setAtlas` copies a `Uint8Array` (up to 16 MiB) into one surface. The masks apply to both weights at the exact sizes baked. They survive resizing. A rejected replacement leaves the previous atlas active. Both `setAtlas` and `clearAtlas()` leave existing pixels untouched. For scripts requiring shaping, shape the run in the host and draw it with `pixels.mask`.
+
 ### Draw and hit-test a reusable path
 
 Compile the outline once with `pixels.path`. Reuse it across frames and resizes, with the same transform for painting and hit tests. The pin below has a square hole. The two queries return `false` inside the hole and `true` on the tip.
@@ -1331,4 +1362,4 @@ In `runApp`, sample with `fill.sample(frame.time, frame.reducedMotion)` and call
 
 The optional `tidal-kit-react` and `tidal-kit-solid` archives are in the same SDK distribution. The full SDK also includes Zig, C, Rust, Go and Python entry points. See `README.md` at the SDK root for setup and `SECURITY.md` for reporting issues.
 
-Tidal Kit uses the [MIT license](LICENSE). Keep the [third-party notices](NOTICE) and [Inter font license](LICENSE-Inter.txt) when redistributing the bundled assets. The pixel font covers a Latin subset. For other scripts, shape text in the host and draw a grayscale mask with `PixelSurface.mask`.
+Tidal Kit uses the [MIT license](LICENSE). Keep the [third-party notices](NOTICE) and [Inter font license](LICENSE-Inter.txt) when redistributing the bundled assets. Check the license of any additional font used to generate a fallback atlas.

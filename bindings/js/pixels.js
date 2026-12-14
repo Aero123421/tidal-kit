@@ -631,21 +631,62 @@ export class PixelSurface {
     if (!ptr) throw new Error("Could not allocate pixel input buffer");
     return new Uint8Array(this.#api.memory.buffer, ptr, n);
   }
-  #encode(value) {
+  #atlas(bytes) {
+    this.#open();
+    if (typeof this.#api.tidal_pixels_set_atlas !== "function" || typeof this.#api.tidal_pixels_metrics !== "function")
+      throw new Error("Font atlases require a matching pixel.wasm");
+    let ptr = 0, size = 0;
+    if (bytes !== null) {
+      size = integer(bytes.byteLength, "font atlas length (16 MiB max)", 1, 16 * 1024 * 1024);
+      const input = this.#input(size);
+      input.set(bytes);
+      ptr = input.byteOffset;
+    }
+    if (!this.#api.tidal_pixels_set_atlas(this.#ptr, ptr, size))
+      throw new Error("Could not install pixel font atlas");
+    return this;
+  }
+  setAtlas(bytes) {
+    if (!(bytes instanceof Uint8Array) || !ArrayBuffer.isView(bytes))
+      throw new TypeError("Expected font atlas bytes as a Uint8Array");
+    return this.#atlas(bytes);
+  }
+  clearAtlas() { return this.#atlas(null); }
+  #encode(value, extra = 0) {
     if (typeof value !== "string") throw new TypeError("Expected a string");
     if (value.length > maxText) throw new RangeError("Expected at most 4096 UTF-8 bytes");
-    const bytes = this.#input(maxText);
+    const bytes = this.#input(maxText + extra);
     const { read, written } = encoder.encodeInto(value, bytes);
-    if (read !== value.length) throw new RangeError("Expected at most 4096 UTF-8 bytes");
+    if (read !== value.length || written > maxText) throw new RangeError("Expected at most 4096 UTF-8 bytes");
     return [bytes.byteOffset, written];
   }
-  measure(value, style = {}) {
+  #measure(value, style, details) {
     const args = font(style);
-    const data = this.#encode(value);
-    const n = this.#api.tidal_pixels_measure(...data, ...args);
-    if (n < 0) throw new Error("Cannot measure text");
-    return n;
+    this.#open();
+    if (typeof this.#api.tidal_pixels_metrics !== "function") {
+      // Older ABI 1 modules have only the built-in font.
+      if (details) throw new Error("Text metrics require a matching pixel.wasm");
+      const n = this.#api.tidal_pixels_measure(...this.#encode(value), ...args);
+      if (n < 0) throw new Error("Cannot measure text");
+      return n;
+    }
+    // Reserve aligned output alongside the string. Read it after any memory growth.
+    const [ptr, length] = this.#encode(value, 32 + 3);
+    const out = Math.ceil((ptr + length) / 4) * 4;
+    if (!this.#api.tidal_pixels_metrics(this.#ptr, ptr, length, ...args, out))
+      throw new Error("Cannot measure text");
+    const data = new DataView(this.#api.memory.buffer, out, 32);
+    const advance = data.getFloat32(0, true);
+    if (!details) return advance;
+    return Object.freeze({
+      advance, baseline: data.getFloat32(4, true),
+      left: data.getFloat32(8, true), top: data.getFloat32(12, true),
+      right: data.getFloat32(16, true), bottom: data.getFloat32(20, true),
+      fallback: data.getUint32(24, true), missing: data.getUint32(28, true),
+    });
   }
+  measure(value, style = {}) { return this.#measure(value, style, false); }
+  metrics(value, style = {}) { return this.#measure(value, style, true); }
   text(x, y, value, style = {}) {
     pos(x);
     pos(y);

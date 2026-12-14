@@ -1163,6 +1163,37 @@ IME の確定文字列は貼り付けとして 1 回だけ届き、変換中の 
 
 表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
 
+### 日本語のラベルを計測して中央に描く
+
+使う文字が決まっていれば、内蔵書体にない文字のマスクをまとめたアトラスを事前に作れます。対象の文字を収録し、マスクの再配布が許可されたフォントを選びます。Pillow と FreeType を用意し、SDK のソースルートで実行してください。使うピクセルサイズごとに `--size` を指定できます。
+
+```sh
+python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --size 24 --chars '海月' --out labels.tka
+```
+
+Node で次のモジュールを `labels.tka` と同じディレクトリに置いて実行します。欧文は内蔵の Inter で描き、「海」「月」の 2 文字には 16 ピクセル用のマスクを使います。
+
+```js
+import { readFile } from "node:fs/promises";
+import { PixelSurface } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(160, 32);
+try {
+  pixels.setAtlas(await readFile(new URL("./labels.tka", import.meta.url)));
+  const label = "Sea 海月", style = { size: 16 };
+  const m = pixels.metrics(label, style);
+  const x = Math.round((pixels.width - m.left - m.right) / 2);
+  pixels.text(x, 6, label, style);
+  console.log(m.advance, m.fallback, m.missing);
+} finally {
+  pixels.destroy();
+}
+```
+
+`metrics` は描画の原点（em ボックスの上端）を基準に、字形全体が収まるように少し広めに取った矩形とベースラインの位置を返します。文字列の送り幅だけなら `measure` を使います。`fallback` はマスクで描く文字数、`missing` は代替文字に置き換える文字数です。`metrics`、`measure`、`text` はいずれも UTF-8 で 4,096 バイトまで扱えます。
+
+`setAtlas` は `Uint8Array`（最大 16 MiB）をそのサーフェス専用にコピーします。マスクはサイズが一致する場合に標準と太字の両方に使い、サーフェスのリサイズ後も残ります。差し替えに失敗した場合は以前のアトラスを維持します。設定時も `clearAtlas()` で解除したときも、描画済みの画素は変わりません。文字の並びに応じた字形の処理が必要なら、ホスト側で整形した結果を `pixels.mask` で描いてください。
+
 ### パスを繰り返し描き、当たり判定に使う
 
 `pixels.path` で輪郭を一度作れば、フレームの更新やサイズ変更の後も使えます。描画と当たり判定には同じ変換を渡します。このピンの中央には四角い穴があります。穴の中では `contains` が `false`、先端では `containsStroke` が `true` を返します。
