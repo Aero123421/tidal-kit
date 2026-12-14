@@ -80,3 +80,7 @@ A menu can cover **Delete** while the button's padding still accepts clicks. A t
 A **partial** caption still has a complete non-space source glyph. A **hidden** caption has none. Padding and an ellipsis added by truncation cannot identify the action. Register covering regions in paint order, including disabled overlays. Pass the same original text you used for the button. JavaScript reads it from the mounted button. These checks use layout geometry. They cannot see arbitrary text painted over the button outside the router, or tell whether two similar labels mean the same thing.
 
 A resize cancels the active press. It can preserve a bracketed paste if a complete layout restores the same keyboard owner in the same scope before another event arrives. If the target changes, discard the remaining paste bytes.
+
+The native app loops also guard mouse reports and bracketed paste openers split across terminal reads. With Zig typed views or the C, Rust, Go and Python focus routers, a changed hit map cancels an incomplete press. A changed keyboard owner discards a split paste through its end marker. An ordinary redraw preserves both. A resize can still preserve a paste to the same control.
+
+This applies to prefixes the loop has already read. It cannot identify unread terminal bytes or detect a new record behind unchanged control IDs. Invalidate the view or focus router when the meaning changes, then redraw. Manual input loops and custom hit tests must track their own targets.

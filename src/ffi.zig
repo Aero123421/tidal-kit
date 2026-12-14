@@ -1117,14 +1117,7 @@ fn requestFrame(surface: ?*Context, fps: u32) callconv(.c) u32 {
     return 1;
 }
 
-fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
-    const session = handle orelse return 0;
-    const ctx = surface orelse return 0;
-    if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
-    if (ctx.pictures) |q| {
-        if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
-    }
-    session.loop.requested_fps = if (frameActive(ctx)) ctx.requested_fps else 0;
+fn observeSurface(session: *Session, ctx: *Context) void {
     if (session.input_surface != &ctx.lifetime) {
         if (session.input_surface) |old| {
             @import("input_boundary.zig").retire(&session.tty, true, true);
@@ -1134,6 +1127,17 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
         session.input_surface = &ctx.lifetime;
     }
     ctx.lifetime.observe(session);
+}
+
+fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
+    const session = handle orelse return 0;
+    const ctx = surface orelse return 0;
+    if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
+    if (ctx.pictures) |q| {
+        if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
+    }
+    session.loop.requested_fps = if (frameActive(ctx)) ctx.requested_fps else 0;
+    observeSurface(session, ctx);
     session.presentWithImages(&ctx.renderer, ctx.pictures) catch |err| {
         session.invalidate();
         ctx.renderer.invalidate();
@@ -1391,4 +1395,29 @@ test "grapheme end offsets count all clusters even if output is short" {
     try t.expectEqual(failed, tidal_grapheme_ends(&raw, 8, @ptrCast(&raw[7]), 1));
     try t.expectEqual(failed, tidal_grapheme_ends(raw[3..].ptr, 8, @ptrCast(&raw), 2));
     try t.expectEqual(8, tidal_grapheme_ends(&raw, 8, @ptrCast(&raw[8]), 2));
+}
+
+test "session observes routing after surface destruction and releases each token once" {
+    if (builtin.os.tag == .windows or builtin.target.cpu.arch.isWasm()) return error.SkipZigTest;
+    const t = std.testing;
+    const session = try allocator.create(Session);
+    session.* = .{
+        .tty = .{ .active = false, .options = .{}, .saved = undefined, .clock = try std.time.Timer.start() },
+        .loop = @import("runtime.zig").Loop.init(.{}, .rgb, false),
+        .clock = try std.time.Timer.start(),
+        .tick_ms = 0,
+    };
+    defer t.expectEqual(1, closeApp(session)) catch unreachable;
+    const first = tidal_create(3, 1).?;
+    observeSurface(session, first);
+    observeSurface(session, first);
+    try t.expectEqual(2, first.lifetime.references.load(.acquire));
+    for ("\x1b[200") |b| _ = session.tty.parser.feed(b);
+    tidal_destroy(first);
+    session.input_surface.?.observe(session);
+    try t.expect(session.tty.boundary.paste);
+    const second = tidal_create(3, 1).?;
+    defer tidal_destroy(second);
+    observeSurface(session, second);
+    try t.expectEqual(2, second.lifetime.references.load(.acquire));
 }

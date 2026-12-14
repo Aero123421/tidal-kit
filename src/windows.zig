@@ -1051,3 +1051,23 @@ test "Windows shrink and restore requests one repaint without consuming the next
     try std.testing.expect(tty.takeResize());
     try std.testing.expect(!tty.takeResize());
 }
+
+test "Windows split VT reports retire independently of complete console records" {
+    const t = std.testing;
+    const input_boundary = @import("input_boundary.zig");
+    var d: Decoder = .{};
+    for ("\x1b[<0;1;1") |b| try t.expect(d.key(keyRecord(0xe7, b, 0)) == null);
+    input_boundary.retire(&d, true, true);
+    const native: Event = .{ .mouse = .{ .kind = .press, .button = .left, .x = 0, .y = 0 } };
+    try t.expect(try d.deliver(native));
+    try t.expect(!try d.deliver(d.key(keyRecord(0xe7, 'M', 0)).?));
+    try t.expect(try d.deliver(native));
+    for ("\x1b[200") |b| try t.expect(d.key(keyRecord(0xe7, b, 0)) == null);
+    input_boundary.retire(&d, false, true);
+    for ("~OLD\x03\x1b[201~") |b| {
+        var ev = d.key(keyRecord(0xe7, b, 0));
+        while (ev) |event| : (ev = d.drain()) try t.expect(!try d.deliver(event));
+    }
+    try t.expect(!d.paste);
+    try t.expect(try d.deliver(d.key(keyRecord('C', 3, 8)).?));
+}
