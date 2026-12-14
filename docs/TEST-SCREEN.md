@@ -102,6 +102,9 @@ redraw. The helper returns `error.FramePending` while waiting for a draw,
 `error.ControlUnavailable` for an absent or inactive target, and
 `error.ScreenFinished` after quitting. To target a particular cell of a
 control, get the rectangle with `form.screen.bounds(.name)` and use `click`.
+For a [shortcut bar](HINT_BARS.md) in this checkout, use
+`try screen.clickId(&model.footer, .open);` after each layout change.
+The controller looks up the visible command by ID even when its label shrinks.
 
 `screen.textCursor()` reports the requested terminal
 cursor for the last frame. `screen.writeSvg(writer)` exports a standalone

@@ -94,7 +94,7 @@ pub fn Screen(comptime ModelPtr: type) type {
             }
         }
 
-        /// Click the center of a view.UI control through normal mouse routing.
+        /// Click the center of a view.UI control or hints.Controller action.
         /// Draw first and after any requested redraw, including a resize.
         pub fn clickId(self: *Self, view: anytype, id: anytype) error{ ScreenFinished, FramePending, ControlUnavailable }!void {
             if (self.finished()) return error.ScreenFinished;

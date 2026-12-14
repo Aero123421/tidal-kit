@@ -60,6 +60,7 @@ test "an action moves with its label" {
 
 Keep `footer` in the application model. Call `draw` each frame. Pass each event to `footer.handle` before routing it to the pane underneath.
 
+- In a [screen test](TEST-SCREEN.md), draw the frame and call `try screen.clickId(&footer, .open);`. For a specific cell, `footer.bounds(.open)` returns the first visible, enabled hit area in screen coordinates. It returns `null` while unfocused, after invalidation or when no such action fits.
 - Dispatch `activated` through the same code as the keyboard command. Honor `consumed` to avoid handling a click twice. Request a frame on `redraw`, including when a drag leaves a target.
 - The displayed key is text. Bind Enter and **?** yourself, taking account of focused editors, paste and open dialogs. Omit `id` for a legend like **↑↓ Move**. It has no pointer action.
 - Call `invalidate()` when hiding the bar or replacing its commands. Forward resize and focus changes. A press alone never executes a command.

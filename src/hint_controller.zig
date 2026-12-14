@@ -111,6 +111,16 @@ pub fn Controller(comptime Id: type) type {
             return self.value(self.hot(&s));
         }
 
+        /// Absolute hit area of the first enabled, visible action with
+        /// this ID. Use with testing.Screen.clickId after drawing the bar.
+        pub fn bounds(self: *const Self, id: Id) ?core.Rect {
+            if (!self.focused) return null;
+            for (self.regions[0..self.len]) |r| {
+                if (!r.hidden and r.pointer and !r.disabled and self.value(r.id) == id) return r.clip;
+            }
+            return null;
+        }
+
         /// Plan the bar without painting or changing pointer state.
         pub fn measure(width: usize, height: usize, actions: []const Action, options: hints.BarOptions) hints.BarError!hints.BarLayout {
             return (try Prepared.init(width, height, actions, options, false)).layout;
@@ -235,6 +245,37 @@ test "controller routes only a press and matching release, keeps keyboard owners
     try t.expect(control.handle(mouse(.release, .left, save_x, c.oy + 1)).activated == null);
     try t.expect(!control.handle(.{ .key = .{ .code = .enter } }).consumed);
     try t.expect(!control.handle(.{ .key = .{ .code = .tab } }).consumed);
+}
+
+test "controller bounds use painted action IDs including clipped, disabled and repeated actions" {
+    var grid = try core.Grid.init(t.allocator, 48, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 4, .y = 2, .w = 40, .h = 2 });
+    var control: TestBar = .{};
+    var actions = actions_for_test;
+    actions[2].id = .save;
+    try t.expect(control.bounds(.save) == null);
+    const layout = try control.draw(c, &actions, .{ .variant = .toolbar });
+    const first = layout.slots[1].bounds;
+    try t.expectEqual(core.Rect{
+        .x = c.ox + first.x,
+        .y = c.oy + first.y,
+        .w = first.w,
+        .h = first.h,
+    }, control.bounds(.save).?);
+    try t.expect(control.bounds(.close) == null);
+    actions[1].disabled = true;
+    const second = try control.draw(c, &actions, .{});
+    try t.expectEqual(c.ox + second.slots[2].bounds.x, control.bounds(.save).?.x);
+    _ = control.handle(.{ .focus = false });
+    try t.expect(control.bounds(.save) == null);
+    _ = control.handle(.{ .focus = true });
+    try t.expect(control.bounds(.save) != null);
+    _ = try control.draw(c.view(.{ .w = 1, .h = 1 }), &actions, .{});
+    try t.expect(control.bounds(.save) == null);
+    _ = try control.draw(c, &actions, .{});
+    control.invalidate();
+    try t.expect(control.bounds(.save) == null);
 }
 
 test "controller abandons stale targets on mutation, resize, paste, focus loss and captured motion" {
