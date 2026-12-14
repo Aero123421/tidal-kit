@@ -1,11 +1,14 @@
-"""Check SDK compiler selection without running Zig or installing a wheel."""
+"""Check SDK tool selection without running Zig or installing a wheel."""
+import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import host_check
 from zig_command import zig_command
 
 
@@ -29,6 +32,18 @@ class ZigSelector(unittest.TestCase):
             self.assertIsNone(zig_command(optional=True))
             with self.assertRaisesRegex(SystemExit, "Zig 0.14.1"):
                 zig_command()
+
+    def test_temporary_host_checks_keep_relative_tool_directories(self):
+        relative = os.path.join(".", "SDK tools")
+        with TemporaryDirectory() as temp, patch.dict(os.environ, PATH=relative):
+            with patch("host_check.subprocess.run") as run:
+                run.return_value.stdout = b""
+                host_check.inspect_release(Path(temp))
+            self.assertEqual(os.environ["PATH"], relative)
+            run.assert_called()
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["cwd"], Path(temp))
+                self.assertEqual(call.kwargs["env"]["PATH"], os.path.abspath(relative))
 
 
 if __name__ == "__main__":

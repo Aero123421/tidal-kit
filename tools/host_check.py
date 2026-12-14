@@ -30,6 +30,10 @@ def overall_status(statuses):
 def inspect_release(work):
     # All subprocesses use an empty working directory outside the package.
     env = os.environ.copy()
+    # A relative tool directory refers to the caller's location, including
+    # when the compatibility test performs its own lookup in the child.
+    if env.get("PATH"):
+        env["PATH"] = os.pathsep.join(os.path.abspath(p) for p in os.get_exec_path(env))
     for key in ("NODE_OPTIONS", "NODE_COMPILE_CACHE", "NODE_V8_COVERAGE", "PYTHONPATH", "PYTHONHOME"):
         env.pop(key, None)
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONUTF8="1",
@@ -88,7 +92,7 @@ def inspect_release(work):
     check("native", [*verify, "--build", prefix, "--expect-host", target], native)
     check("console", [*PYTHON, ROOT / "tests/platform_console.py", "--prefix", prefix], native)
 
-    node = shutil.which("node")
+    node = shutil.which("node", path=env.get("PATH"))
     zig = zig_command(python=PYTHON, optional=True)
     needs_node = blocked or (None if node else "node-unavailable")
     check("compat", [*PYTHON, ROOT / "tests/compat.py", "--prefix", prefix,
@@ -153,7 +157,7 @@ def compare_reports(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="create a new JSON file instead of printing")
-    parser.add_argument("--compare", type=Path, nargs="+", metavar="REPORT",
+    parser.add_argument("--compare", type=Path, action="extend", nargs="+", metavar="REPORT",
                         help="compare host reports with the extracted SDK, showing missing targets")
     parser.add_argument("--require-all", action="store_true",
                         help="fail on skipped checks and, with --compare, on missing targets")

@@ -90,6 +90,7 @@ class Rebuild(unittest.TestCase):
     def test_mixed_or_duplicate_host_reports(self):
         path = self.reports()[0]
         self.assertIn("only one report", self.compare(path, path, status=2))
+        self.assertIn("only one report", self.compare(path, "--compare", path, status=2))
         report = json.loads(path.read_bytes())
         for key, value, text in [("target", "macos-arm64", "OS and architecture"),
                                  ("manifest_sha256", "0" * 64, "different SDK manifest"),
