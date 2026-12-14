@@ -94,6 +94,8 @@ For an interactive model, keep the patch at a stable address and retain the view
 
 Pass input to `view.handle(event)` and request a redraw when it returns true. The host handles quitting. Call `view.draw(canvas, theme)` on resize too. Pass a clipped canvas for a smaller pane. The theme accepts a `widgets.Theme` in `.base` and separate `.added` and `.removed` colors.
 
+On light paper use `ui.diff.Theme.fromBase(ui.widgets.Theme.highContrastLight)`. The constructor chooses inks for additions and deletions on the new surface. [Build a palette](ACCESSIBILITY.md#start-with-your-own-colors) if your app accepts user colors.
+
 ### Make changes stand out
 
 [Changes](../examples/changes.zig) and the [Git reviewer](GIT-REVIEW.md) use `ui.diff.Theme.dusk`. For the original single-color text treatment, call `view.draw(canvas, .{})`. A custom theme can enable each feature separately.

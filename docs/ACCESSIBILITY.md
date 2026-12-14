@@ -65,6 +65,7 @@ These named presets share the same RGB values across bindings. Dusk is a softer 
 | API | Dusk | High-contrast dark | High-contrast light |
 | --- | --- | --- | --- |
 | [Zig](STARTERS.md) | `ui.widgets.Theme.dusk` | `ui.widgets.Theme.highContrastDark` | `ui.widgets.Theme.highContrastLight` |
+| [C](C.md) initializers | `TIDAL_THEME_DUSK` | `TIDAL_THEME_HIGH_CONTRAST_DARK` | `TIDAL_THEME_HIGH_CONTRAST_LIGHT` |
 | [Rust](../bindings/rust/README.md) | `Theme::DUSK` | `Theme::HIGH_CONTRAST_DARK` | `Theme::HIGH_CONTRAST_LIGHT` |
 | [Go](../bindings/go/README.md) | `tidal.DuskTheme()` | `tidal.HighContrastDark()` | `tidal.HighContrastLight()` |
 | [Python](../bindings/python/README.md) | `Theme.DUSK` | `Theme.HIGH_CONTRAST_DARK` | `Theme.HIGH_CONTRAST_LIGHT` |
@@ -93,6 +94,25 @@ The [diff view](DIFF.md#make-changes-stand-out) has a separate Dusk preset with 
 To check a custom palette in Zig, call `ui.testing.contrastRatio(foreground, background, mode)`. The result is an optional ratio from 1 to 21. Indexed mode compares the colors after mapping them to the standard palette. Monochrome returns `null` because the terminal supplies the colors. Pair color with a shape, a text label or emphasis. For example, the [file map](CHARTS.md) has a selection diamond and explicit signed counts.
 
 These checks cover the named colors before effects such as modal dimming. Actual terminal palettes, transparency and font rendering can change the result.
+
+### Start with your own colors
+
+Suppose your project uses orange `#ee7400` on warm paper `#faf3e8`. The logo color is hard to read as a small label. Give Tidal the paper, preferred text and accent colors once when loading settings. It keeps the paper and adjusts the inks where needed. The [same inputs](../tests/interaction_parity.py) produce the same six colors across hosts. Pass the result to every component in the pane.
+
+| Host | Standard contrast | High contrast |
+| --- | --- | --- |
+| Zig | `try ui.widgets.Theme.fromColors(bg, fg, accent, .standard)` | Use `.high` |
+| C | `tidal_theme_from_colors(bg, fg, accent, 0, &theme)` | Pass 1 as the fourth argument |
+| Rust | `Theme::from_colors(bg, fg, accent, false)?` | Pass `true` |
+| Go | `theme, err := tidal.ThemeFromColors(bg, fg, accent, false)` | Pass `true` |
+| Python | `Theme.from_colors(bg, fg, accent)` | Add `high_contrast=True` |
+| JS and TS | `ui.themeFromColors({ bg, fg, accent })` | Add `highContrast: true` |
+
+The standard setting targets 4.5∶1 for the three text colors on both surfaces and 3∶1 for the progress fill against its track. High contrast uses the stricter table above. Both settings check RGB and indexed output. For example, with `fg = 0x414b60` the orange label becomes `#703600` in the standard setting and `#612f00` in high contrast.
+
+A fixed mid-gray background such as `#808080` cannot reach 7∶1 even with black or white ink. If generation fails, keep the previous palette or fall back to a named preset. C returns zero and leaves `theme` unchanged. Handle the error or exception in the other bindings.
+
+For Markdown in Zig, pass `ui.richtext.Theme.fromBase(theme)`. It selects syntax colors for the inset code surface. Use `ui.diff.Theme.fromBase(theme)` for plus and minus lines. Native bindings do this when you supply a base theme. The [rendering tests](../src/palette.zig) check the text of a Rust code block, inline code and unified and split diffs under both high-contrast presets. If you set your own syntax colors or draw translucent [overlays](CANVAS.md), check the final cells again.
 
 ## Check your app
 

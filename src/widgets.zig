@@ -3,6 +3,7 @@
 const std = @import("std");
 const core = @import("core.zig");
 const motion = @import("edit_motion.zig");
+const palette = @import("palette.zig");
 const uni = @import("unicode.zig");
 const flow = @import("text_flow.zig");
 const input = @import("input.zig");
@@ -63,11 +64,18 @@ pub const Theme = struct {
         return .{ .fg = self.accent, .bg = self.selected, .attrs = .{ .bold = true, .reverse = focused, .underline = !focused } };
     }
 
+    /// Derive a six-color palette for RGB and standard xterm indexed output.
+    /// The background stays fixed. Text needs 4.5:1 (7:1 for high contrast)
+    /// on both surfaces. A progress track needs 3:1 against its fill, and
+    /// in high contrast, against its background. Compute once per theme.
+    pub fn fromColors(bg: Color, fg: Color, accent: Color, contrast: enum { standard, high }) palette.Error!Theme {
+        return palette.derive(bg, fg, accent, contrast == .high);
+    }
+
     /// High-contrast palettes already use a distinct muted ink. Additional
     /// terminal dimming can make it unreadable on a light surface.
     pub fn disabledAttrs(self: Theme) core.Attrs {
-        if ((self.muted == highContrastLight.muted and self.bg == highContrastLight.bg) or
-            (self.muted == highContrastDark.muted and self.bg == highContrastDark.bg))
+        if (palette.score(self.muted, &.{ self.bg, self.selected }) >= 7)
             return .{ .italic = true };
         return .{ .dim = true };
     }

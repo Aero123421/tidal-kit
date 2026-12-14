@@ -80,4 +80,8 @@ func main() {
 	fmt.Printf("%s\x00", must(screen.Render()))
 	check(child.Restyle(ui.Rect{X: 1, Width: 1, Height: 1}, ui.StylePatch{FG: &fg, Opacity: 255}))
 	fmt.Printf("%s\x00", must(screen.Render()))
+	for _, high := range []bool{false, true} {
+		t := must(ui.ThemeFromColors(0xfaf3e8, 0x414b60, 0xee7400, high))
+		fmt.Printf("%d,%d,%d,%d,%d,%d\x00", t.BG, t.FG, t.Muted, t.Edge, t.Accent, t.Selected)
+	}
 }

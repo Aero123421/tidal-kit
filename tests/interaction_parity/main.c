@@ -91,6 +91,17 @@ int main(void) {
         CHECK(n != TIDAL_RENDER_ERROR && (n == 0 || fwrite(tidal_output(ui), 1, n, stdout) == n));
         CHECK(putchar(0) != EOF);
     }
+    tidal_theme t = TIDAL_THEME_DEFAULT;
+    CHECK(!tidal_theme_from_colors(0, 0, 0, 0, NULL));
+    CHECK(!tidal_theme_from_colors(0, 0, 0, 2, &t));
+    CHECK(!tidal_theme_from_colors(0x808080, 0, 0xffffff, 1, &t));
+    CHECK(!tidal_theme_from_colors(0, 0x1000000, 0, 0, &t));
+    CHECK(t.bg == 0x0b0e18 && t.fg == 0xf2f1fc && t.selected == 0x24223d);
+    for (uint32_t high = 0; high <= 1; ++high) {
+        CHECK(tidal_theme_from_colors(0xfaf3e8, 0x414b60, 0xee7400, high, &t));
+        CHECK(printf("%u,%u,%u,%u,%u,%u", t.bg, t.fg, t.muted, t.edge, t.accent, t.selected) > 0);
+        CHECK(putchar(0) != EOF);
+    }
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

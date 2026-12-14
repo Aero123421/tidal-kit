@@ -72,4 +72,8 @@ pub fn main() !void {
     child.view(.{ .x = 1, .w = 1, .h = 1 }).restyle(.{ .fg = 0xff0000 });
     _ = try ui.present(out);
     try out.writeByte(0);
+    for ([_]bool{ false, true }) |high| {
+        const p = try t.widgets.Theme.fromColors(0xfaf3e8, 0x414b60, 0xee7400, if (high) .high else .standard);
+        try out.print("{d},{d},{d},{d},{d},{d}\x00", .{ p.bg, p.fg, p.muted, p.edge, p.accent, p.selected });
+    }
 }

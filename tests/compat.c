@@ -120,6 +120,7 @@ VALUE(TIDAL_WRAP_WORD, 0);
 VALUE(TIDAL_WRAP_GLYPH, 1);
 API(tidal_color_scale, U, const U *, U, U *, U);
 API(tidal_color_ink, U, U, U, U, U);
+API(tidal_theme_from_colors, U, U, U, U, U, tidal_theme *);
 API(tidal_contrast_ratio, double, U, U, U);
 API(tidal_wrapped_height, U, Text, U, U, U, U);
 API(tidal_wrapped_text, U, Grid, const tidal_rect *, Text, U, U, U, U, U, U);

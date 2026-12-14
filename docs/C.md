@@ -103,6 +103,8 @@ For actions that change data, let the user drag away before committing. [queue.c
 
 The paint functions do not register hit targets. Check that a confirmation label fits before enabling the action. Use [clipped rectangles](CANVAS.md) for both input and drawing. The queue calls `tidal_restyle` on the list before drawing the dialog so job names remain legible behind it.
 
+Initialize a `tidal_theme` with `TIDAL_THEME_HIGH_CONTRAST_LIGHT`, `TIDAL_THEME_HIGH_CONTRAST_DARK`, `TIDAL_THEME_DUSK` or `TIDAL_THEME_DEFAULT`. To [adapt your own colors](ACCESSIBILITY.md#start-with-your-own-colors), start with a preset and call `tidal_theme_from_colors(bg, fg, accent, 1, &theme)`. If it returns zero, the preset is still intact. Use `theme.bg` when clearing the screen and pass `&theme` to the widgets.
+
 Check the ID once per event, before the next sync, focus change or event. A label can change without moving. Use a new ID if it now performs a different action. Recheck the underlying record in the handler. During painting, `tidal_focus_pressed(focus)` identifies the captured control under the pointer. Both queries return zero for no match. Compare against your button IDs because captured editors can also report a press.
 
 Changing the button bounds or covering the press point cancels a click. If a tiny screen hides the whole dialog, still sync the empty modal scope. Restoring the old dimensions must never revive a previous press.

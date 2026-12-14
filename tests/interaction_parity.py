@@ -5,12 +5,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Tidal
+from tidal import Attr, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
 RECORDS += ["inline prompt", "inline idle", "back to absolute"]
 RECORDS += ["nested snapshot", "nested ANSI", "restyled ANSI", "clipped half idle"]
+RECORDS += ["derived colors", "high-contrast colors"]
 
 
 def python_client(library):
@@ -82,8 +83,12 @@ def python_client(library):
         idle = ui.render()
         assert not idle
         yield idle
+        for high in (False, True):
+            t = Theme.from_colors(0xFAF3E8, 0x414B60, 0xEE7400, high_contrast=high, library=library)
+            assert t.bg == 0xFAF3E8 and t.accent != 0xEE7400
+            yield ",".join(map(str, (t.bg, t.fg, t.muted, t.edge, t.accent, t.selected))).encode()
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, nested clipping and restyle")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes")

@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use tidal_kit::{
     Attrs, Axis, Button, Event, Key, MapMode, Modifiers, MouseKind, MousePixels, PaneMap, Rect,
-    Slider, Style, StylePatch, Tidal,
+    Slider, Style, StylePatch, Theme, Tidal,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -113,5 +113,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     ui.present(&mut out)?;
     out.write_all(&[0])?;
+    for high in [false, true] {
+        let t = Theme::from_colors(0xfaf3e8, 0x414b60, 0xee7400, high)?;
+        write!(
+            out,
+            "{},{},{},{},{},{}\0",
+            t.bg, t.fg, t.muted, t.edge, t.accent, t.selected
+        )?;
+    }
     Ok(())
 }

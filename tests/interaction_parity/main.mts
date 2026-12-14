@@ -41,6 +41,10 @@ export async function run(wasm = new Uint8Array()) {
   frames.push(ui.render());
   child.restyle({ x: 1, y: 0, width: 1, height: 1, fg: 0xff0000 });
   frames.push(ui.render());
+  for (const highContrast of [false, true]) {
+    const t = ui.themeFromColors({ bg: 0xfaf3e8, fg: 0x414b60, accent: 0xee7400, highContrast });
+    frames.push([t.bg, t.fg, t.muted, t.edge, t.accent, t.surface].join(","));
+  }
   ui.destroy();
   return [geometry, ...frames];
 }

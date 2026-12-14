@@ -369,6 +369,14 @@ typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } t
 #define TIDAL_THEME_DUSK {0x101321, 0xe5e8f4, 0x9da8ca, 0x343e59, 0xffc18f, 0x252c45}
 #define TIDAL_THEME_HIGH_CONTRAST_DARK {0x000000, 0xffffff, 0xbcd6ed, 0x626e79, 0x7cfff6, 0x101528}
 #define TIDAL_THEME_HIGH_CONTRAST_LIGHT {0xffffff, 0x081420, 0x30184a, 0x72798a, 0x001756, 0xe5f0ff}
+/* Derive once per theme change. Keep bg and tune fg and accent if needed
+ * in RGB and standard xterm indexed modes. Text on bg and selected needs
+ * 4.5:1 and progress fill on edge needs 3:1. With high_contrast = 1 text
+ * needs 7:1 and edge against bg needs 3:1. Returns 1 on success, 0 with
+ * out unchanged for non-RGB colors, invalid flags (use 0 or 1), NULL or
+ * when the palette cannot meet those ratios. */
+uint32_t tidal_theme_from_colors(uint32_t bg, uint32_t fg, uint32_t accent,
+                                 uint32_t high_contrast, tidal_theme *out);
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 
 /* Virtual data grid, native and WebAssembly. The host owns all records,

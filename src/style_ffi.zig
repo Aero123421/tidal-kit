@@ -7,6 +7,14 @@ const draw = @import("abi_draw.zig");
 const ffi = @import("ffi.zig");
 const failed = std.math.maxInt(u32);
 
+export fn tidal_theme_from_colors(bg: u32, fg: u32, accent: u32, high: u32, out: ?*draw.Theme) u32 {
+    const dest = out orelse return 0;
+    if (high > 1) return 0;
+    const t = @import("widgets.zig").Theme.fromColors(bg, fg, accent, if (high == 1) .high else .standard) catch return 0;
+    inline for (std.meta.fields(draw.Theme)) |field| @field(dest, field.name) = @field(t, field.name);
+    return 1;
+}
+
 export fn tidal_restyle(ctx: ?*ffi.Context, area: ?*const draw.Rect, fg: u32, bg: u32, opacity: u32, add: u32, remove: u32) u32 {
     if ((fg > 0xffffff and fg != failed) or (bg > 0xffffff and bg != failed) or
         opacity > 255 or (add | remove) > 63) return 0;
