@@ -963,6 +963,41 @@ class TestCellImages(unittest.TestCase):
             self.assertEqual(size, ImageMetrics(2048, 8192, 512, 2048, "cells"))
             self.assertEqual(size.raster_width * size.raster_height, 1048576)
 
+    def test_canvas_image_clips_before_fitting(self):
+        rgb = b"\0\0\0\xff\xff\xff"
+        with patch("tidal._load_pixels", side_effect=AssertionError), Tidal(8, 3) as ui:
+            ui.fill(0, 0, 8, 3, ".")
+            pane = ui.view(1, 0, 5, 2).view(2, 1, 9, 4)
+            self.assertEqual(pane.measure_image(1, 0, 9, 4), ui.measure_image(4, 1, 2, 1))
+            pane.draw_rgb(rgb, 2, 1, 1, 0, 9, 4, fit="stretch", mode="mono")
+            self.assertEqual(ui.snapshot(), "........\n.... @..\n........")
+            self.assertIsNone(pane.measure_image(x=3))
+            pane.draw_rgb(rgb, 2, 1, x=3)
+            for options in (dict(mode="bad"), dict(fit="bad"), dict(background=-1)):
+                with self.assertRaises(ValueError):
+                    pane.draw_rgb(rgb, 2, 1, x=3, **options)
+            with self.assertRaises(ValueError):
+                pane.draw_rgb(rgb, 1, 1, x=3)
+            self.assertEqual(ui.snapshot(), "........\n.... @..\n........")
+            ui.resize(6, 2)
+            with self.assertRaises(RuntimeError):
+                pane.measure_image()
+            with self.assertRaises(RuntimeError):
+                pane.draw_rgb(rgb, 2, 1)
+
+    def test_draw_to_canvas_matches_raw(self):
+        with Tidal(7, 3) as ui, PixelSurface(2, 1) as image:
+            image.write_rgb(b"\0\0\0\xff\xff\xff")
+            pane = ui.view(2, 1, 2, 1)
+            image.draw_to(pane, width=4, fit="stretch", mode="mono")
+            self.assertEqual(ui.snapshot().splitlines()[1], "   @   ")
+            ui.render()
+            pane.draw_rgb(image.rgb(), 2, 1, fit="stretch", mode="mono")
+            self.assertEqual(ui.render(), b"")
+            ui.resize(6, 2)
+            with self.assertRaises(RuntimeError):
+                image.draw_to(pane)
+
     def test_raw_rgb_without_pixels(self):
         with patch("tidal._load_pixels", side_effect=AssertionError), Tidal(4, 2) as ui:
             rgb = b"\0\xff\0\xff\0\0"

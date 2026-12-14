@@ -775,16 +775,67 @@ class _Controls:
     def _rect(self, x, y, width, height):
         return (C.c_uint32 * 4)(*_clip(self.bounds, x, y, width, height))
 
-    def _layer_rect(self, x, y, width, height):
+    def _clipped_rect(self, x, y, width, height):
         bounds = self.bounds
         w = bounds[2] if width is None else width
         h = bounds[3] if height is None else height
         return (C.c_uint32 * 4)(*_clip(bounds, x, y, w, h))
 
+    def measure_image(self, x: int = 0, y: int = 0, width: Optional[int] = None,
+                      height: Optional[int] = None) -> Optional[ImageMetrics]:
+        """Measure an image target before drawing. Empty areas return None.
+
+        Coordinates are local to this screen or Canvas. The destination is
+        clipped before fitting. Use raster_width and raster_height for a bitmap. The target
+        kind describes this draw's capabilities. Complex overlays can still
+        force cell rendering. No image library is needed and no frame is committed.
+        """
+        ctx = self._ctx
+        area = self._clipped_rect(x, y, width, height)
+        out = (C.c_uint32 * 5)()
+        if not _measure_image_api(self._lib)(ctx, *area, out):
+            return None
+        w, h, rw, rh, kind = out
+        if kind > 2:
+            raise RuntimeError("Unknown Tidal image target")
+        return ImageMetrics(w, h, rw, rh, ("cells", "estimated", "measured")[kind])
+
+    def draw_rgb(self, data: _Buffer, src_width: int, src_height: int, x: int = 0, y: int = 0,
+                 width: Optional[int] = None, height: Optional[int] = None, *, fit: _Fit = "contain",
+                 mode: _ImageMode = "quadrants", background: int = 0) -> None:
+        """Draw packed RGB24 into a cell rectangle. No pixel library is required.
+
+        fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
+        screen always uses luminance characters. App can also present this
+        image as pixels with images="auto", "kitty" or "sixel". Draw menus
+        afterwards. A partly covered pane can keep pixels in up to 16 visible
+        rectangles if each cell spans whole pixels on both axes of the
+        transferred bitmap. Other partial overlaps use cells.
+        """
+        data = _bitmap(data, src_width, src_height, 3, limit=16 * _MAX)
+        self._draw_rgb((data, src_width, src_height), x, y, width, height, fit, mode, background)
+
+    def _draw_rgb(self, source, x, y, width, height, fit, mode, background):
+        if not hasattr(self._lib, "tidal_draw_rgb"):
+            raise RuntimeError("Rebuild Tidal for RGB cell drawing")
+        fits = ("contain", "stretch", "cover")
+        modes = ("quadrants", "half", "mono")
+        if type(fit) is not str or fit not in fits:
+            raise ValueError("Expected fit to be contain, stretch or cover")
+        if type(mode) is not str or mode not in modes:
+            raise ValueError("Expected image mode to be quadrants, half or mono")
+        fit, mode = fits.index(fit), modes.index(mode)
+        area = self._clipped_rect(x, y, width, height)
+        background = _rgb(background)
+        data, w, h = source._buffer() if isinstance(source, PixelSurface) else source
+        if not self._lib.tidal_draw_rgb(self._ctx, *area, data, 3 * w * h,
+                                        w, h, fit, mode, background):
+            raise ValueError("Tidal rejected the RGB image or placement")
+
     def capture_layer(self, x: int = 0, y: int = 0, width: Optional[int] = None,
                       height: Optional[int] = None) -> "Layer":
         """Copy a clipped rectangle of cells. The returned layer owns its storage."""
-        rect = self._layer_rect(x, y, width, height)
+        rect = self._clipped_rect(x, y, width, height)
         api = _widget_api(self._lib, "layer")
         out = (C.c_uint32 * 4)()
         layer = Layer.__new__(Layer)
@@ -803,7 +854,7 @@ class _Controls:
         if not isinstance(layer, Layer):
             raise TypeError("Expected a Layer")
         layer._check_screen(self._ui if isinstance(self, Canvas) else self)
-        rect = self._layer_rect(x, y, width, height)
+        rect = self._clipped_rect(x, y, width, height)
         sx, sy = _uint(source_x, 0xFFFFFFFF), _uint(source_y, 0xFFFFFFFF)
         draw = _widget_api(self._lib, "layer").draw
         if not draw(layer._ctx, self._ctx, rect, sx, sy, _flag(skip_spaces)):
@@ -1155,61 +1206,6 @@ class Tidal(_Owned, _Controls):
         level = _level(value)
         self._lib.tidal_progress(self._ctx, _uint(x), _uint(y), _uint(width),
                                  level, _rgb(fg), _rgb(bg))
-
-    def _image_area(self, x, y, width, height):
-        # Let the native renderer clip the identical rectangle for both calls.
-        return (_uint(x), _uint(y), self.width if width is None else _uint(width),
-                self.height if height is None else _uint(height))
-
-    def measure_image(self, x: int = 0, y: int = 0, width: Optional[int] = None,
-                      height: Optional[int] = None) -> Optional[ImageMetrics]:
-        """Measure an image target before drawing. Empty areas return None.
-
-        Use raster_width and raster_height for a generated bitmap. The target
-        kind describes this draw's capabilities. Complex overlays can still
-        force cell rendering. No image library is needed and no frame is committed.
-        """
-        ctx = self._ctx
-        area = self._image_area(x, y, width, height)
-        out = (C.c_uint32 * 5)()
-        if not _measure_image_api(self._lib)(ctx, *area, out):
-            return None
-        w, h, rw, rh, kind = out
-        if kind > 2:
-            raise RuntimeError("Unknown Tidal image target")
-        return ImageMetrics(w, h, rw, rh, ("cells", "estimated", "measured")[kind])
-
-    def draw_rgb(self, data: _Buffer, src_width: int, src_height: int, x: int = 0, y: int = 0,
-                 width: Optional[int] = None, height: Optional[int] = None, *, fit: _Fit = "contain",
-                 mode: _ImageMode = "quadrants", background: int = 0) -> None:
-        """Draw packed RGB24 into a cell rectangle. No pixel library is required.
-
-        fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
-        screen always uses luminance characters. App can also present this
-        image as pixels with images="auto", "kitty" or "sixel". Draw menus
-        afterwards. A partly covered pane can keep pixels in up to 16 visible
-        rectangles if each cell spans whole pixels on both axes of the
-        transferred bitmap. Other partial overlaps use cells.
-        """
-        data = _bitmap(data, src_width, src_height, 3, limit=16 * _MAX)
-        self._draw_rgb((data, src_width, src_height), x, y, width, height, fit, mode, background)
-
-    def _draw_rgb(self, source, x, y, width, height, fit, mode, background):
-        if not hasattr(self._lib, "tidal_draw_rgb"):
-            raise RuntimeError("Rebuild Tidal for RGB cell drawing")
-        fits = ("contain", "stretch", "cover")
-        modes = ("quadrants", "half", "mono")
-        if type(fit) is not str or fit not in fits:
-            raise ValueError("Expected fit to be contain, stretch or cover")
-        if type(mode) is not str or mode not in modes:
-            raise ValueError("Expected image mode to be quadrants, half or mono")
-        fit, mode = fits.index(fit), modes.index(mode)
-        area = self._image_area(x, y, width, height)
-        background = _rgb(background)
-        data, w, h = source._buffer() if isinstance(source, PixelSurface) else source
-        if not self._lib.tidal_draw_rgb(self._ctx, *area, data, 3 * w * h,
-                                        w, h, fit, mode, background):
-            raise ValueError("Tidal rejected the RGB image or placement")
 
     def batch(self, records: Union[Batch, _Records]) -> None:
         """Validate then submit an iterable of draw dictionaries or a reusable Batch."""
@@ -2691,12 +2687,12 @@ class PixelSurface(_Owned):
             raise ValueError("Expected valid UTF-8 pixel text")
         return advance
 
-    def draw_to(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+    def draw_to(self, ui: Union[Tidal, Canvas], x: int = 0, y: int = 0, width: Optional[int] = None,
                 height: Optional[int] = None, *, fit: _Fit = "contain", mode: _ImageMode = "quadrants",
                 background: int = 0) -> None:
-        """Draw into cells or an App image pane using the options of draw_rgb()."""
-        if not isinstance(ui, Tidal):
-            raise TypeError("Expected a Tidal screen")
+        """Draw into a screen or local Canvas using the options of draw_rgb()."""
+        if not isinstance(ui, (Tidal, Canvas)):
+            raise TypeError("Expected a Tidal screen or Canvas")
         ui._draw_rgb(self, x, y, width, height, fit, mode, background)
 
     def _kitty(self, fn, image_id, *placement):
