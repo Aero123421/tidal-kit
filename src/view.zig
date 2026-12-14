@@ -1835,7 +1835,7 @@ pub fn UI(comptime Id: type) type {
             const rows = ctrl.visible;
             const count = if (picker_state) |p| p.count else ctrl.count;
             // A filter edit clears the painted hit area until the next draw.
-            if (picker_state) |p| if (p.area.h == 0) return false;
+            if (picker_state) |p| if (p.area.h == 0 or !p.painted.scrollbar) return false;
             if (msg.bounds.w < 3 or rows == 0 or count <= rows) return false;
             const sel = if (picker_state) |p| &p.selection else binding(widgets.Selection, model, id) catch return false;
             const bar = widgets.Scrollbar.init(count, rows, sel.first).?;
@@ -2576,6 +2576,30 @@ test "scrollbar jumps one page and captures a nested drag without activating a r
     try expect(end.changed == .menu and end.activated == null and v.captured_id == null);
     try expect(m.menu.first == 12 and m.menu.index == 13);
     try expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+}
+
+test "picker dispatch and inspector agree on the last cell of a single result row" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 16, 6);
+    defer grid.deinit();
+    var storage = MultiPicker.Storage(3, 8){};
+    var m = struct { other: MultiPicker }{ .other = try storage.init(&.{ "abcd", "efgh", "ijkl" }) };
+    var recorder = inspection.Recorder(1){};
+    var v = TestUI{ .inspector = recorder.sink() };
+    const root = TestUI.picker(.other);
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 10, .h = 4 });
+    const press = mouseEvent(11, 2, .left);
+    v.draw(&m, c, root);
+    try t.expect(recorder.output.records()[0].picker.?.results.w == 9);
+    _ = v.handle(&m, press);
+    try t.expect(v.captured() == .other and m.other.total == 0);
+    v.draw(&m, c.view(.{ .w = 10, .h = 3 }), root);
+    try t.expect(v.captured() == null);
+    try t.expectEqual(core.Rect{ .x = 2, .y = 2, .w = 10, .h = 1 }, recorder.output.records()[0].picker.?.results);
+    try t.expect(c.get(9, 1).cp == 'd');
+    try t.expect(v.handle(&m, press).changed == .other and m.other.isChecked(0));
+    try t.expect(v.handle(&m, mouseEvent(11, 2, .wheel_down)).changed == .other);
+    try t.expect(m.other.picker.selected() == 2 and m.other.total == 1);
 }
 
 test "picker thumb uses result rows only and loses capture on blur" {

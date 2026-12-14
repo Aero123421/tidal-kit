@@ -360,7 +360,7 @@ const PaintContext = struct {
     selected: Checks,
 
     fn paint(ctx: PaintContext, c: core.Canvas, row: Picker.Row) void {
-        const pad = Picker.LabelLayout.multi.padding(c.w);
+        const pad = Picker.LabelLayout.multi.rowPadding(&ctx.owner.picker, c.w, row.label);
         const full = pad == 6;
         const on = ctx.owner.isChecked(row.index);
         if (row.selected) c.put(0, 0, '>', ctx.marker);

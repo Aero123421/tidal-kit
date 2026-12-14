@@ -10,6 +10,11 @@ const hints = @import("hints.zig");
 const Paste = @import("interaction.zig").Paste;
 const filter_placeholder = "Filter";
 
+// A single result row has no room to page or drag a thumb.
+fn needsScrollbar(width: usize, rows: usize, count: usize) bool {
+    return rows > 1 and width >= 3 and count > rows;
+}
+
 pub const Picker = struct {
     labels: []const []const u8,
     matches: []usize,
@@ -136,6 +141,19 @@ pub const Picker = struct {
                 .multi => if (width >= 8) 6 else 2,
             };
         }
+
+        // Keep the narrower marker if spending the reclaimed column on
+        // decoration would clip the label. A shared query/preview row
+        // already uses its own layout and never reserved a scrollbar.
+        pub fn rowPadding(self: LabelLayout, p: *const Picker, width: usize, label: []const u8) usize {
+            const pad = self.padding(width);
+            if (p.painted.area.h == 1 and p.painted.confirmation == .any) {
+                const compact = self.padding(width -| 1);
+                if (compact < pad and @import("unicode.zig").fitPrefix(label, width - pad, false).bytes < label.len)
+                    return compact;
+            }
+            return pad;
+        }
     };
 
     /// Check a source label against the built-in row layout. Headless
@@ -147,9 +165,10 @@ pub const Picker = struct {
         if (self.painted.confirmation == .any and self.count != self.painted.count) {
             // Filtering in this input batch can add or remove a scrollbar.
             w += @intFromBool(self.painted.scrollbar);
-            if (w >= 3 and self.count > self.painted.area.h) w -= 1;
+            if (needsScrollbar(w, self.painted.area.h, self.count)) w -= 1;
         }
-        return widgets.actionCaption(self.labels[index], w -| layout.padding(w)) != null;
+        const label = self.labels[index];
+        return widgets.actionCaption(label, w -| layout.rowPadding(self, w, label)) != null;
     }
 
     fn filter(self: *Picker) void {
@@ -369,7 +388,7 @@ pub const Picker = struct {
     const LabelContext = struct { owner: *Picker, styles: *const widgets.ListStyles };
 
     fn drawLabel(ctx: LabelContext, row: core.Canvas, item: Row) void {
-        const pad = LabelLayout.single.padding(row.w);
+        const pad = LabelLayout.single.rowPadding(ctx.owner, row.w, item.label);
         var caption = item;
         if (item.selected) {
             if (pad > 0) row.put(0, 0, '>', ctx.styles.marker) else caption.style = ctx.styles.compact_label orelse item.style;
@@ -564,7 +583,7 @@ pub const Appearance = struct {
             c.put(query_width, 0, '│', divider);
             break :blk c.view(.{ .x = query_width + 1, .w = c.w - query_width - 1, .h = 1 });
         } else c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
-        const scroll = !compact and list.w >= 3 and self.count > list.h;
+        const scroll = needsScrollbar(list.w, list.h, self.count);
         const width = list.w - @as(usize, @intFromBool(scroll));
         self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, look.focused);
         if (list.h == 0 or width == 0) return;
@@ -1057,6 +1076,61 @@ test "tiny previews require visible results and recover through resize without l
     try t.expectEqual(0, p.handle(enter).chosen);
 }
 
+test "one result row uses the last cell for the label, selection and wheel" {
+    const t = std.testing;
+    var g = try core.Grid.init(t.allocator, 12, 5);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .x = 2, .y = 1, .w = 7, .h = 3 });
+    const short = c.view(.{ .w = c.w, .h = 2 });
+    var storage = Picker.Storage(4, 8){};
+    var p = try storage.init(&.{ "   東京", "   大阪", "two", "three" });
+    const last = input.Mouse{ .kind = .press, .button = .left, .x = 8, .y = 2 };
+    var wheel = last;
+    wheel.button = .wheel_down;
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    p.draw(c, .{});
+    try t.expect(p.painted.scrollbar and p.area.w == 6 and p.confirmable() == null);
+    try t.expect(p.handle(.{ .mouse = last }) == .changed and p.thumb_offset != null);
+    p.draw(short, .{});
+    try t.expect(!p.painted.scrollbar and p.thumb_offset == null and p.area.w == 7);
+    try t.expect(c.get(5, 1).cp == '東' and c.get(6, 1).cp == 0);
+    try t.expect(p.handle(.{ .mouse = wheel }) == .changed and p.selected() == 3);
+    // A click still targets the painted row until the next draw.
+    try t.expect(p.handle(.{ .mouse = last }) == .changed and p.handle(enter).chosen == 0);
+    try t.expect(feedPaste(&p, "\x00") == .rejected);
+    p.draw(short, .{});
+    try t.expect(p.handle(enter) == .rejected);
+    try t.expect(p.handle(.{ .mouse = last }) == .changed and p.confirmable() == 0);
+    // Two matches still overflow one row, including before the repaint.
+    try t.expect(feedPaste(&p, " ") == .changed and p.count == 2 and p.confirmable() == 0);
+    try t.expect(p.handle(.{ .mouse = last }) == .ignored and p.confirmable() == null);
+    p.draw(short, .{});
+    try t.expect(p.handle(enter).chosen == 0);
+}
+
+test "one result row keeps a readable label when a wider marker would crowd it out" {
+    const t = std.testing;
+    var g = try core.Grid.init(t.allocator, 8, 3);
+    defer g.deinit();
+    inline for (.{ Picker, @import("multi_picker.zig") }) |T| {
+        const single = T == Picker;
+        var storage = T.Storage(2, 8){};
+        var control = try storage.init(&.{ if (single) "  海" else "    海", "OK" });
+        const p = if (single) &control else &control.picker;
+        const c = g.canvas().view(.{ .w = if (single) 4 else 8, .h = if (single) 2 else 3 });
+        control.drawStyled(c, &.{}, .{ .focused = true });
+        try t.expect(c.get(c.w - 2, 1).cp == '海' and c.get(c.w - 1, 1).cp == 0);
+        try t.expect(p.confirmable() == 0);
+        try t.expect(control.handle(.{ .mouse = .{ .x = c.w - 1, .y = 1, .kind = .press, .button = .left } }) == .changed);
+        if (!single) try t.expect(control.isChecked(0));
+        // Narrowing to the sole match must not make its label disappear.
+        try t.expect(control.handle(.{ .key = .{ .code = .char, .cp = '海' } }) == .changed);
+        try t.expect(p.count == 1 and p.confirmable() == 0);
+        control.draw(c, .{});
+        try t.expect(c.get(c.w - 2, 1).cp == '海' and p.confirmable() == 0);
+    }
+}
+
 test "picker checks the actual caption after a click, filter, scrollbar change or resize" {
     const t = std.testing;
     const enter = input.Event{ .key = .{ .code = .enter } };
@@ -1076,12 +1150,12 @@ test "picker checks the actual caption after a click, filter, scrollbar change o
     }
     p.selection = .{ .index = 1 };
     for (1..8) |w| {
-        p.draw(c.view(.{ .w = w, .h = 2 }), .{});
+        p.draw(c.view(.{ .w = w, .h = 3 }), .{});
         try t.expect(p.handle(enter) == .ignored and p.selected() == 1);
     }
     // Filtering removes the scrollbar. The first glyph now fits exactly.
     try t.expect(feedPaste(&p, "削") == .changed and p.confirmable() == 1);
-    p.draw(c.view(.{ .w = 7, .h = 2 }), .{});
+    p.draw(c.view(.{ .w = 7, .h = 3 }), .{});
     try t.expect(c.get(5, 1).cp == '削' and p.handle(enter).chosen == 1);
     p.reset();
     _ = p.handle(.{ .key = .{ .code = .down } });
