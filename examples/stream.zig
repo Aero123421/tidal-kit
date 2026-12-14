@@ -89,24 +89,49 @@ const Model = struct {
     pub fn draw(self: *Model, c: ui.Canvas, _: ui.app.Frame) void {
         const theme = ui.widgets.Theme{};
         c.clear(theme.normal());
+        if (c.h == 1) {
+            self.area = .{};
+            _ = c.text(0, 0, if (c.w >= 6) "Q quit" else "Q", theme.normal());
+            return;
+        }
         const bands = ui.layout.split(c, .vertical, 0, &.{ .{ .fixed = 1 }, .{ .flex = 1 }, .{ .fixed = 1 } });
         const state: Text = if (self.failure) |err| @errorName(err) else if (self.done) "DONE" else if (self.view.following()) "LIVE" else "HOLD";
         const header = ui.Style{ .fg = theme.accent, .bg = theme.selected, .attrs = .{ .bold = true } };
         bands[0].clear(header);
         self.area = ui.data.area(bands[1]);
         _ = self.view.draw(bands[1], theme);
-        var x = 1 + bands[0].print(1, 0, "{s}   ", .{state}, header);
-        if (self.view.offset != 0) x += bands[0].print(x, 0, "+{d} cols   ", .{self.view.offset}, header);
-        _ = bands[0].print(x, 0, "{d} lines   {d} errors   {d} clipped   {d} repaired   {d} evicted", .{
-            self.stats.total, self.stats.errors, self.stats.clipped, self.stats.repaired, self.view.log.dropped,
-        }, header);
-        const help: Text = if (self.no_match) "No error in retained lines   End follow   Q quit" else if (self.done)
-            "↑↓ scroll   ←→ pan   0 reset   E next error   End last   Q quit"
-        else if (self.view.following())
-            "Space pause   ↑↓ scroll   ←→ pan   E next error   Q quit"
-        else
-            "Space resume   ↑↓ scroll   ←→ pan   0 reset   E next error   End follow   Q quit";
-        ui.widgets.label(bands[2], help, .center, .{ .fg = theme.muted, .bg = theme.bg });
+        // Keep counters together with their units. A failed search can
+        // temporarily displace counters without hiding the keyboard hints.
+        const values = [_]u64{ self.stats.total, self.stats.errors, self.stats.clipped, self.stats.repaired, self.view.log.dropped };
+        var digits: [values.len][20]u8 = undefined;
+        var count: [values.len]Text = undefined;
+        for (values, 0..) |value, i| count[i] = std.fmt.bufPrint(&digits[i], "{d}", .{value}) catch unreachable;
+        var offset: [21]u8 = undefined;
+        const pan = if (self.view.offset == 0) "" else std.fmt.bufPrint(&offset, "+{d}", .{self.view.offset}) catch unreachable;
+        const inset: usize = @intFromBool(c.w > 4);
+        _ = ui.hints.draw(bands[0].view(.{ .x = inset, .w = c.w - inset, .h = 1 }), &.{
+            .{ .key = state },
+            .{ .key = if (self.no_match) "No match" else "", .label = "in retained lines", .compact = "" },
+            .{ .key = pan, .label = "cols", .compact = "" },
+            .{ .key = count[0], .label = if (self.stats.total == 1) "line" else "lines" },
+            .{ .key = count[1], .label = if (self.stats.errors == 1) "error" else "errors" },
+            .{ .key = count[2], .label = "clipped" },
+            .{ .key = count[3], .label = "repaired" },
+            .{ .key = count[4], .label = "evicted" },
+        }, .{ .gap = 3, .key = header, .label = header }) catch unreachable;
+
+        const following = self.view.following();
+        const short_exit = !self.done and c.w >= 15 and c.w < 19;
+        const muted = ui.Style{ .fg = theme.muted, .bg = theme.bg };
+        _ = ui.hints.draw(bands[2], &.{
+            .{ .key = if (self.done) "" else "Space", .label = if (following) "pause" else "resume", .compact = if (c.w < 16) "" else null, .priority = 4 },
+            .{ .key = "↑↓", .label = "scroll", .compact = if (self.done) null else "", .priority = if (self.done) 4 else 2 },
+            .{ .key = "←→", .label = "pan", .compact = "", .priority = 1 },
+            .{ .key = if (self.done or !following) "0" else "", .label = "reset" },
+            .{ .key = "E", .label = "next error", .compact = "err", .priority = 3 },
+            .{ .key = if (self.done or !following) "End" else "", .label = if (self.done) "last" else "follow" },
+            .{ .key = if (short_exit) "Esc" else "Q", .label = if (short_exit or c.w < 6) "" else "quit", .priority = 5 },
+        }, .{ .alignment = .center, .gap = 3, .key = muted, .label = muted }) catch unreachable;
     }
 };
 
@@ -277,4 +302,42 @@ test "host replies from an older query cannot replace current results" {
     try search.replies.trySend(.{ .generation = old, .matches = 401 });
     try t.expect(screen.step(33) == null);
     try screen.expectContains("7 matches");
+}
+
+test "the stream footer keeps its main action and exit while scrolling, searching and resizing" {
+    const t = std.testing;
+    var job = Job{};
+    var model = Model{ .job = &job, .view = try ui.data.LogView.init(t.allocator, 4, limit) };
+    defer model.view.deinit();
+    model.view.append("building");
+    model.stats.total = 1;
+    var screen = try ui.testing.init(t.allocator, &model, 16, 4, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("LIVE   1 line");
+    try screen.expectContains("Space pause  Esc");
+    screen.feed(" e");
+    _ = screen.step(0);
+    try screen.expectContains("HOLD   No match");
+    try screen.expectContains("Space resume Esc");
+    screen.feed(" ");
+    try screen.resize(26, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Space pause  E err  Q quit");
+    try screen.resize(40, 10);
+    _ = screen.step(0);
+    try screen.expectContains("Space pause ↑↓ ←→ E next error Q quit");
+    model.done = true;
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("DONE");
+    try screen.expectContains("↑↓ scroll Q quit");
+    try screen.resize(96, 24);
+    _ = screen.step(0);
+    try screen.expectContains("↑↓ scroll   ←→ pan   0 reset   E next error   End last   Q quit");
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try screen.expectText("Q");
+    screen.feed("q");
+    try t.expect(screen.finished());
 }

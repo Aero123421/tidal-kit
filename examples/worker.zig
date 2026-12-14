@@ -64,11 +64,17 @@ const Model = struct {
     pub fn draw(self: *Model, c: ui.Canvas, _: ui.app.Frame) void {
         const theme = ui.widgets.Theme{};
         c.clear(theme.normal());
-        if (self.started) {
-            _ = c.print(0, 0, "SHA-256   {d} MiB   Esc cancel", .{self.bytes >> 20}, theme.normal());
-        } else {
-            _ = c.text(0, 0, "Ready   Enter hash   Esc cancel", .{ .fg = theme.accent, .bg = theme.bg });
-            if (self.source == null and c.h > 1) _ = c.text(0, 1, "Sample input   abc", theme.normal());
+        // A POSIX prompt has one row, even when the terminal is tall.
+        const style = if (self.started) theme.normal() else ui.Style{ .fg = theme.accent, .bg = theme.bg };
+        var buffer: [24]u8 = undefined;
+        const amount = std.fmt.bufPrint(&buffer, "{d} MiB", .{self.bytes >> 20}) catch unreachable;
+        _ = ui.hints.draw(c, &.{
+            .{ .key = if (self.started) "SHA-256" else if (c.w >= 27) "Ready" else "" },
+            .{ .key = if (self.started) amount else "Enter", .label = if (self.started) "" else "hash", .compact = if (c.w < 14) "" else null, .priority = if (self.started) 0 else 1 },
+            .{ .key = if (c.w < 3) "⎋" else "Esc", .label = "cancel", .compact = "", .priority = 2 },
+        }, .{ .gap = 3, .key = style, .label = style }) catch unreachable;
+        if (!self.started and self.source == null and c.h > 1 and c.w >= 10) {
+            _ = c.text(0, 1, if (c.w >= 18) "Sample input   abc" else "Sample abc", theme.normal());
         }
     }
 };
@@ -147,4 +153,33 @@ test "the unmodified sample is hashed after Enter, never as part of a paste" {
     try job.completed.timedWait(5 * std.time.ns_per_s);
     try t.expect(screen.wake() == .quit);
     try t.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &std.fmt.bytesToHex(model.digest.?, .lower));
+}
+
+test "the hash prompt and progress keep Escape visible in a single narrow row" {
+    const t = std.testing;
+    var job = Job{};
+    var model = Model{ .job = &job, .source = null };
+    var screen = try ui.testing.init(t.allocator, &model, 16, 4, .{ .terminal = .{ .inline_rows = 1 } });
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectText("Enter hash   Esc");
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try screen.expectText("⎋");
+    try screen.resize(26, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Enter hash   Esc cancel");
+    try screen.resize(60, 1);
+    _ = screen.step(0);
+    try screen.expectText("Ready   Enter hash   Esc cancel" ++ " " ** 29);
+    model.started = true;
+    model.bytes = 42 << 20;
+    try screen.resize(40, 10);
+    _ = screen.step(0);
+    try screen.expectContains("SHA-256   42 MiB   Esc cancel");
+    model.bytes = std.math.maxInt(u64);
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("SHA-256   Esc");
+    try t.expect(screen.press(.escape) == .quit);
 }
