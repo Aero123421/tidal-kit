@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -27,13 +28,36 @@ NATIVE = ("c", "go", "python", "rust")
 EXCLUDE = {".git", ".zig-cache", "zig-out", "__pycache__", "node_modules", "vendor",
            "target", "dist", "sdk", ".venv", "skills"}
 SOURCES = {".zig", ".zon", ".py", ".rs", ".go", ".mod", ".c", ".h", ".toml",
-           ".js", ".mjs", ".mts", ".ts", ".json", ".css", ".txt", ".tsv"}
+           ".js", ".mjs", ".mts", ".ts", ".json", ".css", ".txt", ".tsv", ".md", ".jsonl"}
 
 
-def run(command, cwd, *, capture=False, env=None):
+def check_input(path, state):
+    if not stat.S_ISREG(state.st_mode):
+        raise ValueError(f"--stdin-file requires a regular file: {path}")
+    if any(os.path.samestat(state, os.fstat(fd)) for fd in (1, 2)):
+        raise ValueError("--stdin-file cannot also be the output or diagnostics file.")
+
+
+def input_stamp(path):
+    if path is None:
+        return None
+    try:
+        state = path.stat()
+    except FileNotFoundError:
+        return None  # An editor can briefly remove the file while saving.
+    check_input(path, state)
+    return state.st_mtime_ns, state.st_size, state.st_ino
+
+
+def open_input(path, flags):
+    # Avoid blocking if a FIFO replaces the file between stat and open.
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def run(command, cwd, *, capture=False, env=None, stdin=subprocess.DEVNULL):
     """Keep build messages off the app's stdout. Never interpret paths as shell code."""
     result = subprocess.run(command, cwd=cwd, env=env, check=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if capture else sys.stderr)
+                            stdin=stdin, stdout=subprocess.PIPE if capture else sys.stderr)
     return result.stdout
 
 
@@ -191,10 +215,16 @@ class Project:
             raise ValueError("Run npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund in the app directory.")
         return ["node", "run.mjs" if lang == "ts" else self.entry]
 
-    def preview(self, command, size):
+    def preview(self, command, size, args):
         option = "--preview" if self.language in NODE else "--snapshot"
         dimensions = list(map(str, size)) if size else []
-        data = run([*command, option, *dimensions], self.path, capture=True, env=self.environment())
+        with ExitStack() as stack:
+            stdin = subprocess.DEVNULL
+            if args.stdin_file is not None:
+                stdin = stack.enter_context(open(args.stdin_file, "rb", opener=open_input))
+                check_input(args.stdin_file, os.fstat(stdin.fileno()))
+            data = run([*command, option, *dimensions, *args.forwarded], self.path,
+                       capture=True, env=self.environment(), stdin=stdin)
         text = data.decode("utf-8").replace("\r\n", "\n")
         if not text or any(c != "\n" and (ord(c) < 32 or 127 <= ord(c) < 160) for c in text):
             raise ValueError(f"Expected a plain UTF-8 frame from {option}. Use a current starter.")
@@ -225,7 +255,7 @@ def digest(frame):
 
 
 def inspect(project, tmp, args):
-    frame = project.preview(project.build(tmp), args.size)
+    frame = project.preview(project.build(tmp), args.size, args)
     if args.check:
         expected = args.check.read_text(encoding="utf-8")
         if frame == expected:
@@ -244,11 +274,11 @@ def inspect(project, tmp, args):
 
 def bench(project, tmp, args):
     command = project.build(tmp, release=True)
-    reference = project.preview(command, args.size)
+    reference = project.preview(command, args.size, args)
     times = []
     for _ in range(args.rounds):
         start = time.perf_counter_ns()
-        frame = project.preview(command, args.size)
+        frame = project.preview(command, args.size, args)
         times.append((time.perf_counter_ns() - start) / 1e6)
         if frame != reference:
             raise ValueError("Preview changed between runs. Use deterministic sample data.")
@@ -291,18 +321,20 @@ def show_preview(path, frame, fit_bounds):
 def watch(project, args):
     if args.fit and not sys.stdout.isatty():
         raise ValueError("Use --fit in a terminal or --size COLS ROWS for redirected output.")
-    sources = previous_bounds = command = None
+    sources = previous_input = previous_bounds = command = None
     with ExitStack() as outputs:
         while True:
             current = tuple(project.changes())
+            sample = input_stamp(args.stdin_file)
             bounds = terminal_size() if args.fit else args.size
             changed = current != sources
-            if changed or bounds != previous_bounds:
+            if changed or bounds != previous_bounds or sample != previous_input:
                 # Debounce editor replacements and rapid terminal resizes.
                 time.sleep(.12)
-                if current != tuple(project.changes()) or (args.fit and bounds != terminal_size()):
+                if (current != tuple(project.changes()) or sample != input_stamp(args.stdin_file) or
+                        (args.fit and bounds != terminal_size())):
                     continue
-                sources, previous_bounds = current, bounds
+                sources, previous_input, previous_bounds = current, sample, bounds
                 size = (bounds[0], max(1, bounds[1] - 1)) if args.fit else bounds
                 try:
                     if changed:
@@ -312,7 +344,7 @@ def watch(project, args):
                         command = None
                         folder = outputs.enter_context(tempfile.TemporaryDirectory(prefix="tidal-preview-"))
                         command = project.build(Path(folder))
-                    frame = project.preview(command, size) if command else None
+                    frame = project.preview(command, size, args) if command else None
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
                     print(f"Preview failed. {error}\nWatching for the next save.", file=sys.stderr)
                 else:
@@ -341,6 +373,9 @@ def parser():
         sub = commands.add_parser(name, help=desc, description=desc + " (trusted projects only)")
         sub.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
         if name in ("dev", "inspect", "bench"):
+            sub.add_argument("--stdin-file", type=Path, metavar="FILE",
+                             help="open a regular file from the current directory as stdin for each preview")
+            sub.epilog = "Pass app arguments after --. The launcher supplies --snapshot or --preview."
             sizing = sub.add_mutually_exclusive_group()
             sizing.add_argument("--size", nargs=2, type=int, metavar=("COLS", "ROWS"),
                                 help="render at 1..256 columns and 1..128 rows")
@@ -367,7 +402,7 @@ def main():
             return subprocess.call(["node", ROOT / "tools/help.mjs", *sys.argv[2:]])
         argv = sys.argv[1:]
         forwarded = []
-        if argv[:1] == ["run"] and "--" in argv:
+        if argv and argv[0] in ("run", "inspect", "bench", "dev") and "--" in argv:
             boundary = argv.index("--")
             argv, forwarded = argv[:boundary], argv[boundary + 1:]
         args = parser().parse_args(argv)
@@ -386,6 +421,14 @@ def main():
                 raise ValueError("Choose 1..256 columns and 1..128 rows.")
             if args.action == "bench" and not 1 <= args.rounds <= 1000:
                 raise ValueError("Choose --rounds between 1 and 1000.")
+            if args.action in ("inspect", "bench", "dev"):
+                for arg in forwarded:
+                    flag = arg.partition("=")[0]
+                    if flag in ("--snapshot", "--preview"):
+                        raise ValueError(f"The launcher supplies {flag}. Use --size COLS ROWS before --.")
+                args.forwarded = forwarded
+                if args.stdin_file is not None:
+                    check_input(args.stdin_file, args.stdin_file.stat())
             project = Project.find(args.directory)
             if args.action == "dev":
                 watch(project, args)

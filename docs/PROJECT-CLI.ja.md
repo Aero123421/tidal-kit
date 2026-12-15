@@ -54,6 +54,27 @@ Git から取得したソースでは、C、Rust、Go、Python は `zig-out` を
 
 JS と TS では、`new` が npm のライフサイクルスクリプトとワークスペースを無効にして、同梱の依存パッケージをオフラインでインストールします。移動後に再インストールするには、アプリ内で `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` を実行します。npm 版にも `tidal` という名前の [Node.js 向けコマンド](../bindings/js/README.md)があります。このページのコマンドは `./tidal` のようにパスを明記して呼び出してください。
 
+## 手元のデータでプレビューする
+
+`inspect`、`dev`、`bench` では、`--` の前にランチャーのオプション、後ろにアプリの引数を書きます。`--preview` または `--snapshot` と指定した寸法はランチャーが追加します。アプリに渡す相対パスの起点はプロジェクト内です。最初の例では `viewer/README.md` を開きます。
+
+```sh
+./tidal inspect viewer --size 50 8 -- README.md
+./tidal inspect notes --size 64 8 -- --filter meeting --theme light
+./tidal bench draft --rounds 3 -- --wrap=prose
+```
+
+標準入力を読むアプリには `--stdin-file` で通常のファイルを指定します。この相対パスの起点はランチャーを実行したディレクトリです。次の例では Jobs にタブ区切りのデータを 1 行渡します。
+
+```sh
+./tidal new go queue --template jobs
+printf '99\tCargo sample\tqueued\n' > jobs.tsv
+./tidal inspect queue --stdin-file jobs.tsv -- --tsv
+./tidal dev queue --stdin-file jobs.tsv -- --tsv
+```
+
+計測時も含め、プレビューのたびにファイルを先頭から読み直します。`dev` はアプリの外にある入力ファイルの変更も監視します。出力先やログには別のファイルを使ってください。`--stdin-file` を省略すると標準入力は空になります。キーやマウスの操作を再現するには[テスト用の画面](TEST-SCREEN.md)を使います。
+
 ## 画面の変化を CI で見つける
 
 ```sh

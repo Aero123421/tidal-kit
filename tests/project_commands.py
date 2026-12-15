@@ -11,11 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = [sys.executable, "-I", str(ROOT / "tidal")]
 
 
-def invoke(directory, *args, status=0):
+def invoke(directory, *args, status=0, diagnostic=None):
     result = subprocess.run([*CLI, *args], cwd=directory, capture_output=True,
                             stdin=subprocess.DEVNULL, timeout=240)
     if result.returncode != status:
         raise AssertionError((args, result.returncode, result.stdout[-1024:], result.stderr[-4096:]))
+    if diagnostic is not None:
+        assert diagnostic in result.stderr and not result.stdout, (result.stdout, result.stderr)
     return result.stdout
 
 
@@ -33,6 +35,32 @@ def check_sizes(app, prefix):
             assert lines[-1] == "" and len(lines) == height + 1, (width, height, len(lines))
             for i, line in enumerate(lines[:-1]):
                 assert ui.measure(line) == width, (info["language"], info["entry"], width, i, line)
+
+
+def check_inputs(app, language, template):
+    base = app.parent
+    if (language, template) == ("python", "snippets"):
+        options = ["--size", "64", "8", "--", "--filter", "meeting", "--theme", "light"]
+        marker = b"> Meeting notes"
+    elif (language, template) == ("js", "dashboard"):
+        name = "東京 sample.md"
+        (app / name).write_text("hello", encoding="utf-8")
+        options = ["--size", "50", "8", "--", name]
+        marker = name.encode()
+    elif (language, template) == ("go", "jobs"):
+        sample = base / "未処理 jobs.tsv"
+        sample.write_bytes(b"99\tCargo sample\tqueued\n")
+        options = ["--stdin-file", sample.name, "--", "--tsv"]
+        marker = b"Cargo sample"
+    else:
+        return
+    info = json.loads(invoke(base, "inspect", app, "--json", *options))
+    assert marker in info["text"].encode(), info
+    expected = base / "input.txt"
+    expected.write_bytes(info["text"].encode())
+    invoke(base, "inspect", app, "--check", expected, *options)
+    result = json.loads(invoke(base, "bench", app, "--rounds", "2", *options))
+    assert result["sha256"] == info["sha256"]
 
 
 def exercise(language, template, default, prefix, sizes):
@@ -68,6 +96,7 @@ def exercise(language, template, default, prefix, sizes):
             assert (moved / "node_modules/tidal-kit/package.json").is_file()
         if language == "python":
             assert invoke(base, "run", moved, "--", "--snapshot").rstrip(b"\n") == frame.rstrip(b"\n")
+        check_inputs(moved, language, template)
         if sizes:
             check_sizes(moved, prefix)
         expected = base / "expected.txt"
@@ -102,6 +131,10 @@ def main():
         invoke(root, "new", "zig", "test", "--template", "palette", status=1)
         invoke(root, "new", "js", "test", "--prefix", "build", status=1)
         assert not (root / "test").exists()
+        for command in ("inspect", "dev", "bench"):
+            for flag in ("--preview", "--snapshot", "--snapshot=12"):
+                invoke(root, command, "--", flag, status=1, diagnostic=b"Use --size")
+            invoke(root, command, "--stdin-file", root, status=1, diagnostic=b"regular file")
     for language in args.languages or catalog:
         default = catalog[language]["default"]
         templates = catalog[language]["templates"] if args.all else [default]

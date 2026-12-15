@@ -54,6 +54,27 @@ In a Git checkout, C, Rust, Go and Python use `zig-out`. With Zig on PATH, `new`
 
 For JS and TS, `new` installs the vendored dependency offline, with lifecycle scripts disabled and npm workspaces turned off. To repeat the install after moving the directory, run `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` inside it. The npm package also supplies a command named `tidal` with its own [Node development commands](../bindings/js/README.md). Use the explicit path `./tidal` for the project commands on this page.
 
+## Preview your own data
+
+Pass app arguments after `--` to `inspect`, `dev` or `bench`. Keep the launcher's options before `--`. The launcher adds `--preview` or `--snapshot` and the requested dimensions. Relative app paths start in the project, so this opens `viewer/README.md`.
+
+```sh
+./tidal inspect viewer --size 50 8 -- README.md
+./tidal inspect notes --size 64 8 -- --filter meeting --theme light
+./tidal bench draft --rounds 3 -- --wrap=prose
+```
+
+For an app that reads standard input, use `--stdin-file` with a regular file. Its path starts in the directory where you run the launcher. For example, try the Jobs starter with one tab-separated row.
+
+```sh
+./tidal new go queue --template jobs
+printf '99\tCargo sample\tqueued\n' > jobs.tsv
+./tidal inspect queue --stdin-file jobs.tsv -- --tsv
+./tidal dev queue --stdin-file jobs.tsv -- --tsv
+```
+
+Each preview opens the file from the beginning, including every benchmark round. `dev` watches this file even outside the app. Keep it separate from redirected output and logs. Without `--stdin-file` the preview gets empty standard input. For keyboard and mouse events, use a [test screen](TEST-SCREEN.md).
+
 ## Catch a layout change in CI
 
 ```sh

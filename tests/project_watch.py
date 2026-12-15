@@ -111,6 +111,46 @@ def helper_edits(app):
     print("PASS same-second Python helper saves and closed preview pipe")
 
 
+def input_edits(app):
+    # A custom app reads a caller-relative fixture outside the project.
+    (app / "counter.py").write_text(
+        "import sys\nassert sys.argv[1:] == ['--snapshot', '--label', 'Demo title']\n"
+        "print(sys.argv[-1], sys.stdin.read().strip())\n", encoding="utf-8")
+    base = app.parent
+    sample = base / "example data.bin"
+    sample.write_bytes(b"first\n")
+    frame = app / "preview.txt"
+    errors = app / "errors.txt"
+    args = [*CLI, "dev", app.name, "--stdin-file", sample.name, "--", "--label", "Demo title"]
+    with frame.open("wb") as out, errors.open("wb") as err:
+        with subprocess.Popen(args, cwd=base, stdout=out, stderr=err) as process:
+            try:
+                until(process, frame, b"Demo title first\n")
+                sample.unlink()
+                until(process, errors, b"Preview failed")
+                sample.write_bytes(b"next\n")
+                until(process, frame, b"Demo title next\n")
+                replacement = base / "replacement"
+                replacement.write_bytes(b"last\n")
+                replacement.replace(sample)
+                until(process, frame, b"Demo title last\n")
+                time.sleep(.75)
+                assert frame.read_bytes() == b"Demo title first\nDemo title next\nDemo title last\n"
+                process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=5) == 130
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    with sample.open("ab") as same_file:
+        result = subprocess.run(args, cwd=base, stdout=same_file, stderr=subprocess.PIPE, timeout=5)
+        assert result.returncode == 1 and b"output" in result.stderr
+    sample.unlink()
+    os.mkfifo(sample)
+    result = subprocess.run(args, cwd=base, capture_output=True, timeout=5)
+    assert result.returncode == 1 and b"regular file" in result.stderr
+    print("PASS preview arguments, stdin edits, recovery, FIFO and output conflicts")
+
+
 def check(prefix):
     with tempfile.TemporaryDirectory(prefix="tidal watch ") as directory:
         base = Path(directory)
@@ -148,6 +188,7 @@ def check(prefix):
                     process.wait()
         print("PASS redirected watch, invalid edit, atomic save, recovery and interrupt")
         helper_edits(app)
+        input_edits(app)
 
 
 if __name__ == "__main__":
