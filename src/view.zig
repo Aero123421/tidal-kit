@@ -63,6 +63,7 @@ const Kind = enum {
     list,
     tabs,
     custom,
+    hint,
 
     fn isPicker(kind: Kind) bool {
         return kind == .picker or kind == .multi_picker;
@@ -139,6 +140,8 @@ pub fn UI(comptime Id: type) type {
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
+        // Only remember a successful hit. Coordinates are bounded by Grid.max_axis.
+        hint_hover: ?struct { id: Id, x: u16, y: u16 } = null,
         window_focused: bool = true,
         sliding: ?Id = null,
         dialog_frame: ?core.Rect = null,
@@ -776,6 +779,7 @@ pub fn UI(comptime Id: type) type {
             if (self.inspector) |sink| sink.reset(false);
             self.input_epoch +%= 1;
             self.len = 0;
+            self.hint_hover = null;
             self.dialog_frame = null;
             self.dismiss_outside = false;
             self.captured_id = null;
@@ -971,6 +975,12 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             self.save(&s);
+            // Recheck the final layout after scrolling, clipping and dialogs.
+            // A replacement under a stationary pointer needs its own motion.
+            if (self.hint_hover) |h| {
+                if (changed or !c.grid.window_focused or self.hit(h.x, h.y) != h.id or
+                    self.controls[Index.indexOf(h.id)].kind != .hint) self.hint_hover = null;
+            }
             _ = self.reconcileSlider(model, false);
             self.last_error = null;
             self.dialog_frame = null;
@@ -1317,6 +1327,10 @@ pub fn UI(comptime Id: type) type {
                     for (spec.actions, 0..) |action, i| {
                         if (action.id == held) plan.options.pressed = i;
                     }
+                } else if (self.hint_hover) |h| {
+                    for (spec.actions, 0..) |action, i| {
+                        if (action.id == h.id) plan.options.hovered = i;
+                    }
                 }
                 return plan.paint(c);
             }
@@ -1337,7 +1351,7 @@ pub fn UI(comptime Id: type) type {
                     });
                 }
                 try self.addControl(pass, Index.indexOf(id), area, .{
-                    .kind = .button,
+                    .kind = .hint,
                     .slot = pass.slot,
                     .release = true,
                     .label_hash = plan.captionHash(i),
@@ -1681,6 +1695,7 @@ pub fn UI(comptime Id: type) type {
             const focus_changed = ev == .focus and self.window_focused != ev.focus;
             if (ev == .focus) {
                 self.window_focused = ev.focus;
+                if (!ev.focus) self.hint_hover = null;
             } else if (!self.window_focused) {
                 // Finish rejecting a paste started before blur, but never
                 // give a new paste an owner until focus returns.
@@ -1776,6 +1791,14 @@ pub fn UI(comptime Id: type) type {
             if (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left) self.drag_state = null;
             if (s.dispatch(ev, &result, Route.receive)) result.action = .redraw;
             const route = if (result.routed) |msg| msg.current else null;
+            if (ev == .mouse) {
+                const m = ev.mouse;
+                const previous = if (self.hint_hover) |h| h.id else null;
+                const next = if (m.kind == .move and m.button == .none and
+                    route != null and self.controls[@intCast(route.?)].kind == .hint) result.target else null;
+                self.hint_hover = if (next) |id| .{ .id = id, .x = @intCast(m.x), .y = @intCast(m.y) } else null;
+                if (previous != next) result.action = .redraw;
+            }
             const release = if (route) |id| self.controls[@intCast(id)].release else false;
             if (release or self.press.hold != null) {
                 self.press.update(&s, ev, if (release) route else null);
@@ -1843,7 +1866,7 @@ pub fn UI(comptime Id: type) type {
             if (!up and m.button != .wheel_down) return false;
             const control = self.controls[@intCast(msg.current)];
             const group_id = control.slot.column;
-            if (group_id == 0 or (control.kind != .button and control.kind != .checkbox and control.kind != .field)) return false;
+            if (group_id == 0 or (control.kind != .button and control.kind != .hint and control.kind != .checkbox and control.kind != .field)) return false;
             var anchor = msg.current;
             if (s.focused_id) |focused_id| {
                 if (self.controls[@intCast(focused_id)].slot.column == group_id) anchor = focused_id;
@@ -1969,7 +1992,7 @@ pub fn UI(comptime Id: type) type {
             }
             switch (ctrl.kind) {
                 .custom => {},
-                .button => if (activate) {
+                .button, .hint => if (activate) {
                     result.activated = id;
                 },
                 .checkbox => if (activate) {
@@ -4009,6 +4032,136 @@ test "bounded columns fit to admitted minima and validate even when stacked" {
     try t.expect(ui.bounds(.save) == null);
     const invalid = V.column(.{ .tracks = &.{.{ .min = 6, .max = 5 }} }, &.{V.button(.save, "Save")});
     try t.expectError(error.InvalidControl, ui.tryDraw(&m, c, invalid, null));
+}
+
+test "hint bar hover follows only enabled targets without moving the text selection" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 44, 5);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 3, .y = 1, .w = 40, .h = 3 });
+    var bytes: [40]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    try t.expect(m.query.set("東京 line"));
+    try m.query.selectBytes(0, "東京".len);
+    var v = V{};
+    const bar = V.hintBar(&.{}, &.{
+        .{ .id = .save, .key = "s", .label = "Save" },
+        .{ .key = "n/N", .label = "Move" },
+        .{ .id = .done, .key = "d", .label = "Done", .disabled = true },
+    });
+    const root = V.column(.{}, &.{ V.field(.query, "Search"), bar });
+    try v.tryDraw(&m, c, root, null);
+    const save = v.bounds(.save).?;
+    var hover = mouseEvent(save.x, save.y, .none);
+    hover.mouse.kind = .move;
+    const over = v.handle(&m, hover);
+    try t.expect(over.target == .save and over.activated == null and over.action == .redraw);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(c.get(0, 1).style.attrs.underline and !c.get(0, 1).style.attrs.reverse);
+    try t.expect(!c.get(2, 1).style.attrs.underline);
+    hover.mouse.x = save.x + save.w - 1;
+    try t.expect(v.handle(&m, hover).action == .ignore);
+    hover.mouse.x += 1;
+    try t.expect(v.handle(&m, hover).action == .redraw);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(!c.get(0, 1).style.attrs.underline);
+    for ([_]usize{ 8, 18 }) |x| {
+        hover.mouse.x = c.ox + x;
+        const miss = v.handle(&m, hover);
+        try t.expect(miss.target == null and miss.action == .ignore);
+        try v.tryDraw(&m, c, root, null);
+        try t.expect(!c.get(x, 1).style.attrs.underline);
+    }
+    try t.expect(v.focused() == .query and v.pressed() == null);
+    try t.expectEqualStrings("東京", m.query.selected());
+}
+
+test "hint bar hover rechecks the clipped layout and active dialog before painting" {
+    const V = TestUI;
+    const t = std.testing;
+    var r = try @import("renderer.zig").Renderer.init(t.allocator, 32, 8);
+    defer r.deinit();
+    r.setMode(.mono);
+    var v = V{};
+    var m = struct {}{};
+    const bar = V.hintBar(&.{}, &.{
+        .{ .id = .menu, .key = "m", .label = "Menu" },
+        .{ .id = .save, .key = "s", .label = "Save", .priority = 1 },
+    });
+    try v.tryDraw(&m, r.canvas(), bar, null);
+    var hover = mouseEvent(0, 0, .none);
+    hover.mouse.kind = .move;
+    _ = v.handle(&m, hover);
+    try v.tryDraw(&m, r.canvas(), bar, null);
+    var bytes: [2048]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&bytes);
+    _ = try r.present(stream.writer());
+    try t.expect(std.mem.indexOf(u8, stream.getWritten(), ";4m") != null);
+
+    // The other action now occupies this cell. It needs fresh movement.
+    try r.resize(6, 8);
+    try v.tryDraw(&m, r.canvas(), bar, null);
+    try t.expect(v.hit(0, 0) == .save and !r.canvas().get(0, 0).style.attrs.underline);
+    _ = v.handle(&m, hover);
+    try v.tryDraw(&m, r.canvas(), bar, null);
+    try t.expect(r.canvas().get(0, 0).style.attrs.underline);
+    try r.resize(32, 8);
+    const c = r.canvas();
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(!c.get(8, 0).style.attrs.underline);
+    _ = v.handle(&m, hover);
+    const dialog = V.Dialog{ .width = 16, .height = 5, .body = V.hintBar(&.{}, &.{.{ .id = .cancel, .key = "Esc" }}) };
+    try v.tryDraw(&m, c, bar, dialog);
+    try t.expect(!c.get(0, 0).style.attrs.underline and v.handle(&m, hover).target == null);
+    const cancel = v.bounds(.cancel).?;
+    var inside = mouseEvent(cancel.x, cancel.y, .none);
+    inside.mouse.kind = .move;
+    _ = v.handle(&m, inside);
+    try v.tryDraw(&m, c, bar, dialog);
+    try t.expect(c.get(cancel.x, cancel.y).style.attrs.underline);
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(!c.get(0, 0).style.attrs.underline);
+    _ = v.handle(&m, hover);
+    _ = v.handle(&m, .{ .focus = false });
+    _ = v.handle(&m, .{ .focus = true });
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(!c.get(0, 0).style.attrs.underline);
+    _ = v.handle(&m, hover);
+    _ = v.invalidate();
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(!c.get(0, 0).style.attrs.underline);
+}
+
+test "hint bar hover cannot turn a captured drag or a lost release into a click" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 32, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = struct {}{};
+    var v = V{};
+    const bar = V.hintBar(&.{}, &.{
+        .{ .id = .save, .key = "s" }, .{ .id = .menu, .key = "m" },
+    });
+    try v.tryDraw(&m, c, bar, null);
+    const press = mouseEvent(0, 0, .left);
+    const x = v.bounds(.menu).?.x;
+    var move = mouseEvent(x, 0, .left);
+    move.mouse.kind = .move;
+    var release = move;
+    release.mouse.kind = .release;
+    _ = v.handle(&m, press);
+    _ = v.handle(&m, move);
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(!c.get(0, 0).style.attrs.underline and !c.get(x, 0).style.attrs.underline);
+    try t.expect(v.handle(&m, release).activated == null);
+    _ = v.handle(&m, press);
+    move.mouse.button = .none;
+    try t.expect(v.handle(&m, move).activated == null and v.captured() == null);
+    try v.tryDraw(&m, c, bar, null);
+    try t.expect(c.get(x, 0).style.attrs.underline and !c.get(0, 0).style.attrs.underline);
+    try t.expect(v.handle(&m, release).activated == null);
 }
 
 test "hint bar inherits theme and confirms only pointer releases without stealing text focus" {

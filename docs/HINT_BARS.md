@@ -64,7 +64,7 @@ Keep `footer` in the application model. Call `draw` each frame. Pass each event 
 - Dispatch `activated` through the same code as the keyboard command. Honor `consumed` to avoid handling a click twice. Request a frame on `redraw`, including when a drag leaves a target.
 - The displayed key is text. Bind Enter and **?** yourself, taking account of focused editors, paste and open dialogs. Omit `id` for a legend like **↑↓ Move**. It has no pointer action.
 - Call `invalidate()` when hiding the bar or replacing its commands. Forward resize and focus changes. A press alone never executes a command.
-- For a [composed screen](COMPONENTS.md), use `V.hintBar(&options, &actions)` with `V = ui.view.UI(Command)`. The view routes pointer release. Your editor keeps keyboard focus.
+- For a [composed screen](COMPONENTS.md), use `V.hintBar(&options, &actions)` with `V = ui.view.UI(Command)`. With `.mouse = true` and `.hover = true` in the terminal options, pointing at an enabled action underlines its key. The view activates it on release and keeps keyboard focus in the editor.
 
 ## Pick a layout
 
