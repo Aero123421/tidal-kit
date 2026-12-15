@@ -662,6 +662,53 @@ test "Files keeps list and preview navigation separate through resize, refresh a
     try t.expectEqual(@as(usize, 1), m.count);
 }
 
+test "Files lets readers choose the visible preview or open a directory without returning to the list" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makeDir("folder");
+    try tmp.dir.writeFile(.{ .sub_path = "folder/readme", .data = ("word " ** 19 ++ "\n") ** 22 });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    const file = try tmp.dir.realpathAlloc(t.allocator, "folder/readme");
+    defer t.allocator.free(file);
+
+    const Size = struct { width: usize, density: ui.design.Density = .regular };
+    for ([_]Size{ .{ .width = 56 }, .{ .width = 56, .density = .spacious }, .{ .width = 80 } }) |size| {
+        var storage: [cli.max_filter]u8 = undefined;
+        var m = try Model.init(t.allocator, .{ .path = base, .system = .{ .density = size.density } }, &storage);
+        defer m.deinit();
+        var s = try ui.testing.init(t.allocator, &m, size.width, 12, .{});
+        defer s.deinit();
+        _ = s.step(0);
+        _ = s.press(.tab);
+        _ = s.step(0);
+        try s.expectContains("Enter Open");
+        try s.clickId(&m.footer, .accept);
+        _ = s.step(0);
+        try t.expect(!m.reading and m.chosen == null);
+        s.feed("/read\t");
+        _ = s.step(0);
+        try s.expectContains("Esc Filter");
+        try s.expectContains("Enter Choose");
+        try s.expectContains("Scroll");
+        try s.expectContains("Pan");
+        try t.expect(m.footer.bounds(.help) != null and m.footer.bounds(.quit) != null);
+        const confirm = m.footer.bounds(.accept) orelse return error.MissingCommand;
+        _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = confirm.x, .y = confirm.y } });
+        _ = s.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = confirm.x, .y = confirm.y - 1 } });
+        _ = s.step(0);
+        try t.expect(!s.finished() and m.chosen == null);
+        _ = s.press(.f1);
+        _ = s.step(0);
+        try t.expect(m.footer.bounds(.accept) == null);
+        _ = s.press(.escape);
+        _ = s.step(0);
+        s.click(confirm.x + confirm.w - 1, confirm.y);
+        try t.expect(s.finished());
+        try t.expectEqualStrings(file, m.chosen.?);
+    }
+}
+
 test "Files waits for the new selection after a reload or hiding the current row" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();

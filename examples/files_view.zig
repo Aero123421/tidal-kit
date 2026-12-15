@@ -235,19 +235,7 @@ fn legend(m: *Model, c: Canvas) void {
     var n: usize = 0;
     const editing = m.editing and !m.reading and !m.help;
     const current = m.selected();
-    if (m.inspection != null) {
-        const e = current.?;
-        if (canIdentify(m, e.display) and !m.rejected) {
-            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = if (c.w < 26) "" else null, .priority = 10 };
-            n += 1;
-        }
-        if (pathWindow(m).clipped) {
-            actions[n] = .{ .key = "←→", .label = "Scroll", .priority = 6 };
-            actions[n + 1] = .{ .key = "Home", .label = "Start" };
-            actions[n + 2] = .{ .key = "End", .label = "Tail", .priority = 5 };
-            n += 3;
-        }
-    } else if (m.help or m.reading) {
+    if (m.inspection == null and (m.help or m.reading)) {
         if (m.help and m.help_scrollable) {
             actions[n] = .{ .key = "↑↓", .label = "Scroll", .compact = "" };
             n += 1;
@@ -255,19 +243,38 @@ fn legend(m: *Model, c: Canvas) void {
         const back = if (m.help) "Close" else if (m.editing) "Filter" else "List";
         actions[n] = .{ .id = .back, .key = "Esc", .label = back, .compact = "", .priority = 10 };
         n += 1;
-        if (!m.help and m.detail.lines().len > m.pane.h) {
+    }
+    // The same Enter action is available while reading, filtering or
+    // inspecting a path. Only advertise a selection the user can see.
+    if (current) |e| {
+        if (!m.help and !m.rejected and canIdentify(m, e.display)) {
+            actions[n] = .{
+                .id = .accept,
+                .key = "Enter",
+                .label = if (e.kind == .directory) "Open" else "Choose",
+                .compact = if (c.w < 26) "" else null,
+                .priority = if (m.reading and m.inspection == null) 6 else 10,
+            };
+            n += 1;
+        }
+    }
+    if (m.inspection != null) {
+        if (pathWindow(m).clipped) {
+            actions[n] = .{ .key = "←→", .label = "Scroll", .priority = 6 };
+            actions[n + 1] = .{ .key = "Home", .label = "Start" };
+            actions[n + 2] = .{ .key = "End", .label = "Tail", .priority = 5 };
+            n += 3;
+        }
+    } else if (m.reading and !m.help) {
+        if (m.detail.lines().len > m.pane.h) {
             actions[n] = .{ .key = "↑↓", .label = "Scroll" };
             n += 1;
         }
-        if (!m.help and m.detail.width > preview.contentWidth(m.detail.lines().len, m.pane.w)) {
+        if (m.detail.width > preview.contentWidth(m.detail.lines().len, m.pane.w)) {
             actions[n] = .{ .key = "←→", .label = "Pan" };
             n += 1;
         }
-    } else {
-        if (current) |e| if (canIdentify(m, e.display) and !m.rejected) {
-            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = if (c.w < 26) "" else null, .priority = 10 };
-            n += 1;
-        };
+    } else if (!m.help) {
         if (m.count > 1 and c.w >= 64) {
             actions[n] = .{ .key = "↑↓", .label = "Move" };
             n += 1;
@@ -313,7 +320,7 @@ fn legend(m: *Model, c: Canvas) void {
             actions[n] = .{ .id = .help, .key = "?", .label = if (c.w >= 44) "Help" else "", .compact = "", .priority = 7 };
             n += 1;
         }
-        actions[n] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (c.w < 28) "" else null, .priority = 8 };
+        actions[n] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (c.w < 28 or (m.reading and !m.help)) "" else null, .priority = 8 };
         n += 1;
     }
     const inset = m.system.inset(c.w);
