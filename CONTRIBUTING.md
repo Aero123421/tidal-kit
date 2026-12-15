@@ -32,6 +32,8 @@ zig build apps -Dapp=choose -Dapp=plot
 
 Repeat `-Dapp` to install just those application steps in `zig-out/bin`. Use `--prefix DIR` to write to `DIR/bin`. The step name `review` installs `tidal-review`. Omit `-Dapp` to install all standalone applications. The filter affects only `apps` and leaves previously installed files in place. An unknown or non-installable name fails the whole selection before installation. To run Coast, use `zig build coast`.
 
+When both `dist` and `zig-out` exist, the launchers prefer the SDK. Use `sh demo.sh --local choose` or `.\demo.ps1 -Local choose` to run only your local build. For a custom prefix, invoke the program in `DIR/bin` directly.
+
 ### Run a focused test
 
 In this checkout, use a substring of the Zig test name or module name. Use the application step name from `zig build --help`, such as `review` for the `tidal-review` executable.

@@ -197,6 +197,38 @@ class ReleaseTests(TerminalTest):
         self.assertIn(os.fsencode(binary), result.stderr)
         self.assertFalse(os.access(binary, os.X_OK))
 
+    def test_launcher_local_selection(self):
+        script = self.cwd / "demo.sh"
+        script.write_bytes((ROOT / "demo.sh").read_bytes())
+        sdk = self.cwd / "dist/linux-x64/bin/tidal-review"
+        local = self.cwd / "zig-out/bin/tidal-review"
+
+        def run(*args):
+            return subprocess.run(["sh", script, *args], cwd=ROOT, input=b"",
+                                  capture_output=True, timeout=TIMEOUT)
+
+        def install(path, label):
+            path.parent.mkdir(parents=True)
+            path.write_text(f'#!/bin/sh\nprintf "{label} %s\\n" "$@"\nexit 7\n', encoding="ascii")
+            path.chmod(0o700)
+
+        install(sdk, "sdk")
+        missing = run("--local", "review")
+        self.assertEqual((missing.returncode, missing.stdout), (1, b""))
+        self.assertIn(b"zig build apps -Dapp=review", missing.stderr)
+        self.assertIn(os.fsencode(local), missing.stderr)
+        install(local, "local")
+        self.assertEqual(run("review", "--help").stdout, b"sdk --help\n")
+        actual = run("--local", "review", "--repo", "with spaces", "--local")
+        self.assertEqual(actual.returncode, 7)
+        self.assertEqual(actual.stdout, b"local --repo\nlocal with spaces\nlocal --local\n")
+        self.assertEqual(actual.stderr, b"")
+        local.chmod(0o600)
+        blocked = run("--local", "review")
+        self.assertEqual((blocked.returncode, blocked.stdout), (126, b""))
+        self.assertNotIn(b"unzip", blocked.stderr)
+        self.assertEqual(run("--local").returncode, 1)  # no Node fallback
+
     def test_demo(self):
         self.start("demo", "Wave probe", "36 × 12", color=True)
         # In RGB mode each frame ends with a single standalone SGR reset.

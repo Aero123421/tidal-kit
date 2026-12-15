@@ -37,7 +37,7 @@ sh demo.sh inspect
 
 </details>
 
-以下の `sh demo.sh` は展開した SDK で使えます。ソース版では先に `zig build apps -Dapp=choose -Dapp=plot` で必要な 2 本だけをビルドします。
+以下の `sh demo.sh` は展開した SDK で使えます。ソース版では先に `zig build apps -Dapp=choose -Dapp=plot` で必要な 2 本だけをビルドします。`dist/` に SDK もある場合は、以降の `sh demo.sh` を `sh demo.sh --local` に置き換えてください。
 
 小さな例なら、POSIX シェルのフォアグラウンドで [Choose](docs/CHOOSE.ja.md) に数行渡してみてください。**Enter** を押すと、選んだ 1 行だけが標準出力に届きます。
 

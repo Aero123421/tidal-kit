@@ -37,7 +37,7 @@ sh demo.sh inspect
 
 </details>
 
-The `sh demo.sh` examples below use the extracted SDK. From source, build just the two programs once with `zig build apps -Dapp=choose -Dapp=plot`.
+The `sh demo.sh` examples below use the extracted SDK. From source, build the two programs once with `zig build apps -Dapp=choose -Dapp=plot`. If you also have an SDK in `dist/`, use `sh demo.sh --local` in place of `sh demo.sh` below.
 
 For a smaller example, pipe a few lines into [Choose](docs/CHOOSE.md) in a foreground POSIX shell. Press **Enter** and only the selected line goes to stdout.
 

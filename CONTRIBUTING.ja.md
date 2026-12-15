@@ -32,6 +32,8 @@ zig build apps -Dapp=choose -Dapp=plot
 
 `-Dapp` にステップ名を指定すると、選んだアプリだけを `zig-out/bin` にインストールできます。`--prefix DIR` を付けると出力先は `DIR/bin` です。`review` の実行ファイル名は `tidal-review` です。`-Dapp` を省くと全アプリが対象になります。指定は `apps` のみに適用され、インストール済みのファイルは残ります。対象外の名前や誤字が一つでもあると、インストール前に失敗します。Coast は `zig build coast` で実行できます。
 
+`dist` と `zig-out` が両方ある場合、ランチャーは SDK を優先します。手元のビルドだけを使うには、`sh demo.sh --local choose` または `.\demo.ps1 -Local choose` を実行します。出力先を変更した場合は `DIR/bin` の実行ファイルを直接指定してください。
+
 ### テストを絞り込む
 
 このソースツリーでは Zig のテスト名やモジュール名の一部を指定できます。アプリ名は `zig build --help` に表示されるステップ名です。たとえば実行ファイル `tidal-review` のステップ名は `review` です。
