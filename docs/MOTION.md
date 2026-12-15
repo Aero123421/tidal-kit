@@ -96,6 +96,27 @@ test "reverse at the midpoint and sleep after reaching zero" {
 - **Scheduling** is local to a draw. The fastest accepted request wins, from 1 to 240 fps. An earlier redraw replaces the request. A redraw limit or slow output can delay it. Compute position from elapsed time so the animation can skip frames. Never keep the borrowed frame or its request callback after draw.
 - **Preferences** come from `TIDAL_REDUCED_MOTION` or `REDUCE_MOTION`. For example, set `TIDAL_REDUCED_MOTION=1` to settle immediately. An unfocused frame also declines requests when focus reporting is enabled. A clock can advance while a pane is unfocused. Stop playback on blur if your editor should pause.
 
+## Limit redraws during a drag
+
+Update the model and request a redraw on every move. A cap combines pending draws and limits animation requests without starting a timer. The final position still appears after the pointer stops. The [curve editor](../examples/easing.zig) uses 60 fps and the [streaming log](../examples/stream.zig) uses 30.
+
+Choose **1–240 fps** or **0** for no explicit cap. C, Rust, Go and Python need a matching source build for this option. The v2.0.0 SDK lacks the flag.
+
+| Host | Set a 30 fps limit |
+| --- | --- |
+| Zig | `ui.app.Options` with `.max_redraw_fps = 30`. Zig clamps higher rates to 240. |
+| C / C++ | `program.flags |= TIDAL_MAX_REDRAW_FPS(30);` or pass the flag to `tidal_app_open_ex`, `tidal_app_open_into` or `tidal_test_create`. |
+| [Rust](../bindings/rust/tests/pacing.rs) | Add `fn max_redraw_fps(&self) -> u16 { 30 }` to `impl App`. For a pull session use `options.open_with_pacing(focused_input, 30)?`. |
+| [Go](../bindings/go/README.md#limit-redraws-during-input-bursts) | Add `func (*model) MaxRedrawFPS() int { return 30 }` to the app. |
+| [Python](../bindings/python/tidal_tests/app.py) | Pass `max_redraw_fps=30` to `App`, `run_async` or `TestScreen`. |
+| [JavaScript / TypeScript](../examples/approvals.mjs) | Pass `maxRedrawFps: 30` to `runApp`. |
+
+In C, set the flag once. The macro evaluates its argument once. Invalid rates fail at open or create. For static initializers without `__builtin_constant_p`, use a known valid constant such as `(30u << TIDAL_MAX_REDRAW_FPS_SHIFT)`.
+
+Native input, ticks, wakes and quit still run without waiting for a draw. A resize or actual focus change bypasses the explicit cap and restarts the interval. In a C pull loop, a deferred draw survives `TIDAL_IDLE`. Node's [runApp](../bindings/js/app.js) can defer even a resize or focus repaint. Its [TestScreen](../bindings/js/testing.js) draws explicitly with `await screen.render(deltaSeconds)`.
+
+**Test a burst at 10 fps** on a native manual clock with ticks and animation off. After the first draw, feed three edits requesting redraw. Advance 99 ms. Only the model has changed. Advance 1 ms to see all three edits together. A late draw starts a fresh interval without replaying missed frames. Zig `step` and [C `tidal_test_step`](../tests/native_test_screen.c) take milliseconds, Rust `step` and Go `Step` take durations, and Python `advance` takes seconds.
+
 ## Use the same model from another language
 
 | Host | Sample in draw | Request one more draw |

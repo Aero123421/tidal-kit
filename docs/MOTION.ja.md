@@ -96,6 +96,27 @@ test "reverse at the midpoint and sleep after reaching zero" {
 - **次の描画の要求** は 1 回分です。1〜240 fps のうち最も速い要求が優先され、先に別の再描画があればその要求は置き換わります。描画頻度の上限や端末出力の遅れに備え、フレーム数からではなく経過時間から位置を求めます。描画から戻ったらフレームや要求用コールバックを使わないでください。
 - **動きを減らす設定** は `TIDAL_REDUCED_MOTION` または `REDUCE_MOTION` で指定します。たとえば `TIDAL_REDUCED_MOTION=1` ならすぐに目標に着きます。フォーカス通知が有効なときは、端末からフォーカスが外れている間も要求を見送ります。時間は進むので、再生を止める場合はフォーカスを失った時点で一時停止します。
 
+## ドラッグ中の描画回数を抑える
+
+ポインターが動くたびにモデルを更新し、再描画を要求します。上限を指定すると要求がまとまり、ポインターが止まった後も最後の位置が表示されます。アニメーションにも同じ上限が適用され、上限の指定だけで定期描画は始まりません。[曲線エディター](../examples/easing.zig) は 60 fps、[ログの逐次表示](../examples/stream.zig) は 30 fps に設定しています。
+
+指定範囲は **1〜240 fps**、**0** で上限なしです。C、Rust、Go、Python では同じソースからビルドしたネイティブライブラリを使ってください。配布済みの v2.0.0 SDK は新しいフラグに対応していません。
+
+| 言語 | 30 fps に制限する設定 |
+| --- | --- |
+| Zig | `ui.app.Options` に `.max_redraw_fps = 30` を指定。Zig では 240 を超える値は 240 になります。 |
+| C / C++ | `program.flags |= TIDAL_MAX_REDRAW_FPS(30);` を設定。直接呼び出す場合は `tidal_app_open_ex`、`tidal_app_open_into`、`tidal_test_create` にこのフラグを渡します。 |
+| [Rust](../bindings/rust/tests/pacing.rs) | `impl App` に `fn max_redraw_fps(&self) -> u16 { 30 }` を追加。自分でイベントを取り出す場合は `options.open_with_pacing(focused_input, 30)?` を使います。 |
+| [Go](../bindings/go/README.md#limit-redraws-during-input-bursts) | アプリに `func (*model) MaxRedrawFPS() int { return 30 }` を追加します。 |
+| [Python](../bindings/python/tidal_tests/app.py) | `App`、`run_async`、`TestScreen` に `max_redraw_fps=30` を渡します。 |
+| [JavaScript / TypeScript](../examples/approvals.mjs) | `runApp` に `maxRedrawFps: 30` を渡します。 |
+
+C ではフラグを一度だけ設定します。マクロは実行時の引数を 1 回だけ評価します。範囲外の値を指定すると、セッションやテスト画面の作成に失敗します。`__builtin_constant_p` がないコンパイラーで静的に初期化する場合は、`(30u << TIDAL_MAX_REDRAW_FPS_SHIFT)` のように範囲内と分かっている定数を使います。
+
+ネイティブでは入力、タイマー、起床通知、終了の処理は描画を待ちません。リサイズや実際のフォーカス変更ではこの上限を外して描画し、そこから間隔を数え直します。C でイベントを取り出す場合は `TIDAL_IDLE` が返っても保留中の描画が残ります。Node の [runApp](../bindings/js/app.js) ではリサイズやフォーカス変更の反映も次の描画時刻まで待つことがあります。[TestScreen](../bindings/js/testing.js) では `await screen.render(deltaSeconds)` で明示的に描画します。
+
+**ネイティブの手動時計で連続入力を確認する**には、上限を 10 fps に設定し、定期処理とアニメーションを止めます。初回描画の直後に 3 回編集し、毎回再描画を要求します。99 ms 進めると、モデルには 3 回分の編集が反映され、画面は前の表示のままです。さらに 1 ms 進めると 3 回分が一緒に表示されます。大きく進めても描画は最大 1 回で、そこから次の間隔が始まります。Zig の `step` と [C の `tidal_test_step`](../tests/native_test_screen.c) はミリ秒、Rust の `step` と Go の `Step` は期間型、Python の `advance` は秒で指定します。
+
 ## 別の言語から使う
 
 | 言語 | 描画時の値 | 次の 1 回を要求 |

@@ -146,6 +146,51 @@ test "title and draft keep a single input cursor" {
 
 長い日本語のファイル名を選び、幅を 80 → 79 → 80 列と変えてみてください。選択が残るか、前のプレビューが消えるか、クリックした行と対象が一致するかを確認します。[モノクロ表示](ACCESSIBILITY.md)でもキーボードのフォーカスを見分けられるか試します。
 
+## ステータス行の語句を途中で切らずに表示する
+
+[Logs のサンプル](LOGS.ja.md)で **Ctrl+F**、**S19**、**Enter** の順に入力します。高さを 12 行にして幅を 36 列から 20 列に縮めてください。[ステータス行](../examples/log_paint.zig)は左右に 1 セルずつ余白を取り、今のエラーが何件目かを右端に残します。
+
+```text
+ 4 errors  6 warnings  Error 1 of 4
+ 4 errors W 6 E 1/4
+```
+
+次のテストを `design_test.zig` に追加します。描画時に余白は付かないので、余白を除いた内側の領域を渡します。書き換わるのはその先頭行だけです。
+
+```zig
+test "keep the current error at the right edge" {
+    const ws = ui.workspace;
+    const facts = [_]ws.Fact{
+        .{ .text = "4 errors", .short = "E 4", .part = .danger, .priority = 2 },
+        .{ .text = "6 warnings", .short = "W 6", .part = .warning, .priority = 1 },
+        .{ .text = "Error 1 of 4", .short = "E 1/4", .trailing = true, .priority = 3 },
+    };
+    var grid = try ui.Grid.init(std.testing.allocator, 36, 1);
+    defer grid.deinit();
+    for ([_]usize{ 20, 36 }) |width| {
+        const area = ui.Rect{ .x = 1, .w = width - 2, .h = 1 };
+        const plan = try ws.measureStatus(area, .{}, &facts);
+        const line = try ws.paintStatus(grid.canvas().view(area), .{}, &facts);
+        try std.testing.expectEqualSlices(ws.StatusSlot, plan.placements(), line.placements());
+        const position = line.slots[2];
+        try std.testing.expect(if (width == 20) position.form == .short else position.form == .full);
+        try std.testing.expectEqual(width - 1, position.bounds.x + position.bounds.w);
+    }
+}
+```
+
+- **幅に収める。** 優先度（0〜255）が高い順に、同じなら入力順に、短い方の表記を 1 セル以上空けて配置します。余裕があれば優先順に通常表記に戻し、次に予約幅（`reserve_cells`、0〜8192）をすべて確保できる場合だけ適用し、最後に間隔を設定値まで広げます。
+- **位置を確認する。** `trailing` で右寄せにします。左右それぞれで入力順を保ち、結果も入力順に返ります。`bounds` は文字部分だけの絶対セル座標です。収まらない項目は `.hidden` になり、座標と大きさはすべて 0 です。
+- **入力を確認する。** 最大 64 項目、短縮形を含めて合計 1 MiB までの単一行 UTF-8 文字列を使います。各表記には見える文字が必要です。短縮形が不要なら `short` を省きます。入力に誤りがあれば画面は変わりません。
+
+| 作例 | 計測 | 描画 |
+| --- | --- | --- |
+| [Zig](../tests/workspace_parity/main.zig) | `ui.workspace.measureStatus` | `ui.workspace.paintStatus` |
+| [C / C++](../tests/workspace_parity/main.c) | `tidal_workspace_status(NULL, …)` | `tidal_workspace_status(ctx, …)` |
+| [Rust](../tests/workspace_parity/main.rs), [Python](../tests/workspace_parity.py) | `system.measure_status` | `ui.workspace_status` |
+| [Go](../tests/workspace_parity/main.go) | `system.MeasureStatus` | `ui.WorkspaceStatus` |
+| [JavaScript / TypeScript](../tests/workspace_parity/main.mts) | `system.measureStatus` | `ui.workspaceStatus` |
+
 ## フォーカスと選択を見分ける
 
 80 桁の既定の配置では、一覧が 32 桁、間隔が 2 桁で、詳細欄に 46 桁を使えます。上のテストでは左端の座標が 3 なので、詳細欄の開始位置は 37 です。計測結果は絶対座標です。部分キャンバスに描く際は、その領域の左上を原点とします。`ui.workspace.paintRow` は `measureRow` と同じく、ラベルと補足欄の矩形、ラベルの全幅、省略の有無を返します。`ui.workspace.row` の戻り値はラベルの矩形だけです。

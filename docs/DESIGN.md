@@ -146,6 +146,51 @@ Give `ui.workspace.heading` a one-line canvas with `.context`, `.title` and `.me
 
 Try 80 → 79 → 80 columns with a long Japanese filename. Check that the selection survives, the old preview disappears and a click lands on the visible record. Repeat in [monochrome](ACCESSIBILITY.md) to check that keyboard focus is still visible.
 
+## Keep status phrases whole
+
+In the [Logs sample](LOGS.md), press **Ctrl+F**, type **S19** and press **Enter**. At 12 rows, resize from 36 to 20 columns. The [status line](../examples/log_paint.zig) keeps the current error on the right and leaves one cell free at each edge.
+
+```text
+ 4 errors  6 warnings  Error 1 of 4
+ 4 errors W 6 E 1/4
+```
+
+Append this test to `design_test.zig`. Pass the inner area explicitly. The painter replaces only its first row and adds no inset.
+
+```zig
+test "keep the current error at the right edge" {
+    const ws = ui.workspace;
+    const facts = [_]ws.Fact{
+        .{ .text = "4 errors", .short = "E 4", .part = .danger, .priority = 2 },
+        .{ .text = "6 warnings", .short = "W 6", .part = .warning, .priority = 1 },
+        .{ .text = "Error 1 of 4", .short = "E 1/4", .trailing = true, .priority = 3 },
+    };
+    var grid = try ui.Grid.init(std.testing.allocator, 36, 1);
+    defer grid.deinit();
+    for ([_]usize{ 20, 36 }) |width| {
+        const area = ui.Rect{ .x = 1, .w = width - 2, .h = 1 };
+        const plan = try ws.measureStatus(area, .{}, &facts);
+        const line = try ws.paintStatus(grid.canvas().view(area), .{}, &facts);
+        try std.testing.expectEqualSlices(ws.StatusSlot, plan.placements(), line.placements());
+        const position = line.slots[2];
+        try std.testing.expect(if (width == 20) position.form == .short else position.form == .full);
+        try std.testing.expectEqual(width - 1, position.bounds.x + position.bounds.w);
+    }
+}
+```
+
+- **Fit.** Higher priorities (0–255) go first, with earlier entries winning ties. Fit the shorter forms with at least one cell between phrases. Restore full text in priority order, then all requested widths (`reserve_cells`, 0–8192) together if they fit, then the system gap.
+- **Place.** Each edge keeps input order. Set `trailing` for the right edge. Slots follow input order too. Bounds cover only the text in absolute cells. A phrase that cannot fit has form `.hidden` and zero bounds.
+- **Validate.** Supply up to 64 phrases and 1 MiB of single-line UTF-8 in total, including alternatives. Each supplied form needs a visible glyph. Omit `short` to use only the full text. Invalid input leaves the grid unchanged.
+
+| Example | Measure | Paint |
+| --- | --- | --- |
+| [Zig](../tests/workspace_parity/main.zig) | `ui.workspace.measureStatus` | `ui.workspace.paintStatus` |
+| [C / C++](../tests/workspace_parity/main.c) | `tidal_workspace_status(NULL, …)` | `tidal_workspace_status(ctx, …)` |
+| [Rust](../tests/workspace_parity/main.rs), [Python](../tests/workspace_parity.py) | `system.measure_status` | `ui.workspace_status` |
+| [Go](../tests/workspace_parity/main.go) | `system.MeasureStatus` | `ui.WorkspaceStatus` |
+| [JavaScript / TypeScript](../tests/workspace_parity/main.mts) | `system.measureStatus` | `ui.workspaceStatus` |
+
 ## Keep focus distinct from selection
 
 At 80 columns the default split gives the list 32 columns, a gap of 2 and the preview 46. The test above starts at column 3, so the preview starts at column 37. Measurements are absolute. Pass local coordinates to a clipped canvas when painting. `ui.workspace.paintRow` returns the same layout as `measureRow`, including the label, metadata, full label width and clipping flag. `ui.workspace.row` returns just the label rectangle.
