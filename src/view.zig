@@ -870,6 +870,16 @@ pub fn UI(comptime Id: type) type {
             return s.focus(Index.indexOf(id));
         }
 
+        /// Focus a field in direct response to a key or mouse event, such
+        /// as returning to the first invalid field on Ctrl+S. A subsequent
+        /// paste may start in the same terminal read. For background changes
+        /// use focus() instead, so a pending paste cannot follow.
+        pub fn focusForEvent(self: *Self, ev: input.Event, id: Id) bool {
+            var s = self.router();
+            defer self.saveRoute(&s, ev);
+            return s.focus(Index.indexOf(id));
+        }
+
         /// Preview spatial focus on the last complete layout without moving.
         pub fn neighbor(self: *Self, code: input.Code) ?Id {
             const s = self.router();
@@ -881,6 +891,16 @@ pub fn UI(comptime Id: type) type {
             var s = self.router();
             if (!s.moveFocus(code)) return false;
             self.save(&s);
+            return true;
+        }
+
+        /// Opt in to spatial navigation for unmodified arrow keys the
+        /// control left to the app. Preserve a following split paste.
+        pub fn moveFocusForEvent(self: *Self, ev: input.Event) bool {
+            if (ev != .key or ev.key.mods.ctrl or ev.key.mods.alt or ev.key.mods.shift) return false;
+            var s = self.router();
+            if (!s.moveFocus(ev.key.code)) return false;
+            self.saveRoute(&s, ev);
             return true;
         }
 

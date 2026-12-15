@@ -89,11 +89,11 @@ const Profile = struct {
                 self.accepted = intent == .print and self.problem().len == 0;
                 return .quit;
             }
-            if (key) |code| if (self.screen.moveFocus(code)) return .redraw;
+            if (self.screen.moveFocusForEvent(ev)) return .redraw;
         } else if (r.activated == .review or r.activated == .review_key or r.activated == .name or
             (ev == .key and ev.key.isCtrl('s')))
         {
-            if (self.problem().len == 0) self.decision = .print else _ = self.screen.focus(.name);
+            if (self.problem().len == 0) self.decision = .print else _ = self.screen.focusForEvent(ev, .name);
             return .redraw;
         }
         return r.action;

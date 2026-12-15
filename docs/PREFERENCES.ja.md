@@ -53,4 +53,6 @@ zig-out/bin/preferences --ja --mono --svg --width 56 --height 12 > profile.svg
 3. [ダイアログ](DIALOGS.ja.md)ごとに固定の ID を付けます。入力を受け取る範囲を直近の描画と照合すると、Enter の連打でまだ見ていない確認画面を通過することがなくなります。
 4. イベント処理では確定したかどうかを記録します。結果は `ui.run` が端末の状態を戻して終了した後に書き出します。そのまま次のコマンドへ渡せます。
 
+**Ctrl+U** で名前を消し、**Tab** でチェックボックスへ移ってから **Ctrl+S** を押し、新しい名前を貼り付けてみてください。入力チェックで `screen.focusForEvent(ev, .name)` を呼ぶので、[貼り付けの開始通知が分割](TEST-SCREEN.md#split-a-paste-across-a-focus-change)されても名前欄に届きます。アプリ側で修飾キーなしの矢印を受けてフォーカスを移すときは `moveFocusForEvent(ev)` を使います。バックグラウンドの更新で入力先を変える場合は `focus(id)` を使うと、変更前に始まった貼り付けが別の欄に入るのを防げます。
+
 `zig build test-apps` で編集のテストを実行できます。Linux では `python3 tests/integration.py --prefix zig-out -v -k preferences` で標準出力と端末の復元も検証できます。

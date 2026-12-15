@@ -58,8 +58,7 @@ const Projects = struct {
         // An old click on "Esc Clear" must never become "Esc Quit".
         if (editing != self.editingFilter()) self.footer.invalidate();
         if (self.reviewing) |index| {
-            if (ev == .key and !ev.key.mods.ctrl and !ev.key.mods.alt and !ev.key.mods.shift and
-                self.screen.moveFocus(ev.key.code)) return .redraw;
+            if (self.screen.moveFocusForEvent(ev)) return .redraw;
             if (r.activated == .confirm) self.done[index] = !self.done[index];
             if (r.cancelled or r.activated == .confirm or r.activated == .back) {
                 self.reviewing = null;
@@ -69,7 +68,7 @@ const Projects = struct {
         } else if (r.cancelled) {
             if (self.search.query().len == 0 and !self.search.rejected) return .quit;
             self.search.reset();
-            _ = self.screen.focus(.search);
+            _ = self.screen.focusForEvent(ev, .search);
             self.footer.invalidate();
             return .redraw;
         } else if (r.activated == .search or r.activated == .review) {

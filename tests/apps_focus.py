@@ -89,6 +89,20 @@ class Focus(TerminalTest):
         out = self.result(b"\033[C\033[C\r")
         self.assertEqual(json.loads(out), {"name": "Aria", "daily_digest": False})
 
+    def test_preferences_routes_a_split_paste_after_validation(self):
+        self.launch("preferences", "--from", "-", data=b'{"name":"Ari","daily_digest":false}')
+        self.expect("Ari")
+        self.command(b"\x15\t", "Required")
+        # Ctrl+S returns focus to the empty field. The paste that starts
+        # after the shortcut belongs to that field even across a paint.
+        packet = IN + SAVE + b"\x1b[200"
+        self.assertEqual(os.write(self.master, packet), len(packet))
+        self.expect("Notifications")
+        self.command(b"~Alice\x1b[201~", "Alice")
+        self.command(SAVE, "Print JSON?")
+        out = self.result(b"\033[C\033[C\r")
+        self.assertEqual(json.loads(out), {"name": "Alice", "daily_digest": False})
+
     def test_scroll_form(self):
         self.launch("scroll-form")
         self.expect("Notifications")

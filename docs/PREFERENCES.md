@@ -53,4 +53,6 @@ Exports include the profile name. Use sample data for screenshots.
 3. Give each [dialog](DIALOGS.md) a stable scope ID. Match the input scope to the last frame so a repeated Enter cannot step through a dialog that has yet to appear.
 4. Set the result in the event handler. Write it only after `ui.run` returns and the terminal has been restored. The output can then go straight to another command.
 
+Try clearing the name with **Ctrl+U**, moving to the checkbox with **Tab**, then pressing **Ctrl+S** and pasting a new name. The validation handler calls `screen.focusForEvent(ev, .name)` so the paste follows the shortcut even across a [split read](TEST-SCREEN.md#split-a-paste-across-a-focus-change). Use `moveFocusForEvent(ev)` for unmodified arrow keys left to the app. For a background change, use `focus(id)` so that a paste already on its way cannot follow it into another field.
+
 Run `zig build test-apps` for the editor tests. On Linux, `python3 tests/integration.py --prefix zig-out -v -k preferences` also verifies redirected output and terminal restoration.
