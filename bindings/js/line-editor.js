@@ -328,6 +328,8 @@ export class LineEditor {
   draw(ui, { x = 0, y = 0, width = Math.max(0, ui.width - x), height = 1, focused = true,
     theme, system: requested, disabled = false, style, fg, bg, selectionFg, selectionBg,
     cursorFg, cursorBg, placeholder = "", placeholderFg, [retainCaretSpace]: retained = false } = {}) {
+    if (requested !== undefined && !(ui instanceof Tidal || ui instanceof Region))
+      throw new TypeError("LineEditor system requires a Tidal screen or region");
     const system = Tidal[editorSystem](ui, theme, requested, focused, disabled);
     theme = system?.theme ?? theme ?? defaultTheme;
     fg ??= style?.fg ?? theme.fg ?? defaultTheme.fg;

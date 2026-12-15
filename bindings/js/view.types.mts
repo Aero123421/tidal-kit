@@ -1,6 +1,6 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
-import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
-import { LineEditor } from "tidal-kit/line-editor";
+import { Focus, view, type Arrangement, type Region, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
+import { LineEditor, type LineEditorView } from "tidal-kit/line-editor";
 import type { DiffView, DiffInfo, DiffRow, DiffDrawOptions } from "tidal-kit";
 import type { Bounds, LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
 import type { TestScreen } from "tidal-kit/testing";
@@ -179,3 +179,18 @@ nameField.draw(ui.region({}), { system: {}, disabled: false, placeholder: "名�
 note.draw(ui, { disabled: 1 });
 // @ts-expect-error Field patches use numeric colors.
 nameField.draw(ui, { system: { styles: { field: { fg: "green" } } } });
+
+const textSurface = { width: ui.width, height: ui.height, measure: ui.measure.bind(ui),
+  fill: ui.fill.bind(ui), text: ui.text.bind(ui) };
+const plain = { theme: { fg: 0x3388ff }, placeholder: "名前" };
+const styled = { system: fieldSystem, placeholder: "名前" };
+declare const optionalStyle: LineEditorView;
+nameField.draw(textSurface, plain);
+nameField.draw(ui, styled);
+nameField.draw(ui.region({}), plain);
+declare const target: Tidal | Region;
+nameField.draw(target, optionalStyle);
+// @ts-expect-error A plain text surface cannot resolve a design system.
+nameField.draw(textSurface, styled);
+// @ts-expect-error The options might contain a system.
+nameField.draw(textSurface, optionalStyle);

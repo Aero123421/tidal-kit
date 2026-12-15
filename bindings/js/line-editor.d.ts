@@ -1,4 +1,4 @@
-import type { Color, Colors, InputEvent, TextAreaDrawOptions, Tidal } from "./index.js";
+import type { Color, Colors, InputEvent, Region, TextAreaDrawOptions, Tidal } from "./index.js";
 
 export type LineEditError = "control" | "unicode" | "truncated" | "too_long";
 export interface LineEditorOptions {
@@ -55,7 +55,10 @@ export declare class LineEditor {
   handle(event: InputEvent): boolean;
   /** Stop dragging without changing the selection. */
   cancelPointer(): void;
-  draw(ui: Pick<Tidal, "width" | "height" | "measure" | "fill" | "text">, view?: LineEditorView): void;
+  /** A custom text surface can draw a theme without a design system. */
+  draw(ui: Pick<Tidal, "width" | "height" | "measure" | "fill" | "text">,
+    view?: LineEditorView & { system?: never }): void;
+  draw(ui: Tidal | Region, view?: LineEditorView): void;
 }
 
 /** Sends 1–16384 bytes of UTF-8 text only to the supplied writer. */

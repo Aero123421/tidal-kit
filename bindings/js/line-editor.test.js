@@ -152,6 +152,17 @@ function screen(t) {
   });
 }
 
+test("a custom text surface can draw a theme but a system needs a Tidal screen or region", async t => {
+  const ui = await screen(t), ed = new LineEditor({ value: "東京" });
+  ed.draw(ui, { theme: { fg: 0x3388ff } });
+  assert.equal(ui.draws[0].fg, 0x3388ff);
+  const before = ui.real.snapshot();
+  for (const system of [{}, ui.real.designSystem()]) {
+    assert.throws(() => ed.draw(ui, { x: 4, system }), /system requires a Tidal screen or region/);
+    assert.equal(ui.real.snapshot(), before);
+  }
+});
+
 test("draw clips by cell, keeps caret visible and preserves zero-output idle frames", async t => {
   const ui = await screen(t);
   const ed = new LineEditor({ value: "abcか\u3099🌊" });
