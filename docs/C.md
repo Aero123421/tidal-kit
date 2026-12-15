@@ -39,7 +39,9 @@ In this checkout, both C starters run the production `tidal_program` on a `tidal
 2. Pass one terminal read to `tidal_test_feed` or send a typed event with `tidal_test_send`. A read can end midway through UTF-8, a pointer report or a bracketed paste. Call `tidal_test_timeout` to resolve a standalone Escape. The [counter test](../examples/test_counter.c) combines raw keys and a typed click.
 3. Change the physical size with `tidal_test_resize`. Step again to update the hit regions. Check the model and the grid with `tidal_cell_at` or `tidal_snapshot` on `s.ctx`. Call `tidal_test_deinit` when finished.
 
-The screen applies the same Ctrl+C and focus rules as `tidal_run`. With `TIDAL_FOCUSED_INPUT`, Enter during focus loss cannot approve a job. Try the [two-Enter test](#test-the-counter) below.
+The screen follows `tidal_run` for Ctrl+C keys outside a paste and for focus changes. With `TIDAL_FOCUSED_INPUT`, Enter during focus loss cannot approve a job. Try the [two-Enter test](#test-the-counter) below.
+
+With `TIDAL_STANDALONE` or `TIDAL_INTERRUPT_PASTE`, use a [terminal test](../tests/c_app.py) to check that Ctrl+C alone exits after 500 ms of silence during a paste. On a test screen, `0x03` inside a bracketed paste remains paste data even after `tidal_test_step(&s, 500)` or `tidal_test_timeout(&s)`.
 
 To test a window switch during a paste, [split the opener across reads](TEST-SCREEN.md#split-a-paste-across-a-focus-change) and send focus events with `tidal_test_send`. A custom decoder that accepts out-of-band window events can pass `TIDAL_RETIRE_FOCUS` to `tidal_parser_step` on each focus transition. If the app received a paste begin, cancel its edit and ignore the tail through the matching end. Use read markers to guard against an adjacent Enter.
 

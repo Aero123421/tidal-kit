@@ -220,6 +220,9 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
  * The program is copied. The model stays caller-owned. The waker, OS
  * signals, tty negotiation and polling are not used. Send WAKE or IDLE
  * explicitly. All input is in cells and images use their cell fallback.
+ * The manual clock and timeout do not simulate the terminal's 500 ms
+ * stalled-paste recovery. Inside a bracketed paste, feed treats 0x03 as
+ * data even with TIDAL_STANDALONE or TIDAL_INTERRUPT_PASTE.
  *
  * The int helpers return 1 on success (including a normal quit) and 0 on
  * invalid use, a finished screen or failure. A callback failure sets both

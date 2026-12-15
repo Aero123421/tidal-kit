@@ -39,7 +39,9 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 2. 端末から 1 回で読み取ったバイト列を `tidal_test_feed` に渡します。UTF-8、マウス報告、貼り付けの途中で分割しても構いません。単独の Esc は `tidal_test_timeout` で確定します。[カウンターのテスト](../examples/test_counter.c)では、キーのバイト列と `tidal_test_send` による型付きクリックを組み合わせています。
 3. `tidal_test_resize` で物理サイズを変え、次のステップでクリック領域を更新します。モデルの状態と、`s.ctx` に対する `tidal_cell_at` や `tidal_snapshot` の結果を確認し、最後に `tidal_test_deinit` で解放します。
 
-Ctrl+C とフォーカスの扱いは `tidal_run` と共通です。`TIDAL_FOCUSED_INPUT` を有効にすると、フォーカスを失った状態の Enter でジョブが承認されることはありません。下の [Enter を 2 回送るテスト](#カウンターをテストする)で確かめられます。
+貼り付け中以外の Ctrl+C キーとフォーカスの扱いは `tidal_run` と共通です。`TIDAL_FOCUSED_INPUT` を有効にすると、フォーカスを失った状態の Enter でジョブが承認されることはありません。下の [Enter を 2 回送るテスト](#カウンターをテストする)で確かめられます。
+
+`TIDAL_STANDALONE` または `TIDAL_INTERRUPT_PASTE` を指定し、貼り付けが 500 ms 以上途切れたときに単独の Ctrl+C で終了できるかは[端末を使うテスト](../tests/c_app.py)で確認します。テスト画面では、貼り付け中に `tidal_test_step(&s, 500)` や `tidal_test_timeout(&s)` を呼んでも、その後に送る `0x03` は貼り付けデータのままです。
 
 貼り付け中のウィンドウ切り替えも試せます。[開始記号を分割](TEST-SCREEN.md#split-a-paste-across-a-focus-change)し、その間に `tidal_test_send` でフォーカスの喪失と復帰を送ります。独自のデコーダーで端末の入力とは別にウィンドウの通知を受ける場合は、フォーカスが変わった時点で `tidal_parser_step` に `TIDAL_RETIRE_FOCUS` を渡します。貼り付け開始をすでに受け取った場合は編集を取り消し、対応する終了記号まで読み飛ばします。直後の Enter も抑えるには読み取りの開始と終了をデコーダーに伝えてください。
 
