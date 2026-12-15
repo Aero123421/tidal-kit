@@ -1024,7 +1024,12 @@ export declare class Picker {
   readonly canConfirm: boolean;
   private constructor();
   readonly multiple: boolean;
-  /** Number of current matches. */
+  /** Enable F3 to review checked rows in multiple mode. Off by default.
+   * Enabling requires a matching Wasm. Redraw after opening or leaving review. */
+  setReviewEnabled(enabled: boolean): void;
+  /** True while reviewing checked rows. False on older Wasm. */
+  readonly reviewing: boolean;
+  /** Number of matches, or rows in the review when it opened. */
   readonly count: number;
   /** Filter text, at most 1,024 UTF-8 bytes. */
   readonly query: string;
@@ -1034,6 +1039,7 @@ export declare class Picker {
   /** Snapshot in source order, including checks hidden by the filter. */
   readonly checked: number[];
   isChecked(index: number): boolean;
+  /** A change during review returns to search. Redraw after that switch. */
   setChecked(index: number, checked?: boolean): void;
   /** Clear the query, highlight position and all checks. */
   reset(): void;

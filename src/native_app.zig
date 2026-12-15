@@ -189,7 +189,10 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
     const bits = try allocator.alloc(u8, if (many != null) MultiPicker.bytesFor(count) else 0);
     defer allocator.free(bits);
     var multi: ?MultiPicker = if (many != null) try MultiPicker.fromPicker(picker, bits) else null;
-    if (multi) |*m| m.tab_hint = true;
+    if (multi) |*m| {
+        m.tab_hint = true;
+        m.review_enabled = true;
+    }
     var r = try Renderer.init(allocator, 1, 1);
     defer r.deinit();
     r.setMode(mode);

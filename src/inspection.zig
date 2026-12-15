@@ -8,6 +8,7 @@ const core = @import("core.zig");
 const layout = @import("layout.zig");
 const design = @import("design.zig");
 const scene = @import("scene.zig");
+const picker_impl = @import("picker.zig");
 
 pub const Viewer = @import("inspection_viewer.zig");
 
@@ -63,6 +64,8 @@ pub const PickerInfo = struct {
     selected: ?usize,
     /// All checked items, including hidden matches. Null for a single picker.
     checked: ?usize,
+    /// Rows follow the snapshot of checks taken on entry, not the query.
+    reviewing: bool = false,
 
     pub fn visible(self: PickerInfo) usize {
         return if (self.results.w == 0) 0 else @min(self.count -| self.first, self.results.h);
@@ -134,7 +137,16 @@ pub const Record = struct {
 
     /// Read only the state produced by this draw. A checked set can be
     /// submitted when none of its items match the current filter.
-    pub fn recordPicker(self: *Record, p: *const @import("picker.zig").Picker, checked: ?usize) void {
+    pub fn recordMultiPicker(self: *Record, m: *const @import("multi_picker.zig")) void {
+        self.pickerState(&m.picker, m.total, m.reviewing(), m.confirmation());
+    }
+
+    pub fn recordPicker(self: *Record, p: *const picker_impl.Picker, checked: ?usize) void {
+        const area = p.painted.area;
+        self.pickerState(p, checked, false, picker_impl.checkConfirmation(p, (checked orelse 0) != 0, area.w > 0 and area.h > 0));
+    }
+
+    fn pickerState(self: *Record, p: *const picker_impl.Picker, checked: ?usize, reviewing: bool, state: picker_impl.Picker.Confirmation) void {
         const results = p.painted.area;
         const small = results.w == 0 or results.h == 0;
         self.picker = .{
@@ -144,8 +156,9 @@ pub const Record = struct {
             .first = p.painted.first,
             .selected = p.selected(),
             .checked = checked,
+            .reviewing = reviewing,
         };
-        self.input_issue = switch (@import("picker.zig").checkConfirmation(p, (checked orelse 0) != 0, !small)) {
+        self.input_issue = switch (state) {
             .current, .checked => null,
             inline else => |issue| @field(InputIssue, @tagName(issue)),
         };

@@ -37,7 +37,18 @@ for path in sys.stdin.buffer.read().split(b"\0"):
 1. `src/picker.zig` と入力し、**Tab** でそのファイルをチェックします。候補が複数あれば Tab で次の行へ移ります。**Shift+Tab** でチェックを切り替えて前の行へ移動します。**F2** はカーソルを動かさずに切り替えます。
 2. **Ctrl+U** で検索語を消し、`choose.py` と入力します。絞り込みで隠れた項目もチェックが残ります。下部にはチェックの総数と隠れた件数が表示されます。
 3. **Ctrl+T** で検索に一致する全件をチェックします。すべてチェック済みなら、一致した行だけを解除します。
-4. **Enter** でチェック済みの全件を、入力時の順に渡します。同名の行はそれぞれ独立しています。チェックが1つもなければ現在の行を選びます。Esc で全体を中止します。
+4. **Enter** でチェック済みの全件を入力順に渡します。同名の行はそれぞれ独立しています。チェックがなければ現在の行を選びます。検索中に **Esc** を押すと全体を中止します。
+
+### 出力するファイルを見直す
+
+このソースからビルドした版では、手順 3 の後に **F3** を押すと、検索結果が空でも出力予定の全件を確認できます。現在の行にチェックがあればそこから、なければ先頭から表示します。見直しが不要なときは、検索画面からそのまま Enter で確定できます。
+
+- **F2** でチェックを外します。行はその場に残るので、もう一度 F2 を押すと戻せます。上部は一覧を開いた時点の件数と現在位置です。下部の **Enter 2** は標準出力に 2 件を渡すことを示します。
+- **↑↓**、**Home**、**End**、**PgUp/PgDn** で移動します。長いファイル名は **←→** で選択行だけ横に送れます。エスケープした表示名だけが動きます。
+- **Enter** で残った項目を出力します。すべて外した状態では Enter を押しても確定しません。F2 で戻すか検索に戻ってください。
+- **Esc** または **F3** で、チェックの変更を保って元の検索語、入力位置、一覧の位置に戻ります。もう一度 Esc を押すと全体を中止します。
+
+同じソースからビルドしたネイティブライブラリを使うと、Go と Rust の作例や Python の `pick_many()` でも見直せます。公開版 v2.0.0 にはこの機能がありません。
 
 **Shift+↑/↓** で範囲を広げ、逆向きに戻すと元のチェック状態を復元します。画面に組み込んだ部品ではクリックや Shift+クリックにも対応します。シェルの続きに出すプロンプトではマウス入力を使いません。空白文字は検索語に使えます。
 
@@ -107,6 +118,21 @@ test "pick two distinct files with the same label" {
 | [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
 | [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
 | [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |
+
+### 組み込みの選択部品で F3 を使う
+
+既定ではアプリ側で F3 を使えます。選択部品に F3 を割り当てる場合は、次の設定で見直しを有効にします。見直し中の Esc は、親のダイアログを閉じる前に選択部品に渡してください。検索と見直しを切り替えた後は、描き直すまでクリックと Enter は無効です。
+
+| 言語 | 有効化 | 見直し中か調べる |
+| --- | --- | --- |
+| Zig | `picker.setReviewEnabled(true)` | `picker.reviewing()` |
+| Rust | `picker.set_review_enabled(true)?` | `picker.reviewing()` |
+| Go | `err := picker.SetReviewEnabled(true)` | `open, err := picker.Reviewing()` |
+| Python | `picker.set_review_enabled(True)` | `picker.reviewing` |
+| JavaScript と TypeScript | `picker.setReviewEnabled(true)` | `picker.reviewing` |
+| C | `tidal_picker_set_review_enabled(p, 1)` | `tidal_picker_reviewing(p)` |
+
+見直し中の行数には、チェックを外した行も入ります。選択位置は元の入力に対するインデックスです。アプリのコードからチェックを変更するか見直しを無効にすると検索に戻ります。Zig 側では検索結果の格納領域を再利用し、戻るときに保存した検索語で同じ候補を再検索します。
 
 ### Enter で確定できない理由を調べる
 

@@ -11,6 +11,7 @@ const Picker = @import("picker.zig").Picker;
 const Appearance = @import("picker.zig").Appearance;
 const design = @import("design.zig");
 const MultiPicker = @This();
+const Review = @import("multi_review.zig");
 
 /// Read selected(), count and query() here. Mutate through MultiPicker only.
 picker: Picker,
@@ -22,6 +23,10 @@ usable: bool = true,
 /// Standalone prompts can consume Tab. In forms, let the focus router
 /// consume it and advertise F2 instead.
 tab_hint: bool = false,
+/// Opt in only if F3 belongs to this prompt. The default leaves the key
+/// available to the enclosing app. Review borrows the same match buffer.
+review_enabled: bool = false,
+review: ?Review = null,
 
 const Range = struct { anchor: usize, end: usize, value: bool };
 pub const Result = enum { ignored, changed, rejected, cancelled, confirmed };
@@ -29,6 +34,7 @@ pub const Result = enum { ignored, changed, rejected, cancelled, confirmed };
 /// A checked set takes precedence over the current row, even when all
 /// checks are hidden by the filter. This never adds a check.
 pub fn confirmation(self: *const MultiPicker) Picker.Confirmation {
+    if (self.review != null) return Review.confirmation(self);
     return self.check(true);
 }
 
@@ -70,12 +76,15 @@ pub fn invalidateView(self: *MultiPicker) void {
 }
 
 pub fn reset(self: *MultiPicker) void {
+    if (self.review != null) self.invalidateView();
+    self.review = null;
     self.picker.reset();
     self.clearChecked();
 }
 
 /// Keep the current query, cursor and position in the list.
 pub fn clearChecked(self: *MultiPicker) void {
+    self.endReview();
     self.range = null;
     @memset(self.bits, 0);
     self.total = 0;
@@ -94,6 +103,8 @@ pub fn isChecked(self: *const MultiPicker, i: usize) bool {
 /// Returns false only for an out-of-bounds index.
 pub fn setChecked(self: *MultiPicker, i: usize, value: bool) bool {
     if (i >= self.picker.labels.len) return false;
+    if (self.review != null and self.isChecked(i) == value) return true;
+    self.endReview();
     self.range = null;
     const matches = self.picker.matches[0..self.picker.count];
     const shown = matches.len == self.picker.labels.len or
@@ -200,20 +211,62 @@ fn readableRange(self: *const MultiPicker, first: usize, end: usize) bool {
 /// Check every match unless they are all checked already. Preserve hidden
 /// checks. Hosts that invoke this action directly must guard stale input.
 pub fn toggleMatches(self: *MultiPicker) void {
+    self.endReview();
     self.range = null;
     const value = self.visible != self.picker.count;
     for (self.picker.matches[0..self.picker.count]) |i| self.set(i, value, true);
+}
+
+// The frozen list includes rows removed with F2 so that a second F2
+// can put each one back. External mutations return to the search first.
+fn endReview(self: *MultiPicker) void {
+    const r = self.review orelse return;
+    if (self.picker.paste.active) self.picker.paste.displaced = true;
+    self.review = null;
+    @import("picker.zig").restoreSearch(&self.picker, r.search);
+    self.invalidateView();
+    self.refresh();
+}
+
+/// Enable F3 only when the host routes it to this control. Turning it
+/// off during review returns to the original search, retaining edits to
+/// the checked set. Draw after changing this setting.
+pub fn setReviewEnabled(self: *MultiPicker, enabled: bool) void {
+    if (!enabled) self.endReview();
+    self.review_enabled = enabled;
+}
+
+/// True while the frozen list of checks owns the input and row indices.
+pub fn reviewing(self: *const MultiPicker) bool {
+    return self.review != null;
 }
 
 /// Keys, paste and pointer input use Picker's normal validation and
 /// absolute coordinates. Space remains available for the query.
 pub fn handle(self: *MultiPicker, ev: input.Event) Result {
     const p = &self.picker;
+    if (self.review != null) {
+        const action = Review.handle(self, ev);
+        switch (action) {
+            .back => self.endReview(),
+            .toggle => {
+                const i = p.selected().?;
+                self.set(i, !self.isChecked(i), true);
+            },
+            .result => |result| return result,
+        }
+        return .changed;
+    }
     const from = p.selection.index;
     const before = p.editor.revision;
     if (ev == .key) {
         const k = ev.key;
         const plain = !k.mods.ctrl and !k.mods.alt;
+        if (self.review_enabled and plain and !k.mods.shift and k.code == .f3) {
+            if (self.confirmation() != .checked) return .ignored;
+            Review.open(self);
+            return .changed;
+        }
         // A range edit is one action. Never move its endpoint without
         // applying the checks when the previous viewport has gone away.
         if (!self.usable and plain and k.mods.shift) switch (k.code) {
@@ -303,6 +356,23 @@ pub fn drawStyled(self: *MultiPicker, c: core.Canvas, sys: *const design.System,
 fn drawWith(self: *MultiPicker, c: core.Canvas, appearance: Appearance) void {
     const look = appearance.inWindow(c);
     const theme = look.theme;
+    const ctx = PaintContext{
+        .owner = self,
+        .marker = look.rows.marker,
+        .normal = Checks.init(&look, false),
+        .selected = Checks.init(&look, true),
+    };
+    const state = design.State{ .disabled = look.disabled };
+    const footer = if (look.system) |sys| sys.style(.footer, state) else core.Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } };
+    var options = hints.Options.themed(theme);
+    if (look.system) |sys| {
+        options.key = sys.style(.body, state);
+        options.label = sys.style(.secondary, state);
+        if (sys.styles.body.bg == null) options.key.bg = footer.bg;
+        if (sys.styles.secondary.bg == null) options.label.bg = footer.bg;
+        if (!look.disabled and !sys.styles.body.remove.bold) options.key.attrs.bold = true;
+    }
+    if (self.review != null) return Review.draw(self, c, &look, footer, options, ctx, PaintContext.paint);
     var buf: [64]u8 = undefined;
     const hidden = self.total - self.visible;
     const summary = if (hidden == 0)
@@ -321,19 +391,12 @@ fn drawWith(self: *MultiPicker, c: core.Canvas, appearance: Appearance) void {
     if (!self.usable) return look.grow(&self.picker, c);
     const width = if (inline_status) c.w - status.len - 1 else c.w;
     const pane = c.view(.{ .w = width, .h = @max(1, c.h - 1) });
-    const ctx = PaintContext{
-        .owner = self,
-        .marker = look.rows.marker,
-        .normal = Checks.init(&look, false),
-        .selected = Checks.init(&look, true),
-    };
     look.drawRows(&self.picker, pane, ctx, PaintContext.paint);
     self.picker.painted.labels = .multi;
     const x = if (inline_status) width + 1 else 0;
     const y = c.h - 1;
-    const state = design.State{ .disabled = look.disabled };
-    const footer = if (look.system) |sys| sys.style(.footer, state) else core.Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } };
     c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(if (look.system != null) footer else theme.normal());
+    if (self.review_enabled and !inline_status and Review.drawSearchHints(self, c.view(.{ .y = y, .w = c.w, .h = 1 }), options)) return;
     _ = c.text(x, y, status, footer);
     if (inline_status) return;
     const at = status.len + 2;
@@ -342,14 +405,6 @@ fn drawWith(self: *MultiPicker, c: core.Canvas, appearance: Appearance) void {
     const toggle: []const u8 = if (self.tab_hint) "Tab" else "F2";
     const accept = selected != null or (self.total != 0 and self.confirmation() == .checked);
     const row = c.view(.{ .x = at, .y = y, .w = c.w - at, .h = 1 });
-    var options = hints.Options.themed(theme);
-    if (look.system) |sys| {
-        options.key = sys.style(.body, state);
-        options.label = sys.style(.secondary, state);
-        if (sys.styles.body.bg == null) options.key.bg = footer.bg;
-        if (sys.styles.secondary.bg == null) options.label.bg = footer.bg;
-        if (!look.disabled and !sys.styles.body.remove.bold) options.key.attrs.bold = true;
-    }
     _ = hints.draw(row, &.{
         .{ .key = if (selected != null) toggle else "", .label = if (selected != null and self.isChecked(selected.?)) "uncheck" else "check", .priority = 4 },
         .{ .key = if (accept) "Enter" else "", .label = "accept", .compact = "", .priority = 3 },
@@ -396,10 +451,14 @@ const PaintContext = struct {
         const checks = if (row.selected) ctx.selected else ctx.normal;
         _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), if (on) checks.on else checks.off);
         const label = c.view(.{ .x = pad, .w = c.w -| pad, .h = 1 });
+        if (row.selected) {
+            if (ctx.owner.review) |*r| return r.paintLabel(label, row);
+        }
         ctx.owner.picker.paintLabel(label, row);
     }
 };
 
 test {
     _ = @import("multi_picker_test.zig");
+    _ = @import("multi_review_test.zig");
 }

@@ -19,7 +19,8 @@ func choose(args []string) error {
 	if len(args) != 0 && !multi {
 		const usage = "usage: choose [--multi] < lines.txt"
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-			_, err := fmt.Println(usage + "\n--multi  Tab checks a row, Ctrl+T toggles matches, Enter prints in input order.")
+			_, err := fmt.Println(usage + "\n--multi  Tab checks a row, Ctrl+T toggles matches, Enter prints in input order." +
+				"\n         F3 reviews checks. F2 removes or restores a row. Esc returns to search.")
 			return err
 		}
 		return errors.New(usage)

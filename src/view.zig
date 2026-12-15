@@ -1106,7 +1106,7 @@ pub fn UI(comptime Id: type) type {
                     .picker => r.recordPicker(binding(Picker, model, id) catch continue, null),
                     .multi_picker => {
                         const state = binding(MultiPicker, model, id) catch continue;
-                        r.recordPicker(&state.picker, state.total);
+                        r.recordMultiPicker(state);
                     },
                     .field => {
                         const state = binding(Field, model, id) catch continue;
@@ -2113,7 +2113,12 @@ pub fn UI(comptime Id: type) type {
                     const state = try binding(MultiPicker, model, id);
                     if (ev == .mouse and ev.mouse.kind != .press) return;
                     switch (handleMeasured(state, &state.picker.rows, ctrl, ev)) {
-                        .changed => result.changed = id,
+                        .changed => {
+                            // Escape first leaves review. The surrounding
+                            // dialog must stay open for the restored query.
+                            if (ev == .key and ev.key.code == .escape) result.cancelled = false;
+                            result.changed = id;
+                        },
                         .confirmed => result.activated = id,
                         .rejected => result.rejected = id,
                         .cancelled, .ignored => {},
@@ -4801,4 +4806,33 @@ test "an invalid dialog chain never paints a partial frame or leaves a stale tar
         try t.expect(v.focused() == null and v.modalId() == null and v.modalBounds() == null);
         try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
     }
+}
+
+test "review takes the first Escape and reports zero output to the inspector" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 32, 6);
+    defer grid.deinit();
+    var storage = MultiPicker.Storage(3, 8){};
+    var m = struct { other: MultiPicker }{ .other = try storage.init(&.{ "abcd", "efgh", "ijkl" }) };
+    m.other.setReviewEnabled(true);
+    try t.expect(m.other.setChecked(1, true));
+    var recorder = inspection.Recorder(1){};
+    var v = TestUI{ .inspector = recorder.sink() };
+    const root = TestUI.picker(.other);
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    try t.expect(v.handle(&m, keyEvent(.f3)).changed == .other);
+    try t.expect(m.other.reviewing());
+    v.draw(&m, c, root);
+    try t.expect(v.handle(&m, keyEvent(.f2)).changed == .other);
+    v.draw(&m, c, root);
+    const record = recorder.output.records()[0];
+    try t.expect(record.picker.?.reviewing and record.picker.?.checked == 0);
+    try t.expect(record.input_issue == .no_matches);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    const back = v.handle(&m, keyEvent(.escape));
+    try t.expect(back.changed == .other and !back.cancelled and !m.other.reviewing());
+    v.draw(&m, c, root);
+    try t.expect(!recorder.output.records()[0].picker.?.reviewing);
+    try t.expect(v.handle(&m, keyEvent(.escape)).cancelled);
 }

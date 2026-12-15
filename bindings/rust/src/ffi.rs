@@ -807,6 +807,8 @@ extern "C" {
     pub fn tidal_picker_create_multi(labels: *const u8, len: u32) -> Context;
     pub fn tidal_picker_checked(picker: Context, out: *mut u32, capacity: u32) -> u32;
     pub fn tidal_picker_is_checked(picker: Context, index: u32) -> u32;
+    pub fn tidal_picker_set_review_enabled(picker: Context, enabled: u32) -> u32;
+    pub fn tidal_picker_reviewing(picker: Context) -> u32;
     pub fn tidal_picker_set_checked(picker: Context, index: u32, checked: u32) -> u32;
     pub fn tidal_picker_destroy(picker: Context);
     pub fn tidal_picker_reset(picker: Context);

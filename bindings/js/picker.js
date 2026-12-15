@@ -133,6 +133,21 @@ export class Picker {
     return pickerDecoder.decode(new Uint8Array(wasm.memory.buffer, ptr, n));
   }
 
+  get reviewing() {
+    const { wasm } = this.#open();
+    return this.#multiple && wasm.tidal_picker_reviewing?.(this.#ptr) === 1;
+  }
+  setReviewEnabled(enabled) {
+    const { wasm } = this.#open(true);
+    if (typeof enabled !== "boolean") throw new TypeError("Expected boolean enabled");
+    if (!wasm.tidal_picker_set_review_enabled || !wasm.tidal_picker_reviewing) {
+      if (enabled) throw new Error("Picker review requires a matching tidal.wasm");
+      return;
+    }
+    if (!wasm.tidal_picker_set_review_enabled(this.#ptr, Number(enabled)))
+      throw new Error("Cannot change picker review mode");
+  }
+
   get checkedCount() {
     const n = this.#open(true).wasm.tidal_picker_checked(this.#ptr, 0, 0) >>> 0;
     if (n > pickerLimit) throw new Error("Cannot count checked labels");

@@ -17,9 +17,14 @@ pub fn main() !void {
         .{ .code = .down, .mods = .{ .shift = true } },
         .{ .code = .up, .mods = .{ .shift = true } },
         .{ .code = .char, .cp = '橋' },
+        .{ .code = .f3 },
+        .{ .code = .f2 },
+        .{ .code = .down },
+        .{ .code = .escape },
         .{ .code = .enter },
     };
     for (steps) |key| {
+        if (key.code == .f3) p.setReviewEnabled(true);
         const expected: t.MultiPicker.Result = if (key.code == .enter) .confirmed else .changed;
         if (p.handle(.{ .key = key }) != expected) return error.BadResult;
         p.draw(area, .{});

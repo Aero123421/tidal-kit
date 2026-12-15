@@ -16,8 +16,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (Key::Down, true),
         (Key::Up, true),
         (Key::Character('橋'), false),
+        (Key::Function(3), false),
+        (Key::Function(2), false),
+        (Key::Down, false),
+        (Key::Escape, false),
         (Key::Enter, false),
     ] {
+        if key == Key::Function(3) {
+            p.set_review_enabled(true)?;
+        }
         let expected = if key == Key::Enter {
             MultiPickResult::Confirmed
         } else {

@@ -122,8 +122,9 @@ if indices is not None:
         print(jobs[index][0])
 ```
 
-- Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc, Ctrl+C or EOF returns `None` and discards any checks. If a paste stalls in `"cli"` mode, wait at least 500 ms without input, then press Ctrl+C alone to cancel.
-- In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked, Enter selects the current row.
+- Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc in search, Ctrl+C or EOF returns `None` and discards any checks. If a paste stalls in `"cli"` mode, wait at least 500 ms without input, then press Ctrl+C alone to cancel.
+- In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked in search, Enter selects the current row.
+- With this checkout’s native library, press **F3** in `pick_many` to review all checks, including hidden ones, in input order. **F2** removes a row or restores it in place. **Enter** confirms only if a check remains. **Esc** or **F3** returns to the same search and keeps your changes. Press Esc again in search to cancel. Older libraries keep the original prompt.
 - Pass 1–131,072 strings, at most 16 MiB of UTF-8 including a separator per label. An empty iterable or embedded NUL raises `ValueError` before terminal entry. The query fits 1,024 UTF-8 bytes. A pasted line may end in CR, LF or CRLF. After rejected input, edit or move before confirming.
 - In this checkout, both helpers automatically [ignore background input](#ignore-input-while-another-window-is-active). An Enter sent between focus loss and regain cannot accept the current item. This also works with older native libraries that report focus events.
 - Both helpers open and restore their own `App`. By default stdin and stdout must both be terminals. Use `controlling_tty=True` for pipes. A missing or busy terminal or failed restoration raises `OSError`. On Linux and macOS `inline_rows=4` reserves four rows and turns off the mouse.
@@ -912,7 +913,7 @@ Reading either property leaves the picker unchanged. Only two `PickConfirmation`
 - `CURRENT` accepts the highlighted row. With no existing checks, Enter also checks that row in a multi-picker.
 - `CHECKED` accepts all checked rows, even when the filter hides every one of them.
 
-For `STALE`, redraw before checking again. For `TOO_SMALL` or `UNREADABLE`, give the picker more room or use a readable label. For `NO_MATCHES`, change the filter. Wait for `PENDING_PASTE` to finish. After `REJECTED`, edit the query, move the selection or reset the picker.
+For `STALE`, redraw before checking again. For `TOO_SMALL` or `UNREADABLE`, give the picker more room or use a readable label. For `NO_MATCHES`, change the filter or restore a check with F2 in review. Wait for `PENDING_PASTE` to finish. After `REJECTED`, edit the query, move the selection or reset the picker.
 
 These properties describe plain Enter at the time of the read. Your app still controls focus, disabled state and validation. Apply the result only when `handle` returns `Choice.CHOSEN`.
 
@@ -1046,7 +1047,9 @@ with MultiPicker(jobs) as picker:
         assert picker.checked == (1, 2, 3)
 ```
 
-**Enter** confirms all checks. With no checks, it checks and confirms the current row if available. **Esc** returns `Choice.CANCELLED`. Use `is_checked(i)` for an individual row, `set_checked(i, False)` to uncheck it and `reset()` to clear both checks and query.
+In search, **Enter** confirms all checks. With no checks, it checks and confirms the current row if available. **Esc** returns `Choice.CANCELLED`. Use `is_checked(i)` for an individual row, `set_checked(i, False)` to uncheck it and `reset()` to clear both checks and query.
+
+An embedded `MultiPicker` leaves F3 to your app by default. To offer the same review as `pick_many`, call `picker.set_review_enabled(True)` before drawing and forward F3 to `handle`. Redraw after entering or leaving review before confirming. While `picker.reviewing` is true, `count` includes rows removed with F2 and `checked_count` is the number Enter would return. Call `picker.set_review_enabled(False)` to return to search and reclaim F3. With older native libraries, `reviewing` is false and the setter raises `NotImplementedError`.
 
 ### Search a changing list with a single-line field
 

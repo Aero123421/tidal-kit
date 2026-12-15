@@ -4250,6 +4250,8 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
             bind("checked", u, p, p, u, optional=True)
             bind("is_checked", u, p, u, optional=True)
             bind("set_checked", u, p, u, u, optional=True)
+            bind("set_review_enabled", u, p, u, optional=True)
+            bind("reviewing", u, p, optional=True)
             api.create = api.create_multi
         else:
             bind("create", p, b, u)
@@ -6256,7 +6258,7 @@ class _Filter(_Widget):
 
     @property
     def count(self) -> int:
-        """Number of matches."""
+        """Number of matches, or rows in the open review including removals."""
         return cast(int, self._api.count(self._ctx))
 
     @property
@@ -6365,9 +6367,26 @@ class MultiPicker(_Picker):
 
     F2 toggles in place. Tab or Shift+Tab toggles and moves. Ctrl+T toggles
     all matches. Space filters. Read checked on Choice.CHOSEN. Enter
-    checks the current row if none are checked. reset() clears all checks.
+    checks the current row if none are checked in search. In review, Enter
+    requires at least one check. reset() clears all checks and leaves review.
     """
     _kind = "multi_picker"
+
+    def set_review_enabled(self, enabled: bool) -> None:
+        """Let F3 show checked rows in input order. Off by default.
+
+        F2 removes or restores the highlighted check. Esc or F3 returns
+        to search. Redraw after switching views before confirming.
+        Older native libraries raise NotImplementedError.
+        """
+        if not self._api.set_review_enabled(self._ctx, _flag(enabled)):
+            raise RuntimeError("Cannot change MultiPicker review mode")
+
+    @property
+    def reviewing(self) -> bool:
+        """True while the checked rows are open. False on older libraries."""
+        ctx = self._ctx
+        return hasattr(self._lib, "tidal_picker_reviewing") and bool(self._api.reviewing(ctx))
 
     @property
     def checked_count(self) -> int:
@@ -6500,10 +6519,14 @@ def pick_many(labels: Iterable[str], *, controlling_tty: bool = False, inline_ro
     """Return checked zero-based indices in input order, or None on cancellation.
 
     Tab toggles and advances. Enter confirms all checks, including hidden
-    ones, or selects the current row if none are checked. Input, terminal
-    options and signal handling are the same as for pick().
+    ones, or selects the current row if none are checked in search. With
+    a matching library F3 opens checked rows, F2 removes or restores one,
+    and Esc returns to search. Input, terminal options and signal handling
+    are the same as for pick().
     """
     with MultiPicker(labels, library=library) as picker:
+        if hasattr(picker._lib, "tidal_picker_set_review_enabled"):
+            picker.set_review_enabled(True)
         if _run_pick(picker, controlling_tty, inline_rows, mode, handle_signals, library):
             return picker.checked
         return None

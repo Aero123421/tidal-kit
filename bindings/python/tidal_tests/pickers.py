@@ -93,6 +93,28 @@ class TestPick(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 self.assertEqual(list(steps), [])
 
+    def test_review_is_optional_with_older_libraries(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name in ("tidal_picker_reviewing", "tidal_picker_set_review_enabled"):
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        def run(draw, update):
+            with TestScreen(24, 6, draw, update) as screen:
+                screen.feed(b"\t\x1bOR")
+                self.assertNotIn("F3", screen.snapshot())
+                self.assertIs(screen.feed(b"\r"), Action.QUIT)
+
+        with patch("tidal._library", return_value=Legacy()), legacy_app_api(), patch.object(App, "run", side_effect=run):
+            with MultiPicker(["one", "two"]) as picker:
+                self.assertFalse(picker.reviewing)
+                with self.assertRaisesRegex(NotImplementedError, "set_review_enabled"):
+                    picker.set_review_enabled(True)
+            self.assertEqual(pick_many(["one", "two"]), (0,))
+
     def test_eof_and_terminal_errors(self):
         for prompt in (pick, pick_many):
             with self.subTest(prompt=prompt), legacy_app_api() as bind:
@@ -176,6 +198,15 @@ if result is not None:
             if keys is None:
                 child.send_signal(signal.SIGTERM)
             else:
+                if isinstance(keys, tuple):
+                    before_review, keys = keys
+                    os.write(master, before_review)
+                    review = bytearray()
+                    while b"Remove" not in review:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
+                            self.fail(f"No review in {review!r}")
+                        review.extend(os.read(master, 4096))
                 os.write(master, keys)
                 if interrupt:
                     # Wait for the child to read the paste before timing the
@@ -199,6 +230,12 @@ if result is not None:
         self.prompt("pick_many", b"\x1b[B\x1b[B\tBuild\t\r", b"(0, 2)\n")
         self.prompt("pick_many", b"\r", b"(0,)\n", rows=3)
 
+    def test_standalone_review_writes_only_remaining_indices(self):
+        # Check Build and the first Test. Hide Build, then open the review.
+        open_review = b"\t\tTest\x1bOR"
+        self.prompt("pick_many", (open_review, b"\x1b[H\x1bOQ\r"), b"(1,)\n")
+        self.prompt("pick_many", (open_review, b"\x03"), b"", rows=5)
+
     def test_background_enter_cannot_accept_a_picker(self):
         keys = b"\x1b[O\x1b[200~Build\x1b[201~\r\x1b[I\x1b[B\r"
         self.prompt("pick", keys, b"1\n")
@@ -216,6 +253,117 @@ if result is not None:
 
 
 class TestMultiPicker(unittest.TestCase):
+    def test_review_is_opt_in_and_restores_the_search(self):
+        with MultiPicker(["海", "Build", "Build", "Deploy"]) as p, Tidal(24, 6) as ui:
+            p.set_checked(2)
+            p.set_checked(0)
+            p.handle(PasteEvent(b"dep"))
+            p.draw(ui)
+            self.assertIs(p.handle(KeyEvent("f3")), Choice.IGNORED)
+            self.assertFalse(p.reviewing)
+            p.set_review_enabled(True)
+            p.draw(ui)
+            self.assertIn("F3", ui.snapshot())
+            self.assertIs(p.handle(KeyEvent("f3")), Choice.CHANGED)
+            self.assertTrue(p.reviewing)
+            self.assertFalse(p.can_confirm)
+            self.assertIsNot(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            p.draw(ui)
+            self.assertIsNone(ui.text_cursor)
+            self.assertEqual((p.count, p.selected, p.checked), (2, 0, (0, 2)))
+            p.handle(KeyEvent("down"))
+            self.assertEqual(p.selected, 2)
+            for checks in ((0,), (0, 2), (0,)):
+                self.assertIs(p.handle(KeyEvent("f2")), Choice.CHANGED)
+                self.assertEqual((p.count, p.selected, p.checked), (2, 2, checks))
+            self.assertIs(p.handle(KeyEvent("escape")), Choice.CHANGED)
+            self.assertFalse(p.reviewing)
+            self.assertFalse(p.can_confirm)
+            self.assertIsNot(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            p.draw(ui)
+            self.assertEqual((p.query, p.count, p.selected, p.checked), ("dep", 1, 3, (0,)))
+            self.assertIsNotNone(ui.text_cursor)
+            self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+
+    def test_review_zero_checks_resize_and_rejection(self):
+        with MultiPicker(["one", "two"]) as p, Tidal(24, 6) as ui:
+            p.set_review_enabled(True)
+            p.set_checked(0)
+            p.handle(PasteEvent(b"missing"))
+            p.draw(ui)
+            self.assertIsNone(p.selected)
+            p.handle(KeyEvent("f3"))
+            self.assertTrue(p.reviewing)
+            p.draw(ui, height=1)
+            self.assertFalse(p.can_confirm)
+            p.draw(ui, system=DesignSystem())
+            p.handle(KeyEvent("f2"))
+            for width in (24, 80, 24):
+                ui.resize(width, 6)
+                p.draw(ui)
+                self.assertNotIn("Enter", ui.snapshot())
+                self.assertIs(p.confirmation, PickConfirmation.NO_MATCHES)
+                self.assertIsNot(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+                self.assertEqual(p.checked, ())
+            p.handle(KeyEvent("f2"))
+            self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            self.assertEqual(p.checked, (0,))
+            self.assertIs(p.handle(PasteEvent(b"oops")), Choice.REJECTED)
+            p.handle(KeyEvent("f3"))
+            self.assertFalse(p.reviewing)
+            p.draw(ui)
+            p.handle(KeyEvent("f3"))
+            self.assertFalse(p.reviewing)
+            self.assertIs(p.confirmation, PickConfirmation.REJECTED)
+            self.assertEqual(p.query, "missing")
+
+    def test_review_survives_surface_loss_without_accepting_stale_actions(self):
+        with MultiPicker(["one", "two"]) as p:
+            p.set_review_enabled(True)
+            p.set_checked(1)
+            with Tidal(24, 6) as ui:
+                p.draw(ui)
+                p.handle(KeyEvent("f3"))
+                p.draw(ui)
+                self.assertTrue(p.can_confirm)
+                ui.resize(40, 6)
+                self.assertIs(p.confirmation, PickConfirmation.STALE)
+                self.assertIsNot(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+                p.draw(ui)
+                self.assertTrue(p.can_confirm)
+            self.assertTrue(p.reviewing)
+            self.assertFalse(p.can_confirm)
+            p.handle(MouseEvent("left", "press", 1, 1))
+            self.assertEqual(p.checked, (1,))
+            with Tidal(24, 6) as ui:
+                p.draw(ui)
+                self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+
+    def test_review_lifetime_and_external_changes(self):
+        with MultiPicker(["a", "b"]) as p, Tidal(24, 6) as ui, ThreadPoolExecutor(1) as pool:
+            with self.assertRaises(TypeError):
+                p.set_review_enabled(1)
+            with self.assertRaises(AttributeError):
+                p.reviewing = True
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                pool.submit(lambda: p.reviewing).result()
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                pool.submit(p.set_review_enabled, True).result()
+            for leave in (lambda: p.set_review_enabled(False), lambda: p.set_checked(1), p.reset):
+                p.set_review_enabled(True)
+                p.set_checked(0)
+                p.draw(ui)
+                p.handle(KeyEvent("f3"))
+                p.draw(ui)
+                self.assertTrue(p.reviewing)
+                leave()
+                self.assertFalse(p.reviewing)
+            self.assertEqual(p.checked, ())
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            _ = p.reviewing
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            p.set_review_enabled(True)
+
     def test_confirmation_follows_live_picker_and_last_draw(self):
         for kind in (Picker, MultiPicker):
             with self.subTest(kind=kind), kind(["Tokyo", "Kyoto"]) as p, Tidal(36, 5) as ui:

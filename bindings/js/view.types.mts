@@ -12,6 +12,13 @@ const grid = ui.dataGrid({ rows: 2, widths: [8] });
 const cursorRect: Required<Bounds> | null = grid.cursorBounds();
 // @ts-expect-error A pending layout has no cursor rectangle.
 grid.cursorBounds().x;
+const choices = ui.picker(["A", "B"], { multiple: true });
+choices.setReviewEnabled(true);
+const reviewing: boolean = choices.reviewing;
+// @ts-expect-error The review toggle takes a boolean.
+choices.setReviewEnabled(1);
+// @ts-expect-error Only the picker can open a review.
+choices.reviewing = true;
 const svgOptions: SnapshotSvgOptions = { vectorDots: true };
 const svg: string = ui.supportsSnapshotSvg ? ui.snapshotSvg(svgOptions) : ui.snapshot();
 const screenSvg: string = screen.snapshotSvg();

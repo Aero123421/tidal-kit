@@ -152,6 +152,12 @@ func main() {
 
 呼び出し元で終了やタイムアウトを管理する場合は、`tidal.PickContext(ctx, labels, term)` や `tidal.PickManyContext(ctx, labels, term)` にコンテキストを渡します。単一選択ではコンテキストをキャンセルすると `ok=false` と `ctx.Err()` に一致するエラーが返ります。Linux と macOS では端末への出力が滞っているときもキャンセルできます。端末の復元にも失敗した場合は `errors.Is(err, tidal.ErrTerminalIO)` も真になります。
 
+### 検索で隠れたチェックを見直す
+
+このチェックアウトの Go パッケージ、ヘッダー、ライブラリを組み合わせてください。配布版 v2.0.0 では使えません。`choose --multi` で Tab を押して 1 件選び、別の項目を検索してから F3 を押すと、検索で隠れたチェックも入力順に並びます。F2 で外したチェックは同じ行で F2 を押すと戻せます。全件を外すと Enter は確定しません。
+
+埋め込む場合は `NewMultiPicker` で作った `p` に対し、初期化時に `if err := p.SetReviewEnabled(true); err != nil { return err }` を実行します。`open, err := p.Reviewing()` で見直し中なら、アプリの終了処理より先に Esc を `p.Handle(event)` へ渡してください。Esc または F3 で変更を保ったまま元の検索に戻ります。`PickChanged` で再描画するまで、切り替え直後の Enter とクリックは無効です。`Count()` は見直しを開いた時点の行数を返します。出力件数には `Checked()` で得たスライスの長さを使います。
+
 ## 対話アプリを書く
 
 [カウンター](../bindings/go/cmd/counter/main.go) のように `tidal.App` を実装し、`tidal.RunCLI(&model, tidal.Options{})` を呼びます。`RunCLI` は実行中だけ割り込み、SIGTERM、SIGHUP の通知を受け取り、対応する環境でコンテキストをキャンセルします。呼び出し元ですでにシグナルを処理している場合は、そのコンテキストを `RunContext` に渡します。

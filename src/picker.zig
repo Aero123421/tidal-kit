@@ -495,6 +495,15 @@ pub const Picker = struct {
     }
 };
 
+/// Rebuild the borrowed match buffer after a temporary review. Keep the
+/// editor, any pending input and the original position in the search list.
+pub fn restoreSearch(p: *Picker, selection: widgets.Selection) void {
+    const rejected = p.rejected;
+    p.filter();
+    p.selection = selection;
+    p.rejected = rejected;
+}
+
 /// Shared with MultiPicker and the layout recorder. A headless picker
 /// starts with .any even though its area is empty. A painted Grow
 /// placeholder uses .only with an empty area and must block confirmation.
@@ -648,9 +657,20 @@ pub const Appearance = struct {
             c.put(query_width, 0, '│', divider);
             break :blk c.view(.{ .x = query_width + 1, .w = c.w - query_width - 1, .h = 1 });
         } else c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
+        look.drawList(self, list, field, compact, ctx, paint);
+    }
+
+    /// Share the same clipping, row selection and pointer targets when
+    /// the host replaces the query field with a read-only heading.
+    pub fn drawList(look: *const Appearance, self: *Picker, list: core.Canvas, field: ?core.Canvas, compact: bool, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Picker.Row) void) void {
+        const theme = look.theme;
         const scroll = needsScrollbar(list.w, list.h, self.count);
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, look.focused or look.retain_query);
+        const area = core.Rect{ .x = list.ox, .y = list.oy, .w = width, .h = list.h };
+        if (field) |query_field|
+            self.beginRowsWithQuery(area, query_field, look.focused or look.retain_query)
+        else
+            self.beginRows(area);
         if (list.h == 0 or width == 0) return;
         if (compact) self.painted.confirmation = .{ .only = self.selected() };
         if (self.count == 0) {

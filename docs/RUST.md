@@ -164,6 +164,12 @@ fn main() -> tidal_kit::Result<()> {
 
 `pick` は `Result<Option<usize>>` を返します。確定時の `Ok(Some(i))` の `i` は元の配列の 0 始まりの位置です。Esc、Ctrl+C、入力終了では `Ok(None)` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までで、項目内の NUL は使えません。検索語は UTF-8 で 4,096 バイトまでです。画面に埋め込む `Picker` の検索語は 1,024 バイトまでです。
 
+### 検索で隠れたチェックを見直す
+
+このチェックアウトのクレートとネイティブライブラリを組み合わせてください。配布版 v2.0.0 では使えません。[choose](../bindings/rust/examples/choose.rs) の `--multi` では、Tab で 1 件選び、別の項目を検索してから F3 を押すと、検索で隠れた項目も入力順に並びます。F2 でチェックを外し、同じ行でもう一度押すと戻せます。全件を外すと Enter は確定しません。
+
+画面に埋め込む場合は、初期化時に `MultiPicker` の `picker.set_review_enabled(true)?` を呼ぶと F3 が有効になります。`picker.reviewing()` が真の間は Esc をアプリの終了処理より先に `picker.handle(event)` へ渡します。Esc または F3 で変更を保ったまま元の検索に戻ります。`MultiPickResult::Changed` で再描画してください。画面を切り替えた直後は、再描画まで Enter とクリックが無効です。見直し中の `count()` は開いた時点の行数です。出力件数は `picker.checked()?.len()` で確認できます。
+
 ### 追加される項目を絞り込む
 
 候補が増える一覧には、1 行入力の `Field`、検索用の `FilterIndex`、表示範囲を管理する `VirtualList` を組み合わせます。[ジョブ検索の例](../bindings/rust/README.md#filter-a-growing-list) で `café` と入力すると `CAFÉ` を含む項目が表示されます。下矢印で選択してから F5 を押すと、選択を保ったまま 1 万件を追加できます。

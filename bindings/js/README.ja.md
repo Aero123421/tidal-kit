@@ -362,10 +362,11 @@ ui.destroy();
 ```
 
 - `multiple` を省略すると、Enter で `{ type: "chosen", index }` が返ります。複数選択では F2 またはクリックで 1 件、Ctrl+T で検索結果全体のチェックを切り替えます。Shift+上下で範囲を広げ、Space で空白を入力します。Enter で非表示の項目も含めて元の順序で確定します。チェックが 0 件なら現在の項目を選びます。
+- 検索で隠れた項目も確定前に見直すには、複数選択のピッカーを作った直後に `ports.setReviewEnabled(true)` を呼びます。チェックが 1 件以上あれば **F3** でチェック済みの項目を元の順序で表示できます。**F2** でその行を残したままチェックを外したり戻したりできます。見直し中は 0 件で Enter を押しても確定しません。**Esc** または **F3** で変更を保って検索に戻り、検索語、カーソル、スクロール位置が復元されます。切り替え後は再描画してから Enter やクリックを受け付けます。見直し中かどうかは `ports.reviewing` で確認できます。旧 Wasm では `false` になり、有効化すると例外が発生します。
 - `ports.confirmation` で、選択を変えずに Enter の結果を確認できます。`"current"`（現在の行）と `"checked"`（検索結果が 0 件でも既存のチェックを確定）では `ports.canConfirm` が真になります。フォーカス、無効状態、アプリ側の検証は別途考慮してください。
 - リサイズや古い表示へのクリックで `"stale"` になったら再描画します。`"tooSmall"` ならピッカーの表示領域、`"unreadable"` なら選択行のラベルの表示幅を広げます。`"noMatches"` や `"rejected"` なら検索語を編集してください。`"pendingPaste"` は貼り付け中です。
 - `ui.draw(view(ports, { id: "ports" }), { focus, recorder })` では、ピッカーの描画時点の状態を `ViewRecord.confirmation` に記録します。ラベルや検索語は記録しません。旧 Wasm で `ports.supportsConfirmation` が偽の場合、この項目は省略され、両 getter は例外を投げます。`handle` は引き続き使えます。
-- フォームでは `Focus` と `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` を組み合わせます。単一選択では `ports.selected` を読みます。Tab はフォーカスを移し、Esc はダイアログに渡ります。複数選択で `handle` に Tab または Shift+Tab を直接渡すと、チェックを切り替えて次または前の項目に移ります。
+- フォームでは `Focus` と `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` を組み合わせます。単一選択では `ports.selected` を読みます。Tab はフォーカスを移します。Esc は見直し中なら検索に戻り、検索中ならダイアログに渡ります。複数選択の検索中に `handle` に Tab または Shift+Tab を直接渡すと、チェックを切り替えて次または前の項目に移ります。
 - 入力後に再描画し、`chosen`、`confirmed` または `onActivate` でのみ確定します。編集の拒否や貼り付けの切り詰めがあると、復旧するまで Enter で確定できません。`reset()` は検索語とチェックを消します。ピッカーを交換するときは `destroy()` を呼びます。残りは画面が解放します。
 - ラベルは最大 131,072 件、各項目の区切り 1 バイトを含めて UTF-8 で 16 MiB までです。ラベルに NUL は使えません。検索語は UTF-8 で 1,024 バイトまでです。
 

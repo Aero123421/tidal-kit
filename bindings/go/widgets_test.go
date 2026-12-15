@@ -1078,3 +1078,82 @@ func TestMultiPickerConfirmation(t *testing.T) {
 		t.Fatal(indices, err)
 	}
 }
+
+func TestMultiPickerReview(t *testing.T) {
+	s := surface(t)
+	p, err := NewMultiPicker([]string{"docs", "build", "docs"})
+	check(t, err)
+	defer p.Close()
+	alias := *p
+	wantReview := func(want bool) {
+		t.Helper()
+		if got, err := alias.Reviewing(); err != nil || got != want {
+			t.Fatalf("reviewing=%t, want %t, err=%v", got, want, err)
+		}
+	}
+	press := func(code KeyCode, want PickKind) {
+		t.Helper()
+		if r := sendEvent(t, p, Event{Kind: Key, Code: code}); r.Kind != want {
+			t.Fatalf("key %d: got %v, want %v", code, r, want)
+		}
+	}
+	check(t, p.SetChecked(2, true))
+	check(t, p.SetChecked(0, true))
+	sendEvent(t, p, Event{Kind: Key, Rune: 'b'})
+	check(t, p.Draw(s, s.Area(), true, DefaultTheme()))
+	press(F3, PickIgnored)
+	wantReview(false)
+	check(t, alias.SetReviewEnabled(true))
+	press(F3, PickChanged)
+	wantReview(true)
+	wantConfirmation(t, p, ConfirmStale)
+	press(Enter, PickIgnored)
+	check(t, p.DrawStyled(s, s.Area(), StateFocused, DesignSystem{}))
+	if text, err := s.Snapshot(); err != nil || !strings.Contains(text, "Review") {
+		t.Fatal(text, err)
+	}
+	press(F2, PickChanged)
+	if i, ok, err := p.Selected(); err != nil || !ok || i != 0 {
+		t.Fatal(i, ok, err)
+	}
+	press(Escape, PickChanged)
+	wantReview(false)
+	if query, err := p.Query(); err != nil || query != "b" {
+		t.Fatal(query, err)
+	}
+	if i, ok, err := p.Selected(); err != nil || !ok || i != 1 {
+		t.Fatal(i, ok, err)
+	}
+	press(Enter, PickIgnored)
+	check(t, p.Draw(s, s.Area(), true, DefaultTheme()))
+	press(Enter, PickConfirmed)
+	if chosen, err := p.Checked(); err != nil || !reflect.DeepEqual(chosen, []uint32{2}) {
+		t.Fatal(chosen, err)
+	}
+	press(F3, PickChanged)
+	check(t, p.SetChecked(2, true))
+	wantReview(true)
+	check(t, p.SetReviewEnabled(false))
+	wantReview(false)
+	press(Enter, PickIgnored)
+}
+
+func TestPickerReviewErrors(t *testing.T) {
+	wantError := func(p *Picker, want error) {
+		t.Helper()
+		if err := p.SetReviewEnabled(true); err != want {
+			t.Fatal(err)
+		}
+		if open, err := p.Reviewing(); err != want || open {
+			t.Fatal(open, err)
+		}
+	}
+	wantError(newTestPicker(t, []string{"docs"}), ErrRange)
+	wantError(nil, ErrPickerClosed)
+	wantError(&Picker{}, ErrPickerClosed)
+	p, err := NewMultiPicker(nil)
+	check(t, err)
+	alias := *p
+	check(t, p.Close())
+	wantError(&alias, ErrPickerClosed)
+}

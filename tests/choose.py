@@ -63,7 +63,7 @@ os.execv(sys.argv[2], sys.argv[2:])
 
 class Choose(unittest.TestCase):
     def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=(), tiny=False,
-                 hints=None):
+                 hints=None, steps=()):
         master, slave = pty.openpty()
         try:
             def resize(rows, cols):
@@ -125,6 +125,9 @@ class Choose(unittest.TestCase):
                         if rejected is not None:
                             os.write(master, b"\x1b[200~" + rejected + b"\x1b[201~\r")
                             wait_for(b"Input rejected")
+                        for sequence, marker in steps:
+                            self.assertEqual(os.write(master, sequence), len(sequence))
+                            wait_for(marker)
                         sent = 0
                         while sent < len(keys):
                             sent += os.write(master, keys[sent:])
@@ -266,6 +269,24 @@ class Choose(unittest.TestCase):
                     else:
                         colors = {pair for code in sgr for pair in re.findall(rb"(?:^|;)([34]8);([25]);", code)}
                         self.assertEqual(colors, {(b"38", mode), (b"48", mode)})
+
+    def test_review_checks_across_filters(self):
+        data = b"src/design.zig\nsrc/picker.zig\nsrc/view.zig\n"
+        f2, f3 = b"\x1bOQ", b"\x1bOR"
+        for name, exe in clients.items():
+            with self.subTest(client=name):
+                # Move back to the saved filter, check it and review the two
+                # paths in source order. Restore only the second after clearing.
+                self.exercise(exe, data, f2 + b"\r", b"src/picker.zig\n", args=("--multi",),
+                              hints={"NO_COLOR": "1"}, steps=(
+                                  (b"picker\t\x15design", b"1 hidden"),
+                                  (f3, b"1/1"),
+                                  (f3, b"1 hidden"),
+                                  (f2 + f3, b"1/2"),
+                                  (f2 + b"\x1b[B" + f2, b"None checked"),
+                              ))
+                self.exercise(exe, data, b"\x1b", args=("--multi",),
+                              steps=((b"\t" + f3, b"1/1"), (b"\x1b", b"Filter")))
 
     def test_multi_selection(self):
         tokyo = " 東京 \n".encode()

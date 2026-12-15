@@ -6,10 +6,18 @@ use tidal_kit::{pick_many_standalone, pick_standalone, TerminalOptions};
 fn choose() -> Result<(), Box<dyn std::error::Error>> {
     const MAX: usize = 256 * 1024;
     let mut args = std::env::args_os().skip(1);
+    let usage = "usage: choose [--multi] < lines.txt";
     let multi = match (args.next(), args.next()) {
+        (Some(flag), None) if flag == "--help" || flag == "-h" => {
+            let help =
+                "--multi  Tab checks a row, Ctrl+T toggles matches, Enter prints in input order.
+         F3 reviews checks. F2 removes or restores a row. Esc returns to search.";
+            writeln!(io::stdout().lock(), "{usage}\n{help}")?;
+            return Ok(());
+        }
         (None, None) => false,
         (Some(flag), None) if flag == "--multi" => true,
-        _ => return Err("usage: choose [--multi]".into()),
+        _ => return Err(usage.into()),
     };
     let stdin = io::stdin();
     if stdin.is_terminal() {

@@ -743,3 +743,75 @@ fn checklist_confirmation_includes_hidden_checks_without_toggling() -> Result<()
     assert_eq!(p.checked()?, [0]);
     Ok(())
 }
+
+#[test]
+fn checklist_review_is_opt_in_and_restores_filtered_search() -> Result<()> {
+    use tidal_kit::{DesignState, DesignSystem, PickConfirmation};
+    use MultiPickResult::*;
+    let mut ui = Tidal::new(40, 6)?;
+    let area = ui.area();
+    let mut p = MultiPicker::new(&["docs", "build", "docs"])?;
+    let review = key(Key::Function(3));
+    let enter = key(Key::Enter);
+    p.set_checked(2, true)?;
+    p.set_checked(0, true)?;
+    assert_eq!(p.handle(key(Key::Character('b'))), Changed);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.handle(review), Ignored);
+    assert!(!p.reviewing());
+    p.set_review_enabled(true)?;
+    assert_eq!(p.handle(review), Changed);
+    assert!(p.reviewing());
+    assert_eq!(p.confirmation(), PickConfirmation::Stale);
+    assert_eq!(p.handle(enter), Ignored);
+    p.draw_styled(
+        &mut ui,
+        area,
+        DesignState::FOCUSED,
+        &DesignSystem::default(),
+    )?;
+    assert!(ui.snapshot()?.contains("Review"));
+    assert_eq!((p.count(), p.selected()), (2, Some(0)));
+    assert_eq!(p.handle(key(Key::Function(2))), Changed);
+    assert_eq!(p.checked()?, [2]);
+    assert_eq!(p.selected(), Some(0));
+    assert_eq!(p.handle(key(Key::Escape)), Changed);
+    assert!(!p.reviewing());
+    assert_eq!(p.query(), "b");
+    assert_eq!((p.count(), p.selected()), (1, Some(1)));
+    assert_eq!(p.handle(enter), Ignored);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.handle(enter), Confirmed);
+    assert_eq!(p.checked()?, [2]);
+    Ok(())
+}
+
+#[test]
+fn empty_review_never_confirms_the_highlighted_row() -> Result<()> {
+    use MultiPickResult::*;
+    let mut ui = Tidal::new(24, 6)?;
+    let mut p = MultiPicker::new(&["docs"])?;
+    let area = ui.area();
+    let review = key(Key::Function(3));
+    p.set_review_enabled(true)?;
+    assert_eq!(p.handle(review), Ignored);
+    p.set_checked(0, true)?;
+    assert_eq!(p.handle(review), Changed);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.handle(key(Key::Function(2))), Changed);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert!(!p.can_confirm());
+    assert_eq!(p.handle(key(Key::Enter)), Ignored);
+    assert!(p.checked()?.is_empty());
+    p.set_checked(0, false)?;
+    assert!(p.reviewing());
+    p.set_checked(0, true)?;
+    assert!(!p.reviewing());
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.handle(review), Changed);
+    p.set_review_enabled(false)?;
+    assert!(!p.reviewing());
+    assert_eq!(p.handle(key(Key::Enter)), Ignored);
+    assert_eq!(p.checked()?, [0]);
+    Ok(())
+}

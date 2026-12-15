@@ -552,7 +552,13 @@ Use `pick_many(&labels)?` for a full-screen checklist. It returns `Some(Vec<usiz
 
 To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and forward events to `handle`. Tab toggles and advances. Shift+Tab toggles and moves back. When `FocusRouter` uses Tab for traversal, use F2 or a left click to toggle a row. Shift+Up/Down or Shift+click extends a range. Space stays part of the search. Ctrl+T checks all matches or clears them if all matches are already checked.
 
-`selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
+`selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. In search, Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
+
+### Review hidden checks with F3
+
+**Checkout only.** Use the matching native library. The v2.0.0 download lacks review. In `choose --multi`, check **docs**, type `test`, then press F3 to see **docs** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
+
+Embedded lists leave F3 to your app. Call `picker.set_review_enabled(true)?` once on a `MultiPicker` to opt in. While `picker.reviewing()` is true, pass Esc to the picker before handling app shortcuts. Redraw on `MultiPickResult::Changed`. Enter and clicks wait for the first draw after either transition. During review, `count()` stays at the opening row count. Use `checked()?.len()` for the current output count.
 
 ### Check what Enter would accept
 

@@ -802,7 +802,8 @@ impl MultiPicker {
         self.picker.selected()
     }
 
-    /// Number of rows matching the query, including unchecked matches.
+    /// Number of search matches, or the number of rows when review opened.
+    /// In review, unchecking a row leaves it in place for undo.
     pub fn count(&self) -> usize {
         self.picker.count()
     }
@@ -828,7 +829,30 @@ impl MultiPicker {
         }
     }
 
-    /// Set a check by original index. Repeating the same setting succeeds.
+    /// Let F3 review checked rows in input order, including hidden matches.
+    /// Off by default so the host can use F3. F2 removes or restores a check.
+    /// Esc, F3 or disabling review returns to search with the edits intact.
+    /// Redraw after switching views. Until then Enter and clicks are ignored.
+    pub fn set_review_enabled(&mut self, enabled: bool) -> Result<()> {
+        // SAFETY: exclusive access to a live multi-picker and a boolean flag.
+        if unsafe {
+            ffi::tidal_picker_set_review_enabled(self.picker.handle.as_ptr(), enabled.into())
+        } == 1
+        {
+            Ok(())
+        } else {
+            Err(Error::WrongAbi)
+        }
+    }
+
+    /// Whether the checked rows are open. Route Esc here before closing the host.
+    pub fn reviewing(&self) -> bool {
+        // SAFETY: read-only query on a live multi-picker.
+        unsafe { ffi::tidal_picker_reviewing(self.picker.handle.as_ptr()) == 1 }
+    }
+
+    /// Set a check by original index. A change returns to search.
+    /// Repeating the same setting leaves the view unchanged.
     pub fn set_checked(&mut self, index: usize, checked: bool) -> Result<()> {
         let index = u32::try_from(index).map_err(|_| Error::InvalidLabels)?;
         // SAFETY: exclusive access to the picker. Native code checks the index.

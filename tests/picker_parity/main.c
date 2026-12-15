@@ -27,13 +27,24 @@ int main(void) {
         {TIDAL_KEY, TIDAL_KEY_DOWN, 0, TIDAL_SHIFT, 0, 0},
         {TIDAL_KEY, TIDAL_KEY_UP, 0, TIDAL_SHIFT, 0, 0},
         {TIDAL_KEY, TIDAL_KEY_CHAR, 0x6a4b, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_F3, 0, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_F2, 0, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_DOWN, 0, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_ESCAPE, 0, 0, 0, 0},
         {TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0},
     };
     for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
         uint32_t words[6], checked[6];
         for (int j = 0; j < 6; ++j) words[j] = tidal_read_word(&steps[i][j]);
+        if (steps[i][1] == TIDAL_KEY_F3) {
+            CHECK(!tidal_picker_reviewing(p));
+            CHECK(!tidal_picker_set_review_enabled(p, 2));
+            CHECK(tidal_picker_set_review_enabled(p, 1));
+        }
         uint32_t expected = steps[i][1] == TIDAL_KEY_ENTER ? TIDAL_PICK_CONFIRMED : TIDAL_PICK_CHANGED;
         CHECK(tidal_picker_event(p, words) == expected);
+        if (steps[i][1] == TIDAL_KEY_F3) CHECK(tidal_picker_reviewing(p));
+        if (steps[i][1] == TIDAL_KEY_ESCAPE) CHECK(!tidal_picker_reviewing(p));
         CHECK(tidal_picker_draw(p, ui, &area, 1, NULL));
         CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CHECKED);
         uint32_t count = tidal_picker_checked(p, checked, 6);

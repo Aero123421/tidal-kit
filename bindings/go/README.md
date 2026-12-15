@@ -237,8 +237,8 @@ Tab checks or unchecks a row and advances. Shift+Tab moves back as it
 toggles. F2 toggles in place. Type to filter, including spaces. Ctrl+T
 checks every match, or clears them when all matches are checked. Hidden
 checks survive filtering. Enter prints the checked lines in input order,
-including duplicates. With no checks, Enter prints the current row.
-Esc cancels without output.
+including duplicates. In search, Enter prints the current row if nothing is
+checked. Esc cancels without output.
 
 `indices, err := tidal.PickMany(labels)` returns zero-based indices into
 `labels`. Use `PickManyCLI(labels, term)` in a standalone command or
@@ -252,6 +252,12 @@ toggles a row, and Shift+Up or Shift+Down extends the range. Use
 `SetChecked(i, true)` to preselect an original row. On `PickConfirmed`,
 read `indices, err := picker.Checked()`.
 `Selected()` tracks the preview row separately. `Reset()` clears all checks.
+
+### Review hidden checks with F3
+
+**Checkout only.** Use the matching header and library. The v2.0.0 download lacks review. In `choose --multi`, check **build**, type `test`, then press F3 to see **build** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
+
+Embedded lists leave F3 to your app. After `NewMultiPicker`, opt in with `if err := p.SetReviewEnabled(true); err != nil { return err }`. Check `open, err := p.Reviewing()` before intercepting Esc. While open, forward Esc to the picker. Both methods return `ErrRange` on a single picker. Redraw on `PickChanged`. Enter and clicks wait for the first draw after either transition. During review, `Count()` stays at the opening row count. Use the length of the slice returned by `Checked()` for the current output count.
 
 ### Check what Enter would accept
 

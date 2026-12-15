@@ -35,6 +35,7 @@ const usage =
     \\  --read0         Read NUL-separated bytes. Escape names for display.
     \\  --print0        Write original records with NUL to a pipe or file only.
     \\  --multi         Tab checks and advances. Shift+Tab checks and goes back.
+    \\                  F3 reviews all checks. F2 removes or restores. Esc goes back.
     \\                  Ctrl+T toggles all matches. Enter writes checked records
     \\                  in input order, or the current record if none are checked.
     \\  --filter QUERY  Print matching records in order without a terminal.
@@ -110,7 +111,10 @@ fn choose(opts: Options) !u8 {
             .{ .multi = try ui.MultiPicker.fromPicker(base, &checks) }
         else
             .{ .single = base } };
-        if (opts.multi) model.picker.multi.tab_hint = true;
+        if (opts.multi) {
+            model.picker.multi.tab_hint = true;
+            model.picker.multi.review_enabled = true;
+        }
         try ui.run(allocator, &model, .{
             .focused_input = true,
             .terminal = .{

@@ -41,7 +41,18 @@ for path in sys.stdin.buffer.read().split(b"\0"):
 1. Type `src/picker.zig`. Press **Tab** to check the source file. With several matches, Tab also moves down. **Shift+Tab** toggles and moves up. **F2** toggles in place.
 2. Press **Ctrl+U** to clear the query. Search for `choose.py`. The footer counts every check, including any hidden by the search.
 3. Press **Ctrl+T** to check every match. A second press clears those matches. Checks outside the filter stay as they were.
-4. Press **Enter** to emit the checked records in original input order, including hidden ones. If nothing is checked, Enter takes the current row. Esc cancels the whole selection.
+4. Press **Enter** to write both paths in input order. If you have no checks, Enter takes the highlighted path. **Esc** in search cancels the whole selection.
+
+### Review the output before writing it
+
+In a build from this checkout, press **F3** after step 3 to see exactly what Enter will write, even when the current search has no matches. The list opens on the highlighted item if it is checked. Otherwise it starts at the first checked item. This extra step is optional.
+
+- **F2** removes an item. It stays in place with an empty box so a second F2 can restore it. The position at the top counts the rows you opened. **Enter 2** at the bottom means two records will go to stdout.
+- **↑↓**, **Home**, **End** and **PgUp/PgDn** move through the list. **←→** scrolls a long name on the current row. Only its escaped display label moves.
+- **Enter** writes the remaining checks. When the last check is gone, Enter does nothing. Restore an item with F2 or return to search.
+- **Esc** or **F3** returns to the same query, caret and list position with your changes intact. Press Esc again to cancel.
+
+The Go and Rust examples and Python’s `pick_many()` support review with the matching native library. v2.0.0 predates it.
 
 **Shift+Up/Down** extends a range. Reverse direction to shrink it and restore the previous checks. Embedded pickers also accept clicks and Shift+click. Inline prompts leave mouse tracking off. Space remains searchable text. `--multi` and `--filter` are mutually exclusive.
 
@@ -123,6 +134,21 @@ All indices below refer to the original list and start at zero. Read the checked
 | [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
 | [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
 | [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |
+
+### Let an embedded picker use F3
+
+Embedded multi-pickers leave F3 to the app by default. Enable review if the picker owns that key. Route Esc to an open review before dismissing a parent dialog. Redraw after entering or leaving review. Until then the picker ignores clicks and Enter.
+
+| Host | Enable review | Is it open? |
+| --- | --- | --- |
+| Zig | `picker.setReviewEnabled(true)` | `picker.reviewing()` |
+| Rust | `picker.set_review_enabled(true)?` | `picker.reviewing()` |
+| Go | `err := picker.SetReviewEnabled(true)` | `open, err := picker.Reviewing()` |
+| Python | `picker.set_review_enabled(True)` | `picker.reviewing` |
+| JavaScript and TypeScript | `picker.setReviewEnabled(true)` | `picker.reviewing` |
+| C | `tidal_picker_set_review_enabled(p, 1)` | `tidal_picker_reviewing(p)` |
+
+While open, the count includes removed rows. The selected index still addresses the original input. Changing a check from application code or disabling review restores search. On entry, the Zig controller reuses its match buffer. On return, it reruns the saved query against the same labels.
 
 ### Explain why Enter is unavailable
 

@@ -1230,6 +1230,16 @@ tidal_picker *tidal_picker_create_multi(const uint8_t *labels, uint32_t length);
 uint32_t tidal_picker_checked(const tidal_picker *picker, uint32_t *out, uint32_t capacity);
 uint32_t tidal_picker_is_checked(const tidal_picker *picker, uint32_t index);
 uint32_t tidal_picker_set_checked(tidal_picker *picker, uint32_t index, uint32_t checked);
+/* Embedded multi-pickers leave F3 to the host by default. Enable it to
+ * review the checked indices in source order, including filtered-out rows.
+ * F2 removes or restores a check in place. Enter requires a nonempty set.
+ * F3, Esc or disabling review restores the search and keeps check edits.
+ * A programmatic change to the checked set returns to search as well.
+ * Redraw after switching views. Until then, clicks and Enter are ignored.
+ * Set returns 1 on success or 0 for NULL, single or enabled > 1.
+ * Reviewing returns 1 only while the list of checks is open. */
+uint32_t tidal_picker_set_review_enabled(tidal_picker *picker, uint32_t enabled);
+uint32_t tidal_picker_reviewing(const tidal_picker *picker);
 
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are

@@ -384,6 +384,8 @@ API(tidal_picker_create_multi, Picker, Bytes, U);
 API(tidal_picker_checked, U, const tidal_picker *, U *, U);
 API(tidal_picker_is_checked, U, const tidal_picker *, U);
 API(tidal_picker_set_checked, U, Picker, U, U);
+API(tidal_picker_set_review_enabled, U, Picker, U);
+API(tidal_picker_reviewing, U, const tidal_picker *);
 
 VALUE(sizeof(tidal_sample_range), 8);
 VALUE(sizeof(tidal_trace_plot), 32);

@@ -190,6 +190,18 @@ export fn tidal_picker_set_checked(handle: ?*OwnedPicker, index: u32, value: u32
     return @intFromBool(self.value.multi.setChecked(index, value == 1));
 }
 
+export fn tidal_picker_set_review_enabled(handle: ?*OwnedPicker, enabled: u32) u32 {
+    const self = handle orelse return 0;
+    if (self.value != .multi or enabled > 1) return 0;
+    self.value.multi.setReviewEnabled(enabled == 1);
+    return 1;
+}
+
+export fn tidal_picker_reviewing(handle: ?*const OwnedPicker) u32 {
+    const self = handle orelse return 0;
+    return @intFromBool(self.value == .multi and self.value.multi.reviewing());
+}
+
 fn dispatch(handle: *OwnedPicker, words: [6]u32) u32 {
     var v: [6]u32 = undefined;
     for (words, 0..) |word, i| v[i] = std.mem.nativeToLittle(u32, word);

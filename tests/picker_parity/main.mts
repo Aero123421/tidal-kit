@@ -15,6 +15,13 @@ export async function run(wasm = new Uint8Array()) {
     () => p.handle({ ...mods, type: "key", code: "down", shift: true }),
     () => p.handle({ ...mods, type: "key", code: "up", shift: true }),
     () => p.handle({ ...mods, type: "key", code: "char", text: "橋" }),
+    () => {
+      p.setReviewEnabled(true);
+      return p.handle({ ...mods, type: "key", code: "f3" });
+    },
+    () => p.handle({ ...mods, type: "key", code: "f2" }),
+    () => p.handle({ ...mods, type: "key", code: "down" }),
+    () => p.handle({ ...mods, type: "key", code: "escape" }),
     () => p.handle({ ...mods, type: "key", code: "enter" }),
   ];
   const frames = steps.flatMap((step, i) => {

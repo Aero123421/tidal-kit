@@ -679,6 +679,7 @@ type pickerState struct {
 	ptr    *C.tidal_picker
 	event  [6]C.uint32_t // Reuse under mu, including during paste.
 	labels int
+	multi  bool
 }
 
 // NewPicker copies 0..131072 UTF-8 labels into native memory. Embedded NUL
@@ -715,7 +716,7 @@ func newPicker(labels []string, multi bool) (*Picker, error) {
 	if ptr == nil {
 		return nil, ErrMemory
 	}
-	return &Picker{state: &pickerState{ptr: ptr, labels: len(labels)}}, nil
+	return &Picker{state: &pickerState{ptr: ptr, labels: len(labels), multi: multi}}, nil
 }
 
 func (p *Picker) acquire() (*pickerState, error) {
@@ -753,7 +754,8 @@ func (p *Picker) Reset() error {
 	return nil
 }
 
-// Count returns the number of matching labels.
+// Count returns the number of search matches, or the number of rows when
+// review opened. In review, unchecking a row leaves it in place for undo.
 func (p *Picker) Count() (int, error) {
 	st, err := p.acquire()
 	if err != nil {
@@ -876,8 +878,40 @@ func (p *Picker) IsChecked(index int) (bool, error) {
 	return v == 1, nil
 }
 
+// SetReviewEnabled lets F3 review all checked rows in input order, including
+// hidden matches. Off by default, so the host can use F3. F2 removes or restores
+// a check. Esc, F3 or disabling review returns to search and keeps the edits.
+// Redraw after switching views. Until then Enter and clicks are ignored.
+// A single picker returns ErrRange.
+func (p *Picker) SetReviewEnabled(enabled bool) error {
+	st, err := p.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_picker_set_review_enabled(st.ptr, flag(enabled)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// Reviewing reports whether the checked rows are open. Route Esc here before
+// closing the host. A single picker returns ErrRange.
+func (p *Picker) Reviewing() (bool, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if !st.multi {
+		return false, ErrRange
+	}
+	return C.tidal_picker_reviewing(st.ptr) == 1, nil
+}
+
 // SetChecked sets or clears a check by original zero-based index, even if
-// filtered out. A single picker or an invalid index returns ErrRange.
+// filtered out. A change returns to search. Repeating the same setting leaves
+// the view unchanged. A single picker or an invalid index returns ErrRange.
 func (p *Picker) SetChecked(index int, checked bool) error {
 	st, err := p.acquire()
 	if err != nil {

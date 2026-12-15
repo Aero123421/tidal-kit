@@ -3401,11 +3401,19 @@ export class Focus {
     if (event.type === "key" && noMods(event)) {
       // A slider grab is a reversible preview. Escape cancels only the
       // preview first. Tab also cancels when the slider is the sole target.
-      const slider = this.#capture?.target.node.painter;
-      if (slider instanceof Slider && (event.code === "tab" || event.code === "escape")) {
-        const preview = slider.dragging;
+      const captured = this.#capture?.target.node.painter;
+      if (captured instanceof Slider && (event.code === "tab" || event.code === "escape")) {
+        const preview = captured.dragging;
         this.#cancelPointer();
         if (preview && event.code === "escape") return true;
+      }
+      // Escape returns to search even if a review row is still held.
+      // Cancellation callbacks may replace the focused control.
+      if (event.code === "escape" && !event.shift && captured instanceof Picker &&
+          this.#capture.target === this.#active && captured.reviewing) {
+        const active = this.#active;
+        this.#cancelPointer();
+        if (active !== this.#active || this.#pending || this.#stale() || lastBlur !== this.#lastBlur) return true;
       }
       if (!this.#active && this.#nodes.length && (event.code === "enter" || (event.code === "char" && event.text === " "))) return true;
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
@@ -3519,8 +3527,8 @@ export class Focus {
           const before = editor && event.type === "key" && event.code === "escape" ? painter.state : undefined;
           const result = handleView(current.node, event);
           if (painter instanceof Picker) {
-            // Only the picker may authorize Enter. Escape belongs to the
-            // enclosing modal or app, and Tab still traverses controls.
+            // Only the picker may authorize Enter. Escape bubbles from
+            // search, but returning from review consumes it as a change.
             if (result.type === "chosen" || result.type === "confirmed")
               syncResult(o.onActivate?.(), "onActivate");
             handled = result.type !== "cancelled" && (result.type !== "ignored" ||

@@ -31,9 +31,16 @@ func main() {
 		{Kind: ui.Key, Code: ui.Down, Mods: ui.Shift},
 		{Kind: ui.Key, Code: ui.Up, Mods: ui.Shift},
 		{Kind: ui.Key, Code: ui.Char, Rune: '橋'},
+		{Kind: ui.Key, Code: ui.F3},
+		{Kind: ui.Key, Code: ui.F2},
+		{Kind: ui.Key, Code: ui.Down},
+		{Kind: ui.Key, Code: ui.Escape},
 		{Kind: ui.Key, Code: ui.Enter},
 	}
 	for _, event := range steps {
+		if event.Code == ui.F3 {
+			check(p.SetReviewEnabled(true))
+		}
 		expected := ui.PickChanged
 		if event.Code == ui.Enter {
 			expected = ui.PickConfirmed
