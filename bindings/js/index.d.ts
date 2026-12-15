@@ -1181,6 +1181,8 @@ export declare class DiffView implements ViewController {
   private constructor();
   readonly info: DiffInfo;
   readonly selectedRow: DiffRow | null;
+  /** Zero-based row opposite the selection in a split replacement, or null. */
+  readonly pairedIndex: number | null;
   /** Copy a unified row without moving. Returns null outside the patch. */
   row(index: number): DiffRow | null;
   setSplit(enabled: boolean): void;

@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use tidal_kit::{DiffRowKind, DiffView, Rect, Tidal};
+use tidal_kit::{DiffRowKind, DiffView, Event, Key, Rect, Tidal};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut screen = Tidal::new(85, 6)?;
@@ -11,13 +11,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(view.find("LAST", false)?);
     assert!(!view.select_at(43, 3) && !view.select_at(10, 4));
     let mut out = io::stdout().lock();
-    for x in [Some(10), Some(65), None] {
-        assert!(match x {
-            Some(column) => view.select_at(column, 3),
-            None => view.find("LAST", false)?,
+    for step in 0..5 {
+        assert!(match step {
+            0 => view.select_at(10, 3),
+            1 => view.select_at(65, 3),
+            2 | 3 => view.handle(Event::Key {
+                key: Key::Character('t'),
+                mods: Default::default()
+            })?,
+            _ => view.find("LAST", false)?,
         });
         view.draw_dusk(&mut screen, area)?;
         let row = view.row(view.info()?.selected.unwrap()).unwrap();
+        assert_eq!(view.paired_index(), (step < 4).then(|| 3 - row.index));
         let kind = match row.kind {
             DiffRowKind::Removed => "removed",
             DiffRowKind::Added => "added",

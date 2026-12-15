@@ -10,12 +10,14 @@ export async function run(wasm = new Uint8Array()) {
     draw();
     if (!diff.find("LAST") || diff.selectAt(43, 3) || diff.selectAt(10, 4))
       throw new Error("Unexpected selection");
-    return [10, 65, null].flatMap(x => {
-      if (!(x === null ? diff.find("LAST") : diff.selectAt(x, 3)))
-        throw new Error("Expected a selection");
+    const toggle = () => diff.handle({ type: "key", code: "char", text: "t", shift: false, ctrl: false, alt: false });
+    const steps = [() => diff.selectAt(10, 3), () => diff.selectAt(65, 3), toggle, toggle, () => diff.find("LAST")];
+    return steps.flatMap((act, step) => {
+      if (!act()) throw new Error("Expected a selection");
       draw();
       const row = diff.selectedRow;
       if (!row || row.index !== diff.info.selected) throw new Error("Missing selection");
+      if (diff.pairedIndex !== (step < 4 ? 3 - row.index : null)) throw new Error("Unexpected pair");
       const meta = [row.index, row.hunk, row.kind, row.oldLine ?? 0, row.newLine ?? 0,
                     row.path, row.text];
       return [meta.join("|"), ui.snapshot(), ui.render().slice()];

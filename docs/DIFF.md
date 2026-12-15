@@ -57,6 +57,7 @@ The heading follows the selected row's hunk and file. The left and right numbers
 | Key | Action |
 | --- | --- |
 | s | Switch between split and unified views at 72 columns or wider |
+| t | Select the other side of a paired replacement in this checkout |
 | ↓ / j, ↑ / k | Move one row |
 | Page Down, Page Up | Move one visible page |
 | ←, → | Pan the visible source left or right by up to eight columns |
@@ -109,7 +110,7 @@ On light paper use `ui.diff.Theme.fromBase(ui.widgets.Theme.highContrastLight)`.
 
 The [inline comparison](../src/diff_spans.zig) aligns short runs of words, punctuation and wide glyphs. It marks changed whitespace with `·` for spaces and `→` for tabs when the changed span consists only of whitespace. Normal spaces stay blank. Oversized or unrelated pairs keep the line tint. The limits per side are 1,024 bytes, 96 tokens and 16 changed spans. The syntax pass treats unknown extensions and lines over 4,096 bytes as plain text. Each line starts fresh, so multiline strings and comments can look different from a full parser.
 
-On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and request a redraw on `true`. Coordinates are absolute, including inside a clipped pane. A click uses the rows on screen, including after a search but before the next redraw. In a split pair the left side selects the deletion and the right selects the addition. The divider and empty half of an unpaired change do nothing. An actual blank source line is still selectable. If you hide the view without drawing it, call `view.invalidatePointer()` to discard its click targets.
+On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and request a redraw on `true`. Coordinates are absolute, including inside a clipped pane. A click uses the rows on screen, including after a search but before the next redraw. In a split pair the left side selects the deletion and the right selects the addition. Press **t** to switch sides on the current replacement without changing the horizontal scroll. The `>` marker follows the selected source row. Moving vertically keeps that side, even across lines with just one possible selection. The divider and empty half of an unpaired change do nothing. An actual blank source line is still selectable. If you hide the view without drawing it, call `view.invalidatePointer()` to discard its click targets.
 
 The overview combines adjacent hunks into at most 16 groups and uses a square-root scale. Clicking a group jumps to its first hunk. Use **n** or **p** for individual hunks. **Changes** also accepts mouse wheel scrolling.
 
@@ -134,6 +135,8 @@ The table describes this checkout. The published v2.0.0 SDK predates the new row
 - Original line numbers start at one. Deletions have only an old line, additions only a new line. Context has both. Headers and notes have neither. An absent line is zero in Zig, C and Go, and absent from the optional value in other bindings.
 - The text excludes the leading source marker and line ending. Headers and notes retain their prefixes. The path label comes from `+++`, or `---` for deletions, and defaults to `(patch)`. Both fields can contain controls and NUL. Render them as text, and resolve paths through the host's own file list.
 - C borrows both strings until `tidal_diff_destroy`. Use the byte lengths. Rust borrows from the view. Go, Python and JS return independent copies.
+
+To decide whether to offer a side switch, ask for the opposite row with Zig `pairedRow()`, C `tidal_diff_paired_row`, Rust `paired_index()`, Go `PairedIndex()`, Python `paired_index` or JS `pairedIndex`. The result is an index into the same unified rows, or an absent value outside a split replacement. Check the result explicitly. It can change after a resize.
 
 ### Jump to a row or search source text
 

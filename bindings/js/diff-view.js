@@ -101,6 +101,14 @@ export class DiffView {
     });
   }
 
+  get pairedIndex() {
+    const { wasm } = this.#open();
+    const lookup = wasm.tidal_diff_paired_row;
+    if (!lookup) throw new Error("DiffView.pairedIndex needs the matching tidal.wasm");
+    const result = lookup(this.#ptr);
+    return result ? result - 1 : null;
+  }
+
   get selectedRow() {
     const { selected } = this.info;
     return selected === null ? null : this.row(selected);

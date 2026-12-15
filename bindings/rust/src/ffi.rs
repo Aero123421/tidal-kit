@@ -932,6 +932,7 @@ extern "C" {
     pub fn tidal_diff_destroy(diff: Context);
     pub fn tidal_diff_set_split(diff: Context, enabled: u32) -> u32;
     pub fn tidal_diff_select_row(diff: Context, selected: u32) -> u32;
+    pub fn tidal_diff_paired_row(diff: Context) -> u32;
     pub fn tidal_diff_select_at(diff: Context, x: u32, y: u32) -> u32;
     pub fn tidal_diff_find(diff: Context, query: *const u8, length: u32, backwards: u32) -> u32;
     pub fn tidal_diff_clear_match(diff: Context);

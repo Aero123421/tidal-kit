@@ -28,12 +28,17 @@ func main() {
 	if !must(view.Find("LAST", false)) || must(view.SelectAt(43, 3)) || must(view.SelectAt(10, 4)) {
 		panic("unexpected selection")
 	}
-	for _, x := range []int{10, 65, -1} {
+	for step := 0; step < 5; step++ {
 		var hit bool
-		if x < 0 {
+		switch step {
+		case 0:
+			hit = must(view.SelectAt(10, 3))
+		case 1:
+			hit = must(view.SelectAt(65, 3))
+		case 2, 3:
+			hit = must(view.Handle(ui.Event{Kind: ui.Key, Code: ui.Char, Rune: 't'}))
+		default:
 			hit = must(view.Find("LAST", false))
-		} else {
-			hit = must(view.SelectAt(x, 3))
 		}
 		check(view.DrawDusk(screen, area))
 		info := must(view.Info())
@@ -41,6 +46,11 @@ func main() {
 		check(err)
 		if !hit || !ok || !info.HasSelection {
 			panic("missing selection")
+		}
+		other, paired, err := view.PairedIndex()
+		check(err)
+		if paired != (step < 4) || paired && other != 3-row.Index {
+			panic("unexpected pair")
 		}
 		kind := map[ui.DiffRowKind]string{ui.DiffRemoved: "removed", ui.DiffAdded: "added"}[row.Kind]
 		fmt.Printf("%d|%d|%s|%d|%d|%s|%s\x00%s\x00%s\x00", row.Index, row.Hunk, kind,

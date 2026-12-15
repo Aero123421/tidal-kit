@@ -4164,6 +4164,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("draw", u, p, p, p, p)
         bind("draw_dusk", u, p, p, p, optional=True)
         bind("get_row", u, p, u, p, optional=True)
+        bind("paired_row", u, p, optional=True)
         bind("get_info", u, p, p)
         return api
     if kind == "document":
@@ -5729,6 +5730,12 @@ class DiffView(_Widget):
         files, hunks, added, deleted, rows, selected, hunk, split, offset = out
         return DiffInfo(files, hunks, added, deleted, rows, selected - 1 if selected else None,
                         hunk - 1 if hunk else None, bool(split), offset)
+
+    @property
+    def paired_index(self) -> Optional[int]:
+        """Zero-based row opposite the selection in a split replacement, or None."""
+        target: int = self._api.paired_row(self._ctx)
+        return target - 1 if target else None
 
     def row(self, index: int) -> Optional[DiffRow]:
         """Copy a zero-based unified row without moving, even in split mode.

@@ -1271,6 +1271,10 @@ uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
  * selection resets the horizontal offset and highlight and returns 1.
  * Zero or an out-of-range row returns 0 without changing the view. */
 uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
+/* In a split replacement, return the one-based unified row on the other
+ * side. Otherwise return 0. Plain t switches sides and keeps the pan.
+ * Vertical moves remember this side across context lines and gaps. */
+uint32_t tidal_diff_paired_row(const tidal_diff *diff);
 /* Use absolute zero-based grid coordinates after either draw call. Returns
  * 1 for a row or Dusk overview hit (redraw), 0 before drawing or on a miss.
  * Clicks follow the last painted layout, even after a search. In a split

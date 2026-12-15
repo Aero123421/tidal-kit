@@ -4,7 +4,7 @@
 #endif
 #include <stdlib.h>
 #include <stdio.h>
-#include <tidal.h>
+#include <tidal_app.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "Diff parity failed at line %d: %s\n", __LINE__, #expr); \
@@ -24,14 +24,18 @@ int main(void) {
     CHECK(tidal_diff_draw_dusk(diff, ui, &area));
     CHECK(tidal_diff_find(diff, query, 4, 0) == 1);
     CHECK(!tidal_diff_select_at(diff, 43, 3) && !tidal_diff_select_at(diff, 10, 4));
-    const int columns[] = {10, 65, -1};
-    for (int i = 0; i < 3; ++i) {
-        if (columns[i] < 0) CHECK(tidal_diff_find(diff, query, 4, 0) == 1);
-        else CHECK(tidal_diff_select_at(diff, (uint32_t)columns[i], 3));
+    const uint32_t key[] = {TIDAL_KEY, TIDAL_KEY_CHAR, 't', 0, 0, 0};
+    uint32_t words[6];
+    for (int j = 0; j < 6; ++j) words[j] = tidal_read_word(&key[j]);
+    for (int i = 0; i < 5; ++i) {
+        if (i < 2) CHECK(tidal_diff_select_at(diff, i == 0 ? 10 : 65, 3));
+        else if (i < 4) CHECK(tidal_diff_event(diff, words) == 1);
+        else CHECK(tidal_diff_find(diff, query, 4, 0) == 1);
         CHECK(tidal_diff_draw_dusk(diff, ui, &area));
         tidal_diff_info info;
         tidal_diff_row row;
         CHECK(tidal_diff_get_info(diff, &info) && tidal_diff_get_row(diff, info.selected, &row));
+        CHECK(tidal_diff_paired_row(diff) == (i < 4 ? 5 - info.selected : 0));
         CHECK(row.kind == TIDAL_DIFF_REMOVED || row.kind == TIDAL_DIFF_ADDED);
         printf("%u|%u|%s|%u|%u|", info.selected - 1, row.hunk - 1,
                row.kind == TIDAL_DIFF_ADDED ? "added" : "removed", row.old_line, row.new_line);

@@ -114,6 +114,11 @@ export fn tidal_diff_select_row(handle: ?*OwnedDiff, selected: u32) u32 {
     return @intFromBool(selected != 0 and self.view.selectRow(selected - 1));
 }
 
+export fn tidal_diff_paired_row(handle: ?*const OwnedDiff) u32 {
+    const self = handle orelse return 0;
+    return @intCast((self.view.pairedRow() orelse return 0) + 1);
+}
+
 export fn tidal_diff_select_at(handle: ?*OwnedDiff, x: u32, y: u32) u32 {
     const self = handle orelse return 0;
     return @intFromBool(self.surface.current() and self.view.selectAt(x, y));

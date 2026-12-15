@@ -119,6 +119,21 @@ func (v *DiffView) SetSplit(enabled bool) error {
 	return nil
 }
 
+// PairedIndex returns the zero-based unified row opposite the current side
+// of a split replacement. Other lines and unified views return ok=false.
+func (v *DiffView) PairedIndex() (index int, ok bool, err error) {
+	st, err := v.acquire()
+	if err != nil {
+		return 0, false, err
+	}
+	defer st.mu.Unlock()
+	target := C.tidal_diff_paired_row(st.ptr)
+	if target == 0 {
+		return 0, false, nil
+	}
+	return int(target - 1), true, nil
+}
+
 // Row reads a zero-based unified row without changing the view. An index
 // outside the patch returns ok=false and a nil error. Both strings remain
 // valid after Close.

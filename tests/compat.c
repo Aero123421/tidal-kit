@@ -464,6 +464,7 @@ API(tidal_diff_create, tidal_diff *, Bytes, U);
 API(tidal_diff_destroy, void, tidal_diff *);
 API(tidal_diff_set_split, U, tidal_diff *, U);
 API(tidal_diff_select_row, U, tidal_diff *, U);
+API(tidal_diff_paired_row, U, const tidal_diff *);
 API(tidal_diff_select_at, U, tidal_diff *, U, U);
 API(tidal_diff_find, U, tidal_diff *, Bytes, U, U);
 API(tidal_diff_clear_match, void, tidal_diff *);

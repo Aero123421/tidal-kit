@@ -109,6 +109,14 @@ impl DiffView {
         }
     }
 
+    /// Return the zero-based row opposite the selection in a split replacement.
+    /// Other lines and unified views return None.
+    pub fn paired_index(&self) -> Option<usize> {
+        // SAFETY: a live handle and an immutable lookup. Zero means no pair.
+        let row = unsafe { ffi::tidal_diff_paired_row(self.handle.as_ptr()) };
+        row.checked_sub(1).map(|index| index as usize)
+    }
+
     /// Read a zero-based unified row without moving the selection or drawing.
     /// Returns None outside the patch. Copy the fields you need to keep before
     /// mutating or dropping the view.

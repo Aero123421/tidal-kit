@@ -498,8 +498,30 @@ pub const View = struct {
         return if (self.split_active) self.patch.alignment.?.positions[row] else row;
     }
 
-    /// Index in Patch.rows, stable across reflow. Moving onto a replacement
-    /// selects the removed line. A previously focused addition is preserved.
+    pub const Side = enum { old, new };
+
+    /// The selected half of a replacement. Headers, context lines, notes
+    /// and unpaired changes each represent a single unified row.
+    pub fn pairedSide(self: *const View) ?Side {
+        if (!self.split_active or self.selection.index >= self.count()) return null;
+        if (self.pairAt(self.selection.index).added == Pair.none) return null;
+        return if (self.prefer_added) .new else .old;
+    }
+
+    /// Original row on the other side of the current replacement, if any.
+    pub fn pairedRow(self: *const View) ?usize {
+        const side = self.pairedSide() orelse return null;
+        const pair = self.pairAt(self.selection.index);
+        return if (side == .old) pair.added else pair.first;
+    }
+
+    fn rememberSide(self: *View, row: usize) void {
+        const pair = self.pairAt(self.selection.index);
+        if (pair.added != Pair.none) self.prefer_added = pair.added == row;
+    }
+
+    /// Index in Patch.rows, stable across reflow. Start on the removed
+    /// side and remember an explicit side choice across vertical moves.
     pub fn selectedRow(self: *const View) ?usize {
         if (self.count() == 0) return null;
         const pair = self.pairAt(@min(self.selection.index, self.count() - 1));
@@ -533,7 +555,7 @@ pub const View = struct {
     fn focus(self: *View, row: usize, hit: ?Match) void {
         _ = self.reflow();
         self.selection.index = self.position(row);
-        self.prefer_added = self.pairAt(self.selection.index).added == row;
+        self.rememberSide(row);
         self.selection.fit(self.count(), self.page);
         self.offset = 0;
         self.match = hit;
@@ -548,7 +570,7 @@ pub const View = struct {
         self.split_active = split;
         self.selection.index = self.position(selected);
         self.selection.first = self.position(first);
-        self.prefer_added = self.pairAt(self.selection.index).added == selected;
+        self.rememberSide(selected);
         return true;
     }
 
@@ -623,6 +645,12 @@ pub const View = struct {
             _ = self.fitColumns();
         }
         const previous = self.offset;
+        if (key.code == .char and key.cp == 't' and !key.mods.shift) {
+            if (self.pairedSide() == null) return false;
+            self.prefer_added = !self.prefer_added;
+            self.clearMatch();
+            return true;
+        }
         if (key.code == .char and key.cp == '0') {
             if (previous != 0) self.clearMatch();
             self.offset = 0;
@@ -669,7 +697,6 @@ pub const View = struct {
         if (self.patch.rows[self.pairAt(@min(before, last)).first].hunk != self.patch.rows[self.pairAt(@min(sel.index, last)).first].hunk)
             self.offset = 0;
         if (sel.index != before) {
-            self.prefer_added = false;
             // A subsequent layout switch maps both selection and scroll
             // origin. Keep them in sync even between paints.
             sel.fit(self.count(), self.page);
@@ -724,7 +751,7 @@ pub const View = struct {
         // Restore the clicked window in the current layout, preserving pan.
         self.selection.first = self.position(first);
         self.selection.index = self.position(row);
-        self.prefer_added = self.pairAt(self.selection.index).added == row;
+        self.rememberSide(row);
         self.selection.fit(self.count(), self.page);
         self.clearMatch();
         return true;
@@ -1845,4 +1872,95 @@ test "pointer hits use the displayed rows across pending searches and layout cha
     view.draw(c, .{});
     try t.expectEqual('>', c.get(0, 2).cp);
     try t.expect(c.get(40, 2).cp != '>');
+}
+
+test "keyboard side follows real replacement rows across context, notes, gaps and reflow" {
+    const t = std.testing;
+    const delta =
+        \\@@ -10,4 +20,5 @@
+        \\-old a
+        \\-old b
+        \\+new a
+        \\+new b
+        \\+extra
+        \\ same
+        \\-old c
+        \\+new c
+        \\\ No newline at end of file
+    ;
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 72, 8);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const compact = c.view(.{ .w = 71, .h = 8 });
+    view.draw(c, .{});
+    try t.expect(view.pairedRow() == null and !view.handle(testKey('t')));
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(View.Side.old, view.pairedSide().?);
+    try t.expectEqual(3, view.pairedRow().?);
+    for ([_]input.Mods{ .{ .shift = true }, .{ .ctrl = true }, .{ .alt = true } }) |mods|
+        try t.expect(!view.handle(.{ .key = .{ .code = .char, .cp = 't', .mods = mods } }));
+
+    try t.expect(view.handle(testKey('t')));
+    try t.expectEqual(3, view.selectedRow().?);
+    try t.expectEqual(1, view.pairedRow().?);
+    view.draw(c, .{});
+    try t.expect(c.get(36, 2).cp == '>' and c.get(0, 2).cp != '>');
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(4, view.selectedRow().?);
+    view.draw(compact, .{});
+    try t.expect(view.pairedRow() == null and !view.handle(testKey('t')));
+    try t.expectEqual(4, view.selectedRow().?);
+    view.draw(c, .{});
+    try t.expectEqual(View.Side.new, view.pairedSide().?);
+    for ([_]usize{ 5, 6 }) |i| {
+        try t.expect(view.handle(testKey('j')));
+        try t.expectEqual(i, view.selectedRow().?);
+        try t.expect(view.pairedSide() == null and !view.handle(testKey('t')));
+    }
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(8, view.selectedRow().?);
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(9, view.selectedRow().?);
+    try t.expect(!view.handle(testKey('t')));
+    try t.expect(view.handle(testKey('k')));
+    try t.expectEqual(8, view.selectedRow().?);
+    try t.expect(view.handle(testKey('t')));
+    try t.expectEqual(7, view.selectedRow().?);
+    for (0..3) |_| try t.expect(view.handle(testKey('k')));
+    try t.expectEqual(2, view.selectedRow().?);
+
+    // An explicit search, selection or click wins over vertical preference.
+    try t.expect(view.find("new a", false));
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(4, view.selectedRow().?);
+    try t.expect(view.selectRow(1));
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(view.selectAt(46, 2));
+    try t.expect(view.handle(testKey('j')));
+    try t.expectEqual(4, view.selectedRow().?);
+}
+
+test "switching sides clears search ink but preserves the horizontal and vertical viewport" {
+    const t = std.testing;
+    const delta = "@@ -1 +1 @@\n-" ++ ("x" ** 96) ++ "\n+" ++ ("x" ** 95) ++ "y";
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 72, 4);
+    defer grid.deinit();
+    view.draw(grid.canvas(), .{});
+    try t.expect(view.find("y", false));
+    try t.expect(view.match != null and view.offset > 0);
+    const left = view.offset;
+    const first = view.selection.first;
+    try t.expect(view.handle(testKey('t')));
+    try t.expect(view.match == null);
+    view.draw(grid.canvas(), .{});
+    try t.expectEqual(left, view.offset);
+    try t.expectEqual(first, view.selection.first);
+    try t.expectEqual(1, view.selectedRow().?);
 }
