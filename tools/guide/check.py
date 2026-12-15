@@ -148,6 +148,27 @@ def gallery_navigation(page):
     print('Gallery view, language, source, section links, Back and focus verified')
 
 
+def readme_pictures(page, width):
+    for path in ['README.md', 'README.ja.md']:
+        visit(page, path)
+        pictures = page.evaluate("""async () => {
+          const checked = [];
+          for (const picture of article.querySelectorAll('picture')) {
+            const img = picture.querySelector('img');
+            const compact = picture.querySelector('source').dataset.image;
+            const wide = img.dataset.image;
+            img.scrollIntoView({block:'center'});
+            await img.decode();
+            const expected = innerWidth <= 700 ? compact : wide;
+            if (compact === wide || img.currentSrc !== book.media[expected])
+              throw Error([current, innerWidth, expected]);
+            checked.push(wide);
+          }
+          return checked;
+        }""")
+        assert {'docs/logs.png', 'docs/inspect.png'} <= set(pictures), (path, width, pictures)
+
+
 def picture_tables(page, width):
     for name, count in [('PREFERENCES', 3), ('SHEET', 2)]:
         for suffix in ['', '.ja']:
@@ -202,6 +223,7 @@ def run(page, file):
         result = page.evaluate(PAGES, width in (320, 1440))
         print(width, result)
         assert not result['problems'], result['problems']
+        readme_pictures(page, width)
         picture_tables(page, width)
         visit(page, 'gallery')
         for lang in ('en', 'ja'):
@@ -237,8 +259,6 @@ def run(page, file):
     assert not page.evaluate('main.inert')
     page.click('#brand')
     page.wait_for_selector('article picture img')
-    page.evaluate("article.querySelector('picture img').decode()")
-    assert page.evaluate("article.querySelector('picture img').currentSrc === book.media['docs/inspect-narrow.png']")
     page.click('#sections')
     assert page.locator('#results a').count() > 0
     page.keyboard.press('Escape')
