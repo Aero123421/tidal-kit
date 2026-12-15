@@ -59,6 +59,17 @@ zig build test
 
 `vendor/tidal` をアプリと一緒に保存します。更新するには、ルートに `build.zig` がある互換 Zig SDK を展開してこのディレクトリを置き換え、`zig build test install` を再実行します。実行ファイル名は生成された[ビルド設定](../starter/build.zig)の `app_name` で変更できます。
 
+Linux または macOS のフォアグラウンド端末で、生成した Jobs のディレクトリから次の例を実行します。Enter で選択した ID を出力し、Esc でキャンセルすると変数は空になります。
+
+```sh
+zig build install
+if picked=$(printf 'ci.84\tBuild\tready\n' | ./zig-out/bin/jobs --tsv) && [ -n "$picked" ]; then
+    printf 'Picked %s\n' "$picked"
+fi
+```
+
+Bash には組み込みコマンドの `jobs` があるため、実行ファイルのパスを指定します。`PATH` に追加して名前で呼び出す場合は、`build.zig` の `app_name` を `"pick-ci"` に変えて `zig build install` を再実行します。`./zig-out/bin/pick-ci --help` で新しい名前を確認できます。
+
 ## JavaScript または TypeScript で始める
 
 Node.js 20 以降と npm を用意し、フル SDK または `bindings/js` に両方の Wasm ファイルがあるソースツリーを使います。パッケージは `vendor/tidal-kit` にコピーされます。このディレクトリと生成された `.gitignore` を一緒にバージョン管理してください。

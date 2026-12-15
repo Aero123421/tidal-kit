@@ -93,6 +93,7 @@ class Snapshot(unittest.TestCase):
             (100_000, "部署\tprivate\tready".encode(), identifier),
         ]
         for name, exe in clients.items():
+            command = exe.name if name == "zig" else "jobs"
             for row, record, reason in cases:
                 with self.subTest(name=name, row=row, reason=reason):
                     result = subprocess.run([exe, "--tsv"], env=env, start_new_session=True,
@@ -100,7 +101,7 @@ class Snapshot(unittest.TestCase):
                                             timeout=20)
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
-                    self.assertEqual(result.stderr, f"jobs: TSV row {row}: expected ".encode() + reason + b"\n")
+                    self.assertEqual(result.stderr, f"{command}: TSV row {row}: expected ".encode() + reason + b"\n")
 
     def test_input_limits(self):
         valid = b"opaque\tName\tstate\n"

@@ -158,18 +158,15 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, bad_row: *usize) ![]Jo
 }
 
 const usage =
-    \\usage: jobs [--snapshot] [--tsv]
+    \\usage: {s} [--snapshot] [--tsv]
     \\  --tsv       Read ID<TAB>name<TAB>status lines from stdin
     \\  --snapshot  Print the first page without opening a terminal
     \\
 ;
 
-fn run(bad_row: *usize) !void {
+fn run(args: *std.process.ArgIterator, command: []const u8, bad_row: *usize) !void {
     const allocator = std.heap.page_allocator;
     const out = std.io.getStdOut();
-    var args = try std.process.argsWithAllocator(allocator);
-    defer args.deinit();
-    _ = args.skip();
     var preview = false;
     var tsv = false;
     while (args.next()) |flag| {
@@ -178,7 +175,7 @@ fn run(bad_row: *usize) !void {
         } else if (!tsv and std.mem.eql(u8, flag, "--tsv")) {
             tsv = true;
         } else if (std.mem.eql(u8, flag, "--help") or std.mem.eql(u8, flag, "-h")) {
-            return out.writeAll(usage);
+            return ui.terminal.printUtf8(out, usage, .{command});
         } else return error.InvalidOption;
     }
 
@@ -218,11 +215,18 @@ fn run(bad_row: *usize) !void {
     }
 }
 
-pub fn main() u8 {
+pub fn main() !u8 {
+    var args = try std.process.argsWithAllocator(std.heap.page_allocator);
+    defer args.deinit();
+    const command = ui.terminal.commandName(args.next(), "jobs");
+    const stderr = std.io.getStdErr();
     var bad_row: usize = 0;
-    run(&bad_row) catch |err| {
+    run(&args, command, &bad_row) catch |err| {
         const message = switch (@as(anyerror, err)) {
-            error.InvalidOption => usage,
+            error.InvalidOption => {
+                try ui.terminal.printUtf8(stderr, "{s}: " ++ usage ++ "\n", .{ command, command });
+                return 1;
+            },
             error.PipeOrRedirectInput => "pipe or redirect tab-separated jobs into stdin",
             error.StreamTooLong, error.InvalidInputSize => "expected 1 byte to 16 MiB of job data",
             error.TooManyJobs => "expected at most 100,000 jobs",
@@ -234,9 +238,9 @@ pub fn main() u8 {
             else => @errorName(err),
         };
         if (bad_row != 0) {
-            std.debug.print("jobs: TSV row {d}: {s}\n", .{ bad_row, message });
+            try ui.terminal.printUtf8(stderr, "{s}: TSV row {d}: {s}\n", .{ command, bad_row, message });
         } else {
-            std.debug.print("jobs: {s}\n", .{message});
+            try ui.terminal.printUtf8(stderr, "{s}: {s}\n", .{ command, message });
         }
         return 1;
     };

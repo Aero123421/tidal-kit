@@ -252,25 +252,37 @@ pub fn init(storage: *Storage) !Projects {
     return .{ .search = try storage.init(&names) };
 }
 
+const usage = "usage: {s} [--snapshot | --svg] [columns rows]\n";
+
+fn invalidUsage(command: []const u8) noreturn {
+    ui.terminal.printUtf8(std.io.getStdErr(), usage, .{command}) catch {};
+    std.process.exit(1);
+}
+
 pub fn main() !void {
     var storage: Storage = undefined;
     var model = try init(&storage);
     const allocator = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(allocator);
     defer args.deinit();
-    _ = args.skip();
+    const command = ui.terminal.commandName(args.next(), "projects");
     if (args.next()) |mode| {
         const out = std.io.getStdOut();
-        const usage = "usage: projects [--snapshot | --svg] [columns rows]\n";
-        if (std.mem.eql(u8, mode, "--help") or std.mem.eql(u8, mode, "-h")) return out.writeAll(usage);
+        if (std.mem.eql(u8, mode, "--help") or std.mem.eql(u8, mode, "-h")) return ui.terminal.printUtf8(out, usage, .{command});
         const svg = std.mem.eql(u8, mode, "--svg");
-        if (!svg and !std.mem.eql(u8, mode, "--snapshot")) return error.InvalidOption;
         const cols = args.next();
         const rows = args.next();
-        if ((cols == null) != (rows == null) or args.next() != null) return error.ExpectedColumnsAndRows;
-        const w = try std.fmt.parseUnsigned(usize, cols orelse "84", 10);
-        const h = try std.fmt.parseUnsigned(usize, rows orelse "20", 10);
-        var screen = try ui.testing.init(allocator, &model, w, h, .{});
+        if ((!svg and !std.mem.eql(u8, mode, "--snapshot")) or
+            (cols == null) != (rows == null) or args.next() != null)
+        {
+            invalidUsage(command);
+        }
+        const w = std.fmt.parseUnsigned(usize, cols orelse "84", 10) catch invalidUsage(command);
+        const h = std.fmt.parseUnsigned(usize, rows orelse "20", 10) catch invalidUsage(command);
+        var screen = ui.testing.init(allocator, &model, w, h, .{}) catch |err| switch (err) {
+            error.InvalidSize => invalidUsage(command),
+            else => return err,
+        };
         defer screen.deinit();
         _ = screen.step(0);
         if (@import("builtin").os.tag == .windows and !svg and out.isTty()) {

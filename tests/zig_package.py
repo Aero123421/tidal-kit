@@ -293,6 +293,24 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
             return subprocess.run(argv, cwd=moved, check=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, timeout=180).stdout
 
+        # Reuse compiled executables to avoid a second Zig build per template.
+        renamed = work / ("my 仕事" + exe.suffix)
+        shutil.copy2(exe, renamed)
+        for app, expected in ((exe, binary), (renamed, "my 仕事")):
+            usage = f"usage: {expected} [".encode()
+            if not output([app, "--help"]).startswith(usage):
+                raise RuntimeError(f"Incorrect command name for {app}")
+            result = subprocess.run([app, "--typo"], cwd=moved, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=15)
+            if result.returncode == 0 or result.stdout or usage not in result.stderr:
+                raise RuntimeError(f"Incorrect usage for {app}: {result!r}")
+            if binary == "jobs":
+                result = subprocess.run([app, "--tsv"], cwd=moved, input=b"broken\n",
+                                        capture_output=True, timeout=15)
+                if result.returncode != 1 or result.stdout or not result.stderr.startswith(
+                        f"{expected}: TSV row 1: ".encode()):
+                    raise RuntimeError(f"Incorrect TSV diagnostic for {app}: {result!r}")
+
         if binary == "counter":
             preview = output([exe, "--snapshot"])
             if "カウント   0".encode() not in preview or b"\x1b" in preview:

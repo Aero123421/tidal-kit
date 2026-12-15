@@ -63,6 +63,17 @@ project name. These checks run before the generator creates the directory.
 
 Keep `vendor/tidal` with the app. To upgrade, replace it with a compatible unpacked Zig SDK with `build.zig` at its root and rerun `zig build test install`. Change `app_name` in the generated [build script](../starter/build.zig) to rename the executable.
 
+In the generated Jobs directory, run this in a foreground terminal on Linux or macOS. Enter prints the selected ID. Esc leaves the variable empty.
+
+```sh
+zig build install
+if picked=$(printf 'ci.84\tBuild\tready\n' | ./zig-out/bin/jobs --tsv) && [ -n "$picked" ]; then
+    printf 'Picked %s\n' "$picked"
+fi
+```
+
+Use the explicit path because Bash has a built-in `jobs` command. To run the picker by name on `PATH`, set `app_name` in `build.zig` to `"pick-ci"` and run `zig build install` again. Check the new name with `./zig-out/bin/pick-ci --help`.
+
 ## Start with JavaScript or TypeScript
 
 Use Node.js 20+ and npm in the full SDK or a checkout containing both Wasm files in `bindings/js`. The generator copies the package into `vendor/tidal-kit`. Keep that directory and the generated `.gitignore` in version control.

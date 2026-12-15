@@ -28,6 +28,67 @@ pub fn writeUtf8(file: std.fs.File, text: []const u8) !void {
     return file.writeAll(text);
 }
 
+/// Display name for usage messages. Pass argv[0] and a printable default.
+/// Borrows the basename (without a Windows .exe suffix) or the default.
+pub fn commandName(arg0: ?[]const u8, fallback: []const u8) []const u8 {
+    return displayName(arg0 orelse return fallback, fallback, builtin.os.tag == .windows);
+}
+
+fn displayName(path: []const u8, fallback: []const u8, windows: bool) []const u8 {
+    var name = if (windows) std.fs.path.basenameWindows(path) else std.fs.path.basenamePosix(path);
+    if (windows and std.ascii.endsWithIgnoreCase(name, ".exe")) name = name[0 .. name.len - 4];
+    const unicode = @import("unicode.zig");
+    const view = std.unicode.Utf8View.init(name) catch return fallback;
+    var it = view.iterator();
+    var visible = false;
+    while (it.nextCodepoint()) |cp| {
+        const safe = if (visible) unicode.continuation(cp) else unicode.scalar(cp);
+        if (safe != cp) return fallback;
+        if (!unicode.spaceSeparator(cp)) visible = true;
+    }
+    return if (visible) name else fallback;
+}
+
+/// Format short messages for writeUtf8, including on Windows consoles.
+/// Buffers the complete message, using the page allocator above 512 bytes.
+/// Use bounded chunks instead for large or unbounded output.
+pub fn printUtf8(file: std.fs.File, comptime fmt: []const u8, args: anytype) !void {
+    var buf: [512]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, fmt, args) catch {
+        const a = std.heap.page_allocator;
+        const longer = try std.fmt.allocPrint(a, fmt, args);
+        defer a.free(longer);
+        return writeUtf8(file, longer);
+    };
+    return writeUtf8(file, text);
+}
+
+test "command names respect native separators and reject unsafe terminal text" {
+    const t = std.testing;
+    try t.expectEqualStrings("jobs", commandName(null, "jobs"));
+    try t.expectEqualStrings("pick 日本語", displayName("C:\\My Apps\\pick 日本語.EXE", "jobs", true));
+    try t.expectEqualStrings("pick.exe", displayName("/tmp/pick.exe", "jobs", false));
+    try t.expectEqualStrings("a\\b", displayName("/tmp/a\\b", "jobs", false));
+    for ([_][]const u8{ "", "/", "  ", "\u{3000}", "\u{200d}", "x\n", "bad\x1b[31m", "a\x7f", "b\xc2\x9b", "c\u{202e}", "d\xff" }) |name|
+        try t.expectEqualStrings("jobs", commandName(name, "jobs"));
+}
+
+test "formatted terminal messages validate UTF-8 before writing short or long output" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile("out", .{ .read = true });
+    defer file.close();
+    try t.expectError(error.InvalidUtf8, printUtf8(file, "bad {s}", .{"\xff"}));
+    try t.expectError(error.InvalidUtf8, printUtf8(file, "{s}", .{"a" ** 512 ++ "\xff"}));
+    try printUtf8(file, "usage: {s}\n", .{"選択"});
+    try printUtf8(file, "{s}", .{"海" ** 180});
+    try file.seekTo(0);
+    const data = try file.readToEndAlloc(t.allocator, 1024);
+    defer t.allocator.free(data);
+    try t.expectEqualStrings("usage: 選択\n" ++ "海" ** 180, data);
+}
+
 pub const Size = struct { w: usize, h: usize };
 
 /// Maximum grid for output-only progress on a fresh line. Reserve a

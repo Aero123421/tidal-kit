@@ -60,10 +60,12 @@ class Cases:
                 self.assertIn("改行が追加されません。", rows[8])
 
     def test_options_without_terminal(self):
+        command = clients[self.name].name.encode() if self.name == "zig" else b"compose"
         for flag in ("--help", "-h"):
             help_text = self.headless(flag)
             self.assertEqual(help_text.returncode, 0)
             self.assertEqual(help_text.stderr, b"")
+            self.assertIn(b"usage: " + command, help_text.stdout)
             for option in (b"--wrap=word", b"--wrap=glyph", b"--wrap=prose", b"--snapshot", b"F2", b"64 KiB"):
                 self.assertIn(option, help_text.stdout)
         for args in (("--wrap",), ("--wrap=none",), ("--snapshot", "--snapshot"),
@@ -73,7 +75,7 @@ class Cases:
                 result = self.headless(*args)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b"")
-                self.assertIn(b"usage: compose", result.stderr)
+                self.assertIn(b"usage: " + command, result.stderr)
 
     def start_editor(self, *args):
         self.start_client(clients[self.name], env, "Compose", 60, 12, args=args)

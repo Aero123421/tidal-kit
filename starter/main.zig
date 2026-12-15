@@ -32,18 +32,18 @@ const Counter = struct {
     }
 };
 pub fn main() !void {
-    const usage = "usage: counter [--snapshot]\n" ++
+    const usage = "usage: {s} [--snapshot]\n" ++
         "Press Enter or click to count. Esc quits.\n" ++
         "--snapshot  Print a plain preview without opening a terminal.\n";
     const a = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(a);
     defer args.deinit();
-    _ = args.skip();
+    const command = ui.terminal.commandName(args.next(), "counter");
     var model = Counter{};
     const arg = args.next() orelse return ui.run(a, &model, .{ .terminal = .{ .standalone = true, .mouse = true } });
     const out = std.io.getStdOut();
     if (args.next() == null) {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return out.writeAll(usage);
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return ui.terminal.printUtf8(out, usage, .{command});
         if (std.mem.eql(u8, arg, "--snapshot")) {
             var screen = try ui.testing.init(a, &model, 42, 7, .{});
             defer screen.deinit();
@@ -53,7 +53,7 @@ pub fn main() !void {
             return ui.terminal.writeUtf8(out, text);
         }
     }
-    std.debug.print("{s}", .{usage});
+    try ui.terminal.printUtf8(std.io.getStdErr(), usage, .{command});
     std.process.exit(1);
 }
 

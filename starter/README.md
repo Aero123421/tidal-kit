@@ -21,6 +21,17 @@ For a multiline input example use `zig build new -- notes --template compose`. E
 
 For a large queue use `zig build new -- queue --template jobs`. In the new app, run `zig build run -- --snapshot` for an 80 × 12 preview or `zig build run` to browse 100,000 sample jobs. End moves to the last row. Enter returns the selected ID and Esc cancels. On Linux and macOS a foreground terminal can also read a bounded file of tab-separated ID, name and status fields with `--tsv`.
 
+In the generated Jobs directory, run this in a foreground terminal on Linux or macOS. Enter prints the selected ID. Esc leaves the variable empty.
+
+```sh
+zig build install
+if picked=$(printf 'ci.84\tBuild\tready\n' | ./zig-out/bin/jobs --tsv) && [ -n "$picked" ]; then
+    printf 'Picked %s\n' "$picked"
+fi
+```
+
+Use the explicit path because Bash has a built-in `jobs` command. To run the picker by name on `PATH`, set `app_name` in `build.zig` to `"pick-ci"` and run `zig build install` again. Check the new name with `./zig-out/bin/pick-ci --help`.
+
 For a smaller app, run `zig build new -- my-counter`. Enter or left click increments the counter. Esc quits. Run `zig build new -- --help` to see all choices.
 
 ## Share the app

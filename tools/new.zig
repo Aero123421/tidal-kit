@@ -165,6 +165,25 @@ fn guide(template: Template) []const u8 {
         \\
         \\
     ;
+    const shell =
+        \\
+        \\
+        \\## Capture an ID in a shell
+        \\
+        \\Run this in a foreground terminal on Linux or macOS. Enter prints the selected ID.
+        \\Esc leaves the variable empty.
+        \\
+        \\```sh
+        \\zig build install
+        \\if picked=$(printf 'ci.84\tBuild\tready\n' | ./zig-out/bin/jobs --tsv) && [ -n "$picked" ]; then
+        \\    printf 'Picked %s\n' "$picked"
+        \\fi
+        \\```
+        \\
+        \\Use the explicit path because Bash has a built-in `jobs` command.
+        \\To run the picker by name on `PATH`, set `app_name` in `build.zig` to `"pick-ci"` and run
+        \\`zig build install` again. Check the new name with `./zig-out/bin/pick-ci --help`.
+    ;
     const finish =
         \\
         \\
@@ -192,7 +211,7 @@ fn guide(template: Template) []const u8 {
             "Esc cancels. For your own data, pipe ID, name and status separated by tabs to\n" ++
             "`zig build run -- --tsv`. Omit the header. Add `--snapshot` for CI.\n\n" ++ start ++ edit ++
             "In [main.zig](main.zig), replace `Build API` with `Build CLI` in the sample names\n" ++
-            "and in the test for the first row. The preview should show `#000001 Build CLI`." ++ finish,
+            "and in the test for the first row. The preview should show `#000001 Build CLI`." ++ finish ++ shell ++ "\n",
         .compose => "# Compose\n\nEnter inserts a line. Ctrl+S submits the draft. Esc cancels.\n" ++
             "Long lines scroll horizontally by default. Compare `zig build run -- --wrap=word --snapshot`\n" ++
             "with `zig build run -- --wrap=glyph --snapshot`. Soft wrapping adds no newlines.\n\n" ++ start ++ edit ++

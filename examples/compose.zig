@@ -72,7 +72,7 @@ fn drawFooter(row: ui.Canvas, state: ui.TextArea.SubmissionState, system: *const
 }
 
 const usage =
-    \\usage: compose [--snapshot] [--wrap=word|glyph|prose]
+    \\usage: {s} [--snapshot] [--wrap=word|glyph|prose]
     \\Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
     \\After rejected input, edit or press F2 to keep the draft (64 KiB max).
     \\Long lines scroll horizontally by default. Wrapping adds no newlines.
@@ -92,7 +92,7 @@ pub fn main() !void {
     const a = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(a);
     defer args.deinit();
-    _ = args.skip();
+    const command = ui.terminal.commandName(args.next(), "compose");
     const out = std.io.getStdOut();
     var snapshot = false;
     var wrap: ?ui.TextArea.Wrap = null;
@@ -106,9 +106,9 @@ pub fn main() !void {
         } else if (wrap == null and std.mem.eql(u8, arg, "--wrap=prose")) {
             wrap = .prose;
         } else if (!snapshot and wrap == null and (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) and args.next() == null) {
-            return out.writeAll(usage);
+            return ui.terminal.printUtf8(out, usage, .{command});
         } else {
-            std.debug.print("{s}", .{usage});
+            try ui.terminal.printUtf8(std.io.getStdErr(), usage, .{command});
             std.process.exit(1);
         }
     }
