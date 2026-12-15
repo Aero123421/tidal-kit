@@ -411,8 +411,15 @@ pub fn TestScreen(comptime Model: type) type {
             }
         }
 
-        /// Decode terminal bytes, retaining split sequences between calls.
+        /// Decode one terminal read, retaining split sequences between calls.
         pub fn feed(self: *Self, bytes: []const u8) !void {
+            if (self.finished or bytes.len == 0) return;
+            const track_targets = @hasDecl(c, "tidal_parser_begin_read") and @hasDecl(c, "tidal_parser_end_read");
+            if (track_targets and c.tidal_parser_begin_read(self.parser, self.canvas.ctx) != 1) return error.ParserFailed;
+            // A key in this read may have moved focus before a split paste opener.
+            defer if (track_targets) {
+                _ = c.tidal_parser_end_read(self.parser, self.canvas.ctx);
+            };
             for (bytes) |byte| {
                 if (self.finished) break;
                 try self.decode(byte);

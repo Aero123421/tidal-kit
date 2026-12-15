@@ -417,6 +417,133 @@ class TestFocus(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 pool.submit(next, events).result()
 
+    def test_read_boundaries_once_per_valid_feed_and_optional_on_legacy(self):
+        seen = []
+        lib = tidal._library(None)
+        with TestScreen(8, 2, lambda ui: None, seen.append) as screen:
+            with patch.object(lib, "tidal_parser_begin_read", wraps=lib.tidal_parser_begin_read) as begin, \
+                    patch.object(lib, "tidal_parser_end_read", wraps=lib.tidal_parser_end_read) as end:
+                screen.feed(b"")
+                with self.assertRaises(ValueError):
+                    screen.feed(b"x" * 65537)
+                screen.feed(bytearray(b"ab"))
+                screen.timeout()
+                screen.send(KeyEvent("tab"))
+                begin.assert_called_once()
+                end.assert_called_once_with(*begin.call_args.args)
+            with patch.object(lib, "tidal_parser_begin_read", return_value=0), self.assertRaises(RuntimeError):
+                screen.feed(b"!")
+            with patch.object(lib, "tidal_parser_begin_read", None), patch.object(lib, "tidal_parser_end_read", None):
+                screen.feed(b"\x1b[20")
+                screen.feed(b"0~ok\x1b[201~")
+        self.assertEqual(seen, [KeyEvent("char", "a"), KeyEvent("char", "b"), KeyEvent("tab"), PasteEvent(b"ok")])
+
+    def test_tab_preceding_a_split_paste_selects_its_owner(self):
+        seen = []
+
+        def draw(ui):
+            focus.sync(ui, [Region(1, 0, 0, 8, 1), Region(2, 0, 1, 8, 1)])
+
+        def receive(event):
+            target = focus.route(event).target
+            if target:
+                seen.append((event, target))
+            return Action.REDRAW
+
+        with Focus() as focus, TestScreen(8, 2, draw, receive) as screen:
+            screen.feed(b"\t\x1b[200")
+            self.assertEqual(focus.current, 2)
+            screen.feed(b"~ok\x1b[201~\r")
+            self.assertEqual(seen, [(PasteEvent(b"ok"), 2), (KeyEvent("enter"), 2)])
+            seen.clear()
+
+            screen.feed(b"\t\x1b[200")
+            self.assertEqual(focus.current, 1)
+            self.assertTrue(focus.set(2))
+            screen.feed(b"~old\x1b[201~\r!")
+            self.assertEqual(seen, [(KeyEvent("char", "!"), 2)])
+
+    def test_redraw_after_a_read_can_replace_the_paste_owner(self):
+        owner = 1
+        seen = []
+
+        def draw(ui):
+            focus.sync(ui, [Region(owner, 0, 0, 8, 1)])
+
+        def receive(event):
+            nonlocal owner
+            seen.append((event, focus.route(event).target))
+            owner = 2
+            return Action.REDRAW
+
+        with Focus() as focus, TestScreen(8, 1, draw, receive) as screen:
+            screen.feed(b"x\x1b[20")
+            self.assertEqual(focus.current, 2)
+            screen.feed(b"0~old\x1b[201~\r!")
+            self.assertEqual(seen, [(KeyEvent("char", "x"), 1), (KeyEvent("char", "!"), 2)])
+
+    def test_split_paste_opener_tracks_owner_across_reflow(self):
+        opener = b"\x1b[200~"
+        seen = []
+
+        def draw(ui):
+            focus.sync(ui, [Region(owner, 0, 0, ui.width, 1)])
+
+        def receive(event):
+            seen.append((event, focus.route(event).target, focus.confirmed))
+
+        for cut in range(1, len(opener)):
+            owner = 1
+            with self.subTest(cut=cut), Focus() as focus, TestScreen(
+                    80, 24, draw, receive, on_wake=lambda: Action.REDRAW, focused_input=True) as screen:
+                screen.feed(opener[:cut])
+                screen.resize(40, 5)
+                screen.feed(opener[cut:] + b"ok\x1b[201~")
+                self.assertEqual(seen, [(PasteEvent(b"ok"), 1, None)])
+                seen.clear()
+
+                screen.feed(opener[:cut])
+                owner = 2
+                screen.resize(80, 24)
+                screen.feed(opener[cut:] + b"OLD\r\x03\x1b[201~\r\n")
+                self.assertEqual(seen, [])
+                screen.feed(b"\r")
+                self.assertEqual(seen, [(KeyEvent("enter"), 2, 2)])
+                seen.clear()
+
+                screen.feed(opener[:cut])
+                focus.invalidate()
+                screen.wake()
+                screen.feed(opener[cut:] + b"old\x1b[201~\r" + opener + b"new\x1b[201~")
+                self.assertEqual(seen, [(PasteEvent(b"new"), 2, None)])
+                seen.clear()
+
+    def test_split_mouse_across_stable_and_invalidated_redraw(self):
+        press, release = b"\x1b[<0;1;1M", b"\x1b[<0;1;1m"
+        seen = []
+
+        def draw(ui):
+            focus.sync(ui, [Region(2, 0, 0, ui.width, 1, capture=True)])
+
+        def receive(event):
+            focus.route(event)
+            seen.append((event, focus.confirmed))
+
+        def wake():
+            if invalidate:
+                focus.invalidate()
+            return Action.REDRAW
+
+        with Focus() as focus, TestScreen(40, 5, draw, receive, on_wake=wake) as screen:
+            for invalidate in (False, True):
+                screen.feed(press[:-1])
+                screen.wake()
+                screen.feed(press[-1:] + release + b"!")
+                click = [(MouseEvent("left", "press", 0, 0), None),
+                         (MouseEvent("left", "release", 0, 0), 2)]
+                self.assertEqual(seen, ([] if invalidate else click) + [(KeyEvent("char", "!"), None)])
+                seen.clear()
+
     def test_paste_keeps_its_original_owner(self):
         seen = []
 

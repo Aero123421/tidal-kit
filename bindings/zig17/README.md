@@ -339,18 +339,27 @@ parser. Use one thread and keep the model alive for the entire test.
 
 1. Call `try screen.step()` to draw the initial frame. The result is
    true when a draw ran, even when the ANSI diff was empty.
-2. Call `try screen.feed(bytes)` to decode input, including partial UTF-8
-   or escape sequences. Use `try screen.timeout()` to resolve a lone Esc.
+2. Call `try screen.feed(bytes)` once per simulated terminal read. UTF-8
+   and escape sequences can span reads. Use `try screen.timeout()` to
+   resolve a lone Esc.
    To bypass decoding, dispatch a normalized event or an explicit
    `try screen.dispatch(.tick)`. The screen uses no clock or automatic ticks.
 3. Call `try screen.resize(w, h)` as needed, then `try screen.step()` for
    at most one pending draw. With the current SDK, a size or window
    focus change discards a partial mouse press or move from the old layout.
-   Split UTF-8 and bracketed paste continue. The v2.0.0 SDK ignores parser
-   action 258 (`TIDAL_RETIRE_POINTER`) and retains partial mouse reports.
-   Inspect `try screen.snapshot(&buf)` and
-   `screen.finished`. Ctrl+C ends the test before app dispatch. The
+   Split UTF-8 continues across resizes. Inspect `try screen.snapshot(&buf)`
+   and `screen.finished`. Ctrl+C ends the test before app dispatch. The
    screen stops on quit and on callback errors.
+
+If your model calls `tidal_focus_sync` during draw, a paste that starts
+before a resize can continue when the same control keeps focus. If focus
+changes while the opening escape sequence is incomplete, the screen
+discards the paste and any adjacent Enter in the same read. A Tab before
+the opener in that read sends the paste to the newly focused control.
+A split mouse press cannot confirm a replacement control after
+`tidal_focus_invalidate` and redraw. These checks require both
+`tidal_parser_begin_read` and `tidal_parser_end_read`. The v2.0.0 SDK
+lacks both and ignores action 258 (`TIDAL_RETIRE_POINTER`).
 
 Headless tests exercise the model, parser and native canvas. Terminal mode
 changes, stream redirection and restoration require a real terminal or PTY.

@@ -188,6 +188,10 @@ def _load(path: Path) -> C.CDLL:
         bind("parser_size", u)
         bind("parser_reset", u, p)
         bind("parser_step", u, p, u, p)
+        if hasattr(lib, "tidal_parser_begin_read"):
+            bind("parser_begin_read", u, p, p)
+        if hasattr(lib, "tidal_parser_end_read"):
+            bind("parser_end_read", u, p, p)
     bind("create", p, u, u)
     bind("destroy", None, p)
     bind("resize", u, p, u, u)
@@ -7339,8 +7343,23 @@ class TestScreen:
 
     def feed(self, data: Union[bytes, bytearray]) -> Action:
         self._check()
-        # Route a preceding Tab or click before decoding a paste in this burst.
-        return self._dispatch(self._decoder.iter_feed(data))
+        # Validate the entire read before updating the parser's input targets.
+        events = self._decoder.iter_feed(data)
+        if not data:
+            return self._dispatch(events)
+        return self._dispatch(self._read(events))
+
+    def _read(self, events: Iterator[Event]) -> Iterator[Event]:
+        decoder = self._decoder
+        begin = getattr(decoder._lib, "tidal_parser_begin_read", None)
+        if begin is not None and not begin(decoder._state, self._ui._ctx):
+            raise RuntimeError("Tidal input read failed")
+        # A Tab or click can change the owner before a split paste opener.
+        # Remember that owner before the coalesced redraw can change targets.
+        yield from events
+        end = getattr(decoder._lib, "tidal_parser_end_read", None)
+        if end is not None and self._ui._cleanup.alive and not end(decoder._state, self._ui._ctx):
+            raise RuntimeError("Tidal input read failed")
 
     def timeout(self) -> Action:
         """Resolve a pending Escape or incomplete key sequence."""

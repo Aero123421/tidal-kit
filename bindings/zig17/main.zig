@@ -281,3 +281,82 @@ test "resize and focus changes retire partial mouse reports without resetting ke
     try screen.feed("\xb5\xb7");
     try check(model.pasted == press.len and model.key == '海' and model.clicks == 1);
 }
+
+test "split input belongs to the original focus target across reads" {
+    const c = t.c;
+    const Model = struct {
+        focus: *c.tidal_focus,
+        replace: bool,
+        paste_events: usize = 0,
+        paste_target: u32 = 0,
+        mouse_events: usize = 0,
+        confirmations: usize = 0,
+
+        pub fn draw(self: *@This(), canvas: t.Canvas) !void {
+            const region = c.tidal_focus_region{
+                .id = if (self.replace and canvas.w != 80) 2 else 1,
+                .area = .{ .w = canvas.w, .h = canvas.h },
+                .flags = c.TIDAL_FOCUS_CAPTURE,
+            };
+            if (c.tidal_focus_sync(self.focus, canvas.ctx, &region, 1, 0) != 1) return error.SyncFailed;
+        }
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            if (input == .tick) {
+                if (self.replace) c.tidal_focus_invalidate(self.focus);
+                return .redraw;
+            }
+            const e = input.event;
+            var result: c.tidal_focus_result = undefined;
+            if (c.tidal_focus_event(self.focus, &e.words(), &result) != 1) return error.RouteFailed;
+            if (e.kind == c.TIDAL_MOUSE) self.mouse_events += 1;
+            if (e.kind == c.TIDAL_PASTE_BYTE) self.paste_target = result.target;
+            if (e.kind == c.TIDAL_PASTE_BEGIN or e.kind == c.TIDAL_PASTE_BYTE or e.kind == c.TIDAL_PASTE_END)
+                self.paste_events += 1;
+            if (c.tidal_focus_confirmed(self.focus) != 0) self.confirmations += 1;
+            return .keep;
+        }
+    };
+    const check = std.testing.expect;
+    for ([_]bool{ false, true }) |replace| {
+        if (replace and !(@hasDecl(c, "tidal_parser_begin_read") and @hasDecl(c, "tidal_parser_end_read"))) continue;
+        var model = Model{ .focus = c.tidal_focus_create(2) orelse return error.FocusCreateFailed, .replace = replace };
+        defer c.tidal_focus_destroy(model.focus);
+        var screen = try t.TestScreen(Model).init(&model, 80, 24);
+        defer screen.deinit();
+        try check(try screen.step());
+        try screen.feed("\x1b[200");
+        try screen.resize(40, 5);
+        try check(try screen.step());
+        try check(c.tidal_focus_current(model.focus) == @as(u32, if (replace) 2 else 1));
+        try screen.feed("~OLD\x1b[201~\r");
+        try check(model.paste_events == @as(usize, if (replace) 0 else 5));
+        try check(model.confirmations == @intFromBool(!replace));
+        model.confirmations = 0;
+        try screen.feed("\r"); // A later read can submit normally.
+        try check(model.confirmations == 1);
+
+        model.confirmations = 0;
+        try screen.feed("\x1b[<0;1;1");
+        try screen.dispatch(.tick);
+        try check(try screen.step());
+        try screen.feed("M\x1b[<0;1;1m");
+        try check(model.mouse_events == @as(usize, if (replace) 0 else 2));
+        try check(model.confirmations == @intFromBool(!replace));
+
+        // Tab changed focus before the paste began in this same read.
+        if (!replace) {
+            const regions = [_]c.tidal_focus_region{
+                .{ .id = 1, .area = .{ .w = 20, .h = 5 } },
+                .{ .id = 2, .area = .{ .x = 20, .w = 20, .h = 5 } },
+            };
+            try check(c.tidal_focus_sync(model.focus, screen.canvas.ctx, &regions, 2, 0) == 1);
+            model.paste_events = 0;
+            try screen.feed("\t\x1b[200");
+            try check(c.tidal_focus_current(model.focus) == 2);
+            try screen.feed("~ok\x1b[201~\r");
+            try check(model.paste_events == 4 and model.paste_target == 2);
+            try check(c.tidal_focus_confirmed(model.focus) == 2);
+        }
+    }
+}
