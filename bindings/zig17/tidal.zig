@@ -142,6 +142,88 @@ pub const Canvas = struct {
     }
 };
 
+/// One immutable ANSI log line. Deinitialize once. Copies borrow the handle.
+pub const IndexedAnsiLine = struct {
+    pub const available = @hasDecl(c, "tidal_ansi_index_create");
+    const Handle = if (available) c.tidal_ansi_index else opaque {};
+    handle: *Handle,
+
+    pub const Match = struct { start: u32, end: u32 };
+    pub const Highlight = struct { match: Match, style: Canvas.Style };
+    pub const Options = struct {
+        style: Canvas.Style = .{},
+        scroll: u32 = 0,
+        colors: enum(u32) {
+            all = c.TIDAL_ANSI_ALL,
+            foreground = c.TIDAL_ANSI_FOREGROUND,
+            plain = c.TIDAL_ANSI_PLAIN,
+        } = .all,
+        ellipsis: bool = false,
+        highlight: ?Highlight = null,
+    };
+
+    /// Copy up to the first LF from at most 1 MiB of arbitrary bytes.
+    /// Tab stops are fixed for the lifetime of the index. Zero means one.
+    pub fn init(bytes: []const u8, tab_stop: u8) !IndexedAnsiLine {
+        if (!available) return error.IndexedAnsiUnavailable;
+        try checkAbi();
+        if (bytes.len > 1 << 20) return error.TextTooLong;
+        const handle = c.tidal_ansi_index_create(bytes.ptr, @intCast(bytes.len), tab_stop) orelse return error.IndexCreateFailed;
+        return .{ .handle = handle };
+    }
+
+    pub fn deinit(self: IndexedAnsiLine) void {
+        if (available) c.tidal_ansi_index_destroy(self.handle);
+    }
+
+    pub fn width(self: IndexedAnsiLine) !u32 {
+        if (!available) return error.IndexedAnsiUnavailable;
+        const n = c.tidal_ansi_index_width(self.handle);
+        if (n == c.TIDAL_RENDER_ERROR) return error.MeasureFailed;
+        return n;
+    }
+
+    /// First visible literal match in display columns [start, end), before
+    /// scrolling. An empty query or a miss returns null.
+    pub fn find(self: IndexedAnsiLine, query: []const u8) !?Match {
+        if (!available) return error.IndexedAnsiUnavailable;
+        if (query.len > 512) return error.InvalidQuery;
+        var columns: [2]u32 = undefined;
+        return switch (c.tidal_ansi_index_find(self.handle, query.ptr, @intCast(query.len), &columns)) {
+            0 => null,
+            1 => .{ .start = columns[0], .end = columns[1] },
+            else => error.InvalidQuery,
+        };
+    }
+
+    /// Paint at most max_cells on one row. Scroll and highlight use the
+    /// original line's display columns. Returns the number of cells drawn.
+    pub fn draw(self: IndexedAnsiLine, canvas: Canvas, x: u32, y: u32, max_cells: u32, options: Options) !u32 {
+        if (!available) return error.IndexedAnsiUnavailable;
+        const mark: ?[5]u32 = if (options.highlight) |h|
+            .{ h.match.start, h.match.end, h.style.fg, h.style.bg, h.style.attrs }
+        else
+            null;
+        const s = options.style;
+        const n = c.tidal_ansi_index_draw(
+            canvas.ctx,
+            self.handle,
+            x,
+            y,
+            max_cells,
+            s.fg,
+            s.bg,
+            s.attrs,
+            options.scroll,
+            @backingInt(options.colors),
+            @intFromBool(options.ellipsis),
+            if (mark) |*words| words else null,
+        );
+        if (n == c.TIDAL_RENDER_ERROR) return error.InvalidHighlight;
+        return n;
+    }
+};
+
 /// Host-endian fields from the six-word ABI. See tidal.h for kind-specific
 /// meanings (including mouse, focus and bracketed paste).
 pub const Event = struct {

@@ -145,6 +145,54 @@ In `.plain` mode, only logs and the final grid produce output. Each row
 ends in LF, including blank rows. The final grid omits trailing ASCII
 spaces. Plain output leaves the terminal diff unchanged.
 
+## Search and pan a styled log line
+
+Use `t.IndexedAnsiLine` for a long ANSI record you will draw repeatedly.
+Build the index once, search when the query changes, and change `scroll`
+on each draw. This example shows the first six cells, then moves to 東京
+even though the two characters have different colors.
+
+```zig
+const line = try t.IndexedAnsiLine.init("build\t東\x1b[32m京\x1b[0m OK", 4);
+defer line.deinit();
+const hit = (try line.find("東京")) orelse return error.MissingMatch;
+const canvas = try t.Canvas.init(6, 1);
+defer canvas.deinit();
+for ([_]u32{ 0, hit.start }) |scroll| {
+    canvas.clear(0);
+    _ = try line.draw(canvas, 0, 0, canvas.w, .{
+        .scroll = scroll,
+        .ellipsis = true,
+        .highlight = .{ .match = hit, .style = .{ .bg = 0x345678 } },
+    });
+}
+```
+
+`init` accepts up to 1 MiB of bytes and copies the first line, excluding
+LF. The second argument sets the tab stop. Only the owner calls `deinit`.
+`try line.width()`, `scroll` and the half-open match range count display
+columns. `find` uses Unicode simple case folding on visible text. A miss
+or empty query returns `null`. Invalid UTF-8 or more than 512 query bytes
+returns `error.InvalidQuery`. Choose `.colors = .foreground` to protect the
+base background or `.plain` to ignore SGR. Both keep the highlight.
+
+Use a matching current header and library. With the v2.0.0 SDK,
+`t.IndexedAnsiLine.available` is false and `init` returns
+`error.IndexedAnsiUnavailable`. For one draw, use `t.c.tidal_ansi_line`.
+
+### 色付きログの検索と横スクロール
+
+上の例では、タブ幅を 4 にして行を一度だけ読み込み、文字色の切り替えを
+またいで「東京」を検索します。最初に行頭を描き、次に `hit.start` まで
+スクロールすると、6 列の画面に「東京 …」と表示されます。検索結果の
+範囲 `[start, end)` と `scroll` は元の行の表示列です。
+
+入力は全体で 1 MiB までです。最初の LF の手前までを複製し、所有者が
+最後に一度だけ `deinit` を呼びます。検索語は UTF-8 で 512 バイトまでです。
+空の検索語や一致なしの場合は `null` が返ります。v2.0.0 SDK では
+`t.IndexedAnsiLine.available` が偽になるため、1 回の描画には
+`t.c.tidal_ansi_line` を使えます。
+
 ## Search projects and pipe a choice
 
 [Projects](projects.zig) filters UTF-8 labels with the native picker. From

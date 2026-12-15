@@ -81,6 +81,84 @@ test "counter canvas" {
     try std.testing.expect((try canvas.render()).len > 0);
 }
 
+test "an indexed ANSI line finds visible text and highlights source columns after scrolling" {
+    const Line = t.IndexedAnsiLine;
+    if (!Line.available) {
+        try std.testing.expectError(error.IndexedAnsiUnavailable, Line.init("log", 4));
+        return;
+    }
+    var bytes = "A\x00\t\x1b]0;hidden\x07東\x1b[38;2;1;2;3;48;2;4;5;6m京\x1b[0mLog\nignored".*;
+    const line = try Line.init(&bytes, 4);
+    defer line.deinit();
+    @memset(&bytes, 0);
+    try std.testing.expectEqual(11, try line.width());
+    for ([_][]const u8{ "", "hidden", "ignored" }) |query|
+        try std.testing.expect(try line.find(query) == null);
+    try std.testing.expectError(error.InvalidQuery, line.find("\xff"));
+    const query_limit: [513]u8 = @splat('x');
+    try std.testing.expect(try line.find(query_limit[0..512]) == null);
+    try std.testing.expectError(error.InvalidQuery, line.find(&query_limit));
+    const hit = (try line.find("東京l")) orelse return error.MissingMatch;
+    try std.testing.expectEqual(Line.Match{ .start = 4, .end = 9 }, hit);
+
+    const canvas = try t.Canvas.init(8, 1);
+    defer canvas.deinit();
+    const mark = t.Canvas.Style{ .bg = 0x345678, .attrs = t.c.TIDAL_BOLD };
+    try std.testing.expectEqual(6, try line.draw(canvas, 1, 0, 6, .{
+        .scroll = 4,
+        .highlight = .{ .match = hit, .style = mark },
+        .ellipsis = true,
+    }));
+    var buf: [24]u8 = undefined;
+    try std.testing.expectEqualStrings(" 東京L… ", try canvas.snapshot(&buf));
+    for ([_]u32{ 1, 3, 5 }) |x| {
+        var cell: [14]u32 = undefined;
+        try std.testing.expectEqual(1, t.c.tidal_cell_at(canvas.ctx, x, 0, &cell));
+        try std.testing.expectEqual(mark.bg, std.mem.littleToNative(u32, cell[12]));
+        try std.testing.expectEqual(mark.attrs, std.mem.littleToNative(u32, cell[13]));
+    }
+    _ = try canvas.render();
+    for ([_]Line.Match{ .{ .start = 4, .end = 3 }, .{ .start = 0, .end = 12 } }) |bad| {
+        try std.testing.expectError(error.InvalidHighlight, line.draw(canvas, 0, 0, 8, .{
+            .highlight = .{ .match = bad, .style = mark },
+        }));
+        try std.testing.expectEqual(0, (try canvas.render()).len);
+    }
+
+    // Repaint 京 with different SGR policies using the same index.
+    inline for (.{ .all, .foreground, .plain }) |colors| {
+        _ = try line.draw(canvas, 0, 0, 2, .{ .scroll = 6, .colors = colors, .style = mark });
+        var cell: [14]u32 = undefined;
+        try std.testing.expectEqual(1, t.c.tidal_cell_at(canvas.ctx, 0, 0, &cell));
+        const fg = if (colors == .plain) mark.fg else 0x010203;
+        const bg = if (colors == .all) 0x040506 else mark.bg;
+        try std.testing.expectEqual(fg, std.mem.littleToNative(u32, cell[11]));
+        try std.testing.expectEqual(bg, std.mem.littleToNative(u32, cell[12]));
+    }
+}
+
+test "pan to the end of a 1 MiB indexed ANSI line" {
+    if (!t.IndexedAnsiLine.available) return error.SkipZigTest;
+    const limit = 1 << 20;
+    const bytes = try std.testing.allocator.alloc(u8, limit + 1);
+    defer std.testing.allocator.free(bytes);
+    @memset(bytes, 'x');
+    bytes[0] = '\n';
+    try std.testing.expectError(error.TextTooLong, t.IndexedAnsiLine.init(bytes, 4));
+    bytes[0] = 'x';
+    bytes[limit - 1] = 'Z';
+    const line = try t.IndexedAnsiLine.init(bytes[0..limit], 4);
+    defer line.deinit();
+    try std.testing.expectEqual(limit, try line.width());
+    const canvas = try t.Canvas.init(1, 1);
+    defer canvas.deinit();
+    var buf: [3]u8 = undefined;
+    try std.testing.expectEqual(1, try line.draw(canvas, 0, 0, 1, .{ .scroll = limit - 2, .ellipsis = true }));
+    try std.testing.expectEqualStrings("…", try canvas.snapshot(&buf));
+    try std.testing.expectEqual(1, try line.draw(canvas, 0, 0, 1, .{ .scroll = limit - 1, .ellipsis = true }));
+    try std.testing.expectEqualStrings("Z", try canvas.snapshot(&buf));
+}
+
 test "SVG exports preserve pending output and leave short buffers untouched" {
     const canvas = try t.Canvas.init(6, 1);
     defer canvas.deinit();
