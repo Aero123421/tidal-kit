@@ -274,3 +274,28 @@ test "unreadable results cannot be checked by click, range, key or bulk operatio
     try t.expect(m.handle(key(.enter)) == .confirmed);
     try verify(&m, &.{1}, 1);
 }
+
+test "invalidating the picker blocks stale range edits without clearing the filter" {
+    var f = Fixture{};
+    var m = try f.init(&labels);
+    var g = try core.Grid.init(t.allocator, 48, 7);
+    defer g.deinit();
+    try t.expectEqual(R.changed, m.handle(char('京', false)));
+    try t.expectEqual(R.changed, m.handle(key(.f2)));
+    m.draw(g.canvas(), .{});
+    m.invalidateView();
+    try t.expectEqual(Picker.Confirmation.stale, m.confirmation());
+    try t.expectEqual(R.ignored, m.handle(click(2, 2, false)));
+    try t.expectEqual(R.ignored, m.handle(shift(.down)));
+    try t.expectEqual(R.ignored, m.handle(shift(.page_down)));
+    try t.expectEqual(1, m.picker.selected().?);
+    try t.expectEqual(R.ignored, m.handle(key(.tab)));
+    try t.expectEqual(R.changed, m.handle(key(.down)));
+    try t.expectEqual(3, m.picker.selected().?);
+    try t.expectEqual(R.ignored, m.handle(key(.enter)));
+    try t.expectEqualStrings("京", m.picker.query());
+    try verify(&m, &.{1}, 1);
+    m.draw(g.canvas(), .{});
+    try t.expectEqual(R.confirmed, m.handle(key(.enter)));
+    try verify(&m, &.{1}, 1);
+}

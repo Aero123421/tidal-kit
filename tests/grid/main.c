@@ -94,7 +94,40 @@ int main(void) {
     CHECK(tidal_grid_cursor_bounds(grid, &cell));
     CHECK(cell.x == 2 && cell.y == 1 && cell.w == 1 && cell.h == 1);
     CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
-    tidal_grid_destroy(grid);
+
+    /* A ticket belongs to one surface at one size, even if a later resize
+     * happens to restore the exact same dimensions. */
+    const uint32_t click[6] = {TIDAL_MOUSE, TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 0, 2, 1};
+    const uint32_t home[6] = {TIDAL_KEY, TIDAL_KEY_HOME};
+    CHECK(tidal_resize(ui, 3, 2) && !tidal_resize(ui, 0, 2));
+    CHECK(tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
+    CHECK(tidal_grid_begin(grid, ui, &area, &f, spans, 4));
+    CHECK(tidal_resize(ui, 4, 3) && tidal_resize(ui, 3, 2));
+    CHECK(!tidal_grid_commit(grid, f.ticket));
+    CHECK(!tidal_grid_paint(grid, ui, f.ticket, (const uint8_t *)"7", 1, offsets, 1, NULL, 1, NULL));
+    CHECK(!tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, click, &out) == TIDAL_GRID_IGNORED);
+    CHECK(tidal_grid_event(grid, home, &out) == TIDAL_GRID_CHANGED);
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_IGNORED);
+
+    tidal_ctx *next = tidal_create(3, 2);
+    CHECK(next && tidal_grid_begin(grid, ui, &area, &f, spans, 4));
+    CHECK(!tidal_grid_paint(grid, next, f.ticket, (const uint8_t *)"7", 1, offsets, 1, NULL, 1, NULL));
+    CHECK(tidal_grid_paint(grid, ui, f.ticket, (const uint8_t *)"7", 1, offsets, 1, NULL, 1, NULL));
+    CHECK(tidal_grid_begin(grid, next, &area, &f, spans, 4));
+    CHECK(tidal_grid_commit(grid, f.ticket));
     tidal_destroy(ui);
+    CHECK(tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
+    tidal_destroy(next);
+    CHECK(!tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, click, &out) == TIDAL_GRID_IGNORED);
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_IGNORED);
+    /* A host that draws its own cells can still publish plain geometry. */
+    CHECK(tidal_grid_begin(grid, NULL, &area, &f, spans, 4));
+    CHECK(tidal_grid_commit(grid, f.ticket));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
+    tidal_grid_destroy(grid);
     return fflush(stdout) == 0 ? 0 : 1;
 }

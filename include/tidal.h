@@ -892,8 +892,11 @@ uint32_t tidal_grid_event(tidal_grid *grid, const uint32_t words[6], tidal_grid_
  * UINT32_MAX. Pass NULL ctx only for geometry in an 8192x8192 cell space.
  * Begin invalidates pointer targets. To publish them call paint, or draw
  * custom content and call commit. An abandoned frame never accepts clicks.
- * A ticket belongs to this grid, expires on mutation or another begin, and
- * can be committed only once. All three calls return 1 for success. */
+ * A ticket belongs to this grid and its ctx, expires on mutation or another
+ * begin, and can be committed only once. A NULL ctx lets paint supply the
+ * first target. Resizing to a different size or destroying the bound ctx
+ * retires tickets, clicks and activation until a fresh frame commits.
+ * All three calls return 1 for success. */
 uint32_t tidal_grid_begin(tidal_grid *grid, tidal_ctx *ctx, const tidal_rect *area,
                           tidal_grid_frame *frame, tidal_grid_span *spans, uint32_t capacity);
 uint32_t tidal_grid_commit(tidal_grid *grid, uint32_t ticket);
@@ -1188,6 +1191,9 @@ uint32_t tidal_picker_selected(const tidal_picker *picker);
  * CURRENT accepts the highlighted source item (and checks it in a multi
  * picker). CHECKED accepts all checks, including those hidden by the
  * filter. All other values block confirmation. STALE requests a repaint.
+ * After drawing, destroying or changing the size of that ctx returns STALE
+ * until the next draw. Pending or rejected paste takes precedence. Query
+ * and checked items survive. A never-drawn picker accepts keyboard input.
  * This describes the picker only. The host controls event routing, focus,
  * disabled state and validation. NULL returns INVALID. */
 enum tidal_pick_confirmation {

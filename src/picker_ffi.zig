@@ -18,6 +18,19 @@ const OwnedPicker = struct {
     arena: std.heap.ArenaAllocator,
     value: union(enum) { single: Picker, multi: MultiPicker },
     scratch: [2048]u8,
+    surface: @import("ffi.zig").SurfaceRef,
+
+    fn invalidateView(self: *OwnedPicker) void {
+        switch (self.value) {
+            inline else => |*p| p.invalidateView(),
+        }
+        self.surface.bind(null);
+    }
+
+    fn bind(self: *OwnedPicker, ctx: *Context) void {
+        if (self.surface.life != null and !self.surface.matches(ctx)) self.invalidateView();
+        self.surface.bind(ctx);
+    }
 
     fn picker(self: *const OwnedPicker) *const Picker {
         return switch (self.value) {
@@ -32,6 +45,7 @@ const OwnedPicker = struct {
             !std.unicode.utf8ValidateSlice(bytes)) return error.InvalidLabels;
         const self = try allocator.create(OwnedPicker);
         errdefer allocator.destroy(self);
+        self.surface = .{};
         self.arena = std.heap.ArenaAllocator.init(allocator);
         errdefer self.arena.deinit();
         const mem = self.arena.allocator();
@@ -64,6 +78,7 @@ fn create(bytes: ?[*]const u8, len: u32, multiple: bool) ?*OwnedPicker {
 
 export fn tidal_picker_destroy(handle: ?*OwnedPicker) void {
     const self = handle orelse return;
+    self.surface.bind(null);
     self.arena.deinit();
     allocator.destroy(self);
 }
@@ -87,9 +102,13 @@ export fn tidal_picker_selected(handle: ?*const OwnedPicker) u32 {
 
 export fn tidal_picker_confirmation(handle: ?*const OwnedPicker) u32 {
     const self = handle orelse return 0;
-    return switch (self.value) {
-        inline else => |*p| @intFromEnum(p.confirmation()),
+    const state = switch (self.value) {
+        inline else => |*p| p.confirmation(),
     };
+    // Match invalidateView without mutating a read-only query.
+    if (state != .pending_paste and state != .rejected and !self.surface.current())
+        return @intFromEnum(Picker.Confirmation.stale);
+    return @intFromEnum(state);
 }
 
 export fn tidal_picker_query(handle: ?*const OwnedPicker, out: ?[*]u8, capacity: u32) u32 {
@@ -106,6 +125,7 @@ pub const eventFromWords = @import("abi_input.zig").eventFromWords;
 export fn tidal_picker_event(handle: ?*OwnedPicker, in: ?*const [6]u32) u32 {
     const self = handle orelse return failed;
     const event = eventFromWords(in) orelse return failed;
+    if (!self.surface.current()) self.invalidateView();
     if (self.value == .multi) return switch (self.value.multi.handle(event)) {
         .ignored => 0,
         .changed => 1,
@@ -126,6 +146,7 @@ export fn tidal_picker_draw(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const
     const self = handle orelse return 0;
     if (focused > 1) return 0;
     const c = canvas(ctx, area) orelse return 0;
+    self.bind(ctx.?);
     switch (self.value) {
         inline else => |*p| p.drawFocused(c, theme(colors), focused == 1),
     }
@@ -139,6 +160,7 @@ export fn tidal_picker_draw_styled(handle: ?*OwnedPicker, ctx: ?*Context, area: 
     const rect = workspace.bounds(area) orelse return 0;
     const c = (ctx orelse return 0).renderer.canvas().view(rect);
     const system = workspace.System.read(sys) orelse return 0;
+    self.bind(ctx.?);
     switch (self.value) {
         inline else => |*p| p.drawStyled(c, &system, state),
     }

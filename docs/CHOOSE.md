@@ -150,4 +150,8 @@ Suppose two jobs have the same title. On one line, Down changes the source index
 | `no_matches` | Change the filter or supply items. |
 | `unreadable` | Make room for a legible label or supply a visible name. |
 
+The native and Wasm controllers remember the surface they last drew into. Changing its size or closing it retires the old rows, even if the size changes back. Redraw before accepting clicks, range edits or Enter. The query and checks survive. A pending or rejected paste still takes precedence. Keyboard-only clients can confirm before the first draw.
+
+In a Zig app that owns its canvas, call `picker.invalidateView()` when that view disappears. This works on both `Picker` and `MultiPicker`.
+
 Use a matching native library or Wasm from the checkout. v2.0.0 predates this function. See the [Zig 0.17.1 adapter](../bindings/zig17/README.md#search-projects-and-pipe-a-choice) for older SDKs and [the cross-language test](../tests/picker_parity.py) for the duplicate-label case.

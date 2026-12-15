@@ -36,7 +36,7 @@ pub const Picker = struct {
         labels: ?LabelLayout = null,
         // Before the first draw, headless clients may submit directly.
         // A compact preview permits only its painted source index.
-        confirmation: union(enum) { any, only: ?usize } = .any,
+        confirmation: union(enum) { any, only: ?usize, retired } = .any,
     } = .{},
     thumb_offset: ?usize = null,
     stale_press: bool = false,
@@ -100,6 +100,17 @@ pub const Picker = struct {
         self.paste.storage = scratch[4096..];
         self.line_paste = true;
         return self;
+    }
+
+    /// The last painted cells no longer exist. Preserve the edit, pending
+    /// paste and selection. A new draw re-enables confirmation and clicks.
+    pub fn invalidateView(self: *Picker) void {
+        self.painted = .{ .confirmation = .retired };
+        self.area = .{};
+        self.rows = 0;
+        self.thumb_offset = null;
+        self.query_pointer = .{};
+        self.stale_press = false;
     }
 
     pub fn reset(self: *Picker) void {
@@ -490,12 +501,14 @@ pub const Picker = struct {
 pub fn checkConfirmation(p: *const Picker, checked: bool, usable: bool) Picker.Confirmation {
     if (p.paste.active) return .pending_paste;
     if (p.rejected) return .rejected;
+    if (p.painted.confirmation == .retired) return .stale;
     if (!usable or (p.painted.confirmation == .only and (p.painted.area.w == 0 or p.painted.area.h == 0)))
         return .too_small;
     if (p.stale_press) return .stale;
     if (checked) return .checked;
     const index = p.selected() orelse return .no_matches;
     switch (p.painted.confirmation) {
+        .retired => unreachable,
         .any => {},
         .only => |shown| {
             if (p.area.h == 0) return .stale;
@@ -1301,4 +1314,26 @@ test "picker focus and disabled cues survive clipping, high contrast and mono" {
             }
         }
     }
+}
+
+test "picker invalidation preserves the pending query and retires old targets" {
+    const t = std.testing;
+    var indices: [2]usize = undefined;
+    var scratch: [24]u8 = undefined;
+    var p = try Picker.init(&.{ "first", "last" }, &indices, &scratch);
+    var grid = try core.Grid.init(t.allocator, 24, 5);
+    defer grid.deinit();
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    try t.expectEqual(0, p.handle(enter).chosen);
+    p.draw(grid.canvas(), .{});
+    _ = p.handle(.paste_begin);
+    _ = p.handle(.{ .paste_byte = 'l' });
+    p.invalidateView();
+    try t.expectEqual(Picker.Confirmation.pending_paste, p.confirmation());
+    try t.expect(p.handle(.paste_end) == .changed);
+    try t.expectEqualStrings("l", p.query());
+    try t.expectEqual(Picker.Confirmation.stale, p.confirmation());
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(grid.canvas(), .{});
+    try t.expectEqual(1, p.handle(enter).chosen);
 }

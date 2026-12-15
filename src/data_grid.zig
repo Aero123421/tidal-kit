@@ -51,6 +51,10 @@ const Drag = struct {
     cursor: Cell,
     anchor: Cell,
     scroll: layout.Scroll,
+
+    pub fn selection(self: Drag, rows: usize) Selection {
+        return selectionBetween(rows, self.anchor, self.cursor);
+    }
 };
 
 rows: usize,
@@ -99,9 +103,11 @@ pub fn cursorBounds(self: *const Grid) ?Rect {
 }
 
 pub fn selection(self: *const Grid) Selection {
-    if (self.rows == 0) return .{};
-    const a = self.anchor;
-    const b = self.cursor;
+    return selectionBetween(self.rows, self.anchor, self.cursor);
+}
+
+fn selectionBetween(rows: usize, a: Cell, b: Cell) Selection {
+    if (rows == 0) return .{};
     return .{
         .row_start = @min(a.row, b.row),
         .row_end = @max(a.row, b.row) + 1,
@@ -174,6 +180,13 @@ pub fn setWidth(self: *Grid, column: usize, w: usize) bool {
 
 pub fn width(self: *const Grid, column: usize) ?usize {
     return if (column < self.columns) self.widths[column] else null;
+}
+
+/// Discard an outstanding paint ticket and all targets after the hosting
+/// viewport is resized or removed. Selection and scroll offset survive.
+pub fn invalidateView(self: *Grid) void {
+    self.invalidate();
+    self.enter = .wait_for_paint;
 }
 
 fn invalidate(self: *Grid) void {

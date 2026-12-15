@@ -486,3 +486,23 @@ test "a visible cursor follows navigation through frozen and clipped columns wit
     _ = try publish(&g, area);
     try t.expect(g.cursorBounds() == null and key(&g, .enter, .{}) == .ignored);
 }
+
+test "grid invalidation retires stale cells, selection drags and paint tickets" {
+    var g = try Grid.init(10, &.{ 4, 8 }, 0);
+    const area = Rect{ .w = 24, .h = 6 };
+    try t.expect(key(&g, .enter, .{}) == .activate);
+    const frame = try publish(&g, area);
+    try t.expect(mouse(&g, .press, 1, frame.body.y + 2) == .changed);
+    try t.expect(g.dragging() and g.cursor.row == 2);
+    g.invalidateView();
+    try t.expect(!g.dragging() and g.cursor.row == 0);
+    try t.expect(g.cursorBounds() == null);
+    try t.expect(mouse(&g, .release, 1, frame.body.y + 2) == .ignored);
+    try t.expect(key(&g, .down, .{}) == .changed);
+    try t.expect(key(&g, .enter, .{}) == .ignored);
+    const ticket = g.begin(area).ticket;
+    g.invalidateView();
+    try t.expect(!g.commit(ticket));
+    _ = try publish(&g, area);
+    try t.expectEqual(1, key(&g, .enter, .{}).activate.row);
+}

@@ -19,7 +19,7 @@ const max_text = 1 << 20;
 const failed = std.math.maxInt(u32);
 const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u32 };
 
-/// A native router can outlive its surface. Keep the generation counter in
+/// A widget or native router can outlive its surface. Keep its generation in
 /// the existing handle allocation, never the renderer's grid, output or
 /// images. Separate owners may release their handles in either order.
 pub const SurfaceLifetime = struct {
@@ -46,7 +46,7 @@ pub const SurfaceLifetime = struct {
 
     pub fn release(life: *SurfaceLifetime) void {
         if (life.references.fetchSub(1, .acq_rel) == 1) {
-            const ctx: *Context = @fieldParentPtr("lifetime", life);
+            const ctx: *Context = @alignCast(@fieldParentPtr("lifetime", life));
             allocator.destroy(ctx);
         }
     }
@@ -60,6 +60,33 @@ pub const SurfaceLifetime = struct {
     }
 };
 
+/// An owned widget starts detached for keyboard-only use. After a draw,
+/// retain only the lifetime token. Never follow a pointer to a freed grid.
+pub const SurfaceRef = struct {
+    life: ?*SurfaceLifetime = null,
+    generation: usize = 0,
+
+    pub fn current(self: SurfaceRef) bool {
+        const life = self.life orelse return true;
+        return life.generation() == self.generation;
+    }
+
+    pub fn matches(self: SurfaceRef, ctx: ?*Context) bool {
+        const life = self.life orelse return ctx == null;
+        return ctx != null and life == &ctx.?.lifetime and self.current();
+    }
+
+    pub fn bind(self: *SurfaceRef, ctx: ?*Context) void {
+        const life = if (ctx) |c| &c.lifetime else null;
+        if (self.life != life) {
+            if (life) |next| next.retain();
+            if (self.life) |old| old.release();
+            self.life = life;
+        }
+        self.generation = if (life) |token| token.generation() else 0;
+    }
+};
+
 pub const Context = struct {
     renderer: Renderer,
     output: std.ArrayList(u8),
@@ -70,7 +97,7 @@ pub const Context = struct {
     frame_info: FrameInfo = .{ .seconds = 0, .focused = 0, .reduced_motion = 0 },
     requested_fps: u16 = 0,
     pictures: ?*images.Queue = null,
-    lifetime: if (builtin.target.cpu.arch.isWasm()) struct {} else SurfaceLifetime = .{},
+    lifetime: SurfaceLifetime = .{},
 
     fn prepare(ctx: *Context, extent: ?images.Size) ?*images.Queue {
         if (ctx.pictures == null) {
@@ -163,17 +190,15 @@ export fn tidal_create(w: u32, h: u32) ?*Context {
 
 export fn tidal_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
-    if (!builtin.target.cpu.arch.isWasm()) {
-        ctx.lifetime.invalidate();
-        ctx.lifetime.changed(true, true);
-    }
+    ctx.lifetime.invalidate();
+    if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.changed(true, true);
     if (ctx.pictures) |q| {
         q.deinit();
         allocator.destroy(q);
     }
     ctx.output.deinit();
     ctx.renderer.deinit();
-    if (builtin.target.cpu.arch.isWasm()) allocator.destroy(ctx) else ctx.lifetime.release();
+    ctx.lifetime.release();
 }
 
 export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
@@ -182,7 +207,7 @@ export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
     const changed = w != ctx.renderer.grid.w or h != ctx.renderer.grid.h;
     ctx.renderer.resize(w, h) catch return 0;
     if (changed) {
-        if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.invalidate();
+        ctx.lifetime.invalidate();
         if (ctx.pictures) |q| q.discard();
         ctx.resolve();
     }
@@ -1715,4 +1740,32 @@ test "session observes routing after surface destruction and releases each token
     defer tidal_destroy(second);
     observeSurface(session, second);
     try t.expectEqual(2, second.lifetime.references.load(.acquire));
+}
+
+test "surface generations outlive renderer storage and follow a new target" {
+    const t = std.testing;
+    const a = tidal_create(30, 8) orelse return error.OutOfMemory;
+    const b = tidal_create(30, 8) orelse return error.OutOfMemory;
+    var first = SurfaceRef{};
+    var second = SurfaceRef{};
+    defer first.bind(null);
+    defer second.bind(null);
+    try t.expect(first.current() and first.matches(null));
+    first.bind(a);
+    second.bind(a);
+    try t.expect(first.matches(a) and !first.matches(b));
+    try t.expect(tidal_resize(a, 30, 8) == 1 and tidal_resize(a, 0, 8) == 0);
+    try t.expect(first.current() and second.current());
+    try t.expect(tidal_resize(a, 30, 7) == 1 and tidal_resize(a, 30, 8) == 1);
+    try t.expect(!first.current() and !second.current());
+    first.bind(a);
+    try t.expect(first.current() and !second.current());
+    first.bind(b);
+    second.bind(a);
+    tidal_destroy(a);
+    try t.expect(first.matches(b) and !second.current());
+    second.bind(b);
+    first.bind(null);
+    tidal_destroy(b);
+    try t.expect(first.current() and !second.current());
 }

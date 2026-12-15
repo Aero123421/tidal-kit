@@ -134,4 +134,8 @@ test "pick two distinct files with the same label" {
 | `no_matches` | 検索語を変えるか、候補を追加します。 |
 | `unreadable` | 名前が読める幅を確保するか、表示できる名前を付けます。 |
 
+ネイティブ版と Wasm 版では、最後に描画した画面のサイズを変えたり画面を閉じたりすると、元のサイズに戻しても以前の行は無効です。クリック、範囲選択、Enter を受け付けるには描き直します。検索語とチェックは残ります。貼り付け中や入力拒否の状態があればそちらを優先します。キーボードだけで使う場合は初回の描画前でも確定できます。
+
+Zig でキャンバスを自分で管理する場合は、表示領域が消えた時点で `picker.invalidateView()` を呼びます。`Picker` と `MultiPicker` の両方で使えます。
+
 v2.0.0 にはこの関数がありません。開発版と同じソースからビルドしたライブラリや Wasm を使います。旧版を使う場合は [Zig 0.17.1 アダプター](../bindings/zig17/README.md#search-projects-and-pipe-a-choice)も参照してください。[各言語での比較テスト](../tests/picker_parity.py)で、同名の候補の挙動を確認できます。

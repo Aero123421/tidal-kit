@@ -62,6 +62,13 @@ pub fn fromPicker(picker: Picker, storage: []u8) !MultiPicker {
     return .{ .picker = picker, .bits = storage[0..n] };
 }
 
+/// Invalidate the old viewport while preserving the checked set and query.
+pub fn invalidateView(self: *MultiPicker) void {
+    self.picker.invalidateView();
+    self.usable = false;
+    self.range = null;
+}
+
 pub fn reset(self: *MultiPicker) void {
     self.picker.reset();
     self.clearChecked();
@@ -207,6 +214,12 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
     if (ev == .key) {
         const k = ev.key;
         const plain = !k.mods.ctrl and !k.mods.alt;
+        // A range edit is one action. Never move its endpoint without
+        // applying the checks when the previous viewport has gone away.
+        if (!self.usable and plain and k.mods.shift) switch (k.code) {
+            .up, .down, .page_up, .page_down => return .ignored,
+            else => {},
+        };
         const toggle = plain and (k.code == .tab or (k.code == .f2 and !k.mods.shift));
         const accept = plain and !k.mods.shift and k.code == .enter;
         if (toggle or accept or k.isCtrl('t')) {

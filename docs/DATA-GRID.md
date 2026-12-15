@@ -106,7 +106,9 @@ The cursor and the screen can advance at different times. A user can press **End
 | Python | `grid.cursor_bounds` |
 | JavaScript and TypeScript | `grid.cursorBounds()` |
 
-Redraw after a resize. The rectangle describes the layout committed by your painter. Your app still handles output failures and checks that the record ID has not changed.
+When a native or Wasm surface changes size or closes, the controller cancels a drag and retires the old layout, even if the dimensions later match. Start another frame on the new surface. A pending ticket cannot be painted on a different surface. If you pass a null context to `tidal_grid_begin`, you can still commit custom geometry or supply the first surface at paint time.
+
+In Zig, call `grid.invalidateView()` when retiring a canvas. Redraw before accepting another activation. The rectangle describes the layout committed by your painter. Your app still handles output failures and checks that the record ID has not changed.
 
 ### When Enter takes effect
 

@@ -62,7 +62,31 @@ int main(void) {
     CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_STALE && tidal_picker_selected(p) == 4);
     CHECK(tidal_picker_draw(p, ui, &compact, 1, NULL));
     CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CURRENT && !tidal_picker_checked(p, NULL, 0));
-    tidal_picker_destroy(p);
+
+    /* Compact or full, a resized surface cannot accept a previous target.
+     * Checked indices survive. Moving to another surface transfers the watch. */
+    const tidal_event enter = tidal_key_event(TIDAL_KEY_ENTER, 0, 0);
+    const tidal_event click = tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 4, 2, 0);
+    CHECK(tidal_picker_set_checked(p, 5, 1));
+    CHECK(tidal_picker_draw(p, ui, &area, 1, NULL));
+    CHECK(tidal_resize(ui, 46, 7) && !tidal_resize(ui, 46, 0));
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CHECKED);
+    CHECK(tidal_resize(ui, 24, 6) && tidal_resize(ui, 46, 7));
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_STALE);
+    const tidal_event extend = tidal_key_event(TIDAL_KEY_UP, 0, TIDAL_SHIFT);
+    CHECK(tidal_picker_event(p, extend.words) == TIDAL_PICK_IGNORED);
+    CHECK(tidal_picker_selected(p) == 4);
+    CHECK(tidal_picker_event(p, click.words) == TIDAL_PICK_IGNORED);
+    CHECK(tidal_picker_event(p, enter.words) == TIDAL_PICK_IGNORED);
+    CHECK(tidal_picker_checked(p, NULL, 0) == 1 && tidal_picker_is_checked(p, 5));
+    tidal_ctx *next = tidal_create(46, 7);
+    CHECK(next && tidal_picker_draw(p, next, &area, 1, NULL));
     tidal_destroy(ui);
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CHECKED);
+    CHECK(tidal_picker_event(p, enter.words) == TIDAL_PICK_CONFIRMED);
+    tidal_destroy(next);
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_STALE);
+    CHECK(tidal_picker_event(p, enter.words) == TIDAL_PICK_IGNORED);
+    tidal_picker_destroy(p);
     return fflush(stdout) == 0 ? 0 : 1;
 }
