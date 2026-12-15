@@ -4,7 +4,7 @@ Use [changes](../examples/changes.zig) to inspect a proposed edit before committ
 
 To browse files directly in a Git repository, run [tidal-review](GIT-REVIEW.md). It reads the worktree, index or a branch comparison and loads one patch at a time.
 
-For an embedded viewer, see the [Rust](../bindings/rust/README.md#add-commands-to-a-patch-review-screen) and [Go](../bindings/go/README.md#choose-a-command-and-review-a-patch) bindings. Compare the [same patch in Zig, Rust and Go](../tests/review_widgets) to see how the selected source line survives a narrow layout.
+To embed the viewer, [draw a patch](#embed-uidiff) and [read the selected source line](#attach-a-comment-to-a-source-line). The [seven-language comparison](../tests/diff_parity.py) selects both halves of a change, then searches a deleted file.
 
 ```sh
 zig build changes -- --sample --split
@@ -114,6 +114,26 @@ On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and reques
 The overview combines adjacent hunks into at most 16 groups and uses a square-root scale. Clicking a group jumps to its first hunk. Use **n** or **p** for individual hunks. **Changes** also accepts mouse wheel scrolling.
 
 The [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) bindings expose the same drawing and selection through `draw_dusk` / `select_at` and `DrawDusk` / `SelectAt`. See the [standalone consumers](../tests/review_widgets) and [shared screen checks](../tests/review_parity.py).
+
+### Attach a comment to a source line
+
+Suppose a replacement shows old line 42 and new line 51 side by side. A click on the left should attach a comment to the original line. A click on the right should attach it to the revision. Both have the same screen coordinates on the y axis. Use the selected **unified row**, then choose the source line for that side.
+
+The table describes this checkout. The published v2.0.0 SDK predates the new row accessors and the JS viewer. Use matching headers, bindings and native or Wasm binaries.
+
+| Host | Read the selection | Inspect the row |
+| --- | --- | --- |
+| [Zig](../tests/diff_parity/main.zig) | `view.selectedRow()` | `patch.rows[i]` and `patch.hunks[row.hunk].path` |
+| [C](../tests/diff_parity/main.c) | `tidal_diff_get_info(diff, &info)` | `tidal_diff_get_row(diff, info.selected, &row)` |
+| [Rust](../bindings/rust/README.md#attach-a-comment-to-a-diff-row) | `view.info()?.selected` | `view.row(i)` |
+| [Go](../bindings/go/README.md#attach-a-comment-to-a-diff-row) | `view.Info()` | `view.Row(info.Selected)` after checking `info.HasSelection` |
+| [Python](../bindings/python/README.md#attach-a-comment-to-a-patch-row) | `view.info.selected` | `view.row(i)` |
+| [JS and TS](../bindings/js/README.md#attach-a-comment-to-a-diff-row) | `view.info.selected` | `view.selectedRow` or `view.row(i)` |
+
+- Row and hunk indices start at zero except in C, where they start at one. Check for an empty selection before looking up a row.
+- Original line numbers start at one. Deletions have only an old line, additions only a new line. Context has both. Headers and notes have neither. An absent line is zero in Zig, C and Go, and absent from the optional value in other bindings.
+- The text excludes the leading source marker and line ending. Headers and notes retain their prefixes. The path label comes from `+++`, or `---` for deletions, and defaults to `(patch)`. Both fields can contain controls and NUL. Render them as text, and resolve paths through the host's own file list.
+- C borrows both strings until `tidal_diff_destroy`. Use the byte lengths. Rust borrows from the view. Go, Python and JS return independent copies.
 
 ### Jump to a row or search source text
 

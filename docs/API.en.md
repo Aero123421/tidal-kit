@@ -28,6 +28,7 @@ Each row links to the operation and a runnable client or comparison. For backgro
 | Task | Shared behavior | Code to compare |
 | --- | --- | --- |
 | [Select records](CHOOSE.md#embed-a-picker) | Keep original indices through filtering and multiple selection | [Picker clients](../tests/picker_parity.py) |
+| [Review a patch](DIFF.md#attach-a-comment-to-a-source-line) | Select a side and read the original path label, line number and text | [Diff clients](../tests/diff_parity.py) |
 | [Edit a draft](TEXTAREA.md) | Preserve line breaks, query selection, undo a paste and wrap to the available width | [Editor clients](../tests/editor_parity.py) |
 | [Open a dialog over another](DIALOGS.md) | Restore the previous control and cancel stale presses when a dialog is replaced | [Nested focus tests](../tests/native_focus.c) |
 | [Fit a layout](ARRANGE.md) | Distribute space by weights, bounds and priority | [17 layouts](../tests/arrange_parity.py) |
