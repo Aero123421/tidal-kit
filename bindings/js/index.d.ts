@@ -40,6 +40,8 @@ export interface Bounds { x?: number; y?: number; width?: number; height?: numbe
 /** Zero-based terminal columns before scrolling. The end is exclusive. */
 export interface AnsiColumns { start: number; end: number }
 export interface IndexedAnsiLineDrawOptions extends Bounds, Omit<AnsiLineOptions, "tabStop"> {
+  /** Set tab spacing only when calling indexAnsiLine, even when reusing options. */
+  tabStop?: never;
   /** Base style inherited by view(line). Explicit fg, bg and attrs take priority. */
   style?: Style;
   /** Replace the final cell with … when text extends beyond the right edge. */

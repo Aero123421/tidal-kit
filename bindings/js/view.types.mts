@@ -200,10 +200,15 @@ nameField.draw(textSurface, styled);
 // @ts-expect-error The options might contain a system.
 nameField.draw(textSurface, optionalStyle);
 
-import type { AnsiColumns, IndexedAnsiLine, IndexedAnsiLineDrawOptions } from "tidal-kit";
+import type { AnsiColumns, AnsiLineOptions, IndexedAnsiLine, IndexedAnsiLineDrawOptions } from "tidal-kit";
 const logPane = ui.region({ y: 1, height: 1 });
 if (logPane.supportsIndexedAnsiLine) {
-  const log: IndexedAnsiLine = logPane.indexAnsiLine("\x1b[1m東京", { tabStop: 8 });
+  const options: AnsiLineOptions = { tabStop: 8, colors: "plain", maxWidth: 16 };
+  const log: IndexedAnsiLine = logPane.indexAnsiLine("\x1b[1m東京", options);
+  // @ts-expect-error A reusable options object may contain tabStop, even with the original value.
+  log.draw(logPane, options);
+  const { tabStop, ...drawOptions } = options;
+  log.draw(logPane, drawOptions);
   const hit: AnsiColumns | null = log.find(Uint8Array.of(97));
   const paint: IndexedAnsiLineDrawOptions = { scroll: 1, colors: "plain", highlight: hit, ellipsis: true };
   const columns: number = log.draw(ui, paint);
