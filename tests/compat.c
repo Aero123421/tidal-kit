@@ -353,6 +353,7 @@ API(tidal_textarea_state, U, const tidal_textarea *, U [5]);
 API(tidal_textarea_event, U, Editor, const U [6]);
 API(tidal_textarea_cancel_paste, void, Editor);
 API(tidal_textarea_draw, U, Editor, Grid, Area, U, Colors);
+API(tidal_textarea_draw_styled, U, Editor, Grid, Area, const tidal_system *, U);
 
 VALUE(TIDAL_PICK_IGNORED, 0);
 VALUE(TIDAL_PICK_CHANGED, 1);
@@ -592,6 +593,7 @@ NATIVE_API(tidal_field_cancel_paste, void, tidal_field *);
 NATIVE_API(tidal_field_state, U, const tidal_field *, U [4]);
 NATIVE_API(tidal_field_event, U, tidal_field *, const U [6]);
 NATIVE_API(tidal_field_draw, U, tidal_field *, Grid, Area, Bytes, U, U, Colors);
+NATIVE_API(tidal_field_draw_styled, U, tidal_field *, Grid, Area, Bytes, U, const tidal_system *, U);
 NATIVE_API(tidal_app_open, tidal_app *, U, U);
 NATIVE_API(tidal_terminal_mode, U, void);
 NATIVE_API(tidal_live_size, U, U, U *);

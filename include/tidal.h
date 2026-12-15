@@ -1008,6 +1008,15 @@ void tidal_textarea_cancel_paste(tidal_textarea *editor);
 uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
                              uint32_t focused, const tidal_theme *theme);
 
+/* Use a shared palette and apply the field patch over the rendered editor.
+ * A NULL system selects Harbor. Only TIDAL_STATE_FOCUSED and
+ * TIDAL_STATE_DISABLED are accepted. Disabled takes priority and draws
+ * unfocused, including cancellation of a partial paste. The host routes
+ * input. Absolute area ends must be <= 8192. The canvas clips the area.
+ * Returns 1 on success or 0 on invalid input without painting. */
+uint32_t tidal_textarea_draw_styled(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
+                                    const tidal_system *system, uint32_t state);
+
 /* Uniformly timed samples, with non-finite values marking gaps. Zero-based
  * half-open sample ranges [first,end). Only draw borrows the samples and
  * only until it returns. All coordinates are absolute, including dot
@@ -1561,6 +1570,13 @@ uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);
 uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *area,
                           const uint8_t *placeholder, uint32_t length,
                           uint32_t focused, const tidal_theme *theme);
+
+/* Same system, state, bounds and return values as tidal_textarea_draw_styled.
+ * Paints and styles only the first row. Placeholder is UTF-8 up to 1 MiB.
+ * A disabled field cannot complete a previously started paste. */
+uint32_t tidal_field_draw_styled(tidal_field *field, tidal_ctx *ctx, const tidal_rect *area,
+                                 const uint8_t *placeholder, uint32_t length,
+                                 const tidal_system *system, uint32_t state);
 
 /* Native extension since 2.0.0. One session owns terminal stdin/stdout.
  * Requires a TTY. Open with mouse 0 or 1. tick_ms=0 disables periodic work.

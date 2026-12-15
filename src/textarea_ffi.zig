@@ -5,6 +5,7 @@ const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator 
 const failed = std.math.maxInt(u32);
 const Context = @import("ffi.zig").Context;
 const draw = @import("abi_draw.zig");
+const workspace = @import("workspace_ffi.zig");
 const Rect = draw.Rect;
 const Theme = draw.Theme;
 const theme = draw.theme;
@@ -159,6 +160,13 @@ export fn tidal_textarea_draw(handle: ?*TextArea, ctx: ?*Context, area: ?*const 
     return 1;
 }
 
+export fn tidal_textarea_draw_styled(handle: ?*TextArea, ctx: ?*Context, area: ?*const Rect, sys: ?*const workspace.System, bits: u32) u32 {
+    const h = handle orelse return 0;
+    const control = workspace.Control.read(ctx, area, sys, bits) orelse return 0;
+    h.drawStyled(control.canvas, &control.system, control.state);
+    return 1;
+}
+
 test "guarded textarea copies preserve sizing, valid empties and the caller's output on failure" {
     const t = std.testing;
     var output = [_]u8{0xa5} ** 5;
@@ -190,4 +198,39 @@ test "guarded textarea copies preserve sizing, valid empties and the caller's ou
     try t.expectEqual(failed, tidal_textarea_submission(draft, null, 0));
     try t.expectEqual(1, tidal_textarea_set(draft, null, 0));
     try t.expectEqual(0, tidal_textarea_submission(draft, null, 0));
+}
+
+test "styled textarea rejects invalid calls before displacing pending input" {
+    const t = std.testing;
+    var ctx = Context{
+        .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 24, 6),
+        .output = std.ArrayList(u8).init(t.allocator),
+    };
+    defer ctx.renderer.deinit();
+    const c = ctx.renderer.canvas();
+    const h = tidal_textarea_create("東京", "東京".len, 32).?;
+    defer tidal_textarea_destroy(h);
+    const r = Rect{ .x = 2, .y = 1, .w = 22, .h = 8 };
+    try t.expectEqual(1, tidal_textarea_draw_styled(h, &ctx, &r, null, 4));
+    const caret = c.grid.text_cursor.?;
+    _ = try h.handle(.paste_begin);
+    _ = try h.handle(.{ .paste_byte = '!' });
+    try t.expectEqual(0, tidal_textarea_draw_styled(h, null, &r, null, 0));
+    try t.expectEqual(0, tidal_textarea_draw_styled(null, &ctx, &r, null, 0));
+    try t.expectEqual(0, tidal_textarea_draw_styled(h, &ctx, null, null, 0));
+    var bad = r;
+    bad.y = 8191;
+    try t.expectEqual(0, tidal_textarea_draw_styled(h, &ctx, &bad, null, 0));
+    try t.expectEqual(0, tidal_textarea_draw_styled(h, &ctx, &r, &.{ .density = 9 }, 0));
+    for ([_]u32{ 1, 2, 8, 32, 0xffff_ffff }) |bits|
+        try t.expectEqual(0, tidal_textarea_draw_styled(h, &ctx, &r, null, bits));
+    try t.expectEqual(caret, c.grid.text_cursor.?);
+    try t.expectEqual(TextArea.Result.edited, try h.handle(.paste_end));
+    try t.expectEqualStrings("東京!", h.text());
+    _ = try h.handle(.paste_begin);
+    _ = try h.handle(.{ .paste_byte = '?' });
+    try t.expectEqual(1, tidal_textarea_draw_styled(h, &ctx, &r, null, 4 | 16));
+    _ = try h.handle(.paste_end);
+    try t.expectEqualStrings("東京!", h.text());
+    try t.expect(c.grid.text_cursor == null);
 }

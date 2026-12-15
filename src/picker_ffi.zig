@@ -155,14 +155,10 @@ export fn tidal_picker_draw(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const
 
 export fn tidal_picker_draw_styled(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const Rect, sys: ?*const workspace.System, bits: u32) u32 {
     const self = handle orelse return 0;
-    const state = draw.checkedState(bits) orelse return 0;
-    if (state.hovered or state.selected or state.pressed) return 0;
-    const rect = workspace.bounds(area) orelse return 0;
-    const c = (ctx orelse return 0).renderer.canvas().view(rect);
-    const system = workspace.System.read(sys) orelse return 0;
+    const control = workspace.Control.read(ctx, area, sys, bits) orelse return 0;
     self.bind(ctx.?);
     switch (self.value) {
-        inline else => |*p| p.drawStyled(c, &system, state),
+        inline else => |*p| p.drawStyled(control.canvas, &control.system, control.state),
     }
     return 1;
 }

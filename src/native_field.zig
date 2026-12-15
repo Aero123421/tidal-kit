@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Field = @import("field.zig");
 const widgets = @import("native_widgets.zig");
+const workspace = @import("workspace_ffi.zig");
 const Context = @import("ffi.zig").Context;
 const allocator = if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const failed = std.math.maxInt(u32);
@@ -98,6 +99,15 @@ export fn tidal_field_draw(handle: ?*Field, ctx: ?*Context, area: ?*const widget
     return 1;
 }
 
+export fn tidal_field_draw_styled(handle: ?*Field, ctx: ?*Context, area: ?*const widgets.Rect, raw: ?[*]const u8, len: u32, sys: ?*const workspace.System, bits: u32) u32 {
+    const h = handle orelse return 0;
+    const placeholder = input(raw, len, 1 << 20) orelse return 0;
+    if (!std.unicode.utf8ValidateSlice(placeholder)) return 0;
+    const control = workspace.Control.read(ctx, area, sys, bits) orelse return 0;
+    h.drawStyled(control.canvas, placeholder, &control.system, control.state);
+    return 1;
+}
+
 test "owned field protects the last value across invalid API inputs and partial copies" {
     const t = std.testing;
     try t.expect(tidal_field_create(null, 0, 0) == null);
@@ -181,4 +191,48 @@ test "Save and Enter share acceptance even when a resize interrupts a paste" {
     try t.expectEqual(1, tidal_field_set(field, null, 0));
     try t.expectEqual(1, tidal_field_can_submit(field));
     try t.expectEqual(4, tidal_field_event(field, &enter));
+}
+
+test "styled field validates before changing the selection, IME anchor or paste owner" {
+    const t = std.testing;
+    var ctx = Context{
+        .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 24, 6),
+        .output = std.ArrayList(u8).init(t.allocator),
+    };
+    defer ctx.renderer.deinit();
+    const c = ctx.renderer.canvas();
+    const h = tidal_field_create("東京", "東京".len, 32).?;
+    defer tidal_field_destroy(h);
+    const rect = widgets.Rect{ .x = 2, .y = 1, .w = 20, .h = 2 };
+    c.put(2, 2, 'x', .{ .fg = 0x345678 });
+    const second = c.get(2, 2);
+    try t.expectEqual(1, tidal_field_draw_styled(h, &ctx, &rect, null, 0, null, 4));
+    const cursor = c.grid.text_cursor.?;
+    try t.expectEqual(6, cursor.x);
+    try t.expectEqual(1, cursor.y);
+    try t.expectEqual(second, c.get(2, 2));
+    const before = c.get(6, 1);
+    try t.expect(before.style.attrs.reverse);
+    _ = h.handle(.paste_begin);
+    _ = h.handle(.{ .paste_byte = '!' });
+    const bad = widgets.Rect{ .x = 8192, .y = 0, .w = 1, .h = 1 };
+    try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &bad, null, 0, null, 0));
+    try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &rect, null, 1, null, 0));
+    try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &rect, "\xff", 1, null, 0));
+    try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &rect, "a", (1 << 20) + 1, null, 0));
+    try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &rect, null, 0, &.{ .flags = 8 }, 0));
+    for ([_]u32{ 1, 2, 8, 32, 0xffff_ffff }) |bits|
+        try t.expectEqual(0, tidal_field_draw_styled(h, &ctx, &rect, null, 0, null, bits));
+    try t.expectEqual(cursor, c.grid.text_cursor.?);
+    try t.expectEqual(before, c.get(6, 1));
+    try t.expectEqual(Field.Result.edited, h.handle(.paste_end));
+    try t.expectEqualStrings("東京!", h.value());
+
+    _ = h.handle(.paste_begin);
+    _ = h.handle(.{ .paste_byte = '?' });
+    try t.expectEqual(1, tidal_field_draw_styled(h, &ctx, &rect, null, 0, null, 4 | 16));
+    _ = h.handle(.paste_end);
+    try t.expectEqualStrings("東京!", h.value());
+    try t.expect(c.grid.text_cursor == null);
+    try t.expectEqual(second, c.get(2, 2));
 }

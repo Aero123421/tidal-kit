@@ -64,6 +64,25 @@ pub const System = extern struct {
     }
 };
 
+/// Shared validation for controls that support focus and disabled paint.
+/// Resolve all values before drawing so a rejected call cannot move a caret.
+pub const Control = struct {
+    canvas: core.Canvas,
+    system: design.System,
+    state: design.State,
+
+    pub fn read(ctx: ?*Context, area: ?*const Rect, sys: ?*const System, bits: u32) ?Control {
+        const state = draw.checkedState(bits) orelse return null;
+        if (state.hovered or state.selected or state.pressed) return null;
+        const rect = bounds(area) orelse return null;
+        return .{
+            .canvas = (ctx orelse return null).renderer.canvas().view(rect),
+            .system = System.read(sys) orelse return null,
+            .state = state,
+        };
+    }
+};
+
 export fn tidal_system_style(sys: ?*const System, part: u32, state: u32, out: ?*draw.Style) u32 {
     const dest = out orelse return 0;
     const system = System.read(sys) orelse return 0;

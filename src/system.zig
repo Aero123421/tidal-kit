@@ -72,6 +72,13 @@ pub const System = struct {
     }
 };
 
+/// Keep the editor's selection, placeholder, caret and input-method anchor.
+/// The host's explicit part patch is applied last, even on disabled fields.
+pub fn finishEditor(system: *const System, canvas: core.Canvas, disabled: bool) void {
+    if (disabled) canvas.restyle(.{ .add = system.theme.disabledAttrs() });
+    canvas.restyle(system.styles.field);
+}
+
 /// The workspace can afford a separate focus marker only when it has an
 /// inset. With no margin the visible label may consist entirely of a match.
 /// Keep focus distinct from a match even when all colors are stripped.

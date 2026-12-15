@@ -1357,14 +1357,8 @@ pub fn UI(comptime Id: type) type {
             try self.paint(model, node, c, look, active, inactive);
             if (inactive and node.id != null) switch (node.content) {
                 .button, .checkbox, .custom => {},
-                .list, .tabs, .picker => if (look.system == null) c.restyle(.{ .add = t.disabledAttrs() }),
+                .list, .tabs, .picker, .field, .text_area => if (look.system == null) c.restyle(.{ .add = t.disabledAttrs() }),
                 else => c.restyle(.{ .add = t.disabledAttrs() }),
-            };
-            // Preserve editor-owned caret, selection and placeholder cues.
-            // Only explicit field patches override them.
-            if (look.system) |sys| switch (node.content) {
-                .field, .text_area => c.restyle(sys.styles.field),
-                else => {},
             };
         }
 
@@ -1561,11 +1555,20 @@ pub fn UI(comptime Id: type) type {
                         if (checked) |value| widgets.checkbox(c, label, value, state, t) else widgets.buttonState(c, label, state, t);
                     }
                 },
-                .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
+                .text_area => {
+                    const area = try binding(TextArea, model, node.id.?);
+                    if (look.system) |sys|
+                        area.drawStyled(c, sys, .{ .focused = owner, .disabled = inactive })
+                    else
+                        area.draw(c, active, t);
+                },
                 .slider => |axis| _ = (try binding(Slider, model, node.id.?)).draw(c, axis, active, t),
                 .field => |label| {
                     const state = try binding(Field, model, node.id.?);
-                    state.draw(c, label, owner, t);
+                    if (look.system) |sys|
+                        state.drawStyled(c, label, sys, .{ .focused = owner, .disabled = inactive })
+                    else
+                        state.draw(c, label, owner, t);
                 },
                 .picker => {
                     const id = node.id.?;
@@ -4835,4 +4838,46 @@ test "review takes the first Escape and reports zero output to the inspector" {
     v.draw(&m, c, root);
     try t.expect(!recorder.output.records()[0].picker.?.reviewing);
     try t.expect(v.handle(&m, keyEvent(.escape)).cancelled);
+}
+
+test "composed fields and standalone editors apply the same translucent patch once" {
+    const t = std.testing;
+    const V = UI(enum { title, body });
+    var bytes: [64]u8 = undefined;
+    var m = struct { title: Field, body: TextArea }{
+        .title = Field.init(&bytes),
+        .body = try TextArea.init(t.allocator, "OK\n下書", 32),
+    };
+    defer m.body.deinit();
+    try t.expect(m.title.set("東京"));
+    const extend = input.Event{ .key = .{ .code = .left, .mods = .{ .shift = true } } };
+    _ = m.title.handle(extend);
+    _ = try m.body.handle(extend);
+    for ([_]usize{ 24, 80 }) |w| {
+        var tree = try core.Grid.init(t.allocator, w, 6);
+        defer tree.deinit();
+        var direct = try core.Grid.init(t.allocator, w, 6);
+        defer direct.deinit();
+        for ([_]design.Preset{ .harbor, .paper, .high_contrast_dark, .high_contrast_light }) |preset| {
+            const sys = System{ .theme = design.preset(preset), .styles = .{
+                .field = .{ .bg = 0x335577, .opacity = 0.5, .add = .{ .underline = true } },
+            } };
+            var v = V{ .system = &sys };
+            for ([_]bool{ false, true, false }) |disabled| {
+                for ([_]bool{ false, true }) |body| {
+                    const root = if (body) V.textArea(.body) else V.field(.title, "Title");
+                    tree.canvas().clear(sys.theme.normal());
+                    direct.canvas().clear(sys.theme.normal());
+                    try v.tryDraw(&m, tree.canvas(), root.disabled(disabled), null);
+                    const state = design.State{ .focused = true, .disabled = disabled };
+                    if (body) m.body.drawStyled(direct.canvas(), &sys, state) else m.title.drawStyled(direct.canvas(), "Title", &sys, state);
+                    try t.expectEqualSlices(core.Cell, direct.cells, tree.cells);
+                    try t.expectEqual(direct.text_cursor, tree.text_cursor);
+                    try t.expectEqual(!disabled, tree.text_cursor != null);
+                    try t.expect(tree.cells[0].style.attrs.underline);
+                    if (!body) try t.expect(!tree.cells[w].style.attrs.underline);
+                }
+            }
+        }
+    }
 }

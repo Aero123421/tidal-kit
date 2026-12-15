@@ -6,6 +6,7 @@ const editor = @import("editor.zig");
 const input = @import("input.zig");
 const Paste = @import("interaction.zig").Paste;
 const Canvas = @import("core.zig").Canvas;
+const design = @import("design.zig");
 const Theme = @import("widgets.zig").Theme;
 
 const TextArea = @This();
@@ -237,6 +238,13 @@ pub fn draw(self: *TextArea, canvas: Canvas, focused: bool, theme: Theme) void {
             .selection = theme.selected,
         },
     });
+}
+
+/// Draw the document with the system palette and its field patch.
+/// A disabled control paints as unfocused. Route its input in the host.
+pub fn drawStyled(self: *TextArea, c: Canvas, sys: *const design.System, flags: design.State) void {
+    self.draw(c, flags.focused and !flags.disabled and c.grid.window_focused, sys.theme);
+    @import("system.zig").finishEditor(sys, c, flags.disabled);
 }
 
 const t = std.testing;

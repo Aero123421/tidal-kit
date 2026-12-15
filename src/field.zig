@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core.zig");
 const input = @import("input.zig");
 const widgets = @import("widgets.zig");
+const design = @import("design.zig");
 const Paste = @import("interaction.zig").Paste;
 
 const Field = @This();
@@ -159,6 +160,14 @@ pub fn draw(self: *Field, c: core.Canvas, placeholder: []const u8, focused: bool
     if ((!focused or !c.grid.window_focused) and self.paste.active) self.paste.displaced = true;
     widgets.field(c, &self.editor, placeholder, focused, theme);
     self.pointer.painted(&self.editor, c, focused);
+}
+
+/// Use the same field patch as a composed view. Only row zero belongs to
+/// the field. The host routes input and must skip disabled controls.
+pub fn drawStyled(self: *Field, c: core.Canvas, placeholder: []const u8, sys: *const design.System, flags: design.State) void {
+    const line = c.view(.{ .w = c.w, .h = 1 });
+    self.draw(line, placeholder, flags.focused and !flags.disabled, sys.theme);
+    @import("system.zig").finishEditor(sys, line, flags.disabled);
 }
 
 const t = std.testing;
