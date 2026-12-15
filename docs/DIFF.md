@@ -109,7 +109,9 @@ On light paper use `ui.diff.Theme.fromBase(ui.widgets.Theme.highContrastLight)`.
 
 The [inline comparison](../src/diff_spans.zig) aligns short runs of words, punctuation and wide glyphs. It marks changed whitespace with `·` for spaces and `→` for tabs when the changed span consists only of whitespace. Normal spaces stay blank. Oversized or unrelated pairs keep the line tint. The limits per side are 1,024 bytes, 96 tokens and 16 changed spans. The syntax pass treats unknown extensions and lines over 4,096 bytes as plain text. Each line starts fresh, so multiline strings and comments can look different from a full parser.
 
-On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and request a redraw on `true`. Coordinates are absolute, including inside a clipped pane. The right side of a split pair selects the addition. The overview combines adjacent hunks into at most 16 groups and uses a square-root scale. Clicking a group jumps to its first hunk. Use **n** or **p** for individual hunks. **Changes** also accepts mouse wheel scrolling.
+On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and request a redraw on `true`. Coordinates are absolute, including inside a clipped pane. A click uses the rows on screen, including after a search but before the next redraw. In a split pair the left side selects the deletion and the right selects the addition. The divider and empty half of an unpaired change do nothing. An actual blank source line is still selectable. If you hide the view without drawing it, call `view.invalidatePointer()` to discard its click targets.
+
+The overview combines adjacent hunks into at most 16 groups and uses a square-root scale. Clicking a group jumps to its first hunk. Use **n** or **p** for individual hunks. **Changes** also accepts mouse wheel scrolling.
 
 The [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) bindings expose the same drawing and selection through `draw_dusk` / `select_at` and `DrawDusk` / `SelectAt`. See the [standalone consumers](../tests/review_widgets) and [shared screen checks](../tests/review_parity.py).
 

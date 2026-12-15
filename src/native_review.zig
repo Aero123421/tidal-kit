@@ -139,6 +139,13 @@ const OwnedDiff = struct {
     bytes: Text,
     patch: diff.Patch,
     view: diff.View,
+    surface: @import("ffi.zig").SurfaceRef,
+
+    fn retire(self: *OwnedDiff) u32 {
+        self.view.invalidatePointer();
+        self.surface.bind(null);
+        return 0;
+    }
 
     fn init(backing: std.mem.Allocator, input: Text) !*OwnedDiff {
         const self = try backing.create(OwnedDiff);
@@ -147,6 +154,7 @@ const OwnedDiff = struct {
         errdefer backing.free(self.bytes);
         self.patch = try diff.Patch.parse(backing, self.bytes, .{});
         self.view = .{ .patch = &self.patch };
+        self.surface = .{};
         return self;
     }
 };
@@ -172,6 +180,7 @@ export fn tidal_diff_create(raw: ?[*]const u8, len: u32) ?*OwnedDiff {
 export fn tidal_diff_destroy(handle: ?*OwnedDiff) void {
     const self = handle orelse return;
     const backing = self.patch.allocator;
+    self.surface.bind(null);
     self.patch.deinit();
     backing.free(self.bytes);
     backing.destroy(self);
@@ -192,7 +201,7 @@ export fn tidal_diff_select_row(handle: ?*OwnedDiff, selected: u32) u32 {
 
 export fn tidal_diff_select_at(handle: ?*OwnedDiff, x: u32, y: u32) u32 {
     const self = handle orelse return 0;
-    return @intFromBool(self.view.selectAt(x, y));
+    return @intFromBool(self.surface.current() and self.view.selectAt(x, y));
 }
 
 export fn tidal_diff_find(handle: ?*OwnedDiff, raw: ?[*]const u8, len: u32, backwards: u32) u32 {
@@ -214,16 +223,18 @@ export fn tidal_diff_event(handle: ?*OwnedDiff, raw: ?*const [6]u32) u32 {
 
 export fn tidal_diff_draw(handle: ?*OwnedDiff, ctx: ?*Context, area: ?*const Rect, colors: ?*const Theme) u32 {
     const self = handle orelse return 0;
-    self.view.draw(native.canvas(ctx, area) orelse return 0, diff.Theme.fromBase(native.theme(colors)));
+    self.view.draw(native.canvas(ctx, area) orelse return self.retire(), diff.Theme.fromBase(native.theme(colors)));
+    self.surface.bind(ctx);
     return 1;
 }
 
 export fn tidal_diff_draw_dusk(handle: ?*OwnedDiff, ctx: ?*Context, area: ?*const Rect) u32 {
     const self = handle orelse return 0;
-    const canvas = native.canvas(ctx, area) orelse return 0;
+    const canvas = native.canvas(ctx, area) orelse return self.retire();
     // Inline edits need the cached alignment even in unified mode.
-    _ = self.patch.splitView() catch return 0;
+    _ = self.patch.splitView() catch return self.retire();
     self.view.draw(canvas, diff.Theme.dusk);
+    self.surface.bind(ctx);
     return 1;
 }
 
@@ -410,4 +421,42 @@ fn exerciseAllocations(a: std.mem.Allocator) !void {
 
 test "a failed allocation while indexing or aligning leaves no live native handle" {
     try t.checkAllAllocationFailures(t.allocator, exerciseAllocations, .{});
+}
+
+test "diff pointer targets expire on resize or destruction and follow the latest surface" {
+    const api = struct {
+        extern fn tidal_create(w: u32, h: u32) ?*Context;
+        extern fn tidal_destroy(ctx: ?*Context) void;
+        extern fn tidal_resize(ctx: ?*Context, w: u32, h: u32) u32;
+    };
+    const view = tidal_diff_create(patch_data, patch_data.len).?;
+    defer tidal_diff_destroy(view);
+    const a = api.tidal_create(80, 8).?;
+    defer api.tidal_destroy(a);
+    const area = Rect{ .x = 0, .y = 0, .w = 80, .h = 8 };
+    try t.expectEqual(1, tidal_diff_draw(view, a, &area, null));
+    try t.expectEqual(1, api.tidal_resize(a, 80, 8));
+    try t.expectEqual(1, tidal_diff_select_at(view, 50, 2));
+    try t.expectEqual(1, api.tidal_resize(a, 20, 2));
+    try t.expectEqual(0, tidal_diff_select_at(view, 50, 3));
+    try t.expectEqual(1, api.tidal_resize(a, 80, 8));
+    try t.expectEqual(0, tidal_diff_select_at(view, 50, 3));
+    try t.expectEqual(1, tidal_diff_draw_dusk(view, a, &area));
+    try t.expectEqual(1, tidal_diff_select_at(view, 50, 3));
+    {
+        const b = api.tidal_create(80, 8).?;
+        defer api.tidal_destroy(b);
+        try t.expectEqual(1, tidal_diff_draw_dusk(view, b, &area));
+        try t.expectEqual(1, api.tidal_resize(a, 10, 5));
+        try t.expectEqual(1, tidal_diff_select_at(view, 50, 2));
+    }
+    try t.expectEqual(0, tidal_diff_select_at(view, 50, 3));
+    try t.expectEqual(1, tidal_diff_draw(view, a, &area, null));
+    try t.expectEqual(1, tidal_diff_select_at(view, 1, 2));
+    try t.expectEqual(0, tidal_diff_draw_dusk(view, null, &area));
+    try t.expectEqual(0, tidal_diff_select_at(view, 1, 2));
+    try t.expectEqual(1, tidal_diff_draw_dusk(view, a, &area));
+    try t.expectEqual(1, tidal_diff_select_at(view, 1, 2));
+    try t.expectEqual(0, tidal_diff_draw(view, a, null, null));
+    try t.expectEqual(0, tidal_diff_select_at(view, 1, 2));
 }

@@ -480,6 +480,9 @@ pub const View = struct {
     /// Absolute grid coordinates recorded by draw, empty when hidden.
     overview_rect: core.Rect = .{},
     body_rect: core.Rect = .{},
+    // Keys and searches may scroll or reflow the next frame before a click.
+    painted_first: usize = 0,
+    painted_split: bool = false,
     title_visible: bool = false,
     compact: bool = false,
 
@@ -676,6 +679,13 @@ pub const View = struct {
         return moved;
     }
 
+    /// Retire click targets when a host hides the view without drawing it.
+    /// This leaves selection, horizontal offset and search state untouched.
+    pub fn invalidatePointer(self: *View) void {
+        self.overview_rect = .{};
+        self.body_rect = .{};
+    }
+
     /// Select the line under a pointer, or jump to the first hunk in an
     /// overview column. Coordinates are absolute, like input.Mouse. The
     /// host decides whether a press or drag belongs to this view.
@@ -691,11 +701,31 @@ pub const View = struct {
         }
         const body = self.body_rect;
         if (x < body.x or x - body.x >= body.w or y < body.y or y - body.y >= body.h) return false;
-        const index = self.selection.first + (y - body.y);
-        if (index >= self.count()) return false;
-        const pair = self.pairAt(index);
-        self.selection.index = index;
-        self.prefer_added = pair.added != Pair.none and x - body.x > (body.w - 1) / 2;
+        const index = self.painted_first + (y - body.y);
+        var row = index;
+        var first = self.painted_first;
+        if (self.painted_split) {
+            const alignment = self.patch.alignment.?;
+            if (index >= alignment.count) return false;
+            const pair = alignment.pairs[index];
+            row = pair.first;
+            first = alignment.pairs[first].first;
+            const kind = self.patch.rows[row].kind;
+            if (kind != .note) {
+                const divider = (body.w - 1) / 2;
+                if (x - body.x == divider) return false;
+                const right = x - body.x > divider;
+                if (right and pair.added != Pair.none) {
+                    row = pair.added;
+                } else if ((right and kind == .removed) or (!right and kind == .added)) return false;
+            }
+        } else if (row >= self.patch.rows.len) return false;
+
+        // Restore the clicked window in the current layout, preserving pan.
+        self.selection.first = self.position(first);
+        self.selection.index = self.position(row);
+        self.prefer_added = self.pairAt(self.selection.index).added == row;
+        self.selection.fit(self.count(), self.page);
         self.clearMatch();
         return true;
     }
@@ -741,8 +771,7 @@ pub const View = struct {
         const patch = self.patch;
         const base = theme.base;
         canvas.clear(base.normal());
-        self.overview_rect = .{};
-        self.body_rect = .{};
+        self.invalidatePointer();
         const title: usize = @intFromBool(canvas.h >= 3);
         self.title_visible = title != 0;
         self.page = @max(1, canvas.h - title);
@@ -758,6 +787,8 @@ pub const View = struct {
         self.body_rect = .{ .x = canvas.ox, .y = canvas.oy + title, .w = canvas.w, .h = canvas.h - title };
         const first = self.selection.first;
         const split = self.split_active;
+        self.painted_first = first;
+        self.painted_split = split;
         const columns = self.fitColumns();
         const pane_width = columns.pane_width;
         if (title != 0) {
@@ -868,7 +899,7 @@ pub const View = struct {
         const cursor = if (rich) core.Style{ .fg = base.accent, .bg = bg, .attrs = .{ .bold = true } } else style;
         if (active and x != 0 and !path_only) {
             const points_here = self.selectedRow().? == index and (numbers != .new or row.kind == .added);
-            if (!rich or points_here) c.put(0, 0, '>', cursor);
+            if (points_here) c.put(0, 0, '>', cursor);
         }
         if (row.kind == .header) {
             // In a single-file view the title keeps the path visible. Use
@@ -1295,10 +1326,12 @@ test "split index pairs runs, respects boundaries and preserves source selection
     view.draw(wide, .{});
     try t.expect(view.split_active and view.selectedRow().? == 5);
     try t.expectEqual(@as(usize, 3), view.selection.index);
-    try t.expect(wide.get(0, 4).cp == '>' and wide.get(50, 4).cp == '>');
+    try t.expect(wide.get(0, 4).cp != '>' and wide.get(50, 4).cp == '>');
     try t.expect(wide.get(49, 4).cp == '│');
     try t.expect(wide.get(0, 5).style.bg == (Theme{}).base.bg);
     try t.expect(wide.get(50, 7).style.bg == (Theme{}).base.bg);
+    try t.expect(!view.selectAt(0, 5) and !view.selectAt(50, 7));
+    try t.expectEqual(5, view.selectedRow().?);
     view.draw(compact, .{});
     try t.expect(view.selection.index == 5 and view.selectedRow().? == 5);
     view.draw(wide, .{});
@@ -1771,4 +1804,45 @@ test "dusk preserves a distinguishing folder and renders space-only and tab-only
     const rendered = buffer[0..@import("snapshot.zig").copy(&grid, &buffer)];
     try t.expect(std.mem.indexOf(u8, rendered, "…/0/nested/index.ts") != null);
     try t.expect(std.mem.indexOf(u8, rendered, "…/1/nested/index.ts") != null);
+}
+
+test "pointer hits use the displayed rows across pending searches and layout changes" {
+    const t = std.testing;
+    const delta = "@@ -1 +1,9 @@\n-old\n+new\n+two\n+three\n+four\n+five\n+six\n+seven\n+eight\n+nine";
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 80, 5);
+    defer grid.deinit();
+    const c = grid.canvas();
+    view.layout = .unified;
+    view.draw(c, .{});
+    try t.expect(view.find("nine", false));
+    try t.expect(view.selectAt(10, 2));
+    try t.expectEqual(1, view.selectedRow().?);
+    try t.expectEqual(0, view.selection.first);
+    try t.expect(view.match == null);
+
+    // Reflow before painting. The old unified addition still spans the width.
+    view.layout = .split;
+    try t.expect(view.find("nine", false));
+    try t.expect(view.selectAt(2, 3));
+    try t.expectEqual(2, view.selectedRow().?);
+    view.draw(c, .{});
+    try t.expectEqual('>', c.get(40, 2).cp);
+    try t.expect(c.get(0, 2).cp != '>');
+    view.layout = .unified;
+    try t.expect(view.find("nine", false));
+    try t.expect(!view.selectAt(39, 2)); // divider
+    try t.expect(!view.selectAt(10, 3)); // no old side
+    try t.expectEqual(10, view.selectedRow().?);
+    try t.expect(view.match != null);
+    try t.expect(view.selectAt(40, 2));
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(view.selectAt(38, 2));
+    try t.expectEqual(1, view.selectedRow().?);
+    view.layout = .split;
+    view.draw(c, .{});
+    try t.expectEqual('>', c.get(0, 2).cp);
+    try t.expect(c.get(40, 2).cp != '>');
 }

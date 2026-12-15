@@ -1474,7 +1474,9 @@ uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
 uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
 /* Use absolute zero-based grid coordinates after either draw call. Returns
  * 1 for a row or Dusk overview hit (redraw), 0 before drawing or on a miss.
- * In a split pair the right pane selects the addition. */
+ * Clicks follow the last painted layout, even after a search. In a split
+ * pair the right pane selects the addition. The divider and missing sides
+ * are inert. A failed draw, grid size change or destruction retires hits. */
 uint32_t tidal_diff_select_at(tidal_diff *diff, uint32_t x, uint32_t y);
 /* Borrow a UTF-8 literal for this call. Search context and changed lines
  * after (backwards=0) or before (1) the selection, wrapping once, with
