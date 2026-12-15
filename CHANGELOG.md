@@ -2,11 +2,28 @@
 
 ## Unreleased
 
-- The [Zig design system](docs/DESIGN.md) shares styles across typed views and custom drawing. Scope a theme to one subtree, override individual parts and use the same pane bounds for painting and pointer input.
-- [Files](docs/FILES.md) browses a directory, previews text and returns one absolute path. Use `--print0` with redirected output to preserve raw names. Run `zig build files -- src` from a checkout.
+These changes are available from a source checkout. Use Zig 0.14.1 to build the framework. Keep the bindings, headers, native libraries and Wasm files from the same revision. New functions extend ABI 1 and require a library that exports them. The [2.0.0 SDK](#200) retains its original examples and APIs.
 
-- [Shortcut bars](docs/HINT_BARS.md) share measurements, styles and hit areas across Zig, C, Rust, Go, Python, JavaScript and TypeScript. Group actions on the right, wrap them, or render an optional high-resolution layer over text cells.
-- [Inspect](docs/INSPECT.md) keeps a one-row legend with clickable commands. Its help panel shows only Close and Quit in the footer. The [offline playground](TidalKit.html) lets you change the layout and copy the matching Node example.
+### Build a screen
+
+- The [design system](docs/DESIGN.md) shares styles across typed views and custom drawing. Scope a theme to one subtree, override an individual part and draw a disabled editor without leaving it interactive.
+- [Shortcut bars](docs/HINT_BARS.md) measure, paint and route clicks from the same layout. Reserve space for a changing label, keep a trailing group visible or draw a high-resolution overlay. A [keyboard guide](docs/HINT_BARS.md#give-omitted-actions-a-place-in-help) can show the omitted actions as a scrollable page.
+- [Nested dialogs](docs/DIALOGS.md) restore focus to the control that opened them. The [layout inspector](docs/LAYOUT-INSPECTION.md) shows which region received a click, which control has focus and where a parent clipped its contents.
+- [Indexed ANSI lines](docs/LOGS.md) keep formatting across horizontal pans. Find the last occurrence of a field across color changes, then use its display columns to scroll and highlight it. [Diff rows](docs/DIFF.md) expose the source path, side, line number and text.
+
+### Try the applications
+
+- [Files](docs/FILES.md) browses a directory, previews text and prints one absolute path. Reload with **Ctrl+R**, inspect the exact filename with **F2** and use `--print0` for arbitrary path bytes. [Preferences](docs/PREFERENCES.md) edits a JSON document, confirms the result and prints it to stdout. Both run at 24 columns.
+- [Changes](docs/DIFF.md) can return a selected line as JSON with `--pick`. [Choose](docs/CHOOSE.md) lets you review checked items with **F3** even when the current filter hides them.
+- [Sheet](docs/SHEET.md) searches beyond the visible cells in the background. [Logs](docs/LOGS.md) preserves the search across files and reloads. [Inspect](docs/INSPECT.md) changes the comparison threshold in place and accepts clicks on the one-row legend.
+- The [offline playground](TidalKit.html) lets you change the key guide and copy the matching Node example. The [manual](docs/MANUAL.md) opens a single section by file and heading.
+
+### Test and upgrade
+
+- The [test screen](docs/TEST-SCREEN.md) replays raw input in addition to decoded events. Focus-aware input can discard an incomplete paste on a window switch. Stale presses and hidden grid cursors cannot activate a new target after a resize.
+- Fixed shared-library startup when the system math library loads first on Linux. Fixed Windows console handling of focus records during a paste. See [platform coverage](docs/VALIDATION.md) before choosing a target.
+- [Check your toolchain](docs/DOCTOR.md) before generating a starter. [Rust and Go starters](docs/STARTERS.md#try-a-starter-inside-a-parent-workspace) can run independently in a parent workspace. Source builds can select one app or test with [build filters](CONTRIBUTING.md#run-a-focused-test).
+- Run `zig build bench-data -Doptimize=ReleaseSafe` to measure long log lines, editor reflow, virtual data and the cost of drawing a clickable guide as the viewport changes.
 
 ## 2.0.0
 
