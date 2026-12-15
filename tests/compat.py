@@ -2,8 +2,10 @@
 import argparse
 import ctypes
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,6 +20,35 @@ LIBS = {
     "linux": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
     "darwin": ("lib/libtidal.dylib", "lib/libtidal_pixels.dylib"),
 }
+
+
+def linux_link_order(prefix, directory, zig):
+    # A host may already use libm. With compiler-rt symbols exported,
+    # glibc can fail to relocate sincos before main when libm comes first.
+    # Use separate processes. Python has already loaded its math library.
+    cc = ["cc"] if shutil.which("cc") else [*zig, "cc"]
+    source = directory / "math.c"
+    source.write_text("""#include <math.h>
+#include "tidal.h"
+#include "tidal_pixels.h"
+int main(int argc, char **argv) {
+    (void)argv;
+    double sample = sin((double)argc);
+    return VERSION() != 1 || !(sample > 0.84 && sample < 0.85);
+}
+""", encoding="ascii")
+    exe = directory / "consumer"
+    env = dict(os.environ, LD_LIBRARY_PATH=str(prefix / "lib"))
+    for name in ("tidal", "tidal_pixels"):
+        libs = ["-lm", "-l" + name]
+        for order in (libs, libs[::-1]):
+            subprocess.run([*cc, "-std=c11", "-Werror", "-fno-builtin", "-I", prefix / "include",
+                            "-L", prefix / "lib", f"-DVERSION={name}_version", source,
+                            "-Wl,--no-as-needed", *order, "-o", exe], check=True, timeout=60)
+            result = subprocess.run([exe], env=env, timeout=10)
+            if result.returncode:
+                raise ValueError(f"Linux consumer {' '.join(order)} exited with {result.returncode}")
+    print("PASS independent C consumers with libm before and after each shared library")
 
 
 def main():
@@ -56,6 +87,8 @@ def main():
     with TemporaryDirectory(prefix="tidal abi ") as tmp:
         obj, module = Path(tmp, "client.o"), Path(tmp, "client.wasm")
         subprocess.run([*zig, "cc", *flags, "-c", CLIENT, "-o", obj], check=True)
+        if sys.platform == "linux":
+            linux_link_order(prefix.resolve(), Path(tmp), zig)
         native = [ctypes.CDLL(str(prefix / lib)) for lib in LIBS[sys.platform]]
         for name in names + extra:
             getattr(native[int(name.startswith("tidal_pixels_"))], name)

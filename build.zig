@@ -46,6 +46,14 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&wasm_file.step);
     b.step("wasm", "Build the portable renderer").dependOn(&wasm_file.step);
     const px = b.addSharedLibrary(.{ .name = "tidal_pixels", .root_source_file = b.path("src/pixel_ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
+    if (target.result.os.tag == .linux) {
+        // Keep Zig's weak compiler-rt math functions local. Otherwise a
+        // host linked with -lm first can bind calls to uninitialized
+        // glibc IFUNCs during relocation, before main even runs.
+        const symbols = b.addWriteFiles().add("tidal.map", "{ global: tidal_*; local: *; };\n");
+        lib.setVersionScript(symbols);
+        px.setVersionScript(symbols);
+    }
     px.installHeader(b.path("include/tidal_pixels.h"), "tidal_pixels.h");
     const pixel = b.step("pixels", "Build optional native and WebAssembly pixel renderers");
     pixel.dependOn(&b.addInstallArtifact(px, .{}).step);
