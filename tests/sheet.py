@@ -202,6 +202,54 @@ class Browse(TerminalTest):
         self.assertEqual((self.proc.returncode, stderr), (0, b""))
         self.assertEqual(stdout, expected)
 
+    def test_find_preview_restore_and_export(self):
+        # A match past the clipped end of a cell must be readable before
+        # Enter can change the selection. Quoting survives the round trip.
+        note = b'"Use the ramp to the right of the ""North"" entrance"'
+        self.launch_pipe("--range", "B1:C2", "-", data=(
+            b"stop,Mon,Tue,access\nPort,10,11,Level\nRiver,36,15,Steps\n"
+            b"North,8,3," + note + b"\n"))
+        self.command(b"/entrance\r\r", "1/1")
+        self.command(b"", "D3")
+        self.resize(36, 8)
+        self.expect("entrance")
+        self.command(b" ", "Value")
+        self.command(b"\t", "CSV spelling")
+        self.command(b"\x1b", "1/1")
+        self.command(b"\x1b", "B1:C2")
+        self.resize(96, 16)
+        self.expect("sum")
+        self.expect("72.00")
+        self.command(b"\x06" + paste('"North"') + b"\r\r", "1/1")
+        self.command(b"\r\r", "Export")
+        self.exported(note + b"\n")
+
+    def test_find_skips_headings_and_recovers_from_rejected_paste(self):
+        self.launch_pipe("-", data="stop,note\nRiver,Gate\nSouth,入口\n".encode())
+        self.command(b"/note\r", "No matches")
+        self.command(b"\x15" + paste("入口"), "入口")
+        self.command(paste("\nGate") + b"\r", "Edit rejected")
+        self.command(b"\x15" + paste("入口") + b"\r", "1/1")
+        self.command(b"", "B2")
+        self.command(b"\r", "Export")
+        self.exported("入口\n".encode())
+
+    def test_find_async_in_display_order(self):
+        rows = 2048
+        data = b"id,score,note\n" + b"".join(
+            f"{i},{rows-i},{'gate' if i == 1 or i == rows - 1 else 'level'}\n".encode()
+            for i in range(rows))
+        # Start in the middle of a descending input file sorted by score.
+        # The first result after A2 is at the other end of the sorted view.
+        self.launch_pipe("--range", "A2", "--sort", "B", "-", data=data)
+        self.command(b"/GATE\r", "2/2")
+        self.command(b"", "C2047")
+        self.command(b"n", "1/2")
+        self.command(b"", "C1")
+        self.command(b"N", "2/2")
+        self.command(b"\x1b", "A2")
+        self.exported(b"2046\n")
+
     def test_address_and_resize(self):
         self.launch_pipe()
         self.command(b"g", "Go to")

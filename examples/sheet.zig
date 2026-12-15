@@ -22,7 +22,9 @@ const usage =
     \\  --mono                  Use monochrome cells
     \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\  Arrows move, Shift extends, g selects an address, s sorts, ? shows keys.
-    \\  Enter inspects or exports to a --tty pipe. Space always inspects.
+    \\  / or Ctrl+F finds a value. n/N steps through results. Esc goes back.
+    \\  Enter selects a match. In the grid, Enter inspects or exports to a
+    \\  --tty pipe when Export is visible. Space opens the full field.
     \\  Input limits: 16 MiB, 1M records, 256 columns, 8M fields, 64 KiB per field.
     \\
 ;
@@ -196,4 +198,5 @@ test {
     _ = sun;
     _ = View;
     _ = @import("sheet_tests.zig");
+    _ = @import("sheet_search_tests.zig");
 }

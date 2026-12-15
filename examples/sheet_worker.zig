@@ -1,23 +1,47 @@
-//! Coalesce sort requests without closing over mutable application state.
-//! The index and its original bytes must outlive this worker.
+//! One worker serializes sorts and searches. A search borrows a snapshot
+//! of the current permutation. Only this worker can publish its replacement,
+//! so the UI cannot release that permutation while a search is using it.
+//! Join before destroying the table, index or original bytes.
 const std = @import("std");
 const ui = @import("tidal");
 const Order = @import("sheet_order.zig");
+const Find = @import("sheet_find.zig");
 const Worker = @This();
 
-pub const Request = struct { sort: ?ui.DataGrid.Sort, id: u64 };
+pub const Request = struct {
+    id: u64 = 0,
+    sort: ?ui.DataGrid.Sort = null,
+    search: ?struct { query: Find.Query, order: Order } = null,
+
+    pub fn run(
+        req: *const Request,
+        a: std.mem.Allocator,
+        data: *const ui.records.Delimited,
+        header: bool,
+        context: anytype,
+        comptime check: fn (@TypeOf(context)) bool,
+    ) !Result {
+        if (req.search) |*search| return .{
+            .request = req.*,
+            .hits = try Find.build(a, data, search.order, &search.query, context, check),
+        };
+        return .{ .request = req.*, .order = try Order.build(a, data, header, req.sort, context, check) };
+    }
+};
 pub const Result = struct {
     request: Request,
     order: ?Order = null,
+    hits: ?Find = null,
     failure: ?anyerror = null,
 
     pub fn dispose(_: void, result: Result) void {
+        if (result.hits) |h| h.deinit();
         if (result.order) |o| o.deinit();
     }
 };
 
 const Job = ui.stream.Worker(Result, 1);
-const Inbox = ui.stream.Latest(Request);
+const Inbox = ui.stream.Latest(union(enum) { run: Request, cancel });
 
 job: Job,
 queue: Inbox = .{},
@@ -39,7 +63,11 @@ pub fn deinit(self: *Worker) void {
 }
 
 pub fn submit(self: *Worker, request: Request) void {
-    _ = self.queue.replace(request);
+    _ = self.queue.replace(.{ .run = request });
+}
+
+pub fn cancel(self: *Worker) void {
+    _ = self.queue.replace(.cancel);
 }
 
 pub fn take(self: *Worker) ?Result {
@@ -49,14 +77,18 @@ pub fn take(self: *Worker) ?Result {
 }
 
 fn work(self: *Worker, sender: *Job.Sender) !void {
-    while (try self.queue.take(true)) |req| {
-        const sorted = Order.build(self.allocator, self.data, self.header, req.sort, &self.queue, cancelled) catch |err| {
+    while (try self.queue.take(true)) |op| {
+        const req = switch (op) {
+            .cancel => continue,
+            .run => |*req| req,
+        };
+        const result = req.run(self.allocator, self.data, self.header, &self.queue, cancelled) catch |err| {
             if (err == error.Cancelled) continue;
-            try sender.send(.{ .request = req, .failure = err });
+            try sender.send(.{ .request = req.*, .failure = err });
             continue;
         };
-        errdefer sorted.deinit();
-        try sender.send(.{ .request = req, .order = sorted });
+        errdefer Result.dispose({}, result);
+        try sender.send(result);
     }
 }
 

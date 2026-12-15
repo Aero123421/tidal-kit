@@ -3,6 +3,8 @@ const std = @import("std");
 const ui = @import("tidal");
 const Table = @import("sheet_table.zig");
 const Worker = @import("sheet_worker.zig");
+const Find = @import("sheet_find.zig");
+const Search = @import("sheet_search.zig");
 const sun = @import("sheet_sun.zig");
 const paint = @import("sheet_paint.zig");
 
@@ -16,6 +18,9 @@ pub const Command = enum {
     enter,
     inspect,
     go,
+    find,
+    next,
+    previous,
     sort,
     restore,
     freeze,
@@ -33,6 +38,9 @@ pub const Command = enum {
             else => .{ .code = .char, .cp = switch (self) {
                 .inspect => ' ',
                 .go => 'g',
+                .find => '/',
+                .next => 'n',
+                .previous => 'N',
                 .sort => 's',
                 .restore => 'r',
                 .freeze => 'f',
@@ -50,6 +58,7 @@ pub const Storage = struct {
     // One preview row plus odd-width centering and ellipsis detection.
     preview: [(paint.max_width + 2) * ui.unicode.max_glyph_bytes]u8 = undefined,
     address: [128]u8 = undefined,
+    query: [2 * Find.Query.capacity]u8 = undefined,
     prompt_error: [48]u8 = undefined,
     // More than 64 columns cannot all fit in the 172-cell working area.
     tracks: [64]ui.layout.TrackSpec = undefined,
@@ -69,7 +78,9 @@ worker: ?*Worker,
 sky: sun.Sky,
 options: Options,
 prompt: ui.Field,
-mode: enum { grid, location, help, details } = .grid,
+search: Search,
+preview: @import("sheet_preview.zig") = .{},
+mode: enum { grid, location, help, details, find, searching, results } = .grid,
 scroll: ui.virtual.Viewport = .{},
 line_count: usize = 0,
 screen_rows: usize = 0,
@@ -81,6 +92,7 @@ unseen: bool = false,
 manual: bool = false,
 fitted: usize = 0,
 accepted: bool = false,
+export_visible: bool = false,
 footer: Footer = .{},
 alignments: [Grid.max_columns]ui.widgets.Align,
 viewport: ui.Rect = .{},
@@ -141,6 +153,7 @@ pub fn init(a: std.mem.Allocator, table: *Table, storage: *Storage, worker: ?*Wo
         .worker = worker,
         .sky = sun.Sky.init(a),
         .prompt = ui.Field.init(&storage.address),
+        .search = .{ .field = ui.Field.init(&storage.query) },
     };
 }
 
@@ -165,6 +178,8 @@ fn visibleWidth(text: Text) u32 {
 }
 
 pub fn deinit(self: *View) void {
+    self.preview.clear();
+    self.search.accept();
     self.sky.deinit();
 }
 
@@ -172,19 +187,20 @@ fn never(_: void) bool {
     return false;
 }
 
-fn request(self: *View, sort: ?Grid.Sort) void {
+fn request(self: *View, operation: Worker.Request) void {
     self.generation +%= 1;
-    const req = Worker.Request{ .sort = sort, .id = self.generation };
+    var req = operation;
+    req.id = self.generation;
     self.footer.invalidate();
     self.pending = req;
     self.notice = "";
     if (self.worker) |worker| return worker.submit(req);
     const table = self.table;
-    const order = Table.Order.build(table.data.allocator, &table.data, table.header, sort, {}, never) catch |err| {
+    const result = req.run(table.data.allocator, &table.data, table.header, {}, never) catch |err| {
         self.receive(.{ .request = req, .failure = err });
         return;
     };
-    self.receive(.{ .request = req, .order = order });
+    self.receive(result);
 }
 
 pub fn receive(self: *View, result: Worker.Result) void {
@@ -195,6 +211,20 @@ pub fn receive(self: *View, result: Worker.Result) void {
     self.footer.invalidate();
     self.pending = null;
     self.unseen = true;
+    if (result.request.search != null) {
+        if (result.hits) |hits| {
+            if (hits.count != 0) {
+                self.search.show(&self.grid, hits);
+                self.mode = .results;
+                return;
+            }
+            hits.deinit();
+        }
+        self.search.restore(&self.grid);
+        self.mode = .find;
+        self.search.feedback = if (result.failure != null) .failed else .missing;
+        return;
+    }
     const next = result.order orelse {
         self.notice = "Sort failed. Original view retained";
         return;
@@ -253,8 +283,107 @@ fn promptEvent(self: *View, ev: Event) Action {
     return .redraw;
 }
 
+fn isFind(key: ui.input.Key) bool {
+    if (key.code != .char or key.mods.alt) return false;
+    return if (key.mods.ctrl) key.cp == 'f' else key.cp == '/';
+}
+
+fn beginFind(self: *View) void {
+    self.search.begin(&self.grid);
+    self.mode = .find;
+    self.notice = "";
+    self.unseen = true;
+}
+
+fn cancelFind(self: *View) Action {
+    if (self.pending != null) {
+        self.pending = null;
+        if (self.worker) |w| w.cancel();
+    }
+    self.search.restore(&self.grid);
+    self.search.accept();
+    self.close();
+    return .redraw;
+}
+
+fn findEvent(self: *View, ev: Event) Action {
+    if (self.mode == .searching) {
+        if (ev != .key) return .ignore;
+        if (ev.key.code == .escape) return self.cancelFind();
+        if (ev.key.code == .char and ev.key.cp == 'q' and !ev.key.mods.ctrl and !ev.key.mods.alt) return .quit;
+        return .ignore;
+    }
+    const field = &self.search.field;
+    switch (field.handle(ev)) {
+        .ignored => return .ignore,
+        .rejected, .edited => self.search.feedback = .none,
+        .submitted => {
+            const query = Find.Query.init(field.value()) catch {
+                self.search.feedback = .empty;
+                return .redraw;
+            };
+            self.mode = .searching;
+            self.request(.{ .search = .{ .order = self.table.order, .query = query } });
+        },
+        .cancelled => return self.cancelFind(),
+        .moved => {},
+    }
+    return .redraw;
+}
+
+/// Only ordinary grid navigation falls through. A result needs an actual
+/// paint before selection. Selection itself can never submit to stdout.
+fn resultEvent(self: *View, ev: Event) ?Action {
+    if (ev == .key) {
+        const k = ev.key;
+        if (k.code == .escape) return self.cancelFind();
+        if (isFind(k)) {
+            self.beginFind();
+            return .redraw;
+        }
+        if (k.code == .char and !k.mods.alt and !k.mods.ctrl) {
+            switch (k.cp) {
+                'q' => return .quit,
+                'n', 'N' => {
+                    self.search.step(&self.grid, k.cp == 'N' or k.mods.shift);
+                    self.footer.invalidate();
+                    return .redraw;
+                },
+                '?' => {
+                    self.mode = .help;
+                    return .redraw;
+                },
+                'g', 's', 'f', 'r', '+', '-', ' ' => {},
+                else => return .ignore,
+            }
+        } else if (k.code == .f1) {
+            self.mode = .help;
+            return .redraw;
+        } else switch (k.code) {
+            .enter, .up, .down, .left, .right, .home, .end, .page_up, .page_down => {},
+            else => return .ignore,
+        }
+    } else if (ev != .mouse or ev.mouse.kind != .press) return .ignore;
+    if (!self.search.shown or self.unseen) return .ignore;
+    if (ev == .key and ev.key.code == .char and ev.key.cp == ' ') {
+        if (!ev.key.activates()) return .ignore;
+        self.showDetails();
+        return .redraw;
+    }
+    if (ev == .key and ev.key.code == .enter) {
+        if (!ev.key.activates()) return .ignore;
+        self.search.accept();
+        self.close();
+        return .redraw;
+    }
+    // Let DataGrid decide whether the event actually moves the cursor,
+    // starts a drag or requests a sort before leaving the preview.
+    return null;
+}
+
 fn close(self: *View) void {
-    self.mode = .grid;
+    self.preview.clear();
+    self.mode = if (self.search.hits != null) .results else .grid;
     self.scroll = .{};
     self.notice = "";
     self.raw = false;
@@ -267,10 +396,15 @@ fn modalEvent(self: *View, ev: Event) Action {
         const pane = self.detail_bounds;
         if (m.x < pane.x or m.x >= pane.x + pane.w or m.y < pane.y or m.y >= pane.y + pane.h) return .ignore;
     }
-    if (self.scroll.handle(ev, self.line_count, self.screen_rows)) return .redraw;
+    const old_first = self.scroll.first;
+    if (self.scroll.handle(ev, self.line_count, self.screen_rows)) {
+        if (old_first != self.scroll.first) self.preview.scrolled(self.scroll.first);
+        return .redraw;
+    }
     if (ev != .key) return .ignore;
     if (self.mode == .details and ev.key.code == .tab) {
         self.raw = !self.raw;
+        self.preview.clear();
         self.scroll = .{};
     } else self.close();
     return .redraw;
@@ -287,10 +421,12 @@ pub fn event(self: *View, ev: Event) Action {
     const before = self.mode;
     defer if (self.mode != before) {
         self.footer.invalidate();
-        _ = self.grid.cancelDrag();
+        // A press that accepts a match may also start a new grid selection.
+        if (!(before == .results and self.mode == .grid)) _ = self.grid.cancelDrag();
     };
     if (ev == .mouse and !self.footer.focused) return .ignore;
     if (ev == .mouse and self.grid.dragging()) return self.dispatch(ev);
+    if (ev == .mouse and self.mode == .find and self.search.field.dragging()) return self.dispatch(ev);
     const result = self.footer.handle(ev);
     if (result.activated) |id| {
         const action = self.dispatch(id.event());
@@ -304,11 +440,18 @@ pub fn event(self: *View, ev: Event) Action {
 fn dispatch(self: *View, ev: Event) Action {
     switch (self.mode) {
         .location => return self.promptEvent(ev),
+        .find, .searching => return self.findEvent(ev),
+        .results => if (self.resultEvent(ev)) |action| return action,
         .help, .details => return self.modalEvent(ev),
         .grid => {},
     }
     if (ev == .key and ev.key.code == .char and ev.key.cp == 'q' and !ev.key.mods.alt and !ev.key.mods.ctrl) return .quit;
-    if (self.unseen and ev == .mouse) return .ignore;
+    if (self.unseen and ev == .mouse and !self.grid.dragging()) return .ignore;
+    if (ev == .key and isFind(ev.key)) {
+        if (self.pending != null or self.grid.rows == 0) return .ignore;
+        self.beginFind();
+        return .redraw;
+    }
     if (ev == .key and self.grid.dragging() and
         (ev.key.code == .f1 or ev.key.code == .enter or
             (ev.key.code == .char and (ev.key.cp == '?' or ev.key.cp == 'g' or ev.key.cp == ' '))))
@@ -320,19 +463,39 @@ fn dispatch(self: *View, ev: Event) Action {
     if (ev == .key and ev.key.code == .escape and self.pending != null and !self.grid.dragging()) {
         self.footer.invalidate();
         self.pending = null;
-        if (self.worker) |w| w.submit(.{ .id = self.generation, .sort = null });
+        if (self.worker) |w| w.cancel();
         self.notice = "Sort cancelled";
         return .redraw;
     }
     if (ev == .key or (ev == .mouse and ev.mouse.kind == .press)) self.notice = "";
-    switch (self.grid.handle(ev)) {
+    const result = self.grid.handle(ev);
+    if (self.mode == .results) {
+        switch (result) {
+            .ignored => {
+                if (ev != .key or ev.key.code != .char) return .ignore;
+                switch (ev.key.cp) {
+                    'g', 'f', 'r', '+', '-' => {},
+                    else => return .ignore,
+                }
+            },
+            .handled, .activate => return .ignore,
+            .changed, .sort, .resized => {},
+        }
+        self.search.accept();
+        self.close();
+    }
+    switch (result) {
         .handled => return .ignore,
         .changed => return .redraw,
-        .sort => |sort| self.request(sort),
+        .sort => |sort| self.request(.{ .sort = sort }),
         .resized => self.manual = true,
         .activate => {
             if (self.pending != null or self.unseen) return .ignore;
             if (self.options.emit) {
+                if (!self.export_visible) {
+                    self.notice = "Resize to export";
+                    return .redraw;
+                }
                 self.accepted = true;
                 return .quit;
             }
@@ -352,11 +515,10 @@ fn dispatch(self: *View, ev: Event) Action {
                         self.mode = .location;
                     },
                     'f' => _ = self.grid.freeze(if (self.grid.frozen == 0) 1 else 0),
-                    'r' => self.request(null),
+                    'r' => self.request(.{}),
                     '-', '+' => {
                         const code: ui.input.Code = if (ev.key.cp == '-') .left else .right;
-                        const result = self.grid.handle(.{ .key = .{ .code = code, .mods = .{ .alt = true } } });
-                        if (result == .resized) self.manual = true;
+                        if (self.grid.handle(.{ .key = .{ .code = code, .mods = .{ .alt = true } } }) == .resized) self.manual = true;
                     },
                     else => return .ignore,
                 },
@@ -374,6 +536,8 @@ pub fn draw(self: *View, c: ui.Canvas, frame: ui.app.Frame) void {
         _ = self.grid.cancelDrag();
         self.viewport = bounds;
     }
+    self.export_visible = false;
+    self.search.shown = false;
     paint.draw(self, c, frame);
-    if (self.mode == .grid) self.unseen = false;
+    if (self.mode == .grid or self.mode == .results) self.unseen = false;
 }

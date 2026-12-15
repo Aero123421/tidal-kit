@@ -3,6 +3,7 @@ const std = @import("std");
 const ui = @import("tidal");
 const View = @import("sheet_view.zig");
 const Table = @import("sheet_table.zig");
+const find = @import("sheet_find_paint.zig");
 const sun = @import("sheet_sun.zig");
 const Canvas = ui.Canvas;
 const Text = []const u8;
@@ -92,6 +93,7 @@ fn heatmap(self: *View, c: Canvas, frame: ui.app.Frame) void {
     }
     const f = g.begin(ui.data.area(c));
     const range = g.selection();
+    const focused = frame.focused and (self.mode == .grid or self.mode == .results);
     const head = f.header.h;
     if (head != 0) line(c, 0, 0).clear(style(muted, band, true));
     for (f.spans) |span| {
@@ -100,7 +102,7 @@ fn heatmap(self: *View, c: Canvas, frame: ui.app.Frame) void {
         const location = col == 0;
         if (head != 0) {
             const slot = line(c, x, 0).view(.{ .w = span.width, .h = 1 });
-            const current = col == g.cursor.column;
+            const current = focused and col == g.cursor.column;
             const sorted = if (g.sort) |s| s.column == col else false;
             var st = style(if (current or sorted) amber else paper, band, true);
             st.attrs.underline = current;
@@ -130,14 +132,14 @@ fn heatmap(self: *View, c: Canvas, frame: ui.app.Frame) void {
             if (selected) {
                 st.attrs.underline = true;
                 st.attrs.bold = true;
-                if (active and col == g.cursor.column) {
+                if (focused and active and col == g.cursor.column) {
                     st = style(if (location) amber else 0x0b0d18, if (location) bg else 0xffedba, true);
                     st.attrs.reverse = true;
                 }
             }
             cell.clear(st);
             if (location and cell.w > 3) {
-                if (active) cell.put(0, 0, '›', st);
+                if (focused and active) cell.put(0, 0, '›', st);
                 label(line(cell, 2, 0), text, .left, st);
             } else label(cell, text, .center, st);
         }
@@ -195,7 +197,7 @@ fn sortedHeading(cell: Canvas, text: Text, alignment: ui.widgets.Align, descendi
     cell.put(x + @as(usize, @intFromBool(run.clipped)), 0, if (descending) '↓' else '↑', st);
 }
 
-fn records(self: *View, c: Canvas) void {
+fn records(self: *View, c: Canvas, focused: bool) void {
     const g = &self.grid;
     // Give long names spare cells only after reserving every column.
     // If they cannot all fit, let DataGrid pan at the sampled minima.
@@ -212,7 +214,7 @@ fn records(self: *View, c: Canvas) void {
     }
     const f = g.draw(c, .{
         .theme = theme,
-        .focused = self.mode == .grid,
+        .focused = focused,
         .alignments = &self.alignments,
     }, self, textCell);
     // Past the last visible record the table has no pointer targets.
@@ -225,7 +227,7 @@ fn records(self: *View, c: Canvas) void {
             if (span.column != order.column) continue;
             const cell = c.view(.{ .x = span.x - c.ox, .w = span.width, .h = 1 });
             var st = style(amber, band, true);
-            st.attrs.underline = self.mode == .grid and g.cursor.column == order.column;
+            st.attrs.underline = focused and g.cursor.column == order.column;
             cell.clear(st);
             sortedHeading(cell, textCell(self, null, order.column), self.alignments[order.column], order.descending, st);
         }
@@ -370,6 +372,8 @@ fn legend(self: *View, c: Canvas) void {
                 items[n] = .{ .id = .inspect, .key = "Space", .label = "Inspect", .priority = 7 };
                 n += 1;
             }
+            items[n] = .{ .id = .find, .key = "/", .label = "Find", .priority = if (c.w >= 42) 7 else 5 };
+            n += 1;
             if (self.grid.sort != null) {
                 items[n] = .{ .id = .restore, .key = "r", .label = "Restore", .priority = 3 };
                 n += 1;
@@ -396,13 +400,17 @@ fn legend(self: *View, c: Canvas) void {
         items[n] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (c.w < 6) "" else null, .priority = 10 };
         n += 1;
     }
-    _ = self.footer.draw(c, items[0..n], .{
+    const layout = self.footer.draw(c, items[0..n], .{
         .theme = theme,
         .primary = if (trailing != 0) 0 else null,
         .trailing = if (modal_view) null else trailing,
         .padding = if (c.w < 30) 0 else 1,
         .gap = if (c.w < 48) 2 else 1,
     }) catch unreachable;
+    if (self.mode == .grid and self.options.emit and items[0].id == .enter) {
+        const slot = layout.slots[0];
+        self.export_visible = slot.key.w == "Enter".len and slot.label.w == "Export".len and !slot.disabled;
+    }
 }
 
 fn footer(self: *View, c: Canvas, count: usize, stats: ?Table.Stats, top: usize, bottom: usize) void {
@@ -422,6 +430,10 @@ fn footer(self: *View, c: Canvas, count: usize, stats: ?Table.Stats, top: usize,
 }
 
 const help_keys =
+    \\/                  Find text in data cells
+    \\n / N              Next / previous matching cell
+    \\Enter in results   Select without exporting
+    \\Esc in results     Restore the previous selection
     \\Arrows             Move one cell
     \\Shift + arrows     Extend the selection
     \\Home / End         First / last row
@@ -480,30 +492,77 @@ fn detailTitle(self: *View, c: Canvas) void {
     }
 }
 
+fn helpText(self: *const View) Text {
+    const results =
+        \\Enter  Select this cell
+        \\Space  Read full cell
+        \\/      Edit search
+        \\Esc    Restore range
+        \\n / N  Next or previous
+        \\q      Quit
+        \\
+        \\Move to another cell to leave the results.
+    ;
+    if (self.search.hits != null) return results;
+    const enter = "Enter              Inspect the cell\n";
+    const pipe = "Enter              Export the selection\n";
+    const common = "Space              Inspect the cell\n" ++ help_keys;
+    return if (self.options.emit) pipe ++ common else enter ++ common;
+}
+
+fn detailText(self: *View) Text {
+    if (self.preview.document) |*doc| return doc.text;
+    const current = self.grid.cursor;
+    const field = self.table.data.cell(self.table.order.source(current.row), current.column) orelse return "(missing)";
+    const bytes = if (self.raw) field.raw() else field.value(&self.storage.cell) catch unreachable;
+    if (bytes.len == 0) return "(empty)";
+
+    const query = if (self.search.hits) |*hits| &hits.query else null;
+    const transient = bytes.ptr == self.storage.cell[0..].ptr;
+    self.preview.open(self.table.data.allocator, bytes, transient, self.raw, query) catch |err| switch (err) {
+        error.OutOfMemory => {},
+        // The parser validated the input and limited each decoded
+        // field to 64 KiB. Even its raw spelling fits in a Document.
+        else => unreachable,
+    };
+    return bytes;
+}
+
+fn drawBody(self: *View, pane: Canvas, text: Text) usize {
+    if (self.preview.document != null) {
+        if (self.preview.draw(pane, &self.scroll, theme)) |rows| {
+            return rows;
+        } else |err| switch (err) {
+            error.OutOfMemory => {},
+            else => unreachable,
+        }
+    }
+    // Help is short. The same allocation-free path can show a field
+    // if there is no memory for the row index.
+    const body = ui.widgets.WrappedText{ .text = text, .wrap = if (self.mode == .help) .word else .glyph };
+    const rows = body.height(pane.w, std.math.maxInt(usize));
+    self.scroll.fit(rows, pane.h);
+    _ = body.draw(pane, self.scroll.first, theme.normal());
+    return rows;
+}
+
 fn modal(self: *View, c: Canvas) void {
     const help_visible = self.mode == .help;
     const current = self.grid.cursor;
-    const source = if (help_visible) null else self.table.data.cell(self.table.order.source(current.row), current.column);
-    const inspect_key = "Enter              Inspect the cell\n";
-    const export_key = "Enter              Export the selection\n";
-    const space_key = "Space              Inspect the cell\n";
     const frame = c.view(.{ .x = (c.w -| 82) / 2, .w = @min(82, c.w), .h = c.h });
     const header: usize = @intFromBool(c.h >= 2);
     const foot: usize = @intFromBool(c.h >= 3);
     if (header != 0) {
-        if (help_visible) label(line(frame, 0, 0), "Sheet controls", .left, keyStyle()) else detailTitle(self, line(frame, 0, 0));
+        const top = line(frame, 0, 0);
+        if (help_visible) {
+            label(top, if (self.search.hits != null) "Result controls" else "Sheet controls", .left, keyStyle());
+        } else detailTitle(self, top);
     }
-    const text = if (help_visible) (if (self.options.emit) export_key ++ space_key ++ help_keys else inspect_key ++ space_key ++ help_keys) else if (source) |field| blk: {
-        const bytes = if (self.raw) field.raw() else field.value(&self.storage.cell) catch unreachable;
-        break :blk if (bytes.len == 0) "(empty)" else bytes;
-    } else "(missing)";
+    const text = if (help_visible) helpText(self) else detailText(self);
     const pane = frame.view(.{ .y = header, .w = frame.w - @as(usize, @intFromBool(frame.w >= 4)), .h = c.h - header - foot });
     self.detail_bounds = ui.data.area(pane);
-    const body = ui.widgets.WrappedText{ .text = text, .wrap = if (help_visible) .word else .glyph };
-    self.line_count = body.height(pane.w, std.math.maxInt(usize));
     self.screen_rows = pane.h;
-    self.scroll.fit(self.line_count, pane.h);
-    _ = body.draw(pane, self.scroll.first, theme.normal());
+    self.line_count = drawBody(self, pane, text);
     if (!help_visible and self.options.sample and current.column != 0 and !self.raw and pane.w >= text.len + 2) {
         const units = if (pane.w >= text.len + 6) "hours" else "h";
         label(line(pane, text.len + 1, 0), units, .left, style(muted, bg, false));
@@ -514,30 +573,39 @@ fn modal(self: *View, c: Canvas) void {
 
 pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
     c.clear(theme.normal());
-    if (c.w == 0 or c.h == 0) return;
+    if (c.w == 0 or c.h == 0) return self.footer.invalidate();
+    defer if (!frame.focused) {
+        self.footer.invalidate();
+        self.export_visible = false;
+        self.search.shown = false;
+    };
     if (self.mode == .details or self.mode == .help) return modal(self, c);
     const narrow = c.w < 64;
     const margin: usize = @intFromBool(c.w >= 24);
     const inner = c.view(c.bounds().inset(@max(margin, (c.w -| max_width) / 2), 0));
-    const bottom: usize = if (c.h >= 6) 2 else @intFromBool(c.h >= 2);
+    const finding = self.mode == .find or self.mode == .searching or self.mode == .results;
+    const bottom: usize = if (c.h >= 6 or (finding and c.h >= 3)) 2 else @intFromBool(c.h >= 2 or finding or self.mode == .location);
     const count = countCells(self.grid.selection());
     const stats = if (count > 1) self.table.stats(self.grid.selection()) else null;
     // Keep the grid stationary for the lifetime of a pointer drag. Once
     // released, a range replaces the single-day chart with its summary.
-    const chart = if (self.grid.dragging()) self.grid.published.y == inner.oy + 6 else count <= 1;
+    const chart = if (self.grid.dragging()) self.grid.published.y == inner.oy + 6 else count <= 1 and !finding;
     const top: usize = if (self.options.sample and chart and !narrow and c.h >= 16) 6 else @intFromBool(c.h >= 5);
     const mid = inner.view(.{ .y = top, .w = inner.w, .h = c.h - top - bottom });
     if (top != 0) {
         const area = inner.view(.{ .w = inner.w, .h = top });
-        if (count > 1) {
+        if (self.mode == .results) {
+            find.heading(self, area, theme);
+        } else if (count > 1) {
             rangeTitle(self, area, count, stats);
         } else if (self.options.sample) solar(self, area, frame) else title(self, area);
     }
     if (self.options.sample) {
         heatmap(self, mid, frame);
     } else {
-        records(self, mid);
+        records(self, mid, frame.focused and (self.mode == .grid or self.mode == .results));
     }
+    if (finding) return find.footer(self, inner, bottom, frame.focused, theme);
     if (self.mode == .location or bottom == 0) self.footer.invalidate();
     if (self.mode == .location) {
         if (self.notice.len != 0 and c.h >= 2) {
@@ -549,6 +617,6 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
         prompt.clear(theme.normal());
         if (self.notice.len != 0 and c.h == 1) return label(prompt, self.notice, .left, keyStyle());
         const x = if (inner.w > 15) prompt.text(0, 0, "Go to  ", keyStyle()) else 0;
-        self.prompt.draw(line(prompt, x, 0), "B2 or B2:D8", true, theme);
+        self.prompt.draw(line(prompt, x, 0), "B2 or B2:D8", frame.focused, theme);
     } else if (bottom != 0) footer(self, inner, count, stats, top, bottom);
 }
