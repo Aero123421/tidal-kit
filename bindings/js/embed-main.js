@@ -5,6 +5,8 @@ import { readPNG } from "./sources.js";
 import { createReview } from "./review.js";
 
 const paths = process.argv.slice(2);
+const preview = paths.length === 1 && paths[0] === "--preview";
+if (preview) paths.pop();
 if (paths.length > 8) throw new Error("Choose up to eight screenshots");
 const deck = await ImageDeck.create({ allowTall: true, maxEntries: 8 });
 try {
@@ -19,7 +21,12 @@ try {
   for (const [i, path] of paths.entries()) {
     await review.addCapture(i + 1, basename(path), await readPNG(path));
   }
-  await runApp(review.app);
+  if (preview) {
+    const { TestScreen } = await import("tidal-kit/testing");
+    const screen = await TestScreen.create({ ...review.app, width: 112, height: 22 });
+    try { process.stdout.write((await screen.render()).text); }
+    finally { await screen.close(); }
+  } else await runApp(review.app);
   for (const note of notes) console.log(JSON.stringify(note));
 } finally {
   await deck.destroy();

@@ -259,7 +259,7 @@ def starter_inputs(language, prefix, target):
                          "-Doptimize=ReleaseSafe and retry with --prefix zig-out.") from error
 
 
-def native(language, details, commands, host, prefix=None):
+def native(language, details, commands, host, prefix=None, *, source_first=False):
     target, go_target, rust_target = host
     archives = archive_names(target)
     core = archives[0]
@@ -281,7 +281,7 @@ def native(language, details, commands, host, prefix=None):
     primary = LIBRARIES[target] if shared else Path("lib") / core
     if prefix is None:
         prefix = Path("dist") / target
-        if not (ROOT / prefix / primary).is_file():
+        if source_first or not (ROOT / prefix / primary).is_file():
             prefix = Path("zig-out")
         build = not (ROOT / prefix / primary).is_file()
     else:
@@ -439,7 +439,7 @@ def node_project(language, template, details, commands):
     option = "" if template == "dashboard" else " --typescript" if language == "ts" else " --" + template
     app = f"my-{language}-app"
     commands.extend([f"node bindings/js/cli.js init {app}{option}", f"cd {app}",
-                     "npm install --offline --ignore-scripts --no-audit --no-fund", "npm test"])
+                     "npm install --offline --ignore-scripts --no-audit --no-fund --prefix . --workspaces=false", "npm test"])
 
 
 def prefix_argument(prefix):
@@ -453,7 +453,7 @@ def prefix_argument(prefix):
     return '"' + path + '"'
 
 
-def check(language, template=None, prefix=None):
+def check(language, template=None, prefix=None, *, source_first=False):
     details, commands = [], []
     try:
         template = template or DEFAULTS[language]
@@ -511,9 +511,11 @@ def check(language, template=None, prefix=None):
             # from the SDK root, which may be a different directory.
             if prefix is not None:
                 prefix = Path(prefix).absolute()
-            status = native(language, details, commands, host, prefix)
+            status = native(language, details, commands, host, prefix, source_first=source_first)
             python = "python" if sys.platform == "win32" else "python3"
             create = f"{python} tools/new.py {language} {app} --template {template}"
+            if source_first and prefix is None:
+                prefix = ROOT / "zig-out"
             if prefix is not None:
                 create += " --prefix " + prefix_argument(prefix)
         commands.extend([create, f"cd {app}"])
@@ -532,7 +534,7 @@ def check(language, template=None, prefix=None):
     return dict(status=status, details=details, commands=commands)
 
 
-def main():
+def main(argv=None, *, source_first=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("languages", nargs="*", metavar="LANG", help=", ".join(LANGUAGES) + " (default all matching)")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
@@ -540,13 +542,14 @@ def main():
                         help="use only this native SDK directory for Rust, Go, C and Python (e.g. zig-out)")
     parser.add_argument("--template", choices=sorted(set().union(*TEMPLATES.values())),
                         help="check starters offering this example")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if set(args.languages) - set(LANGUAGES):
         parser.error("choose " + ", ".join(LANGUAGES))
     languages = args.languages or [lang for lang in LANGUAGES if not args.template or args.template in TEMPLATES[lang]]
     if args.prefix is not None and not set(languages).intersection(("rust", "go", "c", "python")):
         parser.error("--prefix requires a Rust, Go, C or Python check")
-    results = {lang: check(lang, args.template, args.prefix) for lang in dict.fromkeys(languages)}
+    results = {lang: check(lang, args.template, args.prefix, source_first=source_first)
+               for lang in dict.fromkeys(languages)}
     host = f"{sys.platform} {platform.machine()}"
     if args.json:
         print(json.dumps(dict(host=host, checks=results), indent=2))

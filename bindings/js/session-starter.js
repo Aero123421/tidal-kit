@@ -9,7 +9,7 @@ import { readPNG, follow, sixelCells } from "./sources.js";
 export async function start(argv = process.argv.slice(2)) {
   const paths = [];
   let previewWidth = 1280, previewHeight = 960, maxRedrawFps = 30;
-  let events, cell, liveImages = false, snapshot = false, mode = "auto", clipboard = false, theme = "light";
+  let events, cell, liveImages = false, snapshot = false, preview = false, mode = "auto", clipboard = false, theme = "light";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") {
@@ -31,6 +31,7 @@ export async function start(argv = process.argv.slice(2)) {
       previewWidth = +size[1];
       previewHeight = +size[2];
     } else if (arg === "--snapshot") snapshot = true;
+    else if (arg === "--preview") snapshot = preview = true;
     else if (arg === "--dark" || arg === "--light") theme = arg.slice(2);
     else if (arg === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
     else if (arg === "--sixel") { mode = "sixel"; cell = sixelCells(argv[++i]); }
@@ -204,7 +205,7 @@ export async function start(argv = process.argv.slice(2)) {
       } else await drain();
       if (waiting) throw new Error("Cannot read session log");
       const ui = await Tidal.create(140, 36);
-      try { deck?.begin(); draw(ui, {redraw(){}}); process.stdout.write(ui.render()); }
+      try { deck?.begin(); draw(ui, {redraw(){}}); process.stdout.write(preview ? ui.snapshot() : ui.render()); }
       finally { ui.destroy(); }
       return;
     }

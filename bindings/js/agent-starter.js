@@ -44,7 +44,7 @@ export function resizePrompt(ui) {
 
 export async function start(argv = process.argv.slice(2)) {
   const paths = [];
-  let events, html, cell, snapshot = false, compare = false, mode = "auto";
+  let events, html, cell, snapshot = false, preview = false, compare = false, mode = "auto";
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--") {
       paths.push(...argv.slice(i + 1));
@@ -58,6 +58,7 @@ export async function start(argv = process.argv.slice(2)) {
       if (!html || !/\.html?$/i.test(html)) throw new Error("Use --html OUTPUT.html");
     } else if (argv[i] === "--compare") compare = true;
     else if (argv[i] === "--snapshot") snapshot = true;
+    else if (argv[i] === "--preview") snapshot = preview = true;
     else if (argv[i] === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
     else if (argv[i] === "--sixel") { mode = "sixel"; cell = sixelCells(argv[++i]); }
     else if (argv[i] === "--kitty") mode = "kitty";
@@ -256,7 +257,7 @@ export async function start(argv = process.argv.slice(2)) {
       await tick();
       if (failed.size) throw new Error([...failed].map(([i, reason]) => `Image ${i + 1} · ${reason}`).join("\n"));
       const ui = await Tidal.create(110, 32);
-      try { draw(ui, { redraw() {} }); process.stdout.write(ui.render()); }
+      try { draw(ui, { redraw() {} }); process.stdout.write(preview ? ui.snapshot() : ui.render()); }
       finally { ui.destroy(); }
       return;
     }

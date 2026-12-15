@@ -1,0 +1,58 @@
+# Edit a starter and check its screen
+
+[日本語](PROJECT-CLI.ja.md) · [Starter sources](STARTERS.md) · [Test a sequence of inputs](TEST-SCREEN.md)
+
+Run `./tidal` from this checkout with Python 3.9+ and the tools for your language. On Windows, use `python tidal`. The launcher is optional. Every project keeps its normal build files, local dependencies and instructions. The published v2.0.0 ZIP predates the launcher.
+
+## Try a change
+
+With Node.js 20+ and npm on PATH, create a file viewer. These commands use the local Wasm package and need no registry access.
+
+```sh
+./tidal doctor js
+./tidal new js viewer
+./tidal test viewer
+./tidal inspect viewer
+./tidal run viewer -- README.md
+```
+
+The viewer opens **its own** README because `run` switches to the project directory. Press **End** to see the last bytes and **q** to leave. Supply a file from elsewhere with an absolute path after `--`.
+
+Now run `./tidal dev viewer` and open `viewer/main.js` in an editor. Find the call to `createViewer(stat.size,` and change `name: basename(path)` to `name: "Contents"`. Save. The preview opens the source itself, so both its name and byte count can change. Introduce a syntax error, then fix it. The next successful preview replaces the last good one. **Ctrl+C** stops the watcher.
+
+`dev` builds and runs a fresh headless preview after a save. Selection, input and undo history start over. It watches source and common data files inside the app, skipping hidden directories, dependencies and build outputs. Redirecting its output writes a sequence of frames. Use `run` to exercise real input and [test screens](TEST-SCREEN.md) to reproduce a particular interaction.
+
+## Choose a starting point
+
+Use a fresh destination with an existing parent. Run commands at the checkout root or call the launcher by absolute path. The directory is optional for `test`, `inspect`, `dev`, `run` and `bench` when the current directory is a generated project. Only run these commands on projects you trust. They execute the project's code.
+
+| Build | Start a project | Edit |
+| --- | --- | --- |
+| Zig | `./tidal new zig desk` | `desk/main.zig` |
+| Rust | `./tidal new rust inbox --template jobs` | `inbox/src/main.rs` |
+| Go | `./tidal new go draft --template compose` | `draft/main.go` |
+| C | `./tidal new c print-jobs --template queue` | `print-jobs/queue.c` |
+| Python | `./tidal new python notes --template snippets` | `notes/snippets.py` |
+| JavaScript | `./tidal new js history --template session` | `history/main.js` |
+| TypeScript | `./tidal new ts colors` | `colors/main.mts` |
+
+`./tidal list` marks each language's default with an asterisk. `./tidal list --json` returns the same choices for tools. Run `./tidal doctor go` to check one environment. For the counter in Rust, Go or Zig, specify `--template counter`. The [starter guide](STARTERS.md) also covers the standalone generators and using the libraries in existing applications.
+
+In a Git checkout, C, Rust, Go and Python use `zig-out`. With Zig on PATH, `new` runs an incremental native build to pick up changes after a branch switch. For a prebuilt host SDK, pass `--prefix /path/to/build` to both `doctor` and `new`. The native libraries, headers and bindings must match. See [setup checks](DOCTOR.md) for supported targets. A full SDK without a Git checkout uses the packaged host libraries when available.
+
+For JS and TS, `new` installs the vendored dependency offline, with lifecycle scripts disabled and npm workspaces turned off. To repeat the install after moving the directory, run `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` inside it. The npm package also supplies a command named `tidal` with its own [Node development commands](../bindings/js/README.md). Use the explicit path `./tidal` for the project commands on this page.
+
+## Catch a layout change in CI
+
+```sh
+./tidal inspect viewer > expected.txt
+./tidal inspect viewer --check expected.txt
+./tidal inspect viewer --json
+./tidal bench viewer --rounds 20
+```
+
+- Save the first output once, review it and keep it in version control. Run only the check in CI. A difference prints a unified diff on stderr and exits with status 1. Spaces at the end of a row count. Output is UTF-8 with LF line endings and a final newline. The check accepts CRLF files.
+- The JSON frame contains `language`, `entry`, `text` and the SHA-256 of the UTF-8 text. Each starter chooses its preview size. For colors or cell attributes use the [snapshot API](SNAPSHOTS.md).
+- The benchmark builds once, runs one warm-up, then reports median and p95 wall time in milliseconds. Each timed launch includes starting a process, loading its runtime, writing and reading the preview, exiting and validating the text. TypeScript on older Node versions can run the compiler in each launch. A change in frame bytes stops the run. Use [performance checks](PERFORMANCE.en.md) to measure rendering or actual terminal startup separately.
+
+The launcher recognizes the generated entry point and local SDK layout. After renaming the entry point, switching dependencies or adding multiple binary targets, use the language's build tool directly. The [integration test](../tests/project_commands.py) exercises creation, relocation, tests, snapshot comparison and timing.

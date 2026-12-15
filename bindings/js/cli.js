@@ -35,7 +35,7 @@ function integer(value, fallback) {
   return Number(value);
 }
 
-const install = "npm install --offline --ignore-scripts --no-audit --no-fund";
+const install = "npm install --offline --ignore-scripts --no-audit --no-fund --prefix . --workspaces=false";
 
 // Keep these starter requirements in sync with tools/doctor.py.
 // The palette uses designSystem(), which requires the full supportsWorkspace set.

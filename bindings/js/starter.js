@@ -98,10 +98,11 @@ export function createViewer(size, read, { name = "Bytes", preset = "harbor" } =
 
 export async function start(args = process.argv.slice(2)) {
   if (args.length === 1 && args[0] === "--check") return checkViewer();
-  const snapshot = args[0] === "--snapshot";
+  const preview = args[0] === "--preview";
+  const snapshot = preview || args[0] === "--snapshot";
   if (snapshot) args = args.slice(1);
   if (args.length > 1 || args[0]?.startsWith("--"))
-    throw Error("Usage: node main.js [--snapshot] [FILE]");
+    throw Error("Usage: node main.js [--snapshot|--preview] [FILE]");
   const path = args[0] ?? fileURLToPath(import.meta.url);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -121,6 +122,7 @@ export async function start(args = process.argv.slice(2)) {
     const ui = await Tidal.create(80, 24);
     try {
       app.draw(ui);
+      if (preview) return process.stdout.write(ui.snapshot());
       console.log(JSON.stringify({ bytes: ui.render().length, visible: app.list.rows }));
     } finally { ui.destroy(); }
   } finally { closeSync(fd); }

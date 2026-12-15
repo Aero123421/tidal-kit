@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Use Tidal Kit starters from a source checkout or the full SDK."""
+from pathlib import Path
+import sys
+
+if sys.version_info < (3, 9):
+    sys.exit("Tidal Kit's project commands require Python 3.9 or newer.")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from projects import main
+
+if __name__ == "__main__":
+    sys.exit(main())

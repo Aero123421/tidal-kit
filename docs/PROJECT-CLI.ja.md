@@ -1,0 +1,58 @@
+# アプリを作って、保存するたびに画面を確認する
+
+[English](PROJECT-CLI.md) · [言語別のひな形](STARTERS.ja.md) · [操作のテスト](TEST-SCREEN.md)
+
+このソース版のルートから `./tidal` を実行します。Windows では `python tidal` と読み替えてください。Python 3.9 以上と、選んだ言語の開発環境が必要です。作ったアプリは各言語のビルドツールだけでも使えます。公開済みの v2.0.0 ZIP にはこのコマンドは入っていません。
+
+## 最初の変更を試す
+
+Node.js 20 以上と npm が使える環境で、ファイルビューアを作ります。同梱の Wasm パッケージを使うため、レジストリへの接続は不要です。
+
+```sh
+./tidal doctor js
+./tidal new js viewer
+./tidal test viewer
+./tidal inspect viewer
+./tidal run viewer -- README.md
+```
+
+`run` はアプリのディレクトリへ移動してから起動します。上の例で開くのは **viewer の README** です。**End** で末尾に移動し、**q** で終了します。ほかの場所のファイルを読むときは、`--` の後ろに絶対パスを指定できます。
+
+次に `./tidal dev viewer` を起動します。`viewer/main.js` の `createViewer(stat.size,` を探し、`name: basename(path)` を `name: "Contents"` に変更して保存してください。プレビューはソース自体を開くので、ファイル名とバイト数の両方が変わります。構文を間違えた場合も、修正して保存すれば表示が戻ります。**Ctrl+C** で監視を終了します。
+
+`dev` は保存後に新しいプロセスで画面を描き直します。選択位置や入力、取り消し履歴は初期状態に戻ります。アプリ内のソースと一般的なデータファイルを監視し、隠しディレクトリや依存パッケージ、ビルド出力は除外します。標準出力をファイルに向けると、更新ごとの画面を順に記録できます。端末で直接操作するには `run`、特定の操作を繰り返し再現するには[テスト用の画面](TEST-SCREEN.md)を使います。
+
+## 作りたいものを選ぶ
+
+作成先には実在する親ディレクトリの下にある未使用の名前を指定します。別の場所からは `tidal` の絶対パスも使えます。作成したプロジェクトの中では `test`、`inspect`、`dev`、`run`、`bench` のディレクトリ指定を省略できます。いずれもプロジェクトのコードを実行するので、信頼できるアプリで使ってください。
+
+| 言語 | 作成コマンド | 編集するファイル |
+| --- | --- | --- |
+| Zig | `./tidal new zig desk` | `desk/main.zig` |
+| Rust | `./tidal new rust inbox --template jobs` | `inbox/src/main.rs` |
+| Go | `./tidal new go draft --template compose` | `draft/main.go` |
+| C | `./tidal new c print-jobs --template queue` | `print-jobs/queue.c` |
+| Python | `./tidal new python notes --template snippets` | `notes/snippets.py` |
+| JavaScript | `./tidal new js history --template session` | `history/main.js` |
+| TypeScript | `./tidal new ts colors` | `colors/main.mts` |
+
+`./tidal list` は各言語の既定のひな形に * 印を付けます。ツール向けには `./tidal list --json` が使えます。`./tidal doctor go` のように言語を指定すると、その開発環境だけを確認できます。Rust、Go、Zig でカウンターを作るには `--template counter` を付けます。言語別の生成ツールや既存アプリへの組み込み方は[ひな形のガイド](STARTERS.ja.md)で説明しています。
+
+Git から取得したソースでは、C、Rust、Go、Python は `zig-out` を参照します。PATH に Zig があれば、`new` はブランチの切り替えなどによる変更を差分ビルドで反映します。ビルド済みのライブラリを指定するには、`doctor` と `new` の両方に `--prefix /path/to/build` を渡します。ネイティブライブラリ、ヘッダー、言語バインディングの版を揃えてください。対象環境は[開発環境の確認](DOCTOR.ja.md)を参照してください。Git 管理外のフル SDK では、同梱のホスト用ライブラリがあればそれを使います。
+
+JS と TS では、`new` が npm のライフサイクルスクリプトとワークスペースを無効にして、同梱の依存パッケージをオフラインでインストールします。移動後に再インストールするには、アプリ内で `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` を実行します。npm 版にも `tidal` という名前の [Node.js 向けコマンド](../bindings/js/README.md)があります。このページのコマンドは `./tidal` のようにパスを明記して呼び出してください。
+
+## 画面の変化を CI で見つける
+
+```sh
+./tidal inspect viewer > expected.txt
+./tidal inspect viewer --check expected.txt
+./tidal inspect viewer --json
+./tidal bench viewer --rounds 20
+```
+
+- 最初の出力を一度だけ保存し、内容を確認してバージョン管理します。CI では比較だけを実行します。違いがあれば標準エラーに差分を表示し、終了コード 1 を返します。行末の空白も比較対象です。出力は UTF-8、改行は LF で、最終行にも改行が付きます。比較用ファイルには CRLF も使えます。
+- JSON には言語、ソースファイル名、画面本文と本文の SHA-256 が入ります。画面サイズは各ひな形で決まっています。色やセル属性を調べるには[スナップショット API](SNAPSHOTS.md)を使います。
+- `bench` はビルドと予備実行を 1 回ずつ行い、その後の実行時間の中央値と p95 をミリ秒で返します。プロセス起動、ランタイムの読み込み、画面出力と読み取り、終了とテキストの検査を含みます。古い Node.js では TypeScript のコンパイルも毎回含まれることがあります。表示が変われば計測を中止します。描画や実端末への初回出力を個別に測る方法は[性能ガイド](PERFORMANCE.md)にあります。
+
+プロジェクトの種類は生成時のソース名と SDK の配置から判定します。エントリーファイルの改名、依存関係の切り替え、複数の実行ファイルの追加後は各言語のビルドツールを直接使ってください。[結合テスト](../tests/project_commands.py)では生成、移動、テスト、画面比較と計測を実行します。

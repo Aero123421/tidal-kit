@@ -1,6 +1,6 @@
 # オフラインでアプリのひな形を作る
 
-[English](STARTERS.md) · [開発環境の確認](DOCTOR.ja.md) · [端末を使わずにテストする](TEST-SCREEN.md) · [オフライン検索](MANUAL.ja.md)
+[English](STARTERS.md) · [7言語共通の開発コマンド](PROJECT-CLI.ja.md) · [開発環境の確認](DOCTOR.ja.md) · [端末を使わずにテストする](TEST-SCREEN.md) · [オフライン検索](MANUAL.ja.md)
 
 作りたいアプリを選び、SDK のルートで POSIX シェルからコマンドを実行します。出力先には既存の親ディレクトリの下にある**未使用の名前**を指定してください。生成された `README.md` に実行方法と編集箇所が載っています。
 

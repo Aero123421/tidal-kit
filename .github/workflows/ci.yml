@@ -274,6 +274,11 @@ jobs:
           (cd bindings/js && "$TSC" --strict --exactOptionalPropertyTypes --noUncheckedIndexedAccess --noEmit --module nodenext --target es2022 *.types.mts typescript-starter.mts)
           python -I tests/coverage_atlas.py
           python -I tests/cross_language.py --prefix zig-out
+          python -I tests/project_commands.py --prefix zig-out
+          python -I tests/project_watch.py zig-out
+          python -I tests/git_review_stage.py
+          node --test examples/approvals/review.test.mjs
+          python -I examples/approvals/terminal_test.py
           python tests/bar_terminal.py
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static

@@ -1,0 +1,91 @@
+"""Exercise project creation, testing and plain previews outside the checkout."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = [sys.executable, "-I", str(ROOT / "tidal")]
+
+
+def invoke(directory, *args, status=0):
+    result = subprocess.run([*CLI, *args], cwd=directory, capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=240)
+    if result.returncode != status:
+        raise AssertionError((args, result.returncode, result.stdout[-1024:], result.stderr[-4096:]))
+    return result.stdout
+
+
+def exercise(language, template, default, prefix):
+    with tempfile.TemporaryDirectory(prefix="tidal projects ") as directory:
+        base = Path(directory)
+        project = "東京 sample"
+        if language in ("js", "ts"):
+            (base / "package.json").write_text('{"name":"root","private":true,"workspaces":["*"]}', encoding="utf-8")
+        options = [] if template == default else ["--template", template]
+        if language in ("go", "rust", "python", "c") and prefix:
+            options.extend(["--prefix", str(prefix)])
+        invoke(base, "new", language, project, *options)
+        app = base / project
+        info = json.loads(invoke(app, "inspect", "--json"))
+        entry = app / info["entry"]
+        assert entry.is_file() and info["language"] == language
+        frame = info["text"].encode()
+        assert frame and b"\x1b" not in frame and sha256(frame).hexdigest() == info["sha256"]
+        # Move before testing. Let the app have a different name than its binary.
+        moved = base / "moved"
+        app.rename(moved)
+        source = moved / info["entry"]
+        before = source.read_bytes()
+        invoke(base, "new", language, moved, *options, status=1)
+        assert source.read_bytes() == before
+        invoke(base, "test", "moved")
+        plain = invoke(base, "inspect", moved)
+        assert plain == frame, (language, template, len(plain), len(frame), plain[-40:], frame[-40:])
+        assert frame.endswith(b"\n")
+        if language in ("js", "ts"):
+            assert not (base / "package-lock.json").exists()
+            assert not (base / "node_modules").exists()
+            assert (moved / "node_modules/tidal-kit/package.json").is_file()
+        if language == "python":
+            assert invoke(base, "run", moved, "--", "--snapshot").rstrip(b"\n") == frame.rstrip(b"\n")
+        expected = base / "expected.txt"
+        expected.write_bytes(frame)
+        invoke(base, "inspect", "moved", "--check", "expected.txt")
+        expected.write_text("different\n", encoding="utf-8")
+        invoke(base, "inspect", moved, "--check", expected, status=1)
+        result = json.loads(invoke(moved, "bench", "--rounds", "2"))
+        assert result["sha256"] == info["sha256"] and result["rounds"] == 2
+        assert 0 < result["median"] <= result["p95"]
+        print(f"PASS {language}/{template} {info['entry']} {len(frame)} bytes", flush=True)
+
+
+def main():
+    catalog = json.loads(invoke(ROOT, "list", "--json"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("languages", nargs="*", help=", ".join(catalog))
+    parser.add_argument("--prefix", type=Path, help="native build prefix")
+    parser.add_argument("--all", action="store_true", help="check every template in each language")
+    args = parser.parse_args()
+    prefix = args.prefix.resolve(strict=True) if args.prefix else None
+    if set(args.languages) - set(catalog):
+        parser.error("choose from " + ", ".join(catalog))
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        invoke(root, "inspect", status=1)
+        invoke(root, "bench", "--rounds", "0", status=1)
+        invoke(root, "new", "zig", "test", "--template", "palette", status=1)
+        invoke(root, "new", "js", "test", "--prefix", "build", status=1)
+        assert not (root / "test").exists()
+    for language in args.languages or catalog:
+        default = catalog[language]["default"]
+        templates = catalog[language]["templates"] if args.all else [default]
+        for template in templates:
+            exercise(language, template, default, prefix)
+
+
+if __name__ == "__main__":
+    main()

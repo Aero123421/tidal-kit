@@ -22,7 +22,12 @@ const { createPicker } = await import(process.features.typescript ? "./main.mts"
 let choice;
 const app = createPicker(value => { choice = value; });
 
-if (process.argv.includes("--check")) {
+if (process.argv.includes("--preview")) {
+  const { TestScreen } = await import("tidal-kit/testing");
+  const screen = await TestScreen.create({ ...app, width: 40, height: 10 });
+  try { process.stdout.write((await screen.render()).text); }
+  finally { await screen.close(); }
+} else if (process.argv.includes("--check")) {
   const { default: assert } = await import("node:assert/strict");
   const { TestScreen } = await import("tidal-kit/testing");
   const screen = await TestScreen.create({ ...app, width: 40, height: 10 });

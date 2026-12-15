@@ -51,7 +51,7 @@ def normalize_npm(archive):
 def collect():
     names = set(map(Path, ("README.md", "README.en.md", "README.ja.md", "CHANGELOG.md", "SECURITY.md",
         "CONTRIBUTING.md", "CONTRIBUTING.ja.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
-        "demo.ps1", ".gitignore", ".gitattributes", *WEB_OUTPUTS)))
+        "demo.ps1", "tidal", ".gitignore", ".gitattributes", *WEB_OUTPUTS)))
     for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
                  "starter", "tools", "playground", ".github", "reports", "skills"):
         for root, dirs, files in os.walk(tree):
@@ -152,7 +152,7 @@ def main():
             for source in files:
                 data = source.read_bytes()
                 name = source.as_posix()
-                add(name, data, "bin" in source.parts or source.suffix == ".sh" or name == "bindings/js/cli.js")
+                add(name, data, "bin" in source.parts or source.suffix == ".sh" or name in ("bindings/js/cli.js", "tidal"))
                 sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
             add("SHA256SUMS", "".join(sums).encode())
         staging = Path(tmp)

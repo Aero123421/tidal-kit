@@ -69,10 +69,11 @@ export async function start() {
       paint(s, 0);
       process.stdout.write("P6\n640 360\n255\n");
       process.stdout.write(s.rgb());
-    } else if (process.argv.includes("--snapshot")) {
+    } else if (process.argv.includes("--snapshot") || process.argv.includes("--preview")) {
       const ui = await Tidal.create(96, 30);
       try {
         app.draw(ui, { delta: 0, focused: true });
+        if (process.argv.includes("--preview")) return process.stdout.write(ui.snapshot());
         const bytes = ui.render().length;
         if (!bytes || ui.render().length) throw new Error("Invalid frame");
         console.log(JSON.stringify({ bytes, width: s.width, height: s.height }));

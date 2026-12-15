@@ -1,6 +1,6 @@
 # Create an offline starter app
 
-[日本語](STARTERS.ja.md) · [Check your setup](DOCTOR.md) · [Test without a terminal](TEST-SCREEN.md) · [Search offline](MANUAL.md)
+[日本語](STARTERS.ja.md) · [One launcher for seven languages](PROJECT-CLI.md) · [Check your setup](DOCTOR.md) · [Test without a terminal](TEST-SCREEN.md) · [Search offline](MANUAL.md)
 
 Choose one example. Run its commands from the SDK root in a POSIX shell. Each generator needs a **new directory** under an existing parent. The generated README explains how to run and edit the app.
 
