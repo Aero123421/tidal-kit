@@ -7203,7 +7203,11 @@ class TestScreen:
     """Drive App callbacks with a manual clock. Feed raw VT or typed events.
 
     As in App, on_tick runs before the first draw and on regaining focus.
-    Use tick() for subsequent intervals.
+    Use tick() for subsequent intervals. Pass physical dimensions to the
+    constructor and resize(). Positive inline_rows caps the prompt height,
+    uses relative output and ignores mouse reports. As in App, mouse=True
+    requires full screen. Full-screen tests accept injected mouse events
+    regardless of whether terminal mouse reporting was requested.
     """
 
     __test__ = False  # Do not let test runners collect the harness itself.
@@ -7211,8 +7215,13 @@ class TestScreen:
     def __init__(self, width: int, height: int, draw: _Draw, on_event: _OnEvent, *,
                  on_tick: Optional[_Callback] = None, on_wake: Optional[_Callback] = None,
                  mode: _Mode = Mode.RGB, max_paste_bytes: int = 65536, quit_on_ctrl_c: bool = True,
-                 focused_input: bool = False, reduced_motion: bool = False, library: _Library = None) -> None:
+                 focused_input: bool = False, reduced_motion: bool = False, inline_rows: int = 0,
+                 mouse: bool = False, library: _Library = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
+        self._rows = _uint(inline_rows, 8192)
+        if _flag(mouse) and self._rows:
+            raise ValueError("Inline sessions do not support mouse input")
+        self._physical_height = height
         self._reduced = bool(_flag(reduced_motion))
         self._clock_ns = self._due_ns = 0
         self._fps: Optional[int] = None
@@ -7220,7 +7229,7 @@ class TestScreen:
         self._foreground = _FocusedInput() if _flag(focused_input) else None
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
-        self._ui = Tidal(width, height, mode=mode, library=library)
+        self._ui = Tidal(width, self._viewport_height(height), mode=mode, library=library)
         self._done = False
         self._focused = True
         try:
@@ -7306,6 +7315,8 @@ class TestScreen:
         paused = not self._focused
         interrupt = KeyEvent("char", "c", ctrl=True)
         for event in events:
+            if self._rows and isinstance(event, MouseEvent):
+                continue  # Inline prompts have no absolute mouse origin.
             if self._quit_on_ctrl_c and event == interrupt:
                 return self._apply(Action.QUIT)
             if self._foreground is not None:
@@ -7380,9 +7391,20 @@ class TestScreen:
             raise RuntimeError("Supply on_wake to enable manual wakes")
         return self._apply(_action(self._wake()))
 
+    def _viewport_height(self, height: int) -> int:
+        return min(_uint(height, 8192), self._rows) if self._rows else height
+
     def resize(self, width: int, height: int) -> None:
         self._check()
-        self._ui.resize(width, height)
+        rows = self._viewport_height(height)
+        previous = self._ui.width, self._ui.height
+        self._ui.resize(width, rows)
+        if self._rows and previous == (width, rows):
+            if height == self._physical_height:
+                return
+            # Even a resize below the prompt may move its origin.
+            self._ui.invalidate()
+        self._physical_height = height
         self._decoder.retire_pointer()
         self._apply(Action.REDRAW)
 
@@ -7411,4 +7433,4 @@ class TestScreen:
 
     def render(self) -> bytes:
         """Commit a cell diff for an ANSI assertion without writing it."""
-        return self._ui.render()
+        return self._ui.render_inline() if self._rows else self._ui.render()

@@ -1530,6 +1530,8 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
 
 `feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event.
 
+To test an inline prompt on any platform, pass physical dimensions to `TestScreen(60, 20, draw, on_event, inline_rows=3)` and `resize()`. The grid is 60 × 3. Resizing to 60 × 10 forces a full repaint, and 60 × 2 shrinks the grid. `render()` emits relative ANSI output. Only a first-row text cursor positions the terminal cursor. Inline mode ignores mouse events from both `feed` and `send` and rejects `mouse=True`. Full-screen tests (`inline_rows=0`) accept injected mouse events with either mouse setting.
+
 With this checkout’s Python and native library, each `TestScreen.feed()` simulates one terminal read. A Tab before a split paste opener selects its owner. If the keyboard owner changes while the opener is incomplete, the decoder discards the stale paste and any adjacent Enter in the same read. Resizing with the same owner preserves the paste.
 
 Resizing, changing window focus or invalidating the hit map discards a split mouse press or move, including the drag and release of a discarded press. A release for an earlier valid press still reaches the decoder. If you drive `Decoder` yourself, call `decoder.retire_pointer()` after input targets change, before feeding more bytes. Older native libraries may lack these checks.

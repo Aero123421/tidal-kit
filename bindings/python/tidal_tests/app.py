@@ -153,6 +153,92 @@ class TestApp(unittest.TestCase):
                                  [FocusEvent(False), FocusEvent(True)] +
                                  ([] if guard else [PasteEvent(b"abc123")]))
 
+    def test_inline_height_relative_render_and_cursor(self):
+        frames = []
+        cursor_row = 0
+
+        def draw(ui):
+            frames.append((ui.width, ui.height, ui.frame_info()))
+            ui.clear()
+            ui.text(0, 0, "海")
+            ui.set_text_cursor(2, cursor_row)
+
+        with TestScreen(5, 20, draw, lambda e: Action.REDRAW, inline_rows=2) as screen:
+            screen.assert_snapshot("海   \n     ")
+            self.assertIsNone(screen.cell_at(0, 2))
+            self.assertEqual(screen.text_cursor, (2, 0))
+            first = screen.render()
+            self.assertTrue(first.startswith(b"\r\x1b[0m\x1b[J"))
+            self.assertTrue(first.endswith(b"\r\x1b[1A\x1b[2C"))
+            self.assertEqual(screen.render(), b"")
+            screen.advance(0.5)
+            screen.resize(5, 8)
+            self.assertEqual(screen.render(), first)
+            screen.resize(5, 8)
+            self.assertEqual(screen.render(), b"")
+            self.assertEqual(frames, [(5, 2, FrameInfo(0, True, False)), (5, 2, FrameInfo(0.5, True, False))])
+            screen.resize(5, 1)
+            screen.assert_snapshot("海   ")
+            screen.resize(4, 20)
+            screen.assert_snapshot("海  \n    ")
+            screen.render()
+            # The requested grid anchor remains observable. Relative output
+            # can position the terminal cursor only on the first owned row.
+            cursor_row = 1
+            screen.send(KeyEvent("down"))
+            self.assertEqual(screen.text_cursor, (2, 1))
+            self.assertEqual(screen.render(), b"\r")
+
+    def test_inline_validates_physical_axes_before_clipping(self):
+        def ignore(arg):
+            pass
+
+        for options in (dict(inline_rows=1, mouse=True), dict(inline_rows=-1), dict(inline_rows=8193),
+                        dict(inline_rows=True), dict(mouse=1)):
+            with self.assertRaises((TypeError, ValueError)):
+                TestScreen(4, 8, ignore, ignore, **options)
+        with self.assertRaises(ValueError):
+            TestScreen(8192, 8192, ignore, ignore, inline_rows=129)
+        with TestScreen(8192, 8192, ignore, ignore, inline_rows=1) as screen:
+            self.assertEqual(len(screen.snapshot()), 8192)
+            screen.render()
+            for w, h in ((0, 5), (8193, 5), (2, 0), (2, 8193), (2, -1), (2, 2.5), (2, True)):
+                with self.assertRaises((TypeError, ValueError)):
+                    TestScreen(w, h, ignore, ignore, inline_rows=1)
+                with self.assertRaises((TypeError, ValueError)):
+                    screen.resize(w, h)
+            screen.resize(8192, 8192)
+            self.assertEqual(screen.render(), b"")
+
+    def test_inline_ignores_mouse_but_keeps_split_key_and_paste_until_quit(self):
+        press = b"\x1b[<0;2;1M"
+        typed = MouseEvent("left", "press", 1, 0, pixel=MousePixel(8, 0, 8, 16))
+        for guard in (False, True):
+            seen = []
+            with TestScreen(8, 6, lambda ui: None, seen.append, inline_rows=2, focused_input=guard) as screen:
+                self.assertIs(screen.send(typed), Action.IGNORE)
+                screen.feed(press[:-1])
+                screen.resize(8, 4)
+                screen.feed(b"M\x1b[<0;2;1m" + press + b"\x1b[<32;2;1M\x1b[<0;2;1m\x1b[<64;2;1M\x1b[")
+                screen.feed(b"B\x1b[200~" + press)
+                screen.resize(8, 1)
+                screen.feed(b"\x1b[201~")
+                self.assertEqual(seen, [KeyEvent("down"), PasteEvent(press)])
+                self.assertIs(screen.feed(b"\x03x"), Action.QUIT)
+                self.assertTrue(screen.done)
+                for action in (lambda: screen.feed(b"x"), lambda: screen.send(typed), lambda: screen.resize(8, 2)):
+                    with self.assertRaisesRegex(RuntimeError, "quit"):
+                        action()
+                self.assertEqual(len(seen), 2)
+                screen.assert_snapshot(" " * 8)
+        for mouse in (False, True):
+            seen = []
+            with TestScreen(8, 6, lambda ui: None, seen.append, mouse=mouse) as screen:
+                screen.send(typed)
+                screen.feed(press)
+                self.assertEqual(seen, [typed, MouseEvent("left", "press", 1, 0)])
+                self.assertTrue(screen.render().startswith(b"\x1b[1;1H"))
+
     def test_split_mouse_press_across_resize_and_focus_changes(self):
         press, drag, release = b"\x1b[<0;2;1M", b"\x1b[<32;2;1M", b"\x1b[<0;2;1m"
         click = [MouseEvent("left", kind, 1, 0) for kind in ("press", "release")]
