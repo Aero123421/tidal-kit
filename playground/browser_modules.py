@@ -17,14 +17,21 @@ def inline_module(name, export):
 
 
 def screen_modules():
-    dependencies = ("batch", "input", "abi", "data-grid", "text-area", "picker")
-    # The private ABI helpers have a multiline list of named imports.
-    imports = re.compile(r'^import\s+\{[^}]*\}\s+from "\./([\w-]+)\.js";$', re.M)
+    controls = ("data-grid", "diff-view", "text-area", "picker")
+    # Parse only the named imports used by the screen. Unexpected new
+    # dependencies need an explicit decision about what runs offline.
+    imports = re.compile(r'^import\s+\{([^}]+)\}\s+from "\./([\w-]+)\.js";$', re.M)
     core = source("index")
-    if sorted(imports.findall(core)) != sorted(dependencies):
-        raise ValueError("Unexpected screen dependencies in index.js")
-    core = imports.sub("", core)
-    modules = [source("batch"), source("input")]
-    for name in dependencies[2:]:
-        modules.append(re.sub(r'^export ', '', source(name), flags=re.M))
-    return [*modules, core, inline_module("canvas", "CanvasRenderer")]
+    requests = imports.findall(core)
+    names = {name: symbols.strip() for symbols, name in requests}
+    expected = {"batch", "input", "abi", *controls}
+    if set(names) != expected or len(requests) != len(expected):
+        raise ValueError(f"Unexpected screen dependencies in index.js: {sorted(names)}")
+    modules = [source("batch"), source("input"), re.sub(r'^export ', '', source("abi"), flags=re.M)]
+    for name in controls:
+        # Each control keeps its own tokens, decoder and private helpers.
+        # Only the names imported by index.js cross that scope.
+        if any(dep != "abi" for _, dep in imports.findall(source(name))):
+            raise ValueError(f"Unexpected dependency in {name}.js")
+        modules.append(inline_module(name, "{ " + names[name] + " }"))
+    return [*modules, imports.sub("", core), inline_module("canvas", "CanvasRenderer")]
