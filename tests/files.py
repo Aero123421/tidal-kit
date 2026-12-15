@@ -210,6 +210,19 @@ class Selection(Pipeline):
         self.command(b"\t\x1b[B", "Next preview")
         self.select_path(b"q")
 
+    def test_context_help_preserves_literal_filter_and_preview(self):
+        (self.cwd / "other").touch()
+        target = self.cwd / "q?.txt"
+        target.write_bytes(b"Selected text\n")
+        self.launch()
+        self.command(b"/q?", "Selected text")
+        self.command(b"\x1bOP", "Filter keys")
+        self.command(b"\x1bOP", "q?.txt")
+        self.command(b"\t\x1bOP", "Return to filter")
+        self.command(b"\x1bOP", "Filter")
+        self.command(b"\t", "q?.txt")
+        self.select_path(b"\r", target)
+
     def test_deleted_or_changed_entry_needs_reload(self):
         picked = self.cwd / "changed"
         picked.write_text("before")

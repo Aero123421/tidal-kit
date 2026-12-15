@@ -91,7 +91,9 @@ pub const Model = struct {
     detail: Detail = .{},
     reading: bool = false,
     help: bool = false,
-    help_first: usize = 0,
+    help_options: ui.hints.GuideOptions = .{},
+    help_scrollable: bool = false,
+    resuming: bool = false,
     focus: bool = true,
     height: usize = 0,
     width: usize = 0,
@@ -238,6 +240,7 @@ pub const Model = struct {
     }
 
     fn accept(self: *Model) !Action {
+        if (self.resuming) return .redraw;
         const e = self.selected() orelse return .redraw;
         if (self.rejected) {
             self.notice = .check_filter;
@@ -293,12 +296,17 @@ pub const Model = struct {
             },
             .help => {
                 self.help = true;
-                self.help_first = 0;
+                self.help_options = .{};
+                self.pane = .{};
             },
             .back => if (self.inspection != null) {
                 self.closePath();
             } else if (self.help) {
                 self.help = false;
+                self.pane = .{};
+                // Wait for the selected name to be visible again before
+                // accepting Enter from a burst of buffered input.
+                self.resuming = true;
             } else if (self.reading) {
                 self.reading = false;
             } else if (self.editing) {
@@ -340,7 +348,7 @@ pub const Model = struct {
     }
 
     fn scroll(self: *Model, delta: isize) void {
-        const row = if (self.help) &self.help_first else &self.detail.first;
+        const row = &self.detail.first;
         row.* = if (delta >= 0) row.* +| @as(usize, @intCast(delta)) else row.* -| @as(usize, @intCast(-delta));
     }
 
@@ -362,7 +370,16 @@ pub const Model = struct {
             }
             return .redraw;
         }
-        const reading = self.help or self.reading;
+        if (k.code == .f1 and !k.mods.ctrl and !k.mods.alt and !k.mods.shift)
+            return self.command(if (self.help) .back else .help);
+        if (self.help) {
+            if (k.code == .char and !k.mods.ctrl and !k.mods.alt) {
+                if (k.cp == 'q') return .quit;
+                if (k.cp == '?') return self.command(.back);
+            }
+            return if (view.scrollHelp(self, .{ .key = k })) .redraw else .ignore;
+        }
+        const reading = self.reading;
         const rows: isize = @intCast(@max(1, if (reading) self.pane.h else self.list.h));
         const delta: isize = switch (k.code) {
             .up => -1,
@@ -375,11 +392,6 @@ pub const Model = struct {
         };
         if (delta != 0) {
             if (reading) self.scroll(delta) else self.move(delta);
-            return .redraw;
-        }
-        if (self.help) {
-            if (k.cp == 'q') return .quit;
-            if (k.cp == '?') return self.command(.back);
             return .redraw;
         }
         if (k.code == .f2) return self.command(.inspect);
@@ -419,7 +431,8 @@ pub const Model = struct {
 
     fn mouse(self: *Model, m: ui.input.Mouse) Action {
         if (self.inspection != null) return .ignore;
-        const in_list = !self.help and inside(self.list, m);
+        if (self.help) return if (view.scrollHelp(self, .{ .mouse = m })) .redraw else .ignore;
+        const in_list = inside(self.list, m);
         const in_detail = inside(self.pane, m);
         const target = if (in_list) self.selection.first + m.y - self.list.y else self.count;
         const old = self.hover;
@@ -514,6 +527,7 @@ pub const Model = struct {
         self.height = c.h;
         self.width = c.w;
         view.draw(self, c, focused);
+        if (!self.help and focused and c.w > 0 and c.h > 0) self.resuming = false;
     }
 };
 
@@ -881,4 +895,59 @@ test "Files recovery notices only activate their own displayed actions on releas
     s.click(43, 7);
     _ = s.step(0);
     try t.expect(m.notice == null and !m.editing and m.query.text().len == 0);
+}
+
+test "Files help follows the current view, keeps a literal question mark and never chooses a hidden row" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "notes.txt", .data = "first\nsecond\nthird\nfourth\nfifth\n" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 24, 6, .{ .mode = .mono });
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("?");
+    _ = s.step(0);
+    try s.expectContains("Files help");
+    try s.expectContains("choose path");
+    _ = s.press(.end);
+    _ = s.step(0);
+    try s.expectContains("Wheel");
+    _ = s.press(.escape);
+    _ = s.press(.enter);
+    try t.expect(!s.finished() and m.chosen == null);
+    _ = s.step(0);
+    s.feed("/note?");
+    _ = s.step(0);
+    try t.expectEqualStrings("note?", m.query.text());
+    try t.expect(!m.help);
+    _ = s.press(.f1);
+    _ = s.step(0);
+    try s.expectContains("Filter keys");
+    s.feed("\r");
+    try t.expect(m.help and m.editing and !s.finished());
+    _ = s.press(.f1);
+    _ = s.step(0);
+    try t.expect(!m.help and m.editing);
+    try t.expectEqualStrings("note?", m.query.text());
+    _ = s.press(.backspace);
+    _ = s.press(.tab);
+    _ = s.step(0);
+    try t.expect(m.reading and m.editing);
+    _ = s.press(.down);
+    _ = s.step(0);
+    const first = m.detail.first;
+    _ = s.press(.f1);
+    _ = s.step(0);
+    try s.expectContains("Preview keys");
+    _ = s.press(.end);
+    _ = s.step(0);
+    _ = s.press(.escape);
+    _ = s.step(0);
+    try t.expect(m.reading and m.editing);
+    try t.expectEqual(first, m.detail.first);
+    try t.expectEqualStrings("note", m.query.text());
 }

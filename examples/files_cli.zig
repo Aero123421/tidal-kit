@@ -10,7 +10,7 @@ pub const usage =
     \\Browse the current directory or DIRECTORY. Use arrows to move, Enter to
     \\open a directory or print an absolute file path, and Backspace to go up.
     \\Press / to filter, . to toggle hidden entries, Tab for preview, F2 for path,
-    \\? for help or q to cancel.
+    \\F1 for the current keys or q to cancel. In a filter, ? and q are text.
     \\
     \\  --theme NAME            harbor (default), paper, dark or light
     \\  --density NAME          compact, regular (default) or spacious

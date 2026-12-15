@@ -123,34 +123,74 @@ fn drawDetail(m: *Model, c: Canvas, top: usize, header: bool) void {
     preview.draw(body, m.system, if (e.kind == .directory) "" else e.display, lines, d.first, d.column, m.focus and m.reading and m.inspection == null);
 }
 
-const guide = [_][2]Text{
-    .{ "Enter", "Open folder or choose path" },
-    .{ "↑ ↓", "Move one row" },
-    .{ "PgUp PgDn", "Move one page" },
-    .{ "Home End", "First or last row" },
-    .{ "← Backspace", "Parent directory" },
-    .{ ".", "Show or hide dotfiles" },
-    .{ "Ctrl+R", "Reload current directory" },
-    .{ "/", "Filter by name" },
-    .{ "Esc", "Clear filter or go back" },
-    .{ "Tab", "Switch list and preview" },
-    .{ "F2", "Inspect escaped path" },
-    .{ "← →", "Scroll text in preview" },
-    .{ "Wheel", "Scroll under pointer" },
-    .{ "q", "Quit without choosing" },
+const Hint = ui.hints.Item;
+const open = Hint{ .key = "Enter", .label = "Open folder, choose path" };
+const path_keys = [_]Hint{
+    .{ .key = "F2", .label = "Inspect escaped path" },
+    .{ .key = "Ctrl+R", .label = "Reload directory" },
 };
+const pages = [_]Hint{
+    .{ .key = "PgUp PgDn", .label = "Move one page" },
+    .{ .key = "Home End", .label = "First or last row" },
+};
+const list_keys = [_]Hint{
+    open,
+    .{ .key = "↑↓", .label = "Move one row" },
+    .{ .key = "/", .label = "Filter by name" },
+    .{ .key = "Tab", .label = "Preview file" },
+    .{ .key = "← Backspace", .label = "Parent directory" },
+    .{ .key = ".", .label = "Toggle dotfiles" },
+} ++ pages ++ path_keys ++ [_]Hint{
+    .{ .key = "Wheel", .label = "Scroll under pointer" },
+};
+const filter_keys = [_]Hint{
+    .{ .key = "↑↓", .label = "Move through matches" },
+    .{ .key = "← →", .label = "Move cursor" },
+    .{ .key = "Home End", .label = "Start or end of text" },
+    open,
+    .{ .key = "Tab", .label = "Preview file" },
+    .{ .key = "Esc", .label = "Clear filter" },
+} ++ path_keys;
+
+fn previewKeys(comptime back: Text) [8]Hint {
+    return [_]Hint{
+        .{ .key = "↑↓", .label = "Scroll text" },
+        .{ .key = "← →", .label = "Scroll sideways" },
+        .{ .key = "Tab", .label = back },
+        open,
+    } ++ pages ++ path_keys;
+}
+
+const to_list = previewKeys("Return to list");
+const to_filter = previewKeys("Return to filter");
+
+fn shortcuts(m: *const Model) []const Hint {
+    if (m.reading) return if (m.editing) &to_filter else &to_list;
+    return if (m.editing) &filter_keys else &list_keys;
+}
+
+pub fn scrollHelp(m: *Model, event: ui.input.Event) bool {
+    return ui.hints.scrollGuide(&m.help_options, m.pane, shortcuts(m), event) catch unreachable;
+}
 
 fn help(m: *Model, c: Canvas) void {
     const h: usize = @intFromBool(c.h > 1);
-    if (h > 0) ui.workspace.heading(c, m.system, .{ .title = "Files help" });
     const body = rows(c, h, c.h -| h);
-    m.pane = ui.data.area(body);
-    m.help_first = @min(m.help_first, guide.len -| body.h);
-    const inset = m.system.inset(c.w);
-    const x = inset + @min(14, c.w / 2);
-    for (guide[m.help_first..][0..@min(body.h, guide.len - m.help_first)], 0..) |pair, i| {
-        ui.workspace.middle(rows(body, i, 1).view(.{ .x = inset, .w = x -| inset -| 1, .h = 1 }), pair[0], m.system.style(.title, .{}));
-        _ = body.text(x, i, pair[1], m.system.style(.secondary, .{}));
+    const pane = body.view(body.bounds().inset(m.system.inset(c.w), 0));
+    m.pane = ui.data.area(pane);
+    m.help_options.gap = m.system.gap(pane.w);
+    var options = m.help_options;
+    options.system = &m.system;
+    const page = ui.hints.guide(pane, shortcuts(m), options) catch unreachable;
+    m.help_scrollable = page.total_rows > page.rows;
+    if (h > 0) {
+        var buf: [32]u8 = undefined;
+        const meta = if (m.help_scrollable and page.rows != 0)
+            fmt(&buf, "{d}–{d}/{d}", .{ page.first.item + 1, page.end, page.count }) catch unreachable
+        else
+            "";
+        const title = if (m.reading) "Preview keys" else if (m.editing) "Filter keys" else "Files help";
+        ui.workspace.heading(c, m.system, .{ .title = title, .meta = meta });
     }
 }
 
@@ -208,9 +248,14 @@ fn legend(m: *Model, c: Canvas) void {
             n += 3;
         }
     } else if (m.help or m.reading) {
-        actions[n] = .{ .id = .back, .key = "Esc", .label = if (m.help) "Close" else "List", .compact = "", .priority = 10 };
+        if (m.help and m.help_scrollable) {
+            actions[n] = .{ .key = "↑↓", .label = "Scroll", .compact = "" };
+            n += 1;
+        }
+        const back = if (m.help) "Close" else if (m.editing) "Filter" else "List";
+        actions[n] = .{ .id = .back, .key = "Esc", .label = back, .compact = "", .priority = 10 };
         n += 1;
-        if ((if (m.help) guide.len else m.detail.lines().len) > m.pane.h) {
+        if (!m.help and m.detail.lines().len > m.pane.h) {
             actions[n] = .{ .key = "↑↓", .label = "Scroll" };
             n += 1;
         }
@@ -259,6 +304,8 @@ fn legend(m: *Model, c: Canvas) void {
         actions[n] = .{ .id = .back, .key = "Esc", .label = "Back", .compact = "", .priority = 10 };
         n += 1;
     } else if (editing) {
+        actions[n] = .{ .id = .help, .key = "F1", .label = "Help", .compact = "", .priority = 7 };
+        n += 1;
         actions[n] = .{ .id = .back, .key = "Esc", .label = "Clear", .compact = "", .priority = 9 };
         n += 1;
     } else {

@@ -26,7 +26,9 @@ To check where the `harbor` preset is declared, select `design.zig` in the filte
 | Path | ← →, Home, End | Scroll the path or jump to its start or end. F2 or Esc returns |
 | Any of these views | Enter | Open a directory or send the selected path to stdout |
 | Any of these views | Ctrl+R | Reload the directory, keeping the selected name if present |
-| List or preview | ? | Show help |
+| List, filter or preview | F1 | Show the keys for the active view. In the list or preview, ? works too |
+| Help | ↑ ↓, Page Up, Page Down, Home, End, wheel | Read the full labels. The counter shows actions, including those that wrap |
+| Help | Esc or F1 | Go back to the same filter cursor, selection or preview line |
 
 **Esc** closes the current view or clears the filter. Esc or **q** in the unfiltered list cancels. While editing, q, . and ? are text. If a paste is rejected, edit or clear the filter before choosing.
 
