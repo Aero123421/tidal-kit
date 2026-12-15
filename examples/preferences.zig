@@ -11,7 +11,7 @@ const NameStorage = [2 * max_cells * ui.unicode.max_glyph_bytes]u8;
 const Decision = enum { print, discard };
 
 const Profile = struct {
-    screen: V = .{ .system = &system },
+    screen: V = .{ .system = &system, .button_hover = true },
     name: ui.Field,
     initial: cli.Settings,
     digest: bool,
@@ -35,7 +35,7 @@ const Profile = struct {
 
     fn problem(self: *const Profile) Text {
         const text = self.name.submission() orelse return self.tr("Rejected. Retry", "再入力が必要");
-        if (ui.unicode.width(text) > max_cells) return self.tr("Max 20 cells", "最大20桁");
+        if (ui.unicode.width(text) > max_cells) return self.tr("Max 20 cells", "全角10・半角20字");
         if (ui.widgets.actionCaption(text, max_cells) == null) return self.tr("Required", "入力必須");
         return "";
     }
@@ -96,7 +96,7 @@ const Profile = struct {
             if (self.problem().len == 0) self.decision = .print else _ = self.screen.focusForEvent(ev, .name);
             return .redraw;
         }
-        return r.action;
+        return if (r.hover_changed and r.action == .ignore) .redraw else r.action;
     }
 
     // Every action has a long caption, even when only the key fits the footer.
@@ -141,7 +141,7 @@ const Profile = struct {
             V.formRow(.{
                 .label = self.tr("Name", "名前"),
                 .status = if (error_text.len == 0) .normal else .invalid,
-                .message = if (error_text.len != 0) error_text else self.tr("Up to 20 cells", "最大20桁"),
+                .message = if (error_text.len != 0) error_text else self.tr("Up to 20 cells", "全角10・半角20字"),
                 .reserve_message = true,
             }, &field).fixed(2),
             V.checkbox(.digest, self.tr("Daily email digest", "日次メールを受け取る")).onRelease().fixed(1),
@@ -160,7 +160,7 @@ const Profile = struct {
         var dialogs: [2]V.Dialog = undefined;
         var n: usize = 0;
         const border = c.h >= 8 and c.w >= 30;
-        const title = if (self.decision == .discard) self.tr("Discard changes?", "変更を破棄？") else self.tr("Print JSON?", "JSON を出力？");
+        const title = if (self.decision == .discard) self.tr("Discard changes?", "変更を破棄？") else self.tr("Print JSON?", "JSONを出力？");
         const detail = if (self.digest) self.tr("Daily digest on", "日次メールあり") else self.tr("Daily digest off", "日次メールなし");
         const buttons = [_]V.Node{
             V.button(.back, self.tr("Back", "戻る")).onRelease().fixed(if (c.w < 30) 7 else 11),
@@ -490,4 +490,26 @@ test "compact review keeps the escape destination in both languages" {
             try t.expect(model.decision == null and !s.finished());
         }
     }
+}
+
+test "hover the review caption without taking the name field's keyboard focus" {
+    const t = std.testing;
+    var bytes: NameStorage = undefined;
+    var model = try Profile.init(&bytes, true, cli.sample);
+    var s = try ui.testing.init(t.allocator, &model, 24, 6, .{ .mode = .mono });
+    defer s.deinit();
+    _ = s.step(0);
+    try s.expectContains("全角10・半角20字");
+    const button = model.screen.bounds(.review).?;
+    const x = button.x + button.w / 2;
+    const y = button.y;
+    _ = s.dispatch(.{ .mouse = .{ .x = x, .y = y, .kind = .move, .button = .none } });
+    _ = s.step(0);
+    try t.expect(model.screen.focused() == .name);
+    try t.expect(s.renderer.canvas().get(x, y).style.attrs.underline);
+    try t.expect(!s.renderer.canvas().get(button.x, y).style.attrs.underline);
+    _ = s.press(.f12);
+    _ = s.step(0);
+    try t.expect(!s.renderer.canvas().get(x, y).style.attrs.underline);
+    try t.expect(model.decision == null and !model.accepted);
 }
