@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別ガイド](#使いたい言語から始める) · [目次](docs/README.md)
+[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別](#使いたい言語から始める) · [Docs](docs/README.md)
 
 Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。文字、操作部品、ピクセル単位の描画を一つの画面に組み合わせられます。シェルから呼び出す選択欄も、全画面アプリも、Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 

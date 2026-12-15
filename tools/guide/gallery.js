@@ -37,7 +37,7 @@ function galleryExamples() {
       ["wide", t("Move through src to read design.zig beside the file list.", "src で design.zig を選び、一覧の横で内容を読みます。"), { image: "files" }],
       ["list", t("At 56 columns the list has the full width. Tab opens the selected file.", "56 列では一覧を画面いっぱいに表示します。Tab で選んだファイルの本文を開きます。")],
       ["preview", t("Read design.zig, then press Enter to return its path.", "design.zig を読み、Enter でパスを返します。")],
-      ["paper", t("The Paper theme pairs a light background with wider spacing.", "Paper は明るい背景に切り替え、余白を広げます。")],
+      ["paper", t("Use --theme paper for a light background and --density spacious for more horizontal spacing.", "--theme paper で背景を明るくし、--density spacious で横方向の間隔を広げます。")],
       ["layout", t("The filename needs 31 cells. Its label has 27. Inspect the missing four without opening the file.", "ファイル名は 31 セル、表示枠は 27 セル。ファイルを開かずに、足りない 4 セルを調べます。"),
         { image: "layout-viewer", guide: "LAYOUT-INSPECTION", source: "examples/files_layout.zig" }]
     ], "list"),
@@ -55,7 +55,7 @@ function galleryExamples() {
         { image: "sheet-find-narrow", section: search }],
       ["detail", t("Esc returns to the matches. A second Esc restores your previous range.", "Esc で検索結果へ戻り、もう一度 Esc で元の選択範囲に戻ります。"),
         { image: "sheet-find-detail", section: search }]
-    ]),
+    ], "narrow"),
     example("plot", "Plot", "PLOT", "examples/plot_paint.zig", [
       ["default", t("The probe is at 502 nm, near the peak of the green curve.", "緑の曲線が頂点に近づく 502 nm に測定線を置いています。")],
       ["cells", t("Compare the same three spectra drawn with terminal cells.", "同じ 3 本のスペクトルを文字セルで比較します。")],

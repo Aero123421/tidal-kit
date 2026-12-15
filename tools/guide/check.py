@@ -89,6 +89,7 @@ def gallery_navigation(page):
     visit(page, 'gallery')
     assert page.locator('#section-inspect + .demoModes [aria-pressed=true]').get_attribute('value') == 'narrow'
     assert page.locator('section[data-example=files] img').get_attribute('data-image') == 'docs/files-list.png'
+    assert page.locator('section[data-example=sheet] img').get_attribute('data-image') == 'docs/sheet-narrow.png'
 
     def select(group, view):
         section = page.locator(f'section[data-example="{group}"]')
