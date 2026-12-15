@@ -242,6 +242,40 @@ class TestApp(unittest.TestCase):
             self.assertEqual(screen.text_cursor, (2, 1))
             self.assertEqual(screen.render(), b"\r")
 
+    def test_inline_resize_retries_failed_draw_until_a_frame_succeeds(self):
+        # Physical height only, width only, and a clipped viewport height.
+        for size in ((5, 8), (4, 20), (5, 1)):
+            for via_wake in (False, True):
+                frames = []
+                failure = OSError("temporary")
+
+                def draw(ui):
+                    frames.append((ui.width, ui.height))
+                    ui.clear()
+                    ui.request_frame(30)
+                    if len(frames) == 2:
+                        raise failure
+                    ui.text(0, 0, "ok")
+
+                with self.subTest(size=size, via_wake=via_wake), TestScreen(
+                        5, 20, draw, lambda e: None, inline_rows=2, on_wake=lambda: Action.REDRAW) as screen:
+                    screen.render()
+                    with self.assertRaises(OSError) as caught:
+                        screen.resize(*size)
+                    self.assertIs(caught.exception, failure)
+                    self.assertIsNone(screen.requested_fps)
+                    if via_wake:
+                        screen.wake()
+                    screen.resize(*size)
+                    current = size[0], min(size[1], 2)
+                    self.assertEqual(frames, [(5, 2), current, current])
+                    self.assertEqual(screen.requested_fps, 30)
+                    self.assertTrue(screen.snapshot().startswith("ok"))
+                    self.assertIn(b"ok", screen.render())
+                    screen.resize(*size)
+                    self.assertEqual(len(frames), 3)
+                    self.assertEqual(screen.render(), b"")
+
     def test_inline_validates_physical_axes_before_clipping(self):
         def ignore(arg):
             pass

@@ -7315,6 +7315,7 @@ class TestScreen:
         if _flag(mouse) and self._rows:
             raise ValueError("Inline sessions do not support mouse input")
         self._physical_height = height
+        self._draw_failed = False
         self._reduced = bool(_flag(reduced_motion))
         self._clock_ns = self._due_ns = 0
         self._fps: Optional[int] = None
@@ -7399,7 +7400,9 @@ class TestScreen:
                 _paint(self._draw, self._ui, self)
             except BaseException:
                 self._fps = None
+                self._draw_failed = True
                 raise
+            self._draw_failed = False
         return action
 
     def _restart(self) -> Action:
@@ -7503,7 +7506,8 @@ class TestScreen:
         previous = self._ui.width, self._ui.height
         self._ui.resize(width, rows)
         if self._rows and previous == (width, rows):
-            if height == self._physical_height:
+            # A failed draw may have cleared the grid at its new size.
+            if height == self._physical_height and not self._draw_failed:
                 return
             # Even a resize below the prompt may move its origin.
             self._ui.invalidate()
