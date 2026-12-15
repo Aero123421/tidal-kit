@@ -186,3 +186,27 @@ fn invalid_requests_leave_the_surface_intact() -> Result<()> {
     assert_eq!(ui.snapshot()?, before);
     Ok(())
 }
+
+#[test]
+fn focus_changes_the_ink_but_keeps_the_matched_text_in_place() -> Result<()> {
+    let mut ui = Tidal::new(4, 1)?;
+    let system = DesignSystem {
+        density: Density::Compact,
+        ..Default::default()
+    };
+    let mut row = WorkspaceRow {
+        label: "東京",
+        matched: tidal_kit::find("東京", "東京")?,
+        state: DesignState::SELECTED,
+        ..Default::default()
+    };
+    let layout = ui.workspace_row(ui.area(), &row, &system)?;
+    let inactive = ui.cell_at(0, 0).unwrap().style;
+    row.state = row.state | DesignState::FOCUSED;
+    assert_eq!(ui.workspace_row(ui.area(), &row, &system)?, layout);
+    let focused = ui.cell_at(0, 0).unwrap().style;
+    assert!(inactive.attrs.contains(Attrs::REVERSE));
+    assert!(!inactive.attrs.contains(Attrs::UNDERLINE));
+    assert!(focused.attrs.contains(Attrs::UNDERLINE | Attrs::REVERSE));
+    Ok(())
+}

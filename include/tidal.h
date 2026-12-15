@@ -782,7 +782,8 @@ typedef struct tidal_hint_guide_layout {
 } tidal_hint_guide_layout;
 /* NULL ctx measures a width and height up to 8192, otherwise clears and
  * paints the clipped area. NULL system and options choose defaults. The
- * system styles title and body control key and caption ink. Up to 64 hints
+ * system styles title and body control key and caption ink. Only keys
+ * receive the disabled state. Up to 64 hints
  * and 1 MiB of valid UTF-8 including unused compact labels. Gap and min_label
  * are at most 8192. Supply disjoint buffers and a non-NULL out. No allocation.
  * Returns 1 on success, 0 without writes on invalid input. */

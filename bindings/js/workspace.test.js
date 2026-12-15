@@ -127,3 +127,18 @@ test("reentrant options resolve before borrowing memory and clipping", async t =
   assert.equal(ui.cellAt(3, 0).text, "海");
   assert.throws(() => region.workspaceHeading({}, { get title() { ui.destroy(); return "closed"; } }), /closed/);
 });
+
+test("compact focus survives a full-width Unicode match without color", async t => {
+  const ui = await screen(t), system = ui.designSystem({ density: "compact" });
+  for (const label of ["海", "東京", "東京".repeat(6)]) {
+    const width = label.length * 2, match = ui.find(label, label);
+    const row = { label, match, selected: true, hovered: true };
+    const before = ui.workspaceRow({ width }, row, system);
+    const idle = Array.from({ length: width }, (_, x) => ui.cellAt(x, 0));
+    assert.deepEqual(ui.workspaceRow({ width }, { ...row, focused: true }, system), before);
+    for (const [x, cell] of idle.entries()) {
+      assert.equal(cell.attrs, Attr.bold | Attr.reverse);
+      assert.deepEqual(ui.cellAt(x, 0), { ...cell, attrs: cell.attrs | Attr.underline });
+    }
+  }
+});

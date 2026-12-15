@@ -44,7 +44,7 @@ test "a bare shortcut in the footer keeps its full label in help" {
     try t.expectEqual('E', c.get(0, 2).cp);
     try t.expect(c.get(0, 2).style.attrs.underline);
     try t.expect(c.get(0, 0).style.eql(system.style(.title, .{ .disabled = true })));
-    try t.expect(c.get(8, 0).style.eql(system.style(.body, .{ .disabled = true })));
+    try t.expect(c.get(8, 0).style.eql(system.style(.body, .{})));
     try t.expect(c.get(8, 1).style.eql(system.style(.body, .{})));
     try t.expectEqual(' ', c.get(0, 3).cp);
     try t.expectEqual('.', grid.canvas().get(1, 1).cp);

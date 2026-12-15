@@ -24,7 +24,8 @@ pub const Options = struct {
     min_label: usize = 12,
     /// Bit i disables item i, in addition to any disabled action.
     disabled: u64 = 0,
-    /// Keys use .title and labels use .body. Null uses Harbor.
+    /// Keys use .title and labels use .body. Only disabled keys dim, so
+    /// captions explaining how to enable an action stay legible. Null uses Harbor.
     system: ?*const design.System = null,
 };
 
@@ -72,7 +73,7 @@ const Row = struct {
         const offset = if (x == 0) self.key_rows else 0;
         const y = offset -| skip;
         const label_area = c.view(.{ .x = x, .y = y, .w = c.w - x, .h = c.h -| y });
-        _ = self.label.draw(label_area, skip -| offset, system.style(.body, state));
+        _ = self.label.draw(label_area, skip -| offset, system.style(.body, .{}));
     }
 };
 

@@ -99,11 +99,11 @@ func TestHintGuideDisabled(t *testing.T) {
 		t.Fatal(page)
 	}
 	for i := range items {
-		var state DesignState
-		if i == 0 || i == 31 || i == 32 || i == 63 {
-			state = StateDisabled
-		}
 		for x, part := range map[int]DesignPart{0: PartTitle, page.LabelX: PartBody} {
+			var state DesignState
+			if part == PartTitle && (i == 0 || i == 31 || i == 32 || i == 63) {
+				state = StateDisabled
+			}
 			want, err := opts.System.Style(part, state)
 			check(t, err)
 			cell, ok, err := s.CellAt(x, i)

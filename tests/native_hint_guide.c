@@ -127,10 +127,12 @@ static void many(tidal_ctx *ctx) {
     position(page.page_down, 60, 0);
     position(page.last, 60, 0);
     assert(cell(ctx, 0, 2, 11) == 0x112233);
-    tidal_style disabled;
-    assert(tidal_system_style(&system, TIDAL_PART_BODY, TIDAL_STATE_DISABLED, &disabled));
-    assert(cell(ctx, 3, 3, 11) == disabled.fg && cell(ctx, 3, 3, 13) == disabled.attrs);
-    assert(cell(ctx, 3, 2, 11) != disabled.fg || cell(ctx, 3, 2, 13) != disabled.attrs);
+    tidal_style disabled, caption;
+    assert(tidal_system_style(&system, TIDAL_PART_TITLE, TIDAL_STATE_DISABLED, &disabled));
+    assert(tidal_system_style(&system, TIDAL_PART_BODY, 0, &caption));
+    assert(cell(ctx, 0, 3, 11) == disabled.fg && cell(ctx, 0, 3, 13) == disabled.attrs);
+    assert(cell(ctx, 0, 2, 13) != disabled.attrs);
+    assert(cell(ctx, 3, 3, 11) == caption.fg && cell(ctx, 3, 3, 13) == caption.attrs);
 }
 
 static void invalid(tidal_ctx *ctx) {

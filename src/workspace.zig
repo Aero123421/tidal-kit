@@ -5,6 +5,7 @@ const core = @import("core.zig");
 const design = @import("design.zig");
 const uni = @import("unicode.zig");
 const System = design.System;
+const rowInk = @import("system.zig").rowInk;
 const Text = []const u8;
 const Canvas = core.Canvas;
 const Rect = core.Rect;
@@ -245,18 +246,22 @@ pub fn paintRow(c: Canvas, system: System, data: Row) RowLayout {
         _ = area.text(result.meta.x - c.ox, 0, data.meta, secondary);
     }
     const label = area.view(.{ .x = inset, .w = result.label.w, .h = 1 });
-    var normal = system.style(if (data.strong) .title else .body, state);
+    var normal = rowInk(&system, if (data.strong) .title else .body, state, inset > 0);
+    if (inset == 0 and state.focused and !state.disabled and normal.attrs.reverse) {
+        var fill = surface;
+        fill.attrs.reverse = true;
+        label.clear(fill);
+    }
     if ((if (data.strong) system.styles.title.bg else system.styles.body.bg) == null) normal.bg = surface.bg;
     if (data.match) |m| {
         if (m.end > m.start and m.end <= data.label.len) {
             const start = uni.snap(data.label, m.start, false);
             const end = uni.snap(data.label, m.end, true);
-            var matched = system.style(.match, state);
+            var matched = rowInk(&system, .match, state, inset > 0);
             if (system.styles.match.bg == null) matched.bg = normal.bg;
             matchedLabel(label, data.label, start, end, normal, matched);
         } else middleMeasured(label, data.label, result.label_cells, normal);
     } else middleMeasured(label, data.label, result.label_cells, normal);
-    if (inset == 0 and state.focused and !state.disabled) label.restyle(.{ .add = .{ .reverse = true } });
     return result;
 }
 
@@ -402,4 +407,77 @@ test "heading keeps part of the last directory before the title and drops oversi
     try std.testing.expectEqual(@as(u21, '/'), c.get(3, 0).cp);
     try std.testing.expectEqual(@as(u21, 'f'), c.get(4, 0).cp);
     try std.testing.expectEqual(@as(u21, 't'), c.get(11, 0).cp);
+}
+
+test "the active pane stays visible when a search fills the entire row" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 80, 2);
+    defer grid.deinit();
+    const screen = grid.canvas();
+    for ([_]design.Preset{ .harbor, .paper, .high_contrast_dark, .high_contrast_light }) |preset| {
+        const system = System{ .density = .compact, .theme = design.preset(preset) };
+        for ([_]Text{ "海", "東京", "東京" ** 6 }) |label| {
+            const w = uni.width(label);
+            const idle = screen.view(.{ .w = w, .h = 1 });
+            const active = screen.view(.{ .w = w, .h = 1, .y = 1 });
+            for ([_]bool{ false, true }) |hovered| {
+                var entry = Row{ .label = label, .match = .{ .start = 0, .end = label.len }, .state = .{ .selected = true, .hovered = hovered } };
+                const a = paintRow(idle, system, entry);
+                entry.state.focused = true;
+                const b = paintRow(active, system, entry);
+                try t.expectEqual(a.label.w, b.label.w);
+                try t.expectEqual(a.label.x, b.label.x);
+                for (0..w) |x| {
+                    const before = idle.get(x, 0);
+                    const after = active.get(x, 0);
+                    try t.expectEqual(before.cp, after.cp);
+                    try t.expect(before.style.attrs.reverse and !before.style.attrs.underline);
+                    try t.expect(after.style.attrs.reverse and after.style.attrs.underline);
+                }
+            }
+        }
+        for ([_]usize{ 24, 80 }) |w| {
+            const padded = System{ .theme = system.theme };
+            const a = screen.view(.{ .w = w, .h = 1 });
+            const b = screen.view(.{ .w = w, .h = 1, .y = 1 });
+            var entry = Row{ .label = "東京", .state = .{ .selected = true }, .match = .{ .start = 0, .end = 6 } };
+            _ = row(a, padded, entry);
+            entry.state.focused = true;
+            _ = row(b, padded, entry);
+            try t.expect(!a.get(0, 0).style.attrs.reverse and b.get(0, 0).style.attrs.reverse);
+            for (1..w) |x| try t.expect(a.get(x, 0).style.eql(b.get(x, 0).style));
+        }
+    }
+}
+
+test "compact focus, strong hover and disabled rows respect explicit style patches" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 6, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const sys = System{ .density = .compact };
+    var item = Row{ .label = "東京駅", .strong = true, .state = .{ .hovered = true } };
+    _ = row(c, sys, item);
+    try t.expect(c.get(0, 0).style.attrs.underline and !c.get(0, 0).style.attrs.bold);
+    item.state.selected = true;
+    _ = row(c, sys, item);
+    try t.expect(c.get(0, 0).style.attrs.underline and c.get(0, 0).style.attrs.bold);
+    item.state.focused = true;
+    item.match = .{ .start = 3, .end = 6 };
+    _ = row(c, sys, item);
+    for (0..6) |x| {
+        const attrs = c.get(x, 0).style.attrs;
+        try t.expect(attrs.reverse and attrs.bold);
+        try t.expectEqual(x == 2 or x == 3, attrs.underline);
+    }
+    var custom = sys;
+    custom.styles.match.remove.underline = true;
+    custom.styles.title.remove.reverse = true;
+    custom.styles.title.add.italic = true;
+    _ = row(c, custom, item);
+    try t.expect(c.get(0, 0).style.attrs.italic and !c.get(0, 0).style.attrs.reverse);
+    try t.expect(!c.get(2, 0).style.attrs.underline);
+    item.state.disabled = true;
+    _ = row(c, sys, item);
+    for (0..6) |x| try t.expect(!c.get(x, 0).style.attrs.reverse and c.get(x, 0).style.attrs.dim);
 }

@@ -754,7 +754,7 @@ class TestHintGuide(unittest.TestCase):
             self.assertEqual(layout, measure_hint_guide(items, 20, 64, disabled=iter(opts.disabled), system=system))
             for i in range(64):
                 for x, part in ((0, "title"), (layout.label_x, "body")):
-                    style = system.style(part, disabled=i in opts.disabled)
+                    style = system.style(part, disabled=part == "title" and i in opts.disabled)
                     cell = ui.cell_at(x, i)
                     self.assertEqual((cell.fg, cell.bg, cell.attrs), (style.fg, style.bg, style.attrs), (i, part))
 

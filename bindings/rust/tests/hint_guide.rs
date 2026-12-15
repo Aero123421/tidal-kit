@@ -126,7 +126,7 @@ fn disabled_indices_cover_both_mask_words() -> Result<()> {
         );
         assert_eq!(
             ui.cell_at(layout.label_x, y).unwrap().style,
-            system.style(DesignPart::Body, state)?
+            system.style(DesignPart::Body, DesignState::default())?
         );
     }
     Ok(())

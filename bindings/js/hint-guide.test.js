@@ -72,7 +72,7 @@ test("the bar and guide share disabled indices across both mask words", async t 
     const state = { disabled: disabled.has(i) };
     assert.equal(bar.slots[i].disabled, state.disabled);
     assert.deepEqual(ui.cellAt(0, i), { text: "K", width: 1, ...system.style("title", state) });
-    assert.deepEqual(ui.cellAt(plan.labelX, i), { text: "K", width: 1, ...system.style("body", state) });
+    assert.deepEqual(ui.cellAt(plan.labelX, i), { text: "K", width: 1, ...system.style("body") });
   }
 });
 

@@ -212,3 +212,25 @@ func TestWorkspaceRejectsInvalidInputsBeforePainting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkspaceCompactMatchFocus(t *testing.T) {
+	s := surface(t)
+	sys := DesignSystem{Density: DensityCompact}
+	row := WorkspaceRow{Label: "東京", State: StateSelected, MatchEnd: len("東京")}
+	area := Rect{0, 0, 4, 1}
+	before, err := s.WorkspaceRow(area, row, sys)
+	check(t, err)
+	idle, ok, err := s.CellAt(0, 0)
+	check(t, err)
+	if !ok || idle.Style.Attrs != Bold|Reverse {
+		t.Fatal(idle)
+	}
+	row.State |= StateFocused
+	after, err := s.WorkspaceRow(area, row, sys)
+	check(t, err)
+	focused, ok, err := s.CellAt(0, 0)
+	check(t, err)
+	if !ok || before != after || focused.Style.Attrs != Bold|Reverse|Underline {
+		t.Fatal(before, after, focused)
+	}
+}

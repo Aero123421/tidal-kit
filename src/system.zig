@@ -54,7 +54,11 @@ pub const System = struct {
     /// one .marker cell for focus. Pass the same state to all three.
     /// Patches apply after interaction, so an explicit color always wins.
     pub fn style(self: *const System, part: Part, state: design.State) core.Style {
-        var result = resolve(self.theme, part, state);
+        return self.patched(part, resolve(self.theme, part, state));
+    }
+
+    fn patched(self: *const System, part: Part, base: core.Style) core.Style {
+        var result = base;
         const patch = switch (part) {
             inline else => |tag| &@field(self.styles, @tagName(tag)),
         };
@@ -67,6 +71,25 @@ pub const System = struct {
         return result;
     }
 };
+
+/// The workspace can afford a separate focus marker only when it has an
+/// inset. With no margin the visible label may consist entirely of a match.
+/// Keep focus distinct from a match even when all colors are stripped.
+pub fn rowInk(system: *const System, part: Part, state: design.State, marker: bool) core.Style {
+    var ink = resolve(system.theme, part, state);
+    if (!state.disabled and !state.pressed) {
+        if (state.focused and !marker) {
+            ink.attrs.reverse = true;
+            ink.attrs.underline = part == .match;
+        } else if (part == .match and state.selected) {
+            ink.attrs.underline = false;
+        } else if (part == .title and state.hovered and !state.selected) {
+            // Bold underlined text already denotes a selection in monochrome.
+            ink.attrs.bold = false;
+        }
+    }
+    return system.patched(part, ink);
+}
 
 fn resolve(t: Theme, part: Part, state: design.State) core.Style {
     const surfaces = [_]core.Color{ t.bg, t.selected };
