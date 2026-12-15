@@ -444,3 +444,75 @@ test "bounded columns fit to admitted minima and validate even when stacked" {
     const invalid = V.column(.{ .tracks = &.{.{ .min = 6, .max = 5 }} }, &.{V.button(.save, "Save")});
     try t.expectError(error.InvalidControl, ui.tryDraw(&m, c, invalid, null));
 }
+
+test "flow restores uniform gaps only after sibling controls fit" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 28, 12);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    const cancel = V.button(.cancel, "Cancel").shortcut('c');
+    const shortcut = input.Event{ .key = .{ .code = .char, .cp = 'c', .mods = .{ .alt = true } } };
+    // At 14 columns there are three lines. Previously the bar gained
+    // two blank rows at height five, pushing Cancel out of the window.
+    for ([_]usize{ 14, 15, 23 }) |width| {
+        const lines: usize = switch (width) {
+            14 => 3,
+            15 => 2,
+            else => 1,
+        };
+        for (1..3) |first_height| {
+            const actions = V.flow(.{ .row_gap = 2 }, &.{
+                V.button(.save, "保存").height(.{ .fixed = first_height }),
+                V.button(.menu, "Export"),
+                V.button(.done, "Print"),
+            });
+            const minimum = first_height + lines - 1;
+            for ([_]bool{ false, true }) |first| {
+                const children = if (first) [_]V.Node{ cancel, actions } else [_]V.Node{ actions, cancel };
+                const root = V.column(.{}, &children);
+                for (minimum + 1..minimum + 7) |height| {
+                    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = width, .h = height });
+                    try v.tryDraw(&m, c, root, null);
+                    const breaks = lines - 1;
+                    const gap = if (breaks == 0) 0 else @min(2, (height - minimum - 1) / breaks);
+                    const bar = minimum + gap * breaks;
+                    const y = if (first) 1 else 1 + bar;
+                    try t.expectEqual(y, v.bounds(.cancel).?.y);
+                    const top: usize = if (first) 2 else 1;
+                    const last = if (lines == 1) top else top + bar - 1;
+                    try t.expectEqual(last, v.bounds(.done).?.y);
+                    try t.expect(v.hit(2, y) == .cancel);
+                    try t.expect(v.handle(&m, shortcut).activated == .cancel);
+                }
+            }
+        }
+    }
+}
+
+test "two fitted flows share spare rows in order and explicit heights stay fixed" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 10, 7);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    const upper = V.flow(.{ .row_gap = 1 }, &.{ V.button(.save, "保存"), V.button(.menu, "Export") });
+    const lower = V.flow(.{ .row_gap = 1 }, &.{ V.button(.done, "Print"), V.button(.other, "Share") });
+    const actions = [_]V.Node{ upper, lower, V.button(.cancel, "Cancel") };
+    var scroll = view.Scroll{};
+    for ([_]V.Node{ V.column(.{}, &actions), V.scrollColumn(&scroll, .{}, &actions), V.row(.{ .stack_below = 11 }, &actions) }) |root| {
+        for (5..8) |h| {
+            const c = grid.canvas().view(.{ .w = 10, .h = h });
+            try v.tryDraw(&m, c, root, null);
+            try t.expectEqual(@min(2, h - 4), v.bounds(.menu).?.y);
+            try t.expectEqual(h - 2, v.bounds(.other).?.y);
+            try t.expectEqual(h - 1, v.bounds(.cancel).?.y);
+        }
+    }
+    const fixed = V.column(.{}, &.{ upper.height(.{ .fixed = 4 }), lower, actions[2] });
+    try v.tryDraw(&m, grid.canvas(), fixed, null);
+    try t.expectEqual(4, v.bounds(.done).?.y);
+    try t.expectEqual(6, v.bounds(.cancel).?.y);
+}

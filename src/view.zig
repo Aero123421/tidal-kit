@@ -482,12 +482,16 @@ pub fn UI(comptime Id: type) type {
                         return;
                     }
                 }
-                for (group.children, sizes) |*child, *size_spec| size_spec.* = try child.track(axis, c, false, sizing);
+                if (axis == .vertical) {
+                    _ = try sizing.columnTracks(group.children, c, sizes);
+                } else {
+                    for (group.children, sizes) |*child, *size_spec| size_spec.* = try child.track(axis, c, false, sizing, null);
+                }
                 const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, group.options.gap, sizes);
                 _ = layout.splitInto(c, axis, gap, sizes, views) catch unreachable;
             }
 
-            fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool, sizing: *Sizing) DrawError!layout.Track {
+            fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool, sizing: *Sizing, gaps: ?*Flow.Gaps) DrawError!layout.Track {
                 if (if (axis == .horizontal) node.horizontal else node.vertical) |value| return value;
                 if (node.size) |size| return size;
                 if (node.content == .slider and node.content.slider != axis)
@@ -518,12 +522,12 @@ pub fn UI(comptime Id: type) type {
                             return .{ .fixed = n };
                         },
                         .paragraph, .flow, .group => if (axis == .vertical)
-                            return .{ .fixed = try sizing.height(node, parent) },
+                            return .{ .fixed = try sizing.height(node, parent, gaps) },
                         else => {},
                     }
                 }
                 if (axis == .vertical) switch (node.content) {
-                    .form_row, .hint_bar => return .{ .fixed = try sizing.height(node, parent) },
+                    .form_row, .hint_bar => return .{ .fixed = try sizing.height(node, parent, gaps) },
                     .label, .button, .checkbox, .field, .progress, .sparkline, .tabs => return .{ .fixed = 1 },
                     else => {},
                 };
@@ -540,7 +544,7 @@ pub fn UI(comptime Id: type) type {
 
             // Cross-axis height of a side-by-side item. Its main-axis size
             // has already been spent on width, never reuse it as a height.
-            fn height(self: *Sizing, node: *const Node, c: Canvas) DrawError!usize {
+            fn height(self: *Sizing, node: *const Node, c: Canvas, gaps: ?*Flow.Gaps) DrawError!usize {
                 const y = node.pad_y *| 2;
                 if (node.content == .form_row)
                     return y +| node.content.form_row.row.height(c.w -| node.pad_x *| 2);
@@ -561,8 +565,45 @@ pub fn UI(comptime Id: type) type {
 
                 const border: usize = @intFromBool(!is_flow and node.content.group.title != null);
                 const inner = c.view(c.bounds().inset(node.pad_x +| border, node.pad_y +| border));
-                const rows = if (is_flow) (try node.content.flow.place(inner, null, self, null)).height else try self.groupHeight(node, inner);
+                const rows = if (is_flow) blk: {
+                    const plan = try node.content.flow.place(inner, null, self, null);
+                    if (gaps) |out| out.* = plan.gaps;
+                    break :blk plan.height;
+                } else try self.groupHeight(node, inner);
                 return @min(c.h, y +| (2 * border) +| rows);
+            }
+
+            // Measure each child once. A fitted flow can spend whole sets
+            // of uniform row gaps only after reserving its siblings' tracks.
+            // Explicit heights have no discretionary rows.
+            fn columnTracks(self: *Sizing, children: []const Node, c: Canvas, sizes: []layout.Track) DrawError!usize {
+                var gaps: [max_children]Flow.Gaps = undefined;
+                var spare = c.h;
+                var has_gaps = false;
+                for (children, sizes, gaps[0..children.len]) |*child, *size, *gap| {
+                    gap.* = .{};
+                    size.* = try child.track(.vertical, c, false, self, gap);
+                    if (gap.rows != 0) {
+                        size.fixed -= gap.rows;
+                        has_gaps = true;
+                    }
+                    // Match compactGap's minimum for relative tracks.
+                    spare -|= switch (size.*) {
+                        .fixed => |n| n,
+                        .percent => |p| @intFromBool(p != 0),
+                        .flex => |weight| @intFromBool(weight != 0),
+                    };
+                }
+                if (!has_gaps) return c.h - spare;
+                for (sizes, gaps[0..children.len]) |*size, gap| {
+                    if (spare == 0) break;
+                    if (gap.rows == 0) continue;
+                    const restore = @min(spare, gap.rows);
+                    const rows = restore - restore % gap.breaks;
+                    size.fixed += rows;
+                    spare -= rows;
+                }
+                return c.h - spare;
             }
 
             fn groupHeight(self: *Sizing, node: *const Node, c: Canvas) DrawError!usize {
@@ -577,30 +618,20 @@ pub fn UI(comptime Id: type) type {
                     }
                     return rows;
                 };
+                var tracks: [max_children]layout.Track = undefined;
                 if (node.groupAxis(c.w) == .vertical) {
-                    var rows = gap *| (children.len -| 1);
-                    for (children) |*child| {
-                        const track = try child.track(.vertical, c, false, self);
-                        // As in compactGap, reserve one row per positive
-                        // relative track. Actual shares still use splitInto.
-                        rows +|= switch (track) {
-                            .fixed => |n| n,
-                            .percent => |p| @intFromBool(p != 0),
-                            .flex => |weight| @intFromBool(weight != 0),
-                        };
-                    }
-                    return rows;
+                    const rows = try self.columnTracks(children, c, tracks[0..children.len]);
+                    return rows +| gap *| (children.len -| 1);
                 }
 
                 // A child's stack threshold or wrapping width depends on the
                 // real horizontal split, including gutters and rounding.
-                var tracks: [max_children]layout.Track = undefined;
                 var areas: [max_children]Canvas = undefined;
                 const views = areas[0..children.len];
                 try node.placeGroup(c, tracks[0..children.len], views, self);
                 var rows: usize = 0;
                 for (children, views) |*child, area| {
-                    if (area.w != 0) rows = @max(rows, try self.height(child, area));
+                    if (area.w != 0) rows = @max(rows, try self.height(child, area, null));
                 }
                 return rows;
             }
@@ -610,7 +641,8 @@ pub fn UI(comptime Id: type) type {
             options: FlowOptions,
             children: []const Node,
 
-            const Placement = struct { height: usize, items: forms.Range = .{} };
+            const Gaps = struct { breaks: usize = 0, rows: usize = 0 };
+            const Placement = struct { height: usize, items: forms.Range = .{}, gaps: Gaps = .{} };
 
             // The parent column measures with no output. A scrolling form
             // needs the remaining lines too, for keyboard-only controls.
@@ -620,7 +652,7 @@ pub fn UI(comptime Id: type) type {
                     return .{ .height = 0, .items = .{ .end = spec.children.len } };
                 var rows = packing.Rows{};
                 for (spec.children, 0..) |*child, i| {
-                    const w = switch (try child.track(.horizontal, c, true, sizing)) {
+                    const w = switch (try child.track(.horizontal, c, true, sizing, null)) {
                         .fixed => |n| @min(c.w, n),
                         .percent => |p| if (p == 0) 0 else @max(1, c.w * @min(p, 100) / 100),
                         .flex => |weight| if (weight == 0) 0 else c.w,
@@ -629,7 +661,7 @@ pub fn UI(comptime Id: type) type {
                     const h = if (child.vertical) |height| switch (height) {
                         .fixed => |n| @min(c.h, n),
                         else => continue, // Rejected during validation.
-                    } else @min(c.h, try sizing.height(child, c.view(.{ .w = w, .h = c.h })));
+                    } else @min(c.h, try sizing.height(child, c.view(.{ .w = w, .h = c.h }), null));
                     if (h == 0) continue;
                     const x = rows.append(i, w, h, c.w, spec.options.gap);
                     if (rows.top >= c.h and request == null) break;
@@ -638,7 +670,10 @@ pub fn UI(comptime Id: type) type {
                     }
                 }
                 const metrics = rows.finish(spec.children.len, c.h, spec.options.row_gap);
-                const areas = output orelse return .{ .height = metrics.height };
+                const areas = output orelse {
+                    const breaks = rows.count -| 1;
+                    return .{ .height = metrics.height, .gaps = .{ .breaks = breaks, .rows = metrics.gap * breaks } };
+                };
                 const count = rows.count;
                 if (count == 0) return .{ .height = 0, .items = .{ .end = areas.len } };
                 const starts = &rows.starts;
@@ -1355,7 +1390,7 @@ pub fn UI(comptime Id: type) type {
                     }
                 } else if (scrolling) {
                     if (pass.slot.column != 0) return error.NestedScroll;
-                    for (children, sizes) |*child, *track| track.* = try child.track(.vertical, c, false, &sizing);
+                    _ = try sizing.columnTracks(children, c, sizes);
                     const spec = node.content.scroll_column.column;
                     pass.columns += 1;
                     const reveal: ?usize = if (pass.columns == pass.reveal.column) pass.reveal.child else null;
