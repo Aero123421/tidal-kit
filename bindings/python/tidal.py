@@ -6702,6 +6702,17 @@ class GridFrame:
         return len(self.spans) * (self.header.height + len(self.rows))
 
 
+_PaintSurface = tuple[weakref.ReferenceType[Tidal], object]
+
+
+def _stale_surface(surface: Optional[_PaintSurface]) -> bool:
+    if surface is None:  # Preserve keyboard-only grid batches before the first paint.
+        return False
+    ref, token = surface
+    ui = ref()
+    return ui is None or not ui._cleanup.alive or ui._size_token is not token
+
+
 class DataGrid(_Owned):
     """Native virtual grid. Keep your records and sort order in Python."""
     __slots__ = ("_api", "_columns", "_busy", "_data", "_offsets", "_surface")
@@ -6717,7 +6728,7 @@ class DataGrid(_Owned):
         if not all(sizes):
             raise ValueError("Column widths must be in 1..8192")
         self._busy = False
-        self._surface: Optional[tuple[weakref.ReferenceType[Tidal], object]] = None
+        self._surface: Optional[_PaintSurface] = None
         self._data = bytearray()
         self._offsets = (C.c_uint32 * 1)()
         self._lib = _library(library)
@@ -6749,13 +6760,6 @@ class DataGrid(_Owned):
                          words[5], words[6], words[7], words[8],
                          words[9] if order else None, order, bool(words[11]))
 
-    def _stale_surface(self) -> bool:
-        if self._surface is None:  # Preserve keyboard-only batches before the first paint.
-            return False
-        ref, token = self._surface
-        ui = ref()
-        return ui is None or not ui._cleanup.alive or ui._size_token is not token
-
     @property
     def cursor_bounds(self) -> Optional[GridRect]:
         """Absolute cells of the current cursor in the last committed layout.
@@ -6764,7 +6768,7 @@ class DataGrid(_Owned):
         cells. This checks geometry only. Older libraries raise NotImplementedError.
         """
         rect = (C.c_uint32 * 4)()
-        if not self._api.cursor_bounds(self._ctx, rect) or self._stale_surface():
+        if not self._api.cursor_bounds(self._ctx, rect) or _stale_surface(self._surface):
             return None
         return GridRect(*rect)
 
@@ -6815,7 +6819,7 @@ class DataGrid(_Owned):
         """Route focused keys and absolute mouse events, including drag releases."""
         data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
         targets_cell = isinstance(event, MouseEvent) or (isinstance(event, KeyEvent) and event.code == "enter")
-        if targets_cell and self._stale_surface():
+        if targets_cell and _stale_surface(self._surface):
             # Lost capture. Roll back a drag without acting on stale coordinates.
             data = _event_words(FocusEvent(False))
         words = (C.c_uint32 * 6).from_buffer_copy(data)
@@ -6928,6 +6932,8 @@ class VirtualList:
     def __init__(self, length: int) -> None:
         self._index = self._first = 0
         self._area = (0, 0, 0, 0)
+        self._surface: Optional[_PaintSurface] = None
+        self._in_label = False
         self._painted: Optional[range] = None
         self._activation_ready = False
         self.set_length(length)
@@ -6947,9 +6953,9 @@ class VirtualList:
         """Row for Enter or another action. Check the query is valid separately.
 
         A usable viewport permits keyboard selection across filter changes.
-        A stale click blocks activation until the next successful draw.
+        A stale click, a resize or a closed surface blocks activation until redraw.
         """
-        return self.selected if self._activation_ready else None
+        return self.selected if self._activation_ready and not _stale_surface(self._surface) else None
 
     @property
     def visible(self) -> range:
@@ -6963,6 +6969,8 @@ class VirtualList:
         self._first = min(self._first, self._index, max(0, self._length - height))
         if height:
             self._first = max(self._first, self._index + 1 - height)
+        if self._in_label and old != self._index:
+            self._painted = None  # A callback moved the cursor during this frame.
         return old != self._index
 
     def handle(self, event: Event) -> bool:
@@ -6976,7 +6984,7 @@ class VirtualList:
             target = {"up": i - 1, "down": i + 1, "home": 0, "end": self._length,
                       "page_up": i - page, "page_down": i + page}.get(event.code)
         elif event.kind == "press" and x <= event.x < x + w and y <= event.y < y + h:
-            if self._painted is None:
+            if self._painted is None or _stale_surface(self._surface):
                 if event.button == "left":
                     self._activation_ready = False
                 return False
@@ -6997,6 +7005,9 @@ class VirtualList:
         Labels may exceed the Tidal.text size limit. Only a prefix large enough
         for the available columns is encoded. Use absolute screen coordinates.
         """
+        if self._in_label:
+            self._painted = None
+            raise RuntimeError("Cannot redraw VirtualList during a label callback")
         # Don't expose a partial frame if validation or a label callback fails.
         self._activation_ready = False
         self._painted = painting = range(0)
@@ -7022,7 +7033,11 @@ class VirtualList:
                 ui.fill(x, y + offset, w, 1, fg=fg, bg=bg, attrs=attrs)
                 if pad:
                     ui.text(x, y + offset, ">", fg=fg, bg=bg, attrs=attrs)
-            value = label(index)
+            self._in_label = True
+            try:
+                value = label(index)
+            finally:
+                self._in_label = False
             # A callback can replace the records or resize the screen mid-draw.
             if self._painted is not painting or ui._revision != revision:
                 self._painted = None
@@ -7038,6 +7053,8 @@ class VirtualList:
             used = ui.text(x + pad, y + offset, value, max_width=w - pad, fg=fg, bg=bg, attrs=attrs)
             if not used and value and w == 1:
                 ui.text(x, y + offset, "…", fg=fg, bg=bg, attrs=attrs)
+        if self._surface is None or self._surface[1] is not ui._size_token:
+            self._surface = weakref.ref(ui), ui._size_token
         self._painted = visible
         self._activation_ready = bool(w and h)
 

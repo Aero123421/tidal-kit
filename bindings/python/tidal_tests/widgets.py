@@ -2,6 +2,7 @@
 import copy
 import sys
 import unittest
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
@@ -405,6 +406,60 @@ class TestWidgets(unittest.TestCase):
                 self.assertIsNone(rows.activation_index)
             rows.draw(ui, str)
             self.assertEqual(rows.activation_index, 0)
+
+    def test_virtual_list_retires_hits_and_activation_with_the_surface(self):
+        rows = VirtualList(8)
+        press = MouseEvent("left", "press", 0, 1)
+        with Tidal(8, 2) as ui:
+            rows.draw(ui, str)
+            ui.resize(8, 2)
+            self.assertEqual(rows.activation_index, 0)
+            ui.resize(3, 1)
+            ui.resize(8, 2)
+            self.assertIsNone(rows.activation_index)
+            self.assertFalse(rows.handle(press))
+            self.assertFalse(rows.handle(MouseEvent("wheel_down", "press", 0, 0)))
+            self.assertTrue(rows.handle(KeyEvent("down")))
+            rows.set_length(8)
+            self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 1)
+        self.assertFalse(rows.handle(MouseEvent("left", "press", 0, 0)))
+        self.assertIsNone(rows.activation_index)
+        ui = Tidal(8, 2)
+        ref = weakref.ref(ui)
+        rows.draw(ui, str)
+        del ui
+        self.assertIsNone(ref())
+        self.assertIsNone(rows.activation_index)
+        with TestScreen(8, 2, lambda ui: rows.draw(ui, str), lambda e: None) as screen:
+            self.assertEqual(rows.activation_index, 1)
+            screen.resize(8, 3)
+            rows.set_length(7)
+            rows.handle(KeyEvent("down"))
+            self.assertEqual(rows.activation_index, 2)
+
+    def test_virtual_list_cannot_publish_a_reentrant_frame(self):
+        rows = VirtualList(8)
+        with Tidal(8, 2) as ui:
+            def select(index):
+                rows.select(7)
+                return str(index)
+
+            def nested(index):
+                rows.draw(ui, str)
+                return str(index)
+
+            rows.draw(ui, select)
+            self.assertIsNone(rows.activation_index)
+            self.assertFalse(rows.handle(MouseEvent("left", "press", 0, 0)))
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 7)
+            with self.assertRaisesRegex(RuntimeError, "label callback"):
+                rows.draw(ui, nested)
+            self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 7)
 
     def test_filter_then_click_and_enter_in_one_input_batch(self):
         jobs = ["Compile", "Deploy · 東京", "Deploy · 大阪"]
