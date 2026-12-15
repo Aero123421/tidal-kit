@@ -160,22 +160,33 @@ class Sixel(TerminalTest):
         self.check_images((3, 1, FIRST), (3, 1, FIRST))
 
     def test_help_preserves_every_uncovered_pixel(self):
-        self.launch("inspect", cols=64, rows=24, pixels=(256, 168))
+        self.check_help_pixels(26, 1, 20, 4)
+
+    def test_help_leaves_only_a_single_bottom_row(self):
+        self.check_help_pixels(24, 0, 19, 3)
+
+    def test_help_covers_the_full_image_height(self):
+        self.check_help_pixels(17, 0, 13, 2)
+
+    def check_help_pixels(self, rows, top, bottom, strips):
+        # The pane starts on terminal row 3. The centered 40-column guide
+        # covers x in [12, 52) and can reach one or both vertical edges.
+        pane_rows = rows - 4
+        self.launch("inspect", cols=64, rows=rows, pixels=(256, 7 * rows))
         self.image()
         self.send(b"?")
         self.expect("Compare images")
-        for _ in range(4):
+        for _ in range(strips):
             self.image()
         self.send(b"?")
         self.image()
         self.finish()
         packets = IMAGE.findall(self.output)
-        self.assertEqual(len(packets), 6)
-        # 64 × 20 cells with a 34 × 13 dialog at (15, 3) in pane space.
+        self.assertEqual(len(packets), strips + 2)
         # The 7-pixel cells ensure the cuts cross SIXEL band boundaries.
-        self.assertEqual(packets[0][:4], (b"3", b"1", b"256", b"140"))
+        self.assertEqual(packets[0][:4], (b"3", b"1", b"256", str(7 * pane_rows).encode()))
         self.assertTrue(packets[0] == packets[-1])
-        full = decode(packets[0][4], 256, 140)
+        full = decode(packets[0][4], 256, 7 * pane_rows)
         self.assertNotIn(255, full)
         cells = set()
         for row, col, width, height, data in packets[1:-1]:
@@ -189,8 +200,8 @@ class Sixel(TerminalTest):
             area = {(x + i, y + j) for i in range(w // 4) for j in range(h // 7)}
             self.assertTrue(area.isdisjoint(cells))
             cells.update(area)
-        self.assertEqual(cells, {(x, y) for x in range(64) for y in range(20)
-                                 if not (15 <= x < 49 and 3 <= y < 16)})
+        self.assertEqual(cells, {(x, y) for x in range(64) for y in range(pane_rows)
+                                 if not (12 <= x < 52 and top <= y < bottom)})
 
     def cells(self, **options):
         self.launch("contact-sheet", "first.png", **options)

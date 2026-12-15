@@ -503,7 +503,7 @@ def resize_screens(lib, prefix, env, mode):
             "files": ((repo,), "notes.txt", ("project/", "notes.txt")),
             "gallery": ((), "Gallery", ("52×16", "Ctrl+C")),
             "hybrid": (("--cells",), "Paper Tide", ("38×10", "q quit")),
-            "inspect": (("--images=cells",), "Sample", ("?", "q Quit")),
+            "inspect": (("--images=cells",), "16,735 changed", ("?", "q Quit")),
             "jobs": ((), "Job queue", ("Enter", "Esc")),
             "logs": ((log,), "L2/2", ("Tab", "Esc", "F1")),
             "palette": ((), "Palette", ("40 × 11", "Quit")),
