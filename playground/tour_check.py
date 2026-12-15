@@ -73,8 +73,8 @@ def check_coast(browser, motion):
 
 def check_readme(browser):
     # Load the actual bilingual picture markup and images without a server.
-    responsive = (("inspect", "inspect-narrow"), ("files", "files-list"),
-                  ("plot", "plot-narrow"), ("contact-sheet", "contact-sheet-narrow"))
+    responsive = (("inspect", "inspect-narrow"), ("projects", "projects-compact"),
+                  ("files", "files-list"), ("plot", "plot-narrow"))
     files = [name for pair in responsive for name in pair]
     urls = {name: "data:image/png;base64," + b64encode(
         (ROOT / f"docs/{name}.png").read_bytes()).decode("ascii") for name in files}
@@ -82,18 +82,24 @@ def check_readme(browser):
         source = (ROOT / readme).read_text(encoding="utf-8")
         pictures = re.findall(r"<picture>.*?</picture>", source, re.S)
         assert len(pictures) == len(responsive), readme
-        html = "".join(pictures)
+        # Fail with the changed picture name instead of waiting ten seconds
+        # for a browser to load an obsolete set of URLs.
+        for picture, (wide, narrow) in zip(pictures, responsive):
+            assert f'src="docs/{wide}.png"' in picture, (readme, wide, picture)
+            assert f'srcset="docs/{narrow}.png"' in picture, (readme, narrow, picture)
+        html = '<style>body{margin:0}img{max-width:100%;height:auto}</style>' + "".join(pictures)
         for name, url in urls.items():
             html = html.replace(f"docs/{name}.png", url)
         page = browser.new_page(offline=True, viewport={"width": 960, "height": 900})
         page.set_content(html)
-        for width in (960, 375, 700, 701):
+        for width in (1200, 960, 375, 320, 700, 701):
             screens = [urls[narrow if width <= 700 else wide] for wide, narrow in responsive]
             page.set_viewport_size({"width": width, "height": 900})
             page.wait_for_function("""expected => expected.every((url, i) => {
                 const image = document.images[i]
                 return image.currentSrc === url && image.complete && image.naturalWidth && image.alt.trim()
             })""", arg=screens, timeout=10000)
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth"), (readme, width)
         page.close()
 
 
