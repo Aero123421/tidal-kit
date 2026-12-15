@@ -511,6 +511,8 @@ VALUE(TIDAL_MOUSE_PIXELS_AUTO, 0x200);
 VALUE(TIDAL_MOUSE_PIXELS_ZERO, 0x400);
 VALUE(TIDAL_MOUSE_PIXELS_ONE, 0x800);
 #define NATIVE_API API
+NATIVE_API(tidal_parser_begin_read, U, void *, const tidal_ctx *);
+NATIVE_API(tidal_parser_end_read, U, void *, const tidal_ctx *);
 VALUE(TIDAL_BUTTON_NORMAL, 0);
 VALUE(TIDAL_BUTTON_FOCUSED, 1);
 VALUE(TIDAL_BUTTON_PRESSED, 2);

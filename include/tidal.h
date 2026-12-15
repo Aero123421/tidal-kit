@@ -1318,6 +1318,20 @@ uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
 uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_diff_row *out);
 
 #if !defined(__wasm__)
+/* A native host that routes raw input through tidal_focus may opt into
+ * the same split-report checks as a live Tidal session. After parser_reset,
+ * use the same live ctx. For each nonempty read, call begin_read before
+ * the first byte. Dispatch each event as it arrives and drain to zero.
+ * Call end_read after the last callback, before the next wake or draw.
+ * This preserves a Tab followed by a partial paste in the same read.
+ * A changed hit map retires an unfinished mouse press or move. A change of
+ * keyboard owner also discards a partial paste opener, its contents and an
+ * immediately following Enter in that read. An unchanged owner keeps the
+ * paste through reflow. The decoder retains no pointer to ctx. Return 1 on
+ * success, 0 for NULL. Normalized events do not go through this interface. */
+uint32_t tidal_parser_begin_read(void *storage, const tidal_ctx *ctx);
+uint32_t tidal_parser_end_read(void *storage, const tidal_ctx *ctx);
+
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
  * six little-endian words emitted by tidal_parser_step. Theme colors use

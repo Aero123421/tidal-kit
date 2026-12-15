@@ -33,11 +33,17 @@ pub const SurfaceLifetime = struct {
         if (owner) _ = life.owner_epoch.fetchAdd(1, .release);
     }
 
-    fn observe(life: *const SurfaceLifetime, session: *Session) void {
-        @import("input_boundary.zig").observe(&session.tty, .{
-            .pointer = life.pointer_epoch.load(.acquire),
+    fn targets(life: *const SurfaceLifetime) input_boundary.Targets {
+        // A resize invalidates geometry even when the focus router and
+        // all registered regions stay the same. It need not change owner.
+        return .{
+            .pointer = life.pointer_epoch.load(.acquire) +% life.generation(),
             .owner = life.owner_epoch.load(.acquire),
-        });
+        };
+    }
+
+    fn observe(life: *const SurfaceLifetime, session: *Session) void {
+        input_boundary.observe(&session.tty, life.targets());
     }
 
     pub fn retain(life: *SurfaceLifetime) void {
@@ -612,32 +618,58 @@ test "RGB draws clip before fitting, honor monochrome, and reject invalid inputs
 }
 
 const input = @import("input.zig");
+const input_boundary = @import("input_boundary.zig");
 const Parser = struct {
-    bytes: input.Parser = .{ .buf = @splat(0) },
-    retired: bool = false,
-    blocked: @import("input_boundary.zig").PointerButtons = .{},
+    parser: input.Parser = .{ .buf = @splat(0) },
+    boundary: input_boundary.Boundary = .{},
 
     fn step(self: *Parser, action: u32) ?input.Event {
-        const event = (switch (action) {
-            0...255 => blk: {
-                if (action == 27) self.retired = false;
-                break :blk self.bytes.feed(@intCast(action));
-            },
-            256 => self.bytes.drain(),
-            257 => self.bytes.timeout(),
-            258 => {
-                // Leave the prefix intact. It can still be text, a key,
-                // an existing drag's release or a paste delimiter.
-                if (self.bytes.state == .esc or self.bytes.state == .csi)
-                    self.retired = true;
-                return null;
-            },
-            else => return null,
-        }) orelse return null;
-        if (event == .mouse and !self.blocked.accept(event.mouse, self.retired)) return null;
-        return event;
+        var next = action;
+        while (true) {
+            const event = (switch (next) {
+                0...255 => blk: {
+                    const b: u8 = @intCast(next);
+                    self.boundary.byte(b);
+                    break :blk self.parser.feed(b);
+                },
+                256 => self.parser.drain(),
+                257 => self.parser.timeout(),
+                258 => {
+                    input_boundary.retire(self, true, false);
+                    return null;
+                },
+                else => return null,
+            }) orelse return null;
+            if (self.boundary.deliver(event)) return event;
+            // Drain replayed paste bytes here too. A caller that sees no
+            // event is allowed to start the next byte immediately.
+            next = 256;
+        }
     }
 };
+
+/// Match the native input loop without borrowing the grid across calls.
+/// One decoder belongs to one surface for its entire input stream.
+fn beginParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u32 {
+    const p: *align(1) Parser = @ptrCast(storage orelse return 0);
+    const ctx = handle orelse return 0;
+    var decoder = p.*;
+    decoder.boundary.beginRead();
+    input_boundary.observe(&decoder, ctx.lifetime.targets());
+    p.* = decoder;
+    return 1;
+}
+
+/// A callback in this read may have moved focus (e.g. Tab), then the
+/// remaining bytes began a new escape sequence. Bind that prefix to the
+/// final owner, before any later wake or draw can replace the target.
+fn endParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u32 {
+    const p: *align(1) Parser = @ptrCast(storage orelse return 0);
+    const ctx = handle orelse return 0;
+    if (p.parser.state == .esc or p.parser.state == .csi)
+        p.boundary.last = ctx.lifetime.targets();
+    return 1;
+}
 
 /// Opaque byte storage. No pointers or heap allocations are held by a parser.
 export fn tidal_parser_size() u32 {
@@ -1173,6 +1205,8 @@ comptime {
         _ = @import("native_widgets.zig");
         _ = @import("native_field.zig");
         _ = @import("native_focus.zig");
+        @export(&beginParserRead, .{ .name = "tidal_parser_begin_read" });
+        @export(&endParserRead, .{ .name = "tidal_parser_end_read" });
         _ = @import("native_review.zig");
         @export(&pickApp, .{ .name = "tidal_pick" });
         @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });
@@ -1439,7 +1473,7 @@ fn requestFrame(surface: ?*Context, fps: u32) callconv(.c) u32 {
 fn observeSurface(session: *Session, ctx: *Context) void {
     if (session.input_surface != &ctx.lifetime) {
         if (session.input_surface) |old| {
-            @import("input_boundary.zig").retire(&session.tty, true, true);
+            input_boundary.retire(&session.tty, true, true);
             old.release();
         }
         ctx.lifetime.retain();

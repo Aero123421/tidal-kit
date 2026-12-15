@@ -534,6 +534,74 @@ static void path_limits(tidal_ctx *ctx, tidal_focus *f) {
     assert(tidal_focus_sync_path(f, ctx, root, 2, NULL, 0) && tidal_focus_current(f) == 100);
 }
 
+/* One raw read, including any data replayed after a false paste delimiter.
+ * Dispatch synchronously so a Tab can move focus before a trailing prefix. */
+static unsigned feed(tidal_ctx *ctx, tidal_focus *focus, void *parser, const char *text,
+                     size_t len, uint32_t *last) {
+    assert(len && tidal_parser_begin_read(parser, ctx));
+    unsigned n = 0;
+    uint32_t words[6];
+    for (size_t i = 0; i < len; ++i) {
+        uint32_t action = (unsigned char)text[i];
+        while (tidal_parser_step(parser, action, words)) {
+            tidal_focus_result r;
+            assert(tidal_focus_event(focus, words, &r));
+            action = TIDAL_DRAIN;
+            *last = r.target;
+            ++n;
+        }
+    }
+    assert(tidal_parser_end_read(parser, ctx));
+    return n;
+}
+
+static void split_input(tidal_ctx *ctx, tidal_focus *focus) {
+    const uint32_t size = tidal_parser_size();
+    unsigned char *raw = (unsigned char *)tidal_alloc(size + 1);
+    assert(raw);
+    void *parser = raw + 1; /* An opaque byte buffer needs no alignment. */
+    assert(tidal_parser_reset(parser));
+    assert(!tidal_parser_begin_read(NULL, ctx) && !tidal_parser_begin_read(parser, NULL));
+    assert(!tidal_parser_end_read(NULL, ctx) && !tidal_parser_end_read(parser, NULL));
+    uint32_t last = 0;
+    tidal_focus_region fields[] = {
+        {41, {0, 0, 4, 1}, TIDAL_FOCUS_CAPTURE}, {42, {4, 0, 4, 1}, TIDAL_FOCUS_CAPTURE}
+    };
+    assert(tidal_resize(ctx, 20, 6) && tidal_focus_sync(focus, ctx, fields, 2, 0));
+    const char paste[] = "\033[200~old\033[20?\033[201~\r";
+    const size_t n = sizeof paste - 1;
+    for (size_t cut = 1; cut < sizeof "\033[200~" - 1; ++cut) {
+        assert(tidal_focus_set(focus, 41));
+        assert(!feed(ctx, focus, parser, paste, cut, &last));
+        assert(tidal_focus_set(focus, 42));
+        assert(!feed(ctx, focus, parser, paste + cut, n - cut, &last));
+        assert(feed(ctx, focus, parser, "\r", 1, &last) == 1 && last == 42);
+
+        /* The original owner survives reflow. All 8 data bytes, including
+         * the false delimiter, must pass between begin and end. */
+        assert(!feed(ctx, focus, parser, paste, cut, &last));
+        assert(tidal_resize(ctx, (uint32_t)(20 + cut), 6));
+        assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+        assert(feed(ctx, focus, parser, paste + cut, n - cut, &last) == 11 && last == 42);
+
+        assert(tidal_focus_set(focus, 41));
+        const char after_tab[] = "\t\033[200~";
+        assert(feed(ctx, focus, parser, after_tab, cut + 1, &last) == 1);
+        assert(tidal_focus_current(focus) == 42);
+        assert(feed(ctx, focus, parser, paste + cut, n - cut, &last) == 11 && last == 42);
+    }
+    const char mouse_pair[] = "\033[<0;2;1M\033[<0;2;1m";
+    for (size_t cut = 1; cut < sizeof "\033[<0;2;1M" - 1; ++cut) {
+        assert(!feed(ctx, focus, parser, mouse_pair, cut, &last));
+        tidal_focus_invalidate(focus);
+        assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+        assert(!feed(ctx, focus, parser, mouse_pair + cut, sizeof mouse_pair - 1 - cut, &last));
+        assert(feed(ctx, focus, parser, mouse_pair, sizeof mouse_pair - 1, &last) == 2);
+        assert(tidal_focus_confirmed(focus) == 41);
+    }
+    tidal_free(raw, size + 1);
+}
+
 int main(void) {
     lifetime();
     assert(!tidal_focus_create(0) && !tidal_focus_create(1025));
@@ -554,6 +622,7 @@ int main(void) {
     caption(ctx, focus);
     nested(ctx, focus);
     path_limits(ctx, focus);
+    split_input(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);
     puts("PASS native focus routing");

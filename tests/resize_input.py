@@ -86,7 +86,7 @@ class NativeResize(TerminalTest):
             ("create", [u], p), ("destroy", [p], None), ("sync", [p, p, p, u, u], u),
             ("sync_path", [p, p, p, u, p, u], u),
             ("event", [p, p, p], u), ("confirmed", [p], u), ("set", [p, u], u),
-            ("invalidate", [p], None),
+            ("invalidate", [p], None), ("current", [p], u),
         ):
             fn = getattr(self.lib, "tidal_focus_" + name)
             fn.argtypes, fn.restype = args, result
@@ -218,6 +218,22 @@ class NativeResize(TerminalTest):
         self.draw(40, 5, b"x\x1b[<32;2;1M\x1b[<0;2;1m\x1b[<0;1;1M\x1b[<0;1;1m!")
         for expected in [(1, 0, ord("x")), (2, 0, 2), (2, 0, 1), (1, 0, ord("!"))]:
             self.assertEqual(self.poll()[1][:3], expected)
+
+    def test_tab_before_a_split_paste_selects_the_new_owner(self):
+        self.focus()
+        opener = b"\x1b[200~"
+        for cut in range(1, len(opener)):
+            with self.subTest(cut=cut):
+                self.assertEqual(self.lib.tidal_focus_set(self.router, 1), 1)
+                self.assertEqual(self.route(b"\t" + opener[:cut])[1], 0)
+                self.assertEqual(self.lib.tidal_focus_current(self.router), 2)
+                self.assertEqual(self.poll()[0], IDLE)
+                self.assertEqual(self.poll(redraw=1)[0], DRAW)
+                self.layout()
+                self.present_frame(self.ctx)
+                self.assertEqual(self.route(opener[cut:] + b"Y\x1b[201~"), ((4, 0, 0), 2, 0))
+                self.assertEqual(self.route(), ((5, 0, ord("Y")), 2, 0))
+                self.assertEqual(self.route(), ((6, 0, 0), 2, 0))
 
     def test_split_paste_follows_only_the_original_owner(self):
         self.focus()
