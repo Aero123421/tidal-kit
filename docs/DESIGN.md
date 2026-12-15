@@ -95,6 +95,41 @@ zig test --dep tidal -Mroot=design_test.zig -Mtidal=src/root.zig
 | Fields and text areas | `.field` patches the cells after the editor draws them |
 | Shortcut bars | Use bar options for separate key and label styles. The final `.footer` patch applies to the whole bar |
 
+### Style a title and its draft
+
+Append this test to `design_test.zig`. The single-line field owns row zero even when given the full canvas. The disabled draft draws below it. The input method still points to the end of 東京 in the title.
+
+```zig
+test "title and draft keep a single input cursor" {
+    const system = ui.design.System{
+        .theme = ui.design.preset(.paper),
+        .styles = .{ .field = .{ .add = .{ .underline = true } } },
+    };
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 6);
+    defer grid.deinit();
+    var bytes: [64]u8 = undefined;
+    var title = ui.Field.init(&bytes);
+    try std.testing.expect(title.set("東京"));
+    var draft = try ui.TextArea.init(std.testing.allocator, "Platform 4", 512);
+    defer draft.deinit();
+
+    const c = grid.canvas();
+    title.drawStyled(c, "Station", &system, .{ .focused = true });
+    const cursor = grid.text_cursor.?;
+    try std.testing.expectEqual(4, cursor.x);
+    try std.testing.expect(!c.get(0, 1).style.attrs.underline);
+
+    const body = c.view(.{ .y = 1, .w = c.w, .h = c.h - 1 });
+    draft.drawStyled(body, &system, .{ .disabled = true });
+    try std.testing.expect(c.get(0, 1).style.attrs.underline);
+    try std.testing.expectEqual(cursor, grid.text_cursor.?);
+}
+```
+
+A disabled draw takes precedence over focus and interrupts a paste. Stop routing events to the disabled control in your app. The editor paints the selection, caret and placeholder first. Disabled cues follow, then the explicit `.field` patch. Avoid a background override if you want the palette to distinguish selected text.
+
+The same order applies in [C](C.md#connect-save-to-the-editor), [Rust](../bindings/rust/README.md#share-a-style-across-editors), [Go](../bindings/go/README.md#share-a-style-across-editors), [Python](../bindings/python/README.md#share-a-picker-style-with-a-panel) and [JS or TS](../bindings/js/README.md#share-a-design-system-across-editors). The [editor comparison](../tests/editor_parity.py) checks the ANSI output through disable and refocus with a translucent background. These optional calls need a matching SDK from this checkout. Existing theme-based calls keep their colors.
+
 ### Keep a value visible while saving
 
 Disable a control while a save is in progress. A selected tab or list label keeps its underline even in monochrome. The focus cue moves to the next enabled control. Pass both `.selected` and `.disabled` when drawing this state yourself. You can remove the underline with `.styles.tab.remove.underline` if you supply another selection cue.

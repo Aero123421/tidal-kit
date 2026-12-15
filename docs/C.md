@@ -166,6 +166,8 @@ Paint the button with `tidal_button_ex` and pass one of `TIDAL_BUTTON_NORMAL`, `
 
 When validation runs in a worker, copy the text and record `tidal_field_revision(field)` on the UI thread. Check this token on the same live field when the reply arrives. Ignore the reply if the token changed or `tidal_field_can_submit(field)` is false. Assignments and edits advance the token even if the byte count stays constant. A rejected edit blocks submission without changing the token. Use a separate request ID for duplicate checks on one revision.
 
+For a shared palette, pass the same `tidal_system` to `tidal_field_draw_styled` and `tidal_textarea_draw_styled`. A null system uses Harbor. The state accepts `TIDAL_STATE_FOCUSED`, `TIDAL_STATE_DISABLED`, both or zero. Disabled wins. It ends the current paste and leaves input routing to the host. A field owns only the first row of its area. See [editor styles](DESIGN.md#style-a-title-and-its-draft) and the [C comparison client](../tests/editor_parity/main.c).
+
 ## Draw the visible rows
 
 For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.

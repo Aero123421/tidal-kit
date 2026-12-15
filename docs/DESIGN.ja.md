@@ -95,6 +95,41 @@ zig test --dep tidal -Mroot=design_test.zig -Mtidal=src/root.zig
 | 入力欄とテキストエリア | エディタの描画後に `.field` でセルを調整 |
 | 操作案内 | キーと説明の書式はバーのオプションで指定し、最後に `.footer` をバー全体に適用 |
 
+### タイトルと本文に同じ設定を使う
+
+先ほどの `design_test.zig` に追加します。タイトルの入力欄には画面全体を渡していますが、描画するのは先頭行だけです。下の本文を無効状態で描画した後も、日本語入力の候補位置はタイトルの「東京」の直後に残ります。
+
+```zig
+test "title and draft keep a single input cursor" {
+    const system = ui.design.System{
+        .theme = ui.design.preset(.paper),
+        .styles = .{ .field = .{ .add = .{ .underline = true } } },
+    };
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 6);
+    defer grid.deinit();
+    var bytes: [64]u8 = undefined;
+    var title = ui.Field.init(&bytes);
+    try std.testing.expect(title.set("東京"));
+    var draft = try ui.TextArea.init(std.testing.allocator, "Platform 4", 512);
+    defer draft.deinit();
+
+    const c = grid.canvas();
+    title.drawStyled(c, "Station", &system, .{ .focused = true });
+    const cursor = grid.text_cursor.?;
+    try std.testing.expectEqual(4, cursor.x);
+    try std.testing.expect(!c.get(0, 1).style.attrs.underline);
+
+    const body = c.view(.{ .y = 1, .w = c.w, .h = c.h - 1 });
+    draft.drawStyled(body, &system, .{ .disabled = true });
+    try std.testing.expect(c.get(0, 1).style.attrs.underline);
+    try std.testing.expectEqual(cursor, grid.text_cursor.?);
+}
+```
+
+無効状態はフォーカス指定より優先され、途中の貼り付けを中断します。無効中の部品へのイベント送信はアプリ側で止めます。エディタが選択範囲・カーソル・プレースホルダを描き、その上に無効状態の装飾、最後に `.field` の指定を適用します。テーマの選択色を使う場合は背景色を上書きせず、下線など必要な箇所だけ指定します。
+
+[C](C.ja.md#保存ボタンと入力欄をつなぐ)、[Rust](../bindings/rust/README.md#share-a-style-across-editors)、[Go](../bindings/go/README.md#share-a-style-across-editors)、[Python](../bindings/python/README.md#share-a-picker-style-with-a-panel)、[JS と TS](../bindings/js/README.md#share-a-design-system-across-editors) でも同じ順序です。[エディタの比較テスト](../tests/editor_parity.py)では半透明の背景を指定し、無効化してからフォーカスを戻したときの ANSI 出力を比較します。この設定には同じソース版からビルドした SDK を使ってください。従来のテーマ指定は同じ配色で使えます。
+
 ### 保存中も今の値を見せる
 
 保存中だけ操作を無効にしても、選択中のタブやリストの項目には、単色表示でも下線が残ります。フォーカスは次に操作できる部品へ移ります。自前の描画でも `.selected` と `.disabled` を両方渡してください。別の印で選択を示せる場合は `.styles.tab.remove.underline` で下線を外せます。
