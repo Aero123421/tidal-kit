@@ -244,14 +244,21 @@ const ReadAhead = struct {
         self.len = kept;
     }
 
-    // Output pressure can leave a bounded queue of already decoded events
-    // ahead of the unread bytes. Compact those events in place on resize.
-    pub fn retire(self: *ReadAhead, boundary: *@import("input_boundary.zig").Boundary, comptime kind: enum { mouse, paste }) void {
+    pub fn startsInPaste(self: *const ReadAhead) bool {
+        if (self.len == 0) return false;
+        const first = self.entries[self.head].event;
+        return first == .paste_byte or first == .paste_end;
+    }
+
+    // Output pressure can leave decoded events ahead of the unread bytes.
+    // On resize retire entire unstarted pastes. For a started paste keep
+    // the matching end event even when suppressing adjacent Enter keys.
+    pub fn retire(self: *ReadAhead, boundary: *@import("input_boundary.zig").Boundary, comptime kind: enum { mouse, paste, tail }) void {
         var kept: usize = 0;
         for (0..self.len) |i| {
             const entry = self.entries[(self.head + i) % capacity];
             const ev = entry.event;
-            if (kind == .paste and boundary.skip_enter) {
+            if (kind != .mouse and boundary.skip_enter) {
                 if (!entry.first and ev == .key and ev.key.code == .enter and ev.key.activates()) continue;
                 boundary.skip_enter = false;
             }
@@ -261,7 +268,8 @@ const ReadAhead = struct {
                     boundary.dropping = true;
                     continue;
                 },
-                .paste_byte, .paste_end => if (kind == .paste and !boundary.deliver(ev)) continue,
+                .paste_byte, .paste_end => if ((kind == .paste or (kind == .tail and boundary.orphaned)) and
+                    !boundary.deliver(ev)) continue,
                 else => {},
             }
             self.entries[(self.head + kept) % capacity] = entry;
@@ -1165,6 +1173,34 @@ test "resize filters queued clicks and pastes across wrapped read-ahead slots" {
     try t.expect(!boundary.deliver(enter));
     try t.expect(boundary.deliver(.{ .key = .{ .code = .enter, .mods = .{ .ctrl = true } } }));
     try t.expect(boundary.deliver(enter));
+}
+
+test "retiring a delivered paste preserves queued framing and the next independent Enter" {
+    const t = std.testing;
+    const wire = @import("input_boundary.zig");
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    for ([_]bool{ true, false }) |resizing| {
+        var tty = struct {
+            parser: input.Parser = .{},
+            boundary: wire.Boundary = .{},
+            pending: ReadAhead = .{},
+        }{};
+        var q = &tty.pending;
+        q.head = ReadAhead.capacity - 2;
+        q.push(.{ .paste_byte = 13 }, false);
+        q.push(.paste_end, false);
+        q.push(enter, false);
+        q.push(enter, false);
+        q.first = true;
+        q.push(enter, false);
+        if (resizing) wire.resized(&tty);
+        wire.retire(&tty, false, true);
+        try t.expectEqualDeep(input.Event{ .paste_byte = 13 }, q.pop().?);
+        try t.expect(q.pop().? == .paste_end);
+        try t.expectEqualDeep(enter, q.pop().?);
+        try t.expect(q.pop() == null);
+        try t.expect(!tty.boundary.orphaned and !tty.boundary.skip_enter);
+    }
 }
 
 test "ordinary applications retain every queued move under backpressure" {

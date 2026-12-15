@@ -199,6 +199,11 @@ changes during layout, the loop discards a buffered bracketed paste that has
 yet to start, including its contents through the closing delimiter. A split
 opener also belongs to the owner that received its prefix.
 
+When the app has already received `paste_begin`, it still receives the
+matching end. A native focus router returns no target for the remaining
+paste if the owner disappears. An app that consumes raw events should
+cancel its pending edit on a change of owner.
+
 For a discarded paste, the loop ignores immediately following unmodified
 Enter events (including CR and LF) only in the same read as the closing
 delimiter. Another event or a new read ends that rule. A paste sent to the

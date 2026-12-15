@@ -590,6 +590,30 @@ static void split_input(tidal_ctx *ctx, tidal_focus *focus) {
         assert(tidal_focus_current(focus) == 42);
         assert(feed(ctx, focus, parser, paste + cut, n - cut, &last) == 11 && last == 42);
     }
+    /* A delivered begin needs its matching end. A Tab in the same read
+     * selected the owner before the opener, so a normal submit still works. */
+    const char tab_begin[] = "\t\033[200~";
+    const char begin[] = "\033[200~";
+    const char submit[] = "X\033[201~\r";
+    const char orphan[] = "X\033[201~\r\n";
+    const char fresh[] = "X\033[201~\r\n!\r";
+    assert(tidal_focus_set(focus, 41));
+    assert(feed(ctx, focus, parser, tab_begin, sizeof tab_begin - 1, &last) == 2 && last == 42);
+    assert(feed(ctx, focus, parser, submit, sizeof submit - 1, &last) == 3 && last == 42);
+    assert(tidal_focus_confirmed(focus) == 42);
+
+    /* After a replacement, X and end remain framed but orphaned. Only
+     * adjacent CR/LF in this read are suppressed, never a fresh Enter. */
+    assert(feed(ctx, focus, parser, begin, sizeof begin - 1, &last) == 1 && last == 42);
+    assert(tidal_focus_set(focus, 41));
+    assert(feed(ctx, focus, parser, orphan, sizeof orphan - 1, &last) == 2 && !last);
+    assert(!tidal_focus_confirmed(focus));
+    assert(feed(ctx, focus, parser, "\r", 1, &last) == 1 && tidal_focus_confirmed(focus) == 41);
+    assert(feed(ctx, focus, parser, begin, sizeof begin - 1, &last) == 1 && last == 41);
+    assert(tidal_focus_set(focus, 42));
+    assert(feed(ctx, focus, parser, fresh, sizeof fresh - 1, &last) == 4 && last == 42);
+    assert(tidal_focus_confirmed(focus) == 42);
+
     const char mouse_pair[] = "\033[<0;2;1M\033[<0;2;1m";
     for (size_t cut = 1; cut < sizeof "\033[<0;2;1M" - 1; ++cut) {
         assert(!feed(ctx, focus, parser, mouse_pair, cut, &last));

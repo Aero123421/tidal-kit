@@ -57,6 +57,9 @@ pub const Boundary = struct {
     blocked: PointerButtons = .{},
     paste: bool = false,
     dropping: bool = false,
+    // A delivered paste_begin still needs its paste_end. After its owner
+    // disappears, only the adjacent submit belongs to this layer.
+    orphaned: bool = false,
     held_paste: bool = false,
     // Keep stale presses separate from moves and releases of an older drag.
     buffered: enum { current, resizing, resized, owner_lost } = .current,
@@ -81,7 +84,8 @@ pub const Boundary = struct {
     pub fn finishPaste(self: *Boundary, end: enum { delimiter, gesture }) bool {
         const dropped = self.dropping;
         self.dropping = false;
-        self.skip_enter = dropped and end == .delimiter;
+        self.skip_enter = (dropped or self.orphaned) and end == .delimiter;
+        self.orphaned = false;
         return !dropped;
     }
 
@@ -117,9 +121,20 @@ pub fn retire(tty: anytype, mouse: bool, paste: bool) void {
         d.boundary.held_paste = false;
         d.boundary.dropping = true;
     }
+    if (paste and !d.boundary.dropping) {
+        // A decoder reading ahead during output can already be past the
+        // delimiter. Check the first undelivered event before parser state.
+        const active = if (@hasField(@TypeOf(d.*), "pending") and d.pending.len != 0)
+            d.pending.startsInPaste()
+        else
+            d.parser.inPaste();
+        if (active) d.boundary.orphaned = true;
+    }
     if (paste and d.boundary.buffered == .resizing) {
         d.boundary.buffered = .owner_lost;
         if (@hasField(@TypeOf(d.*), "pending")) d.pending.retire(&d.boundary, .paste);
+    } else if (paste and d.boundary.orphaned) {
+        if (@hasField(@TypeOf(d.*), "pending")) d.pending.retire(&d.boundary, .tail);
     }
     if (d.parser.state != .esc and d.parser.state != .csi) return;
     if (mouse) d.boundary.mouse = true;

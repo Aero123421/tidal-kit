@@ -235,6 +235,29 @@ class NativeResize(TerminalTest):
                 self.assertEqual(self.route(), ((5, 0, ord("Y")), 2, 0))
                 self.assertEqual(self.route(), ((6, 0, 0), 2, 0))
 
+    def test_started_paste_cannot_submit_a_replacement(self):
+        self.focus()
+        # The complete opener belongs to the control selected by Tab.
+        self.assertEqual(self.route(b"\t\x1b[200~")[0], (1, 2, 0))
+        self.assertEqual(self.route(), ((4, 0, 0), 2, 0))
+        self.assertEqual(self.route(b"X\x1b[201~\r"), ((5, 0, ord("X")), 2, 0))
+        self.assertEqual(self.route(), ((6, 0, 0), 2, 0))
+        self.assertEqual(self.route(), ((1, 1, 0), 2, 2))
+
+        for width, owner, replacement, suffix in ((40, 2, 3, b""), (80, 3, 1, b"!\r")):
+            self.assertEqual(self.route(b"\x1b[200~"), ((4, 0, 0), owner, 0))
+            self.draw(width, 5)
+            self.layout(replacement, 4)
+            # The app still gets paste framing, with no routing target.
+            self.assertEqual(self.route(b"X\x1b[201~\r\n" + suffix), ((5, 0, ord("X")), 0, 0))
+            self.assertEqual(self.route(), ((6, 0, 0), 0, 0))
+            if suffix:
+                self.assertEqual(self.route(), ((1, 0, ord("!")), replacement, 0))
+                self.assertEqual(self.route(), ((1, 1, 0), replacement, replacement))
+            else:
+                self.assertEqual(self.poll()[0], IDLE)
+                self.assertEqual(self.route(b"\r"), ((1, 1, 0), replacement, replacement))
+
     def test_split_paste_follows_only_the_original_owner(self):
         self.focus()
         self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)

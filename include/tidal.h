@@ -1326,8 +1326,11 @@ uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_dif
  * This preserves a Tab followed by a partial paste in the same read.
  * A changed hit map retires an unfinished mouse press or move. A change of
  * keyboard owner also discards a partial paste opener, its contents and an
- * immediately following Enter in that read. An unchanged owner keeps the
- * paste through reflow. The decoder retains no pointer to ctx. Return 1 on
+ * immediately following Enter in that read. If paste_begin already reached
+ * the host, the decoder still emits the remaining paste events, including
+ * paste_end. Check the focus target before committing. An adjacent plain
+ * Enter in the closing read cannot submit the replacement. Reflow with the
+ * same owner keeps the paste. The decoder retains no ctx pointer. Return 1 on
  * success, 0 for NULL. Normalized events do not go through this interface. */
 uint32_t tidal_parser_begin_read(void *storage, const tidal_ctx *ctx);
 uint32_t tidal_parser_end_read(void *storage, const tidal_ctx *ctx);

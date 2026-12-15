@@ -40,7 +40,7 @@ Use two text fields, with the first focused. The following tests exercise the ty
 | `\x1b[200` | Resize, keeping the same field focused | `~ok\x1b[201~` | The first field receives `ok`. |
 | `\x1b[200` | Replace the focused field | `~old\x1b[201~\r` | Neither field changes and Enter does not submit. |
 
-After the last case, send `\r` in **another** read and check that Enter works. These cases depend on a matching build from this checkout. The examples in [Zig](../src/view_input_test.zig) and [a live PTY](../tests/apps_focus.py) make the redraw explicit. The [terminal guide](TERMINAL.md#keyboard-input-across-reads) describes the limits of input tracking.
+Repeat the last case with the opening `~` moved to the first read. The app now receives the end of the paste, but it must still leave the replacement field alone. After the last case, send `\r` in **another** read and check that Enter works. These cases depend on a matching build from this checkout. The examples in [Zig](../src/view_input_test.zig) and [a live PTY](../tests/apps_focus.py) make the redraw explicit. The [terminal guide](TERMINAL.md#keyboard-input-across-reads) describes the limits of input tracking.
 
 For a native C host that uses `tidal_focus`, create the parser once with `tidal_parser_size()` and `tidal_parser_reset()`. Use the same parser and surface throughout the stream. For each nonempty read, call `tidal_parser_begin_read(parser, ctx)`, dispatch events and drain each byte, then call `tidal_parser_end_read(parser, ctx)` **before** a wake or redraw. The second call records focus changes made during dispatch, such as Tab. See [the complete C test](../tests/native_focus.c). Standalone byte decoders have no view or focus router.
 

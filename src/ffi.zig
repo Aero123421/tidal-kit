@@ -666,7 +666,7 @@ fn beginParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u
 fn endParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u32 {
     const p: *align(1) Parser = @ptrCast(storage orelse return 0);
     const ctx = handle orelse return 0;
-    if (p.parser.state == .esc or p.parser.state == .csi)
+    if (p.parser.state == .esc or p.parser.state == .csi or p.parser.state == .paste)
         p.boundary.last = ctx.lifetime.targets();
     return 1;
 }
