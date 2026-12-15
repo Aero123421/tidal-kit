@@ -278,8 +278,9 @@ Keep it beside the program when moving this project."""
                     if target == "windows-x64" else "a C11 compiler and the system linker")
         usage = f"""Use {compiler} with the [bundled SDK](sdk/README.md) for {target}.
 Compile the [screen test]({test}) on its own. It includes [{entry}]({entry})
-and sends input to the same callbacks the terminal uses. A successful test
-exits silently. Build the app separately and check the plain preview before
+and runs its `tidal_program` on a `tidal_test_screen`. Feed bytes or send a
+key, then call `tidal_test_step` to advance the clock and draw. A passing
+test exits silently. Build the app separately and check the preview before
 opening it in a terminal. Both executables link Tidal statically."""
     files["skills/tidal-kit/SKILL.md"] = require_file(ROOT / "skills/tidal-kit/SKILL.md").read_bytes()
     block = "bat" if target == "windows-x64" else "sh"

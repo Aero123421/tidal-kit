@@ -33,11 +33,13 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 
 [キューのテスト](../examples/test_queue.c)は `TIDAL_NO_MAIN` を定義して `queue.c` を読み込みます。2 つのファイルは別々にコンパイルします。成功時の出力はありません。「東」で絞り込み、幅を 32 列に狭めても東京のジョブが選択されることを確認します。最初の確認画面で取り消し、72 列に戻してから同じジョブだけを印刷可能にします。
 
-1. `tidal_create` で描画面を 1 つ作り、アプリを描画します。描画面を破棄すると入力の振り分けが解除されるため、イベントの間も保持します。
-2. `tidal_key_event(TIDAL_KEY_CHAR, 0x6771, 0)` で「東」のキー入力を作り、そのアドレスと `TIDAL_EVENT` を `update` に渡します。セル (1, 0) での左ボタン押下には `tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)` を使います。[カウンターのテスト](../examples/test_counter.c)に両方の入力例があります。
-3. `tidal_resize` でサイズを変えたら、再描画して操作領域を更新します。`tidal_snapshot` で画面を読み取り、文字列とアプリの状態を両方確かめます。
+このソース版の C のひな形はどちらも、実行用の `tidal_program` を [tidal_app.h](../include/tidal_app.h) の `tidal_test_screen` で動かします。v2.0.0 公開後の同じソースからビルドしたヘッダーとライブラリを使います。
 
-入力用の関数は型付きのフィールドと、部品が読むリトルエンディアンの `words` を同時に設定します。フォーカスや貼り付けには `tidal_event_from_fields` を使います。[tidal.h](../include/tidal.h) の `tidal_parser_step` の説明にある 6 項目をホストのバイト順で渡してください。値が有効であることが前提です。端末のバイト列にはパーサーを使います。
+1. `tidal_test_init` で画面を初期化し、`tidal_test_step(&s, 0)` で初めて描画します。操作が終わるまで同じ画面を使います。
+2. 端末から 1 回で読み取ったバイト列を `tidal_test_feed` に渡します。UTF-8、マウス報告、貼り付けの途中で分割しても構いません。単独の Esc は `tidal_test_timeout` で確定します。[カウンターのテスト](../examples/test_counter.c)では、キーのバイト列と `tidal_test_send` による型付きクリックを組み合わせています。
+3. `tidal_test_resize` で物理サイズを変え、次のステップでクリック領域を更新します。モデルの状態と、`s.ctx` に対する `tidal_cell_at` や `tidal_snapshot` の結果を確認し、最後に `tidal_test_deinit` で解放します。
+
+Ctrl+C とフォーカスの扱いは `tidal_run` と共通です。`TIDAL_FOCUSED_INPUT` を有効にすると、フォーカスを失った状態の Enter でジョブが承認されることはありません。下の [Enter を 2 回送るテスト](#カウンターをテストする)で確かめられます。
 
 開発版では、貼り付け中にリストが隠れる場合や、端末からフォーカスが外れる場合もテストします。`tidal_resize` は次の描画の前にフォーカス ID を消すことがあるため、キューはピッカーが貼り付け開始を受け取ったかどうかを記録します。リストが隠れると `cancel_paste` がフォーカス喪失と貼り付け終了をピッカーに直接伝え、元の検索語を保ちます。検索語を編集するか選択を移動すると、再び Enter で確定できます。リストが見えている間のサイズ変更では、そのまま貼り付けを続けられます。
 
@@ -85,13 +87,19 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     return TIDAL_REDRAW;
 }
 
+static const tidal_program app = {
+    .draw = draw, .update = update,
+    .flags = TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT
+};
+
+#ifndef TIDAL_NO_MAIN
 int main(void) {
     unsigned count = 0;
-    const tidal_program app = {.draw = draw, .update = update, .flags = TIDAL_STANDALONE};
     const char *error = tidal_run(&app, &count);
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
 }
+#endif
 ```
 
 `tidal_run` は呼び出し元のスレッドで両方の関数を順番に呼びます。モデルと部品のハンドルはアプリが管理し、端末セッションと描画面はランナーが管理します。
@@ -99,6 +107,51 @@ int main(void) {
 - **描画**　`draw` には借用中の描画面とセル単位の矩形が渡ります。古い文字を消すために最初にクリアし、画面全体を描いて成功時は 0 以外を返します。レンダラーが変更したセルだけを送ります。リサイズ、表示、破棄はランナーに任せます。
 - **更新**　`update` は `TIDAL_IGNORE`、`TIDAL_REDRAW`、`TIDAL_QUIT`、`TIDAL_FAIL` のいずれかを返します。次の描画までに複数の更新が届くことがあります。キューでは次のキーを処理する前に、表示中のダイアログと内部状態の一致を確認します。
 - **終了処理**　Ctrl+C、EOF、終了要求、エラー報告で復元します。コールバックからは通常の手順で戻ります。ランナーをまたぐ `exit`、`longjmp`、C++ 例外は避けます。診断メッセージは `tidal_run` が戻った後に出力します。戻り値は成功時に NULL、失敗時に静的メッセージです。既定ではプロセスのシグナルハンドラーを登録しません。
+
+### カウンターをテストする
+
+同じディレクトリに `test_counter.c` として保存します。Enter を 2 回送ります。1 回目はフォーカスが外れているので、カウントは 1 だけ増えます。画面を 1 行に縮めても同じ結果が見えることを確認します。
+
+```c
+#define TIDAL_NO_MAIN
+#include "counter.c"
+#undef NDEBUG
+#include <assert.h>
+
+int main(void) {
+    unsigned count = 0;
+    tidal_test_screen s;
+    assert(tidal_test_init(&s, &app, &count, 48, 3));
+    assert(tidal_test_step(&s, 0) && s.drawn);
+
+    /* Enter while blurred, then Enter after focus returns. */
+    const char input[] = "\033[O\r\033[I\r";
+    assert(tidal_test_feed(&s, input, sizeof input - 1));
+    assert(count == 1);
+    assert(tidal_test_resize(&s, 36, 1));
+    assert(tidal_test_step(&s, 16) && s.drawn);
+
+    uint8_t text[37];
+    assert(tidal_snapshot(s.ctx, text, 36) == 36);
+    text[36] = 0;
+    assert(strstr((const char *)text, "Count 1"));
+    assert(tidal_test_feed(&s, "\003", 1) && s.finished && !s.error);
+    tidal_test_deinit(&s);
+    return 0;
+}
+```
+
+ソース版のルートで、次のコマンドを実行します。テスト用のファイルが `counter.c` を読み込むため、コンパイルするのは `test_counter.c` だけです。
+
+```sh
+cc -std=c11 -Wall -Wextra -Izig-out/include test_counter.c \
+  zig-out/lib/libtidal_static.a -o test_counter
+./test_counter
+```
+
+`tidal_test_step` の引数は前回からの経過ミリ秒です。1 回の呼び出しでタイマー処理と描画はそれぞれ最大 1 回です。描画中は `tidal_frame_info` と `tidal_request_frame` を使えます。`s.drawn` が真でも、同じ画面なら差分は `s.bytes == 0` です。`s.reduced_motion = 1` で動きを抑えた場合も試せます。
+
+画面は RGB で始まります。`tidal_set_mode` で変更できます。画像は文字セルで描きます。`tidal_test_signal` で `TIDAL_WAKE` と `TIDAL_IDLE` を明示的に送ります。実際の端末設定、シグナル、画像転送は [端末のテスト](../tests/c_app.py)で確認します。
 
 ## フォアグラウンドで動く CLI
 

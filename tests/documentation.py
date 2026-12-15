@@ -252,8 +252,9 @@ def c_design_docs(work, prefix):
     examples = blocks("docs/C.md", "c")
     if examples != blocks("docs/C.ja.md", "c"):
         raise ValueError("C11 examples differ across translations")
-    _, _, preview, help_pane = examples
-    for name, source in (("preview", preview), ("help", help_pane)):
+    counter, test, _, preview, help_pane = examples
+    (work / "counter.c").write_text(counter, encoding="utf-8")
+    for name, source in (("test_counter", test), ("preview", preview), ("help", help_pane)):
         client = work / (name + ".c")
         client.write_text(source, encoding="utf-8")
         command(work, ["cc", "-Wall", "-Wextra", "-Werror", "-pedantic", "-std=c11",
@@ -261,7 +262,10 @@ def c_design_docs(work, prefix):
                        "-o", work / name])
         result = subprocess.check_output([work / name], cwd=work, timeout=15)
         lines = [s.rstrip() for s in result.decode("utf-8").splitlines()]
-        if name == "preview":
+        if name == "test_counter":
+            if result:
+                raise ValueError(f"Unexpected counter test output: {result!r}")
+        elif name == "preview":
             if (len(lines) != 2 or not lines[0].startswith("full | ") or
                     not lines[1].startswith("clipped | ") or not lines[1].endswith("Ready to print") or
                     any("東京" not in line for line in lines)):

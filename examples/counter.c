@@ -35,6 +35,8 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     return TIDAL_IGNORE;
 }
 
+static const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
+
 #ifndef TIDAL_NO_MAIN
 static int snapshot(Counter *c) {
     const tidal_rect screen = {0, 0, 36, 2};
@@ -49,7 +51,6 @@ static int snapshot(Counter *c) {
 int main(int argc, char **argv) {
     const char usage[] = "usage: counter [--snapshot]";
     Counter c = {0};
-    const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
     const char *error;
     if (argc == 1) error = tidal_run(&app, &c);
     else if (argc == 2 && !strcmp(argv[1], "--snapshot"))

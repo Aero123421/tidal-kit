@@ -1,4 +1,4 @@
-/* Compile this file alone to test the same callbacks as the interactive app. */
+/* Compile this file alone. Test the production program without a terminal. */
 #define TIDAL_NO_MAIN
 #include "counter.c"
 #undef NDEBUG
@@ -6,22 +6,25 @@
 
 int main(void) {
     Counter c = {0};
-    tidal_event enter = tidal_key_event(TIDAL_KEY_ENTER, 0, 0);
-    tidal_event click = tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0);
-    tidal_event esc = tidal_key_event(TIDAL_KEY_ESCAPE, 0, 0);
-    assert(update(&c, TIDAL_EVENT, &enter) == TIDAL_REDRAW);
-    assert(update(&c, TIDAL_EVENT, &click) == TIDAL_REDRAW);
-    assert(c.count == 2);
+    tidal_test_screen s;
+    assert(tidal_test_init(&s, &app, &c, 36, 2));
+    assert(tidal_test_step(&s, 0) && s.drawn);
 
-    tidal_rect area = {0, 0, 36, 2};
-    tidal_ctx *ctx = tidal_create(area.w, area.h);
-    assert(ctx && draw(&c, ctx, area));
+    assert(tidal_test_feed(&s, "\r", 1));
+    assert(tidal_test_send(&s, tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)));
+    assert(c.count == 2 && tidal_test_step(&s, 0) && s.drawn);
+
     uint8_t text[256];
-    uint32_t n = tidal_snapshot(ctx, text, sizeof text);
+    uint32_t n = tidal_snapshot(s.ctx, text, sizeof text);
     assert(n >= 9 && n <= sizeof text && !memcmp(text, "Count   2", 9));
     assert(!memchr(text, '\033', n));
-    tidal_destroy(ctx);
+    assert(tidal_test_resize(&s, 1, 1));
+    assert(tidal_test_step(&s, 0) && s.drawn);
+    assert(tidal_snapshot(s.ctx, text, sizeof text) == 1 && text[0] == '2');
 
-    assert(update(&c, TIDAL_EVENT, &esc) == TIDAL_QUIT);
+    /* A standalone Escape remains pending until the decoder times out. */
+    assert(tidal_test_feed(&s, "\033", 1) && !s.finished);
+    assert(tidal_test_timeout(&s) && s.finished && !s.error);
+    tidal_test_deinit(&s);
     return 0;
 }

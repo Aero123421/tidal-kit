@@ -5,10 +5,15 @@ A text snapshot can stay identical while the caret moves to the wrong cell. In t
 | Host | Send Left | When to inspect the grid |
 | --- | --- | --- |
 | Zig | `screen.press(.left)` | After `step(0)` or `stepTo(0, writer)` |
+| [C11](C.md#test-the-counter) | `tidal_test_send(&s, tidal_key_event(TIDAL_KEY_LEFT, 0, 0))` | After `tidal_test_step(&s, 0)` |
 | Rust | `screen.feed(b"\x1b[D")` | After `step(Duration::ZERO)` or `step_bytes(Duration::ZERO)` |
 | Go | `s.Feed([]byte("\x1b[D"))` | After `s.Step(0)` |
 | Python | `screen.send(KeyEvent("left"))` | Immediately on return if the handler requested a redraw |
 | JavaScript | `screen.press("left")` | After `await screen.render()` |
+
+In this checkout, C11 and C++11 can run a [`tidal_program`](../include/tidal_app.h) with a manual clock. `tidal_test_feed` sends one read through the parser and focus rules. `tidal_test_timeout` expires a lone Escape. After a call that returns 1, inspect `s.finished` for a normal exit. A callback failure returns 0 and sets `s.error`. See the [queue](../examples/test_queue.c) for a resize during a paste.
+
+For inline prompts, supply the physical terminal dimensions. A height change below the reserved rows can move the prompt and requires a repaint. Injected window mouse events have no reliable origin in that mode and are ignored. Test hit targets in a full-screen session.
 
 Headless screens default to RGB regardless of `NO_COLOR`. The field tests request monochrome explicitly. Cells retain the original colors and attributes even then. Inspect emitted ANSI separately to check output mode. For [contrast](ACCESSIBILITY.md), try both high-contrast themes in RGB and indexed mode too. For [IME positioning](IME.md), repeat in a real terminal.
 

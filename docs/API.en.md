@@ -13,7 +13,7 @@ Use the first column of APIs to let Tidal manage terminal setup, events and clea
 | [Zig 0.14.1](EMBED.md) | `ui.run` | `ui.Grid` or `ui.Renderer` | `ui.testing.init` |
 | [Rust](../bindings/rust/README.md) | `run` | `Tidal` | `TestScreen` |
 | [Go](../bindings/go/README.md) | `Run` | `Surface` | `NewTestScreen` |
-| [C11](C.md) | `tidal_run` in [tidal_app.h](../include/tidal_app.h) | `tidal_create` | `tidal_cell_at` and `tidal_snapshot` |
+| [C11](C.md) | `tidal_run` in [tidal_app.h](../include/tidal_app.h) | `tidal_create` | [`tidal_test_screen`](C.md#test-the-counter) |
 | [Python](../bindings/python/README.md) | `App.run` or `run_async` | `Tidal` | `TestScreen` |
 | [JavaScript and TypeScript](../bindings/js/README.md) | `runApp` in Node.js | `Tidal` | `TestScreen` from `tidal-kit/testing` |
 

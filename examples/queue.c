@@ -180,6 +180,9 @@ static void queue_destroy(Queue *q) {
     tidal_focus_destroy(q->focus);
 }
 
+static const tidal_program app = {.draw = draw, .update = update, .mouse = 1,
+                                  .flags = TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT};
+
 #ifndef TIDAL_NO_MAIN
 static int print_snapshot(const uint8_t *data, uint32_t n) {
 #ifdef _WIN32
@@ -245,8 +248,6 @@ int main(int argc, char **argv) {
     const char *error = NULL;
     if (!queue_init(&q)) error = "Cannot create controls";
     else if (argc == 1) {
-        const tidal_program app = {.draw = draw, .update = update, .mouse = 1,
-                                   .flags = TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT};
         error = tidal_run(&app, &q);
     } else if (!snapshot(&q, argc == 4 ? size_arg(argv[2]) : 72,
                             argc == 4 ? size_arg(argv[3]) : 14)) error = "Cannot export queue";

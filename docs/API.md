@@ -13,7 +13,7 @@
 | [Zig 0.14.1](ZIG.md) | `ui.run` | `ui.Grid`、`ui.Renderer` | `ui.testing.init` |
 | [Rust](RUST.md) | `run` | `Tidal` | `TestScreen` |
 | [Go](GO.md) | `Run` | `Surface` | `NewTestScreen` |
-| [C11](C.ja.md) | [tidal_app.h](../include/tidal_app.h) の `tidal_run` | `tidal_create` | `tidal_cell_at`、`tidal_snapshot` |
+| [C11](C.ja.md) | [tidal_app.h](../include/tidal_app.h) の `tidal_run` | `tidal_create` | [`tidal_test_screen`](C.ja.md#カウンターをテストする) |
 | [Python](PYTHON.md) | `App.run`、`run_async` | `Tidal` | `TestScreen` |
 | [JavaScript・TypeScript](../bindings/js/README.md) | Node.js の `runApp` | `Tidal` | `tidal-kit/testing` の `TestScreen` |
 

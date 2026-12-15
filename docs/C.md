@@ -33,11 +33,13 @@ To run the exact build commands printed for both projects, use `python3 -I tests
 
 The [queue test](../examples/test_queue.c) includes `queue.c` with `TIDAL_NO_MAIN` defined. Compile each file separately. A passing test exits silently. The test enters **東**, narrows the screen to 32 columns and checks that the selected job is still Tokyo. It cancels the first confirmation, returns to 72 columns and releases just that job.
 
-1. Call `tidal_create` once and draw the app. Keep the surface alive between events. Destroying it cancels routing.
-2. Send `tidal_key_event(TIDAL_KEY_CHAR, 0x6771, 0)` to the update callback by address, with `TIDAL_EVENT`. For a press at cell (1, 0), use `tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)`. See the [counter test](../examples/test_counter.c) for both inputs.
-3. Call `tidal_resize` to change dimensions. Draw again to update hit regions, then read the frame with `tidal_snapshot`. Check both the model and the text.
+In this checkout, both C starters run the production `tidal_program` on a `tidal_test_screen` from [tidal_app.h](../include/tidal_app.h). Use the matching library and headers built after v2.0.0.
 
-These helpers set the typed fields and the little-endian `words` that controls read. For focus and paste, `tidal_event_from_fields` accepts the six fields documented beside `tidal_parser_step` in [tidal.h](../include/tidal.h) in host byte order. Supply valid values. Use the parser for raw terminal input.
+1. Initialize a fresh screen with `tidal_test_init` and call `tidal_test_step(&s, 0)` to paint. Keep the screen alive for the interaction.
+2. Pass one terminal read to `tidal_test_feed` or send a typed event with `tidal_test_send`. A read can end midway through UTF-8, a pointer report or a bracketed paste. Call `tidal_test_timeout` to resolve a standalone Escape. The [counter test](../examples/test_counter.c) combines raw keys and a typed click.
+3. Change the physical size with `tidal_test_resize`. Step again to update the hit regions. Check the model and the grid with `tidal_cell_at` or `tidal_snapshot` on `s.ctx`. Call `tidal_test_deinit` when finished.
+
+The screen applies the same Ctrl+C and focus rules as `tidal_run`. With `TIDAL_FOCUSED_INPUT`, Enter during focus loss cannot approve a job. Try the [two-Enter test](#test-the-counter) below.
 
 In this checkout, the queue test also interrupts a paste by hiding the list or losing terminal focus. The queue tracks whether the picker received paste-begin because `tidal_resize` can clear the current focus ID before the next draw. If the list disappears, `cancel_paste` sends focus-out and paste-end directly to the picker. The previous filter survives. Edit it or move the selection before pressing Enter again. A resize that keeps the list visible lets the paste finish normally.
 
@@ -85,13 +87,19 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     return TIDAL_REDRAW;
 }
 
+static const tidal_program app = {
+    .draw = draw, .update = update,
+    .flags = TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT
+};
+
+#ifndef TIDAL_NO_MAIN
 int main(void) {
     unsigned count = 0;
-    const tidal_program app = {.draw = draw, .update = update, .flags = TIDAL_STANDALONE};
     const char *error = tidal_run(&app, &count);
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
 }
+#endif
 ```
 
 `tidal_run` calls both functions serially on the calling thread. Your model and any widget handles belong to you. The runner owns the terminal session and drawing surface.
@@ -101,6 +109,51 @@ int main(void) {
 - **Draw** receives a borrowed surface and its current rectangle in cells. Paint the whole frame and return nonzero on success. Clear first to erase old text. The renderer sends only changed cells. Leave resizing, presenting and destroying this surface to the runner.
 - **Update** returns `TIDAL_IGNORE`, `TIDAL_REDRAW`, `TIDAL_QUIT` or `TIDAL_FAIL`. Several updates can arrive before a draw. The queue checks that the visible dialog matches its state before acting on another key.
 - **Cleanup** runs on Ctrl+C, EOF, a quit action or a reported error. Return normally from callbacks. Avoid `exit`, `longjmp` and C++ exceptions across the runner. Print diagnostics after `tidal_run` returns. Its result is NULL on success or a static message on failure. By default, the host owns all process signal handlers.
+
+### Test the counter
+
+Save this as `test_counter.c` beside `counter.c`. Send two Enter keys. Only the second arrives while the app has focus. The model should count one and the user should still see that value after a resize to one row.
+
+```c
+#define TIDAL_NO_MAIN
+#include "counter.c"
+#undef NDEBUG
+#include <assert.h>
+
+int main(void) {
+    unsigned count = 0;
+    tidal_test_screen s;
+    assert(tidal_test_init(&s, &app, &count, 48, 3));
+    assert(tidal_test_step(&s, 0) && s.drawn);
+
+    /* Enter while blurred, then Enter after focus returns. */
+    const char input[] = "\033[O\r\033[I\r";
+    assert(tidal_test_feed(&s, input, sizeof input - 1));
+    assert(count == 1);
+    assert(tidal_test_resize(&s, 36, 1));
+    assert(tidal_test_step(&s, 16) && s.drawn);
+
+    uint8_t text[37];
+    assert(tidal_snapshot(s.ctx, text, 36) == 36);
+    text[36] = 0;
+    assert(strstr((const char *)text, "Count 1"));
+    assert(tidal_test_feed(&s, "\003", 1) && s.finished && !s.error);
+    tidal_test_deinit(&s);
+    return 0;
+}
+```
+
+From the checkout root, compile only `test_counter.c`. It includes the program with its interactive `main` disabled.
+
+```sh
+cc -std=c11 -Wall -Wextra -Izig-out/include test_counter.c \
+  zig-out/lib/libtidal_static.a -o test_counter
+./test_counter
+```
+
+Pass elapsed milliseconds to `tidal_test_step`. Each turn runs at most one tick and one draw. Inside `draw`, `tidal_frame_info` and `tidal_request_frame` work against the manual clock. A draw with no visual changes sets `s.drawn` and leaves `s.bytes == 0`. Set `s.reduced_motion = 1` to test motion preferences.
+
+The screen starts in RGB. Use `tidal_set_mode` to change it. Images use their cell fallback. Send `TIDAL_WAKE` and `TIDAL_IDLE` explicitly with `tidal_test_signal`. Keep [terminal tests](../tests/c_app.py) for terminal setup, signal delivery and image transfer.
 
 ## Run a foreground CLI
 
