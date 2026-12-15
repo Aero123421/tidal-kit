@@ -2,7 +2,7 @@
 
 [日本語](AI.ja.md) · [Standalone skill](../skills/tidal-kit/SKILL.md) · [Choose a starter](STARTERS.md) · [Test the result](TEST-SCREEN.md)
 
-The skill targets Tidal Kit 2.0.0. It gives a coding assistant two runnable Zig tests, guidance for each of the seven languages and a way to check terminal behavior separately from application state.
+Start with the SDK your app actually loads. The skill's two Zig tests run in the default counter starter from both the 2.0.0 release and this checkout. Sections marked **current checkout** use newer APIs. Check the installed binding before following those examples.
 
 ## Give the assistant a local SDK
 
