@@ -1,6 +1,6 @@
 # ダイアログを閉じて、開いたボタンに戻る
 
-[English](DIALOGS.md) · [キー操作](NAVIGATION.ja.md) · [ポップオーバー](POPOVERS.ja.md) · [サイズ変更中の入力](TERMINAL.md)
+[English](DIALOGS.md) · [通知設定を編集する](PREFERENCES.ja.md) · [キー操作](NAVIGATION.ja.md) · [ポップオーバー](POPOVERS.ja.md) · [サイズ変更中の入力](TERMINAL.md)
 
 エディタで **Review** を開き、Tab で **Help** に移ってヘルプを開きます。最初の Esc で確認画面の **Help** に戻り、もう一度 Esc を押すとエディタの **Review** に戻るのが自然です。確認画面に戻るたびに先頭のボタンを選ぶと、次の Enter で意図しない処理を実行する可能性があります。
 

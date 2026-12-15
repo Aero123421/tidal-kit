@@ -49,6 +49,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Separate double-clicks from drags without delaying the first click | [Gestures](GESTURES.md) · [日本語](GESTURES.ja.md) | [Inspect](../examples/inspect_view.zig) · [Timed events in every language](../tests/gesture_parity.py) |
 | Follow a changing layout with arrow keys | [Directional focus](NAVIGATION.md) · [日本語](NAVIGATION.ja.md) | [Confirmation dialog](../examples/projects.zig) · [Binding tests](../tests/navigation_parity.py) |
 | Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
+| Review a JSON profile before piping it to another command | [Preferences](PREFERENCES.md) · [日本語](PREFERENCES.ja.md) | [Nested dialogs](DIALOGS.md) · [Editor](../examples/preferences.zig) |
 | Keep primary actions visible as a window narrows | [Responsive tracks](ARRANGE.md) · [日本語](ARRANGE.ja.md) | [Settings form](../examples/scroll_form.zig) |
 | Keep field labels and check asynchronous replies | [Form rows](FORM-ROWS.md) · [日本語](FORM-ROWS.ja.md) | [Layout tests](../src/form_test.zig) · [Async Python example](../bindings/python/README.md) |
 | Highlight a row without overwriting the next column | [Clipped drawing](CANVAS.md) · [日本語](CANVAS.ja.md) | [Dialog in C](../examples/queue.c) · [Compare all bindings](../tests/interaction_parity.py) |
@@ -82,6 +83,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 日本語で読める導入手順と、実装の仕組みを詳しく扱う資料です。上の英語のガイドには、同じSDKで試せるアプリとテストが載っています。
 
+- **入力と確認**　[通知設定を JSON で受け渡す](PREFERENCES.ja.md) · [確認画面からヘルプを開く](DIALOGS.ja.md)
 - **画面のデザイン**　[配色と余白の共有](DESIGN.ja.md) · [Files の一覧とプレビュー](FILES.ja.md)（このリポジトリの Zig 0.14.1 版）
 - **アプリを動かす**　[画像比較](INSPECT.ja.md) · [CSV の範囲選択と出力](SHEET.ja.md) · [ログ検索](LOGS.ja.md) · [グリッド](DATA-GRID.ja.md) · [セルと画像を組み合わせる](PANES.ja.md)
 - **文書を読む**　[長文の検索とリンク](DOCUMENT.ja.md) · [API の閲覧と宣言の出力](../examples/reference.mjs)

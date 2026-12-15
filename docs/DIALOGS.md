@@ -1,6 +1,6 @@
 # Return to the control that opened a dialog
 
-[日本語](DIALOGS.ja.md) · [Keyboard navigation](NAVIGATION.md) · [Anchored popovers](POPOVERS.md) · [Input during resize](TERMINAL.md)
+[日本語](DIALOGS.ja.md) · [Edit a real profile](PREFERENCES.md) · [Keyboard navigation](NAVIGATION.md) · [Anchored popovers](POPOVERS.md) · [Input during resize](TERMINAL.md)
 
 Open **Review** from an editor. Tab to **Help** and open it. The first Escape should return to **Help** inside Review. The next should return to **Review** in the editor. In a confirmation flow, putting the cursor back on the first button can turn the next Enter into an unintended action.
 
