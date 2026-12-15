@@ -102,6 +102,51 @@ pub fn main() !void {
     try measureReflow(a);
     try measureProse(a);
     try measureLog(a);
+    try measureShortcuts(a);
+}
+
+// Resize a one-row guide across the breakpoints where full captions,
+// compact captions and whole actions fit. Include pointer registration.
+fn measureShortcuts(a: std.mem.Allocator) !void {
+    const Bar = ui.hints.Controller(enum { open, find, help, quit });
+    const actions = [_]Bar.Action{
+        .{ .id = .open, .key = "Enter", .label = "Open", .priority = 3 },
+        .{ .id = .find, .key = "Ctrl+F", .label = "Search", .compact = "Find" },
+        .{ .id = .help, .key = "?", .label = "Help", .compact = "", .priority = 1 },
+        .{ .id = .quit, .key = "Esc", .label = "Quit", .priority = 2 },
+    };
+    const options = ui.hints.BarOptions{ .trailing = 2, .keep_gap = true };
+    const min_cols = 24;
+    const max_cols = 120;
+    var grid = try ui.Grid.init(a, max_cols, 1);
+    defer grid.deinit();
+    var bar = Bar{};
+    for (min_cols..max_cols + 1) |cols| {
+        const c = grid.canvas().view(.{ .w = cols, .h = 1 });
+        const plan = try bar.draw(c, &actions, options);
+        for (actions, plan.placements(), 0..) |action, *slot, i| {
+            const target = bar.bounds(action.id.?);
+            if (slot.bounds.w == 0) {
+                if (target != null) return error.HiddenShortcut;
+            } else if (!std.meta.eql(target orelse return error.MissingShortcut, slot.bounds) or
+                plan.hit(slot.bounds.x, slot.bounds.y) != i) return error.MisplacedShortcut;
+        }
+    }
+    var samples: [17]u64 = undefined;
+    var timer = try std.time.Timer.start();
+    for (&samples) |*ns| {
+        timer.reset();
+        for (min_cols..max_cols + 1) |cols| {
+            const c = grid.canvas().view(.{ .w = cols, .h = 1 });
+            _ = try bar.draw(c, &actions, options);
+        }
+        ns.* = timer.read() / (max_cols - min_cols + 1);
+    }
+    std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "hints   {d} shortcuts  {d}..{d} columns  median of {d} sweeps  {d} ns/bar with pointer targets\n",
+        .{ actions.len, min_cols, max_cols, samples.len, samples[samples.len / 2] },
+    );
 }
 
 // The caret is at the right edge. Unchanged frames still draw all visible
