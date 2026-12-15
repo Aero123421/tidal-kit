@@ -34,6 +34,18 @@ class NativeStarters(unittest.TestCase):
                     "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR"):
             self.env.pop(key, None)
 
+    def test_creation_message_with_legacy_pipe_encoding(self):
+        # On Windows a child writing to a pipe can inherit a legacy code page.
+        for mode in ([], ["--library"]):
+            dest = self.work / ("東京 library" if mode else "東京 app")
+            result = subprocess.run(
+                [sys.executable, ROOT / "tools/new.py", "python", dest, "--prefix", PREFIX, *mode],
+                cwd=self.work, env=dict(self.env, PYTHONIOENCODING="cp1252"),
+                capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(str(dest), result.stdout.decode("utf-8"))
+            self.assertTrue((dest / "README.md").is_file())
+
     def generate(self, language, dest, *args, reject=False):
         # Default runs exercise SDK discovery. A source-only run selects
         # one build, except for tests that deliberately pass another path.

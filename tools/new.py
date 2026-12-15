@@ -536,4 +536,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # A Windows pipe can default to a legacy code page even for a Unicode
+    # directory. Reporting the path must not fail after creating the project.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     main()
