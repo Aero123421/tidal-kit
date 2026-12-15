@@ -9,7 +9,7 @@ license: MIT
 ## Locate the app and the matching SDK
 
 1. Identify the action, data source, cancel behavior and what the caller receives. Check the app's existing tests and an example invocation. Keep its language, package manager and terminal ownership. For a new app with no stated language preference, start with Zig.
-2. Follow the manifest or imports to the actual dependency. Look for `.tidal` in `build.zig.zon`, a Cargo path, a Go replacement, `sdk/include/tidal.h`, the `tidal` Python package or `tidal-kit` in `package.json`. These recipes target 2.0.0. Use the headers, runtime and bindings from the same build. ABI 1 alone does not guarantee that a particular function exists.
+2. Follow the manifest or imports to the actual dependency. Look for `.tidal` in `build.zig.zon`, a Cargo path, a Go replacement, `sdk/include/tidal.h`, the `tidal` Python package or `tidal-kit` in `package.json`. Start from the installed version. The sections marked “current checkout” use APIs added after 2.0.0. Check for each API in the local binding before using it. Use the headers, runtime and bindings from the same build. ABI 1 alone does not guarantee that a particular function exists.
 3. The skill folder contains guidance. Resolve SDK paths from the app or a supplied checkout. A generated Zig app uses `vendor/tidal`. The Zig source bundle includes `src/` and Zig examples. The full SDK also has `docs/README.md`, binding guides and `tests/`. With Node.js 20+ at its root, try `node tools/help.mjs --json go TextArea` for paths and line numbers or `--print` for the matching section. Read the referenced implementation before relying on a signature.
 4. Work on the app and its tests. Keep the dependency intact unless the task includes an SDK change. Use local fixtures. If the SDK is missing, identify what is needed and ask for its location. Check publication status before suggesting registry installation.
 
@@ -39,7 +39,7 @@ For a new app set `SDK` to an absolute path containing `src/root.zig` and `start
 The default is `counter`. After `"$APP"` in the generator command you can add `--template projects` for search and confirmation, `--template compose` for drafts or `--template jobs` for virtual rows. Edit `main.zig` and its tests. Build again, then run `zig build run` in an interactive terminal. Preserve existing files on generator failure.
 
 - Import `const ui = @import("tidal");`. Pass durable model state by pointer to `ui.run`. Reserve `.terminal.standalone` for an app that owns the process and terminal. Match the public `event` and `draw` signatures in `starter/main.zig`. Return `.ignore`, `.redraw` or `.quit`. Keep rendering separate from committing an action.
-- For a fixed picker keep `ui.Picker.Storage` in place and labels alive and immutable. For clipboard lines ending in CR, LF or CRLF, see `Picker.initLinePrompt`. On `.chosen` map the original index to a stable ID before returning. Index zero is valid. Leave the result empty on `.cancelled`. Redraw after `.changed` and `.rejected`. A separate submit button must check `picker.rejected` and `picker.paste.active` even before it redraws.
+- For a fixed picker keep `ui.Picker.Storage` in place and labels alive and immutable. For clipboard lines ending in CR, LF or CRLF, see `Picker.initLinePrompt`. On `.chosen` map the original index to a stable ID before returning. Index zero is valid. Leave the result empty on `.cancelled`. Redraw after `.changed` and `.rejected`. In 2.0.0 check `picker.rejected` and `picker.paste.active` even before a separate button redraws. For newer checkouts see the action checks below.
 - For multiline input try `var body = try ui.TextArea.init(allocator, "", 65536);` and `defer body.deinit();`. Use `V.textArea(.body)` in a typed form or follow `examples/compose.zig`. Keep Enter for line breaks and choose an explicit submit key. Check overlong paste, undo, cursor visibility and an edit that wraps at a wide character.
 - For large datasets keep rows and stable IDs in the app. Paint the visible range of `ui.VirtualList`. Reconcile identity after filtering and sorting. For streaming input see `examples/stream.zig`. For a patch see `examples/changes.zig`. Keep the patch and source bytes at stable addresses, preserve `selectedRow()` across layout changes and test 71 and 72 columns.
 
@@ -60,15 +60,29 @@ test "filtered choices retain the original index" {
 }
 ```
 
+## Check the action at the time of input
+
+These checks use the current checkout. Look up the host spelling in the indicated guide. A paste, two keystrokes and a click can arrive before the next draw. Check the model again in the action handler, even when a button still looks enabled.
+
+| Action | What to check | Regression to exercise |
+| --- | --- | --- |
+| Accept a picker | See `docs/CHOOSE.md`. Use `picker.confirmation()` in Zig for eligibility and the reason. Route Enter through the picker. A multi-picker can return checked rows hidden by the filter. | Show one row, move to another with the same label and press Enter before repaint. Confirm the stable ID after repaint. |
+| Send a draft | See `docs/TEXTAREA.md`. Use `draft.submission()` in Zig. An empty string is valid. A blocked result keeps the editor open. Require an explicit choice to keep previous text after a rejected edit. | Paste more than the byte limit and send in the same input batch. Check that stdout remains empty. |
+| Export a table row | See `docs/DATA-GRID.md` and `examples/sheet_view.zig`. Call `setRows` after reordering, even if the count stays the same. Resolve the intended ID and check `grid.cursorBounds()` in Zig. If absent, repaint and require a new Enter. | Move to an offscreen cell, press Enter immediately, then resize and retry. Replace the records and interrupt a paint. No stale row may be exported. |
+
 ## Design the screen around the action
 
-- In a Zig 0.14.1 checkout that exports `ui.design.System` and `ui.workspace`, see `docs/DESIGN.md` and `examples/files.zig`. These extensions postdate 2.0.0. Share a system between `ui.view.UI` and custom painters. Patch a named part, keep selection visible when focus moves and use the same layout for drawing and hit testing.
-- For a shortcut bar, start with one text row. Check for `docs/HINT_BARS.md` and the matching host API in the checkout. The 2.0.0 archives have only one-row hints. Keep Help reachable, align it with `trailing` and use `reserve` for toggles so neighboring keys stay still. Make only unambiguous commands clickable. Let the focused field handle typing. Reuse the painted placements for input and fire on a matching release. Test drag-out, focus loss and resize during a press. If using pixel type, verify the text path with translated labels.
+- In the current checkout, start with the language table in `docs/DESIGN.md`. Share a design system across controls and custom painters. In Zig, pass one `ui.design.System` to `ui.view.UI` and the `ui.workspace` functions. Patch a named part, keep selection visible when focus moves and use the same measured bounds for drawing and hit testing.
+- For a shortcut bar, start with one text row. Check for `docs/HINT_BARS.md` and the matching host API in the checkout. The 2.0.0 archives have only one-row hints. Keep Help reachable, align it with `trailing` and use `reserve` for toggles so neighboring keys stay still. Make only unambiguous commands clickable. Let the focused field handle typing. Reuse the painted placements for input and fire on a matching release. Test drag-out, focus loss and resize during a press. For pixel text, verify the cell fallback with translated labels. In the current checkout, use the same actions for the full scrollable guide and the one-line bar. In a search field keep `?` available as text and open Help with F1. See `examples/files.zig`.
 - Give the main task the largest pane. Use real records and clear labels. Keep units, error locations and recovery actions visible. Drop secondary controls before truncating the primary action. Test both sides of each layout breakpoint and a resize back to the original size.
 - Recompute rectangles on each draw. Use local Canvas coordinates for painting and absolute bounds for routing. Clip at pane boundaries. Measure terminal cells, including wide characters. Use `ui.layout.arrange` for priorities, `ui.hints` for a footer and `examples/scroll_form.zig` for focus that must scroll into view.
 - Assign stable IDs in `ui.view.UI` or `ui.scene.Scene`. Route input against the last drawn targets. Invalidate old targets when their meaning changes. Cancel capture when a dialog opens or a drag becomes invalid. Verify press inside, release outside, resize mid-press, focus loss and two events arriving before the next draw.
 - Pair color with a word, symbol or position. Test monochrome, indexed color, reduced motion and keyboard-only use. Set the text cursor for IME input. Use `docs/ACCESSIBILITY.md` and `docs/IME.md`. Avoid timers for static views. Request frames only while an animation is active.
 - Keep labels, controls and editable text in cells. For graphics, measure the destination before allocating a raster. Map input through the pane's actual fit and crop. Redraw cached layers after data, size or theme changes. Keep a useful cell fallback. See `examples/inspect_view.zig` for zoom, `examples/plot_paint.zig` for axes and `docs/PANES.md` for the lifetime of image buffers. Opt into SIXEL only with the right cell dimensions.
+
+### When a dialog opens another dialog
+
+In the current checkout, see `docs/DIALOGS.md` and `docs/PREFERENCES.md`. Use a stable nonzero ID for each layer. Send input only to the top one. Restore focus to its opener on close. Try `examples/preferences.zig` with a piped profile. At 24×6, open Review, move to Print, then open Help. Shrink to 23×5, press Enter and restore the window. Help must remain open and stdout must stay empty. Close Help and check that Print is still selected.
 
 ## Choose the host integration
 
