@@ -1737,6 +1737,29 @@ uint32_t tidal_frame_info(const tidal_ctx *ctx, tidal_frame *out);
  * outside a prepared draw or for invalid fps. No effect on TICK or WAKE.
  * Call again from that draw only while something is still moving. */
 uint32_t tidal_request_frame(tidal_ctx *ctx, uint32_t fps);
+
+/* Native manual clock. Most C programs should use tidal_test_screen in
+ * tidal_app.h. These five calls also support hosts with their own runner.
+ * Same sizes and flags as an app, no TTY or environment reads. Uses RGB,
+ * the cell fallback for images and at most inline_rows rows when nonzero.
+ * Destroy with tidal_destroy. Never pass this context to a live session.
+ *
+ * Filter decoded event words with dispatch before calling your handler.
+ * EVENT delivers, IDLE filters and DONE ends the run. Advance once per
+ * turn, calling your tick handler only for TICK. Pass reduced_motion as
+ * 0 or 1. Begin a draw with redraw=1 if any handler requested a redraw.
+ * IDLE skips the draw. DRAW opens a scope for frame_info and request_frame.
+ * Always end that scope, passing commit=1 for success or 0 to cancel.
+ * Returns the ANSI byte count in tidal_output (0 on cancel). Resize with
+ * tidal_resize outside a draw, clamping to the inline limit yourself.
+ * Invalid calls return UINT32_MAX, or NULL from create. */
+tidal_ctx *tidal_test_create(uint32_t width, uint32_t height, uint32_t mouse,
+                             uint32_t tick_ms, uint32_t flags, uint32_t inline_rows);
+uint32_t tidal_test_dispatch(tidal_ctx *ctx, const uint32_t words[6]);
+uint32_t tidal_test_advance(tidal_ctx *ctx, uint32_t elapsed_ms, uint32_t reduced_motion);
+uint32_t tidal_test_begin_draw(tidal_ctx *ctx, uint32_t redraw);
+uint32_t tidal_test_end_draw(tidal_ctx *ctx, uint32_t commit);
+
 uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
 /* One-way cancellation for a live session. May be called repeatedly from
  * other threads. Signal a waker too to interrupt an input wait immediately.

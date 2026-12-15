@@ -16,7 +16,7 @@ lib=dist/$target/lib
 if [ -f zig-out/lib/libtidal.so ] || [ -f zig-out/lib/libtidal.dylib ]; then lib=zig-out/lib; fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-for client in smoke native_focus native_hint_guide split; do
+for client in smoke native_focus native_hint_guide native_test_screen split; do
     cc -std=c11 -Wall -Wextra -Werror -Iinclude "tests/$client.c" -L"$lib" -ltidal -o "$scratch/$client"
     LD_LIBRARY_PATH="$lib" DYLD_LIBRARY_PATH="$lib" "$scratch/$client"
 done

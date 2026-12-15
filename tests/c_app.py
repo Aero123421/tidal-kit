@@ -276,18 +276,38 @@ def setUpModule():
     starter.write_bytes((ROOT / "examples/counter.c").read_bytes())
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
     snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
-    counter.write_text(snippets[0])
+    # Match the example by its entry point, regardless of section order.
+    (guide_counter,) = [src for src in snippets if "tidal_run(&app, &count)" in src]
+    (guide_hover,) = [src for src in snippets if "over_handle(" in src]
+    counter.write_text(guide_counter)
     override = work / "override.c"
-    override.write_text(snippets[0].replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
+    override.write_text(guide_counter.replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
     for source in (ROOT / "examples/queue.c", ROOT / "tests/c_motion.c",
-                   probe, pointer, counter, starter, interrupt, override, standalone):
+                   ROOT / "tests/native_test_screen.c", probe, pointer, counter, starter,
+                   interrupt, override, standalone):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
-    hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
+    hover = "#include <tidal_app.h>\n" + guide_hover + "\nint main() { tidal_event e{}; return over_handle(&e); }"
     cpp = work / "hover.cpp"
     cpp.write_text(hover, encoding="utf-8")
     subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++11", *flags,
                     "-c", cpp, "-o", work / "hover.o"], check=True)
+    screen = work / "test_screen.cpp"
+    screen.write_bytes((ROOT / "tests/native_test_screen.c").read_bytes())
+    subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++11", *flags,
+                    screen, *links, "-o", work / "cpp_screen"], check=True)
+
+
+class TestScreen(unittest.TestCase):
+    def test_program_without_a_terminal(self):
+        for name in ("native_test_screen", "cpp_screen"):
+            with self.subTest(client=name):
+                result = subprocess.run([work / name], cwd=work, env=env,
+                                        start_new_session=True, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=TIMEOUT)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, b"PASS native test screen\n")
+                self.assertFalse(result.stderr)
 
 
 class Queue(TerminalTest):

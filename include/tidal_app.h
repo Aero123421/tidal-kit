@@ -132,15 +132,22 @@ static inline int tidal_no_color(void) {
 #endif
 }
 
+/* Validate the callback and image settings shared by both runners. */
+static inline int tidal_program_valid(const tidal_program *p) {
+    if (!p || !p->draw || !p->update || p->images > TIDAL_IMAGES_SIXEL) return 0;
+    if (p->mouse && p->inline_rows) return 0;
+    if (p->images >= TIDAL_IMAGES_KITTY &&
+        ((p->flags & TIDAL_CONTROLLING_TTY) || p->inline_rows)) return 0;
+    if (!p->sixel_cell_width && !p->sixel_cell_height) return 1;
+    return p->images == TIDAL_IMAGES_SIXEL &&
+           p->sixel_cell_width > 0 && p->sixel_cell_width <= 256 &&
+           p->sixel_cell_height > 0 && p->sixel_cell_height <= 256;
+}
+
 /* NULL on success, otherwise a static diagnostic. Report it after returning,
  * when the session has closed. Callbacks must return normally for cleanup. */
 static inline const char *tidal_run(const tidal_program *p, void *model) {
-    if (!p || !p->draw || !p->update || p->images > TIDAL_IMAGES_SIXEL ||
-        (p->images >= TIDAL_IMAGES_KITTY && ((p->flags & TIDAL_CONTROLLING_TTY) || p->inline_rows)) ||
-        ((p->sixel_cell_width || p->sixel_cell_height) &&
-         (p->images != TIDAL_IMAGES_SIXEL || !p->sixel_cell_width || !p->sixel_cell_height ||
-          p->sixel_cell_width > 256 || p->sixel_cell_height > 256)) ||
-        (p->mouse && p->inline_rows))
+    if (!tidal_program_valid(p))
         return "Invalid Tidal program or terminal options";
     tidal_app *app = tidal_app_open_ex(p->mouse, p->tick_ms, p->flags, p->inline_rows);
     if (!app) return "Cannot open terminal (check TTY, options and session ownership)";
@@ -205,6 +212,179 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
     tidal_destroy(ctx);
     if (!tidal_app_close(app)) return "Terminal cleanup failed";
     return error;
+}
+
+/* Test a tidal_program on one thread without opening a terminal.
+ * Initialize fresh storage and deinitialize once. Do not copy a live
+ * screen, call back into it from draw/update or retain borrowed pointers.
+ * The program is copied. The model stays caller-owned. The waker, OS
+ * signals, tty negotiation and polling are not used. Send WAKE or IDLE
+ * explicitly. All input is in cells and images use their cell fallback.
+ *
+ * The int helpers return 1 on success (including a normal quit) and 0 on
+ * invalid use, a finished screen or failure. A callback failure sets both
+ * finished and error. The fields below are read-only except reduced_motion
+ * (0 or 1). Set a color mode with tidal_set_mode before the first step. */
+typedef struct tidal_test_screen {
+    tidal_ctx *ctx;       /* Borrow for inspection. Resize through the screen. */
+    tidal_rect screen;    /* Drawable area, after any inline limit. */
+    int finished, drawn;  /* Last step actually drew, even if bytes is 0. */
+    uint32_t bytes;       /* Last step's ANSI diff. Read using tidal_output. */
+    uint32_t reduced_motion;
+    const char *error;    /* NULL or a static message. */
+
+    /* Private state. */
+    tidal_program program;
+    void *model, *parser;
+    uint32_t height, redraw;
+    int busy;
+} tidal_test_screen;
+
+static inline void tidal_test_deinit(tidal_test_screen *s) {
+    if (!s || s->busy) return;
+    free(s->parser);
+    tidal_destroy(s->ctx);
+    memset(s, 0, sizeof *s);
+}
+
+static inline int tidal_test_init(tidal_test_screen *s, const tidal_program *program,
+                                  void *model, uint32_t width, uint32_t height) {
+    if (!s) return 0;
+    memset(s, 0, sizeof *s);
+    if (!tidal_program_valid(program)) {
+        s->error = "Invalid Tidal program or terminal options";
+        return 0;
+    }
+    s->ctx = tidal_test_create(width, height, program->mouse, program->tick_ms,
+                               program->flags, program->inline_rows);
+    if (!s->ctx) {
+        s->error = "Cannot create test surface (check size and terminal options)";
+        return 0;
+    }
+    s->parser = malloc(tidal_parser_size());
+    if (!tidal_parser_reset(s->parser)) {
+        tidal_test_deinit(s);
+        s->error = "Cannot create input decoder";
+        return 0;
+    }
+    s->program = *program;
+    s->program.waker = NULL;
+    s->model = model;
+    s->height = height;
+    s->screen.w = width;
+    s->screen.h = program->inline_rows && height > program->inline_rows ? program->inline_rows : height;
+    return 1;
+}
+
+/* Callbacks share the same action contract as tidal_run. */
+static inline int tidal_test_update(tidal_test_screen *s, enum tidal_step step,
+                                    const tidal_event *event) {
+    if (!s || !s->ctx || s->busy || s->finished) return 0;
+    if (step == TIDAL_EVENT) {
+        if (!event) return 0;
+        uint32_t action = tidal_test_dispatch(s->ctx, event->words);
+        if (action == TIDAL_DONE) { s->finished = 1; return 1; }
+        if (action == TIDAL_IDLE) return 1;
+        if (action != TIDAL_EVENT) return 0;
+    } else if (event || (step != TIDAL_TICK && step != TIDAL_WAKE && step != TIDAL_IDLE)) {
+        return 0;
+    }
+    s->busy = 1;
+    enum tidal_action result = s->program.update(s->model, step, event);
+    s->busy = 0;
+    if (result == TIDAL_REDRAW) s->redraw = 1;
+    else if (result == TIDAL_QUIT) s->finished = 1;
+    else if (result != TIDAL_IGNORE) {
+        s->error = "Update callback failed";
+        s->finished = 1;
+        return 0;
+    }
+    return 1;
+}
+
+/* Pass an event from a constructor above, or feed raw terminal bytes. */
+static inline int tidal_test_send(tidal_test_screen *s, tidal_event event) {
+    return tidal_test_update(s, TIDAL_EVENT, &event);
+}
+
+static inline int tidal_test_signal(tidal_test_screen *s, enum tidal_step step) {
+    return (step == TIDAL_WAKE || step == TIDAL_IDLE) && tidal_test_update(s, step, NULL);
+}
+
+/* Drain every event produced by a single byte or an explicit timeout. */
+static inline int tidal_test_decode(tidal_test_screen *s, uint32_t action) {
+    uint32_t words[6];
+    if (!s || !s->ctx || s->busy || s->finished || action > TIDAL_TIMEOUT) return 0;
+    while (tidal_parser_step(s->parser, action, words)) {
+        if (!tidal_test_send(s, tidal_decode_event(words))) return 0;
+        if (s->finished) break;
+        action = TIDAL_DRAIN;
+    }
+    return 1;
+}
+
+/* One read. A UTF-8 scalar, escape or paste can span several reads.
+ * Event handlers run immediately. The clock and the grid do not advance. */
+static inline int tidal_test_feed(tidal_test_screen *s, const void *data, size_t len) {
+    const unsigned char *bytes = (const unsigned char *)data;
+    if (!s || !s->ctx || s->busy || s->finished || (!bytes && len)) return 0;
+    if (!len) return 1;
+    if (!tidal_parser_begin_read(s->parser, s->ctx)) return 0;
+    for (size_t i = 0; i < len && !s->finished; ++i)
+        if (!tidal_test_decode(s, bytes[i])) return 0;
+    return tidal_parser_end_read(s->parser, s->ctx) != 0;
+}
+
+/* Expire an incomplete sequence such as a standalone Esc. */
+static inline int tidal_test_timeout(tidal_test_screen *s) {
+    return tidal_test_decode(s, TIDAL_TIMEOUT);
+}
+
+static inline int tidal_test_resize(tidal_test_screen *s, uint32_t width, uint32_t height) {
+    if (!s || !s->ctx || s->busy || s->finished) return 0;
+    if (height > 8192) return 0;
+    if (width == s->screen.w && height == s->height) return 1;
+    uint32_t rows = s->program.inline_rows, ignored[6];
+    uint32_t h = rows && height > rows ? rows : height;
+    if (!tidal_resize(s->ctx, width, h)) return 0;
+    /* A change below an inline region can move the entire prompt. */
+    if (width == s->screen.w && h == s->screen.h) tidal_invalidate(s->ctx);
+    tidal_parser_step(s->parser, TIDAL_RETIRE_POINTER, ignored);
+    s->height = height;
+    s->screen.w = width;
+    s->screen.h = h;
+    s->bytes = 0;
+    s->redraw = 1;
+    return 1;
+}
+
+/* Advance the manual clock. Deliver at most one due tick and one draw.
+ * A successful turn can be idle. Read drawn before inspecting bytes. */
+static inline int tidal_test_step(tidal_test_screen *s, uint32_t elapsed_ms) {
+    if (!s || !s->ctx || s->busy || s->finished || s->reduced_motion > 1) return 0;
+    s->bytes = 0;
+    s->drawn = 0;
+    uint32_t step = tidal_test_advance(s->ctx, elapsed_ms, s->reduced_motion);
+    if (step == TIDAL_TICK) {
+        if (!tidal_test_update(s, TIDAL_TICK, NULL)) return 0;
+        if (s->finished) return 1;
+    } else if (step != TIDAL_IDLE) return 0;
+    step = tidal_test_begin_draw(s->ctx, s->redraw);
+    if (step == TIDAL_IDLE) return 1;
+    if (step != TIDAL_DRAW) return 0;
+    s->redraw = 0;
+    s->busy = 1;
+    int painted = s->program.draw(s->model, s->ctx, s->screen);
+    s->busy = 0;
+    uint32_t bytes = tidal_test_end_draw(s->ctx, painted != 0);
+    if (!painted || bytes == UINT32_MAX) {
+        s->finished = 1;
+        s->error = !painted ? "Draw callback failed" : "Cannot render test frame";
+        return 0;
+    }
+    s->drawn = 1;
+    s->bytes = bytes;
+    return 1;
 }
 
 #ifdef __cplusplus

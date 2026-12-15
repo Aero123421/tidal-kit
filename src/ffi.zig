@@ -17,6 +17,8 @@ const draw_abi = @import("abi_draw.zig");
 const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_text = 1 << 20;
 const failed = std.math.maxInt(u32);
+const test_screen = @import("test_screen_ffi.zig");
+const wasm = builtin.target.cpu.arch.isWasm();
 const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u32 };
 
 /// A widget or native router can outlive its surface. Keep its generation in
@@ -102,6 +104,7 @@ pub const Context = struct {
     frame_ticket: usize = 0,
     frame_info: FrameInfo = .{ .seconds = 0, .focused = 0, .reduced_motion = 0 },
     requested_fps: u16 = 0,
+    test_driver: if (wasm) void else ?*test_screen.Driver = if (wasm) {} else null,
     pictures: ?*images.Queue = null,
     lifetime: SurfaceLifetime = .{},
 
@@ -197,7 +200,10 @@ export fn tidal_create(w: u32, h: u32) ?*Context {
 export fn tidal_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
     ctx.lifetime.invalidate();
-    if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.changed(true, true);
+    if (!wasm) {
+        ctx.lifetime.changed(true, true);
+        if (ctx.test_driver) |driver| allocator.destroy(driver);
+    }
     if (ctx.pictures) |q| {
         q.deinit();
         allocator.destroy(q);
@@ -210,10 +216,14 @@ export fn tidal_destroy(handle: ?*Context) void {
 export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
     const ctx = handle orelse return 0;
     if (!dimensions(w, h)) return 0;
+    if (!wasm and ctx.test_driver != null and ctx.test_driver.?.drawing) return 0;
     const changed = w != ctx.renderer.grid.w or h != ctx.renderer.grid.h;
     ctx.renderer.resize(w, h) catch return 0;
     if (changed) {
         ctx.lifetime.invalidate();
+        if (!wasm) {
+            if (ctx.test_driver) |driver| driver.loop.redraw = true;
+        }
         if (ctx.pictures) |q| q.discard();
         ctx.resolve();
     }
@@ -1212,6 +1222,11 @@ comptime {
         @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });
         @export(&pickWithWaker, .{ .name = "tidal_pick_with_waker" });
         @export(&pickMany, .{ .name = "tidal_pick_many" });
+        @export(&createTestScreen, .{ .name = "tidal_test_create" });
+        @export(&test_screen.dispatch, .{ .name = "tidal_test_dispatch" });
+        @export(&test_screen.advance, .{ .name = "tidal_test_advance" });
+        @export(&test_screen.beginDraw, .{ .name = "tidal_test_begin_draw" });
+        @export(&test_screen.endDraw, .{ .name = "tidal_test_end_draw" });
         @export(&openApp, .{ .name = "tidal_app_open" });
         @export(&terminalMode, .{ .name = "tidal_terminal_mode" });
         @export(&liveSize, .{ .name = "tidal_live_size" });
@@ -1271,8 +1286,9 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
 
 const focused_input_flag: u32 = 0x80;
 
-fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) ?*Session {
-    if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
+// Keep terminal and in-memory programs on one option contract.
+fn appOptions(mouse: u32, flags: u32, inline_rows: u32) ?@import("app.zig").Options {
+    if (mouse > 1 or inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
     if (flags & ~(0xf71 | focused_input_flag) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
         0 => .off,
@@ -1281,12 +1297,7 @@ fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?
         0x800 => .one_based,
         else => return null,
     };
-    if (mouse > 1 or active_session.swap(true, .acquire)) return null;
-    const session = allocator.create(Session) catch {
-        active_session.store(false, .release);
-        return null;
-    };
-    session.* = Session.initManaged(.{
+    return .{
         .quit_on_ctrl_c = flags & 0x10 == 0,
         .focused_input = flags & focused_input_flag != 0,
         .terminal = .{
@@ -1299,7 +1310,30 @@ fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?
             .interrupt_paste = flags & 0x40 != 0,
             .inline_rows = @intCast(inline_rows),
         },
-    }, tick_ms, cancel) catch {
+    };
+}
+
+fn createTestScreen(w: u32, h: u32, mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Context {
+    const options = appOptions(mouse, flags, inline_rows) orelse return null;
+    if (h > 8192) return null;
+    const ctx = tidal_create(w, if (inline_rows == 0) h else @min(h, inline_rows)) orelse return null;
+    const driver = allocator.create(test_screen.Driver) catch {
+        tidal_destroy(ctx);
+        return null;
+    };
+    driver.* = test_screen.Driver.init(options, tick_ms);
+    ctx.test_driver = driver;
+    return ctx;
+}
+
+fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) ?*Session {
+    const options = appOptions(mouse, flags, inline_rows) orelse return null;
+    if (active_session.swap(true, .acquire)) return null;
+    const session = allocator.create(Session) catch {
+        active_session.store(false, .release);
+        return null;
+    };
+    session.* = Session.initManaged(options, tick_ms, cancel) catch {
         allocator.destroy(session);
         active_session.store(false, .release);
         return null;
@@ -1408,7 +1442,7 @@ fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) 
 fn appImagesAt(handle: ?*Session, surface: ?*Context, protocol: u32, manual: ?terminal.Size) u32 {
     const session = handle orelse return 0;
     const ctx = surface orelse return 0;
-    if (protocol > @intFromEnum(panes.Protocol.sixel) or !session.drawing(&ctx.renderer)) return 0;
+    if (ctx.test_driver != null or protocol > @intFromEnum(panes.Protocol.sixel) or !session.drawing(&ctx.renderer)) return 0;
     ctx.resolve();
     // Hosts select a color mode inside the draw callback, after this call.
     // Test the current mode in draw_rgb and present, never the previous one.
@@ -1428,6 +1462,7 @@ fn appImagesAt(handle: ?*Session, surface: ?*Context, protocol: u32, manual: ?te
 }
 
 fn frameActive(ctx: *const Context) bool {
+    if (ctx.test_driver) |driver| return driver.drawing;
     return ctx.frame_ticket != 0 and ctx.frame_ticket == draw_ticket.load(.monotonic);
 }
 
@@ -1485,6 +1520,7 @@ fn observeSurface(session: *Session, ctx: *Context) void {
 fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     const session = handle orelse return 0;
     const ctx = surface orelse return 0;
+    if (ctx.test_driver != null) return 0;
     if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
     if (ctx.pictures) |q| {
         if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
@@ -1573,6 +1609,90 @@ fn prompt(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32
         sessionFailure(session, err);
     if (closeApp(session) != 1) return failed;
     return result;
+}
+
+test "manual ABI frames do not own the terminal or share a clock" {
+    if (wasm) return;
+    const t = std.testing;
+    const ticket = draw_ticket.load(.monotonic);
+    const active = active_session.load(.acquire);
+    const a = createTestScreen(8, 3, 0, 0, 0, 2).?;
+    defer tidal_destroy(a);
+    const b = createTestScreen(8, 3, 1, 100, focused_input_flag, 0).?;
+    defer tidal_destroy(b);
+    try t.expectEqual(@as(usize, 2), a.renderer.grid.h);
+    try t.expectEqual(@as(usize, 3), b.renderer.grid.h);
+
+    try t.expectEqual(5, test_screen.advance(a, 250, 0));
+    try t.expectEqual(2, test_screen.advance(b, 100, 1));
+    try t.expectEqual(3, test_screen.beginDraw(a, 0));
+    try t.expectEqual(3, test_screen.beginDraw(b, 0));
+    var frame: FrameInfo = undefined;
+    try t.expectEqual(1, appFrameInfo(a, &frame));
+    try t.expectEqual(0.25, frame.seconds);
+    try t.expectEqual(1, requestFrame(a, 20));
+    try t.expectEqual(1, appFrameInfo(b, &frame));
+    try t.expectEqual(0.1, frame.seconds);
+    try t.expectEqual(0, requestFrame(b, 60));
+
+    // Closing or cancelling the other frame must not revoke this one.
+    try t.expectEqual(0, test_screen.endDraw(b, 0));
+    try t.expectEqual(0, appFrameInfo(b, &frame));
+    try t.expectEqual(1, appFrameInfo(a, &frame));
+    try t.expectEqual(3, test_screen.beginDraw(b, 0));
+    const bytes = test_screen.endDraw(a, 1);
+    try t.expect(bytes != failed and bytes != 0);
+    try t.expect(std.mem.startsWith(u8, tidal_output(a).?[0..bytes], "\r"));
+    try t.expect(test_screen.endDraw(b, 1) != failed);
+    try t.expectEqual(5, test_screen.advance(a, 49, 0));
+    try t.expectEqual(5, test_screen.beginDraw(a, 0));
+    try t.expectEqual(5, test_screen.advance(a, 1, 0));
+    try t.expectEqual(3, test_screen.beginDraw(a, 0));
+    try t.expectEqual(0, test_screen.endDraw(a, 1));
+    try t.expectEqual(ticket, draw_ticket.load(.monotonic));
+    try t.expectEqual(active, active_session.load(.acquire));
+}
+
+test "manual ABI rejects invalid calls without consuming a frame" {
+    if (wasm) return;
+    const t = std.testing;
+    try t.expect(createTestScreen(0, 2, 0, 0, 0, 0) == null);
+    try t.expect(createTestScreen(2, 8193, 0, 0, 0, 1) == null);
+    try t.expect(createTestScreen(2, 2, 1, 0, 0, 1) == null);
+    try t.expect(createTestScreen(2, 2, 0, 0, 0x100, 0) == null);
+    try t.expect(createTestScreen(2, 2, 1, 0, 0x600, 0) == null);
+    const ctx = createTestScreen(8, 2, 1, 0, 0, 0).?;
+    defer tidal_destroy(ctx);
+    const plain = tidal_create(8, 2).?;
+    defer tidal_destroy(plain);
+    const none = [_]u32{0} ** 6;
+    for ([_]?*Context{ null, plain }) |other| {
+        try t.expectEqual(failed, test_screen.dispatch(other, &none));
+        try t.expectEqual(failed, test_screen.advance(other, 0, 0));
+        try t.expectEqual(failed, test_screen.beginDraw(other, 1));
+        try t.expectEqual(failed, test_screen.endDraw(other, 1));
+    }
+    try t.expectEqual(failed, test_screen.endDraw(ctx, 1));
+    try t.expectEqual(failed, test_screen.advance(ctx, 999, 2));
+    try t.expectEqual(failed, test_screen.dispatch(ctx, null));
+    try t.expectEqual(failed, test_screen.dispatch(ctx, &none));
+    try t.expectEqual(failed, test_screen.beginDraw(ctx, 2));
+    try t.expectEqual(3, test_screen.beginDraw(ctx, 0));
+    var ctrl_c = eventWords(.{ .key = .{ .code = .char, .cp = 'c', .mods = .{ .ctrl = true } } });
+    for (&ctrl_c) |*v| v.* = std.mem.nativeToLittle(u32, v.*);
+    try t.expectEqual(failed, test_screen.dispatch(ctx, &ctrl_c));
+    try t.expectEqual(failed, test_screen.advance(ctx, 1000, 0));
+    try t.expectEqual(failed, test_screen.beginDraw(ctx, 0));
+    try t.expectEqual(0, tidal_resize(ctx, 4, 2));
+    try t.expectEqual(failed, test_screen.endDraw(ctx, 2));
+    var f: FrameInfo = undefined;
+    try t.expectEqual(1, appFrameInfo(ctx, &f));
+    try t.expectEqual(0.0, f.seconds);
+    try t.expectEqual(@as(usize, 8), ctx.renderer.grid.w);
+    try t.expect(test_screen.endDraw(ctx, 1) != failed);
+    try t.expectEqual(0, test_screen.dispatch(ctx, &ctrl_c));
+    try t.expectEqual(0, test_screen.advance(ctx, 50, 0));
+    try t.expectEqual(0, test_screen.beginDraw(ctx, 1));
 }
 
 test "extended ABI rejects unsupported settings without taking terminal ownership" {
