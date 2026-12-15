@@ -139,9 +139,14 @@ python3 tools/new.py rust rust-queue --template projects
 export CGO_ENABLED=1
 python3 tools/doctor.py go --template projects
 python3 tools/new.py go go-queue --template projects
-(cd go-queue && go test ./... && go run . --snapshot)
+(cd go-queue && GOWORK=off go test ./... && GOWORK=off go run . --snapshot)
 ```
 
-アプリのディレクトリで `cargo run --offline` または `go run .` を実行します。`release` と入力して Enter を押すと選択結果が出力されます。確認画面を先に開くには **Review** をクリックするか、Tab、Enter の順に押します。Esc で確認画面を閉じます。
+アプリのディレクトリで `cargo run --offline` または `GOWORK=off go run .` を実行します。`release` と入力して Enter を押すと選択結果が出力されます。確認画面を先に開くには **Review** をクリックするか、Tab、Enter の順に押します。Esc で確認画面を閉じます。
 
 どちらも `counter`（既定）、`jobs`、`compose` を選べます。`sdk/` はアプリと一緒に保存します。単独のパッケージを使う場合は[ネイティブ版の導入手順](INSTALL-NATIVE.md#choose-a-package)を参照してください。
+
+### 親のワークスペース内で試す
+
+- **Rust**　開発版で生成したアプリの `Cargo.toml` には空の `[workspace]` があります。v2.0.0 のアプリで親のワークスペースに所属していないというエラーが出たら、アプリの `Cargo.toml` の末尾にこの行を追加します。親に参加させるときは、この行を外して親の `workspace.members` にアプリのパスを追加します。
+- **Go**　上記の `GOWORK=off` はコマンドごとに親の `go.work` を無視します。開発版の Windows 用手順では `cmd.exe` の子プロセス内だけに設定します。親に参加させるには、ワークスペースのルートで `go work use ./go-queue` を実行してください。パスはアプリの場所に合わせます。以後はアプリ内で `go test ./...` と `go run .` を使えます。

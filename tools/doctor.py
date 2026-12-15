@@ -141,6 +141,19 @@ def native_files(prefix, target, *, app_header=False):
     return files
 
 
+def app_command(language, target, command):
+    """Run fixed starter commands in isolation, including after a move."""
+    if target == "windows-x64":
+        # Scope SET to the child shell. No space before && (part of the value).
+        if language == "go":
+            return f'cmd.exe /d /c "set GOWORK=off&& {command}"'
+        if "<" in command:
+            return f'cmd.exe /d /c "{command}"'
+    elif language == "go":
+        return "GOWORK=off " + command
+    return command
+
+
 def c_commands(target, template):
     archive = "sdk/lib/" + archive_names(target)[0]
 
@@ -306,7 +319,10 @@ def native(language, details, commands, host, prefix=None):
             path = Path(override)
             if not path.is_absolute() or not (path / core).is_file():
                 raise ValueError("Unset TIDAL_LIB_DIR to use the app's bundled archive.")
-            archive(path / core, target)
+            try:
+                archive(path / core, target)
+            except (ValueError, OSError) as error:
+                raise ValueError(f"{error} Unset TIDAL_LIB_DIR to use the app's bundled archive.") from error
             commands.append("Remove-Item Env:TIDAL_LIB_DIR" if sys.platform == "win32" else "unset TIDAL_LIB_DIR")
         if sys.platform == "win32":
             # rustc can locate link.exe through Visual Studio even when this
@@ -495,14 +511,12 @@ def check(language, template=None, prefix=None):
         if language in ("c", "python"):
             steps = c_commands if language == "c" else python_commands
             commands.extend(steps(host[0], template)[:-1])
+        elif language == "zig":
+            size = " 60 17" if template == "projects" else ""
+            commands.extend(["zig build test -j2", "zig build run -j2 -- --snapshot" + size])
         else:
-            commands.append({"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
-                             "go": "go test -p 2 ./..."}[language])
-            if language == "zig":
-                size = " 60 17" if template == "projects" else ""
-                commands.append("zig build run -j2 -- --snapshot" + size)
-            else:
-                commands.append(SNAPSHOT_COMMANDS[language])
+            test = "go test -p 2 ./..." if language == "go" else "cargo test --offline -j 2"
+            commands.extend(app_command(language, host[0], cmd) for cmd in (test, SNAPSHOT_COMMANDS[language]))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         status, commands = "blocked", []
         details.append(str(exc))

@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 try:
-    from doctor import (BINDING_FILES, SNAPSHOT_COMMANDS, TEMPLATES as SUPPORTED, archive_names, c_commands,
+    from doctor import (BINDING_FILES, SNAPSHOT_COMMANDS, TEMPLATES as SUPPORTED, app_command, archive_names, c_commands,
                         python_commands, require_file, starter_inputs)
     from native_artifacts import TARGETS as LIBRARIES
     from verify import STATIC_TARGETS, host
@@ -367,6 +367,8 @@ edition = "2021"
 rust-version = "1.74"
 publish = false
 
+[workspace]
+
 [dependencies]
 tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
 """
@@ -375,6 +377,9 @@ tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
         ignore = b"/target/\n"
         commands = ("cargo test --offline", SNAPSHOT_COMMANDS[lang], "cargo run --offline")
         requires = "Rust 1.74 or later with Cargo and a native linker"
+        workspace = ("The empty `[workspace]` table keeps this app independent of parent Cargo workspaces. "
+                     "To join one, remove that line and add this app to the parent's `workspace.members`.")
+        usage = "Browse the API with `cargo doc --offline --open`."
     else:
         module = read_version("bindings/go/go.mod", r"^module (\S+)$")
         files["go.mod"] = f"""module example.com/tidalapp
@@ -391,14 +396,18 @@ replace {module} => ./sdk/bindings/go
         # Keep vendor metadata and source together if Git tracks vendor/ at all.
         nested.extend(["vendor/modules.txt", f"vendor/{module}/.gitignore"])
         ignore = b"/tidalapp\n/tidalapp.exe\n"
-        commands = ("go test ./...", SNAPSHOT_COMMANDS[lang], "go run .")
+        commands = tuple(app_command(lang, target, cmd)
+                         for cmd in ("go test ./...", SNAPSHOT_COMMANDS[lang], "go run ."))
         requires = "Go 1.20 or later with cgo enabled and a C compiler"
+        workspace = ("Each command sets `GOWORK=off` for that process so this app runs independently of a parent "
+                     "`go.work`. To join the parent workspace, run `go work use .` here, "
+                     "then use plain `go test ./...` and `go run .`.")
+        usage = (f"Run `{app_command(lang, target, 'go mod vendor')}` from the app root "
+                 "to vendor the binding, header and archive. "
+                 "Repeat after upgrading or after checkout if Git ignores `vendor/`. "
+                 f"Test the copy with `{app_command(lang, target, 'go test -mod=vendor ./...')}`.")
     if target == "windows-x64":
         requires += " (MSVC x64 and Windows SDK)" if lang == "rust" else " (MinGW-w64 x64)"
-    usage = ("Browse the API with `cargo doc --offline --open`." if lang == "rust" else
-             "Run `go mod vendor` from the app root to vendor the binding, header and archive. "
-             "Repeat after upgrading or after checkout if Git ignores `vendor/`. "
-             "Test the copy with `go test -mod=vendor ./...`.")
     dependency["README.md"] = f"""# Tidal Kit {version} for {lang.title()}
 
 This dependency powers the {template.title()} app.
@@ -410,9 +419,7 @@ retain the [Inter font license](LICENSE-Inter.txt).
 """.encode()
     preview = ""
     if template == "jobs":
-        command = f"{commands[1]} --tsv < jobs.tsv"
-        if target == "windows-x64":
-            command = f'cmd.exe /d /c "{command}"'
+        command = app_command(lang, target, f"{SNAPSHOT_COMMANDS[lang]} --tsv < jobs.tsv")
         preview = ("\nTo preview your own UTF-8 rows (tab-separated ID, name and status, no header), "
                    f"run `{command}`.\n")
     setup = " If you set `TIDAL_LIB_DIR` for another SDK, unset it before building." if lang == "rust" else ""
@@ -428,6 +435,8 @@ Run the tests and print a plain preview without opening a terminal.
 
 Run `{commands[2]}` in a terminal to interact. {TEMPLATES[template]}
 {preview}
+{workspace}
+
 Edit [`{entry}`]({entry}) and its tests. Keep `sdk/` with the sources.
 It contains [Tidal Kit {version}](sdk/bindings/{lang}/README.md), a static library for `{target}` and the
 [license](sdk/LICENSE) and [notices](sdk/NOTICE). The generated project
@@ -464,7 +473,7 @@ def main():
         target = args.target or native
         if target not in STATIC_TARGETS:
             raise ValueError("This host has no native SDK. Use --target for a supported distribution.")
-        prefix = args.prefix or ROOT / "dist" / target
+        prefix = args.prefix.absolute() if args.prefix else ROOT / "dist" / target
         primary = LIBRARIES[target] if args.language == "python" else Path("lib") / archive_names(target)[0]
         if not args.prefix and target == native and not (prefix / primary).is_file():
             prefix = ROOT / "zig-out"

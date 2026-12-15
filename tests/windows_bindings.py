@@ -38,6 +38,9 @@ def check(prefix, cc):
 
     with TemporaryDirectory(prefix="Tidal clients ") as folder:
         work = Path(folder)
+        # A parent checkout may have workspaces that do not include these apps.
+        (work / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
+        (work / "go.work").write_text("go 1.20\n", encoding="utf-8")
         results = []
         for lang in ("rust", "go"):
             run(work, env, sys.executable, "-I", ROOT / "tools/new.py", lang, "generate",
@@ -49,6 +52,18 @@ def check(prefix, cc):
                 run(project, env, "cargo", "build", "--offline")
                 exe = project / "target/debug/tidal-app.exe"
             else:
+                inherited = env.copy()
+                inherited.pop("GOWORK")
+                # Exercise the actual cmd.exe wrapper from the generated README
+                # before testing the vendored module with the isolated environment.
+                readme = (project / "README.md").read_text(encoding="utf-8")
+                commands = readme.split("```sh\n", 1)[1].split("```", 1)[0].splitlines()
+                if len(commands) != 2:
+                    raise RuntimeError("Expected Go test and snapshot commands")
+                for command in commands:
+                    print(project, command, flush=True)
+                    subprocess.run(command, cwd=project, env=inherited, check=True, timeout=300,
+                                   stdin=subprocess.DEVNULL)
                 run(project, env, "go", "mod", "vendor")
                 (project / "sdk").rename(work / "moved-sdk")
                 run(project, env, "go", "test", "-mod=vendor", "./...")
@@ -59,6 +74,9 @@ def check(prefix, cc):
             results.append(run(work, env, exe, "--snapshot", capture=True))
         if not results[0] or results[0] != results[1] or b"\x1b" in results[0]:
             raise RuntimeError("Windows Rust and Go snapshots differ or contain controls")
+        if ((work / "Cargo.toml").read_text() != "[workspace]\nmembers = []\n" or
+                (work / "go.work").read_text() != "go 1.20\n"):
+            raise RuntimeError("The relocated starter changed its parent workspace")
         print("PASS Rust and Go standalone Windows starters with identical snapshots")
 
 

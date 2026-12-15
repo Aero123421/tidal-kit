@@ -207,6 +207,9 @@ class Doctor(unittest.TestCase):
         self.assertEqual(doctor.check("go")["status"], "ready")
         self.sdk("custom")
         self.assertEqual(doctor.check("rust")["commands"][0], "unset TIDAL_LIB_DIR")
+        self.write("custom/lib/" + doctor.LIB, b"stale")
+        self.blocked("rust", "Missing tidal_cell_at")
+        self.blocked("rust", "Unset TIDAL_LIB_DIR")
 
     def test_jobs(self):
         self.assertIn("examples/jobs.zig", doctor.check("zig", "jobs")["details"][-1])
@@ -220,7 +223,8 @@ class Doctor(unittest.TestCase):
             self.write("bindings/go/cmd/counter/" + name, b"fixture")
         for template in ("counter", "projects"):
             self.assertEqual(doctor.check("rust", template)["commands"][-1], "cargo run --offline -- --snapshot")
-            self.assertEqual(doctor.check("go", template)["commands"][-1], "go run . --snapshot")
+            self.assertEqual(doctor.check("go", template)["commands"][-2:],
+                             ["GOWORK=off go test -p 2 ./...", "GOWORK=off go run . --snapshot"])
 
     def test_precedence(self):
         self.sdk()
@@ -307,7 +311,11 @@ class Doctor(unittest.TestCase):
                 self.assertTrue(explicit["commands"][0].endswith(f'--prefix "{self.root / prefix}"'))
             self.go["CC"] = "zig cc -target x86_64-windows-gnu"
             self.tools.pop("ld")
-            self.assertEqual(doctor.check("go")["status"], "ready")
+            self.assertEqual(doctor.check("go")["commands"][-2:],
+                             ['cmd.exe /d /c "set GOWORK=off&& go test -p 2 ./..."',
+                              'cmd.exe /d /c "set GOWORK=off&& go run . --snapshot"'])
+            self.assertEqual(doctor.app_command("go", "windows-x64", "go run . --snapshot --tsv < jobs.tsv"),
+                             'cmd.exe /d /c "set GOWORK=off&& go run . --snapshot --tsv < jobs.tsv"')
             install(SYMBOLS[0])
             self.blocked("go", "Expected a Tidal windows-x64")
             self.write(prefix + "/lib/" + libs[0], b"!<arch>\n__imp_tidal_app_open")

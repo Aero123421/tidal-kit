@@ -291,6 +291,31 @@ class NativeStarters(unittest.TestCase):
         (repo / ".gitignore").write_text("vendor/\n", encoding="ascii")
         self.invoke(repo, "git", "check-ignore", "--no-index", "go/vendor/modules.txt")
 
+    def test_jobs_in_parent_workspaces(self):
+        parent = self.work / "parent workspace"
+        parent.mkdir()
+        manifests = {"Cargo.toml": b"[workspace]\nmembers = []\n", "go.work": b"go 1.20\n"}
+        for name, data in manifests.items():
+            (parent / name).write_bytes(data)
+        for lang in ("rust", "go"):
+            # Generate outside the workspace, then follow the README after moving.
+            fresh = self.work / lang
+            self.generate(lang, fresh, "--template", "jobs", "--prefix", PREFIX)
+            app = fresh.rename(parent / lang)
+            env = self.env.copy()
+            env.pop("GOWORK")
+            readme = (app / "README.md").read_text(encoding="utf-8")
+            commands = readme.split("```sh\n", 1)[1].split("```", 1)[0]
+            preview = subprocess.check_output(["sh", "-ec", commands], cwd=app, env=env, timeout=180)
+            self.assertIn(b"Job queue", preview)
+            (app / "jobs.tsv").write_bytes(b"ci-7\tCheck docs\trunning\n")
+            command = re.search(r"`([^`]+ --tsv < jobs.tsv)`", readme).group(1)
+            custom = subprocess.check_output(["sh", "-ec", command], cwd=app, env=env, timeout=60)
+            self.assertIn(b"Check docs", custom)
+        for name, data in manifests.items():
+            self.assertEqual((parent / name).read_bytes(), data)
+        self.assertEqual({p.name for p in parent.iterdir()}, {*manifests, "rust", "go"})
+
     def test_offline_apps(self):
         for template in ("counter", "projects", "compose", "jobs"):
             with self.subTest(template=template):

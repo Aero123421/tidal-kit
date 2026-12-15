@@ -97,6 +97,18 @@ class Library(unittest.TestCase):
             self.assertIn(f"Expected a Tidal {other} archive".encode(), result.stderr)
             self.assertFalse(dest.exists())
 
+    def test_relative_prefix_preserves_local_recovery_advice(self):
+        local = self.sdk / "zig-out"
+        shutil.copytree(self.prefix, local)
+        (self.prefix / "include/tidal.h").write_bytes(b"stale")
+        dest = self.work / "new dependency"
+        for path in (self.prefix, self.prefix.relative_to(self.work)):
+            result = self.generate("go", dest, "--prefix", path, reject=True)
+            self.assertIn(b"--prefix zig-out", result.stderr)
+            self.assertFalse(dest.exists())
+        self.generate("go", dest, "--prefix", local.relative_to(self.work))
+        self.assertEqual((dest / ARCHIVE).read_bytes(), (local / "lib" / ARCHIVE).read_bytes())
+
     def test_explicit_target_on_unsupported_host(self):
         dest = self.work / "foreign"
         script = ("import platform, runpy, sys; platform.machine = lambda: 'other'; "

@@ -51,6 +51,8 @@ python tools/doctor.py go --template projects
 
 For CI, `--json` returns `host` and `checks` keyed by language. Each entry contains `status`, `details` and `commands`. Reports can include local paths. Exit code 0 means every requested starter is ready or buildable, 1 means at least one is blocked, and 2 means invalid arguments. Require `status == "ready"` for prebuilt libraries.
 
+In this checkout, generated Rust apps have their own Cargo workspace and the printed Go commands set `GOWORK=off` for one process. See [how to join a parent workspace](STARTERS.md#try-a-starter-inside-a-parent-workspace) if you want to develop the app alongside existing modules.
+
 ## Fix a blocked result
 
 The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64, macOS 13+ on ARM64 and Windows x64. To prepare another machine’s dependency, use `tools/new.py` with `--target` and test there.

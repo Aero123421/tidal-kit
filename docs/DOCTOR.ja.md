@@ -51,6 +51,8 @@ python tools/doctor.py go --template projects
 
 CI では `--json` を使います。出力には `host` と、言語をキーに持つ `checks` があり、言語ごとに `status`、`details`、`commands` が入ります。ローカルパスを含む場合があります。終了コードは全件が `ready` または `build` なら 0、1 件でも `blocked` なら 1、引数の誤りは 2 です。ビルド済みのライブラリが必要な場合は `status == "ready"` も確認します。
 
+開発版では、生成した Rust アプリは独立した Cargo ワークスペースになります。Go のコマンドは実行中だけ `GOWORK=off` を設定します。[親のワークスペースに参加させる手順](STARTERS.ja.md#親のワークスペース内で試す)も確認できます。
+
 ## 問題の解決
 
 Rust、Go、C、Python の確認対象は実行中のホストです。Linux x64 と ARM64、macOS 13 以降の ARM64、Windows x64 に対応します。別の環境用に用意するには `tools/new.py` に `--target` を指定し、対象環境でテストします。

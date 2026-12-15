@@ -143,9 +143,14 @@ python3 tools/new.py rust rust-queue --template projects
 export CGO_ENABLED=1
 python3 tools/doctor.py go --template projects
 python3 tools/new.py go go-queue --template projects
-(cd go-queue && go test ./... && go run . --snapshot)
+(cd go-queue && GOWORK=off go test ./... && GOWORK=off go run . --snapshot)
 ```
 
-Run `cargo run --offline` or `go run .` in the app directory. Type `release` and press Enter to print the selection. To review it first, click **Review** or press Tab then Enter. Esc closes the dialog.
+Run `cargo run --offline` or `GOWORK=off go run .` in the app directory. Type `release` and press Enter to print the selection. To review it first, click **Review** or press Tab then Enter. Esc closes the dialog.
 
 Both generators also offer `counter` (default), `jobs` and `compose`. Keep `sdk/` with the app. To use a separate package, see [native installation](INSTALL-NATIVE.md#choose-a-package).
+
+### Try a starter inside a parent workspace
+
+- **Rust.** This checkout adds an empty `[workspace]` table to the app’s `Cargo.toml`. If Cargo reports that a v2.0.0 app believes it belongs to a workspace, append that line to the app manifest. To join the parent instead, remove the line and add the app path to the parent’s `workspace.members`.
+- **Go.** The commands above set `GOWORK=off` for one process at a time. The Windows commands in this checkout use a child `cmd.exe` for the same reason. To join a parent workspace, run `go work use ./go-queue` at the workspace root, adjusting the path to the app. Then use plain `go test ./...` and `go run .` in the app.
