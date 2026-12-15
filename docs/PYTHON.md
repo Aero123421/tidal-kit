@@ -104,11 +104,13 @@ if index is not None:
     print(jobs[index][0])
 ```
 
-複数選択には `jobs` と `labels` を残し、呼び出しと出力を次のように置き換えます。
+複数選択では **Tab** で項目を選び、**Enter** で確定します。この例は選んだジョブの ID を 1 行に 1 件ずつ出力します。
 
 ```python
 from tidal import pick_many
 
+jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
+labels = [label for _, label in jobs]
 indices = pick_many(
     labels,
     controlling_tty=True,
@@ -423,11 +425,15 @@ else:
 Linux と macOS で、シグナルを自分で管理する単独の CLI では、メインスレッドで次の設定を使えます。上のカウンターと同じコールバックを使い、結果の確定や出力の前に `with` を抜けて終了理由を確認します。
 
 ```python
-with App(mouse=True, handle_signals="cli") as app:
-    app.run(draw, on_event)
+from typing import Callable, Optional
+from tidal import Action, App, Event, Tidal
 
-if app.termination_signal is not None:
-    raise SystemExit(128 + app.termination_signal)
+def run_cli(draw: Callable[[Tidal], None],
+            on_event: Callable[[Event], Optional[Action]]) -> None:
+    with App(mouse=True, handle_signals="cli") as app:
+        app.run(draw, on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 ```
 
 - すべての対応環境で `handle_signals="cli"` には同梱のネイティブライブラリが必要です。貼り付けが途中で止まったときは、500 ミリ秒以上入力せずに待ち、Ctrl+C だけを押します。Windows ではコンソールの Ctrl+C キーイベントが必要です。`quit_on_ctrl_c=False` でも未完の貼り付けを破棄して終了し、`app.termination_signal` は `None` のままです。時間がかかる貼り付けでも Ctrl+C を常にデータとして受け取る場合は、既定の設定を使います。
@@ -724,16 +730,21 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
 
 スナップショットは文字だけを返します。フォーカスのある表では現在のセルを反転表示します。反転は `cell_at()` で確認できます。
 
-表示中のセルだけにポップアップを開くには、上の `with` ブロックで Enter を処理した後、`print` の前に次のコードを挿入します。同じソースからビルドしたライブラリでは、`grid.cursor_bounds` は最後に確定した配置で現在のセルが占める範囲を、表示領域に収めた絶対座標の `GridRect` で返します。端末への出力完了は確認しません。旧ライブラリでこのプロパティを読むと `NotImplementedError` になります。
+この例では **Enter** を受け取ったときに現在のセルが見えていれば、そのセルのそばに詳細を表示します。同じソースからビルドしたライブラリでは、`grid.cursor_bounds` は最後に確定した配置で現在のセルが占める範囲を、表示領域に収めた絶対座標の `GridRect` で返します。端末への出力完了は確認しません。旧ライブラリでこのプロパティを読むと `NotImplementedError` になります。
 
 ```python
-    from tidal import place_popup
+from tidal import DataGrid, KeyEvent, Tidal, place_popup
 
+jobs = ["Build", "Unit tests", "Smoke tests"]
+with DataGrid(len(jobs), [16]) as grid, Tidal(40, 6) as ui:
+    grid.draw(ui, ["Job"], lambda row, column: jobs[row])
+    effect = grid.handle(KeyEvent("enter"))
     anchor = grid.cursor_bounds
     if effect.kind == "activate" and anchor is not None:
         popup = place_popup(ui.bounds, anchor, 16, 1)
         if popup is not None:
             ui.text(popup.area.x, popup.area.y, "Job details", max_width=popup.area.width)
+    print(ui.snapshot())
 ```
 
 初回描画前でも移動キーと Enter をまとめて処理できます。未描画や画面外への移動でセルが見えない間は `None` です。描画後に `set_rows` でレコードを入れ替えた場合、キーで別のセルへ移動するか再描画すると Enter が有効になります。配置の開始後は、現在のセルが見える状態で `draw` または `grid.layout` のブロックが正常終了するまで Enter は無効です。描画失敗、非表示、画面のサイズ変更や終了でも座標は無効になり、再描画まで確定できません。

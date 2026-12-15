@@ -107,11 +107,13 @@ if index is not None:
     print(jobs[index][0])
 ```
 
-For a checklist, keep `jobs` and `labels` and replace the call and output with the following.
+For a checklist, press **Tab** to mark each job and **Enter** to confirm. This script prints one job ID per line.
 
 ```python
 from tidal import pick_many
 
+jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
+labels = [label for _, label in jobs]
 indices = pick_many(
     labels,
     controlling_tty=True,
@@ -717,11 +719,15 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. The following block uses `App`, `draw` and `on_event` from the [interactive counter](#run-an-interactive-app). They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
 
 ```python
-with App(mouse=True, handle_signals="cli") as app:
-    app.run(draw, on_event)
+from typing import Callable, Optional
+from tidal import Action, App, Event, Tidal
 
-if app.termination_signal is not None:
-    raise SystemExit(128 + app.termination_signal)
+def run_cli(draw: Callable[[Tidal], None],
+            on_event: Callable[[Event], Optional[Action]]) -> None:
+    with App(mouse=True, handle_signals="cli") as app:
+        app.run(draw, on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 ```
 
 - On all supported platforms, `handle_signals="cli"` requires the matching native library. If a bracketed paste stalls, wait at least 500 ms without input and press Ctrl+C alone. Windows requires a native Ctrl+C key event. Even with `quit_on_ctrl_c=False`, the session ends and discards the unfinished paste. This leaves `app.termination_signal` at `None`. Keep the default if every Ctrl+C during a slow paste must remain data.
@@ -1277,16 +1283,21 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
 
 The snapshot shows plain text. The active cell uses reverse video on a focused grid. Inspect `cell_at()` to test that emphasis.
 
-To open a popup only for a visible cell, add this after the Enter event inside the `with` block above, before printing. With a matching checkout, `grid.cursor_bounds` returns the current cell’s absolute, clipped `GridRect` in the last committed layout. It checks geometry only, even before terminal output. Older libraries raise `NotImplementedError` on this property.
+This example opens job details next to the current cell on **Enter** if that cell is visible. With a matching checkout, `grid.cursor_bounds` returns the current cell’s absolute, clipped `GridRect` in the last committed layout. It checks geometry only, even before terminal output. Older libraries raise `NotImplementedError` on this property.
 
 ```python
-    from tidal import place_popup
+from tidal import DataGrid, KeyEvent, Tidal, place_popup
 
+jobs = ["Build", "Unit tests", "Smoke tests"]
+with DataGrid(len(jobs), [16]) as grid, Tidal(40, 6) as ui:
+    grid.draw(ui, ["Job"], lambda row, column: jobs[row])
+    effect = grid.handle(KeyEvent("enter"))
     anchor = grid.cursor_bounds
     if effect.kind == "activate" and anchor is not None:
         popup = place_popup(ui.bounds, anchor, 16, 1)
         if popup is not None:
             ui.text(popup.area.x, popup.area.y, "Job details", max_width=popup.area.width)
+    print(ui.snapshot())
 ```
 
 Keyboard navigation and Enter work in one batch, even before the first draw. The bounds are `None` until the cell is visible, including when navigation moves it off screen. After replacing displayed rows with `set_rows`, Enter requires a keyboard move to another cell or a redraw. Once a layout starts, Enter waits for a successful draw or normal exit from `grid.layout` with a visible cell. A failed or hidden frame, resize or closed surface clears the bounds and blocks activation until then.
@@ -1748,7 +1759,9 @@ with Tidal(32, 8) as ui, PixelSurface(256, 96) as image:
 For a live rolling window, hold the displayed samples steady while `brush.dragging`. Changing the sample count or plot area cancels the preview. When dropping old samples from a fixed-length window, shift the selection too. Preserve its active end so Shift+Arrow keeps extending in the same direction.
 
 ```python
-def rebase(brush, dropped):
+from tidal import Brush
+
+def rebase(brush: Brush, dropped: int) -> None:
     selected = brush.range
     if selected is not None:
         brush.set(max(0, selected.first - dropped), max(0, selected.end - dropped),

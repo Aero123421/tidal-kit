@@ -3,6 +3,7 @@ import argparse
 from email.parser import BytesParser
 import os
 from pathlib import Path
+import re
 from shutil import copyfile
 import subprocess
 import sys
@@ -55,12 +56,26 @@ def check_examples(python, cwd):
             raise ValueError(f"Unexpected {name} preview from the installed wheel")
 
 
+def guide_examples(directory):
+    # Readers copy a single fenced block. Do not let imports or variable
+    # definitions from earlier examples leak into the type check.
+    directory.mkdir()
+    for language, path in (("en", "bindings/python/README.md"), ("ja", "docs/PYTHON.md")):
+        source = (ROOT / path).read_text(encoding="utf-8")
+        blocks = list(re.finditer(r"^```python\n(.*?)^```$", source, re.M | re.S))
+        if not blocks:
+            raise ValueError(f"No Python examples in {path}")
+        for block in blocks:
+            line = source.count("\n", 0, block.start()) + 2
+            (directory / f"{language}_line_{line}.py").write_text(block[1], encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     source.add_argument("--wheel", type=Path, help="install the exact wheel from a distribution")
-    parser.add_argument("--types", action="store_true", help="check an external consumer with mypy on Python 3.12")
+    parser.add_argument("--types", action="store_true", help="type-check an external consumer and both Python guides")
     args = parser.parse_args()
     target, shared = host()
     pixels = shared.replace("tidal.", "tidal_pixels.")
@@ -107,9 +122,12 @@ def main():
             # the checkout on the consumer's module search path.
             consumer = copyfile(ROOT / "tests/python_consumer.py", temp / "consumer.py")
             check = [sys.executable, "-m", "mypy", "--no-incremental", "--cache-dir", os.devnull,
-                     "--strict", "--python-executable", python]
-            subprocess.run([*check, consumer], cwd=temp, check=True)
-            subprocess.run([*check, "-p", "tidal.examples"], cwd=temp, check=True)
+                     "--python-executable", python]
+            subprocess.run([*check, "--strict", consumer], cwd=temp, check=True)
+            subprocess.run([*check, "--strict", "-p", "tidal.examples"], cwd=temp, check=True)
+            guide_examples(temp / "guides")
+            subprocess.run([*check, "--python-version", "3.9", "--check-untyped-defs", "guides"],
+                           cwd=temp, check=True)
             subprocess.run([python, "-I", consumer], cwd=temp, check=True)
         preview = [python, "-I", ROOT / "bindings/python/preview.py"]
         plain = subprocess.check_output(preview, cwd=temp)
