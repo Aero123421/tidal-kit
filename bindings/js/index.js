@@ -3514,8 +3514,10 @@ export class Focus {
       if (clicked && current.rowList && !listCurrent(current.rowList)) return true;
       // A diff click selects the painted side of a pair before activation.
       // Dividers and blank cells must never activate the previous selection.
-      if (clicked && current.node.painter instanceof DiffView &&
-          !current.node.painter.selectAt(event.x, event.y)) return true;
+      if (clicked && current.node.painter instanceof DiffView) {
+        if (!current.node.painter.selectAt(event.x, event.y)) return true;
+        if (o.onActivate) current.diffSelection = current.node.painter.info.selected;
+      }
       if (current.node.kind === "view" && current.node.painter.handle) {
         // Record the owner before invoking handle so even a synchronous
         // redraw can revoke or remap it. Only keep an accepted press.
@@ -3573,7 +3575,10 @@ export class Focus {
         if (current.viewport ? current.viewport.activationIndex === null : !current.rows) return true;
       }
       if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
-        if (current.node.painter instanceof DiffView && current.node.painter.info.selected === null) return true;
+        // Navigation and search update the controller immediately. Confirm
+        // only the row this frame displayed as selected or hit-tested.
+        if (current.node.painter instanceof DiffView &&
+            (current.diffSelection == null || current.diffSelection !== current.node.painter.info.selected)) return true;
         syncResult(o.onActivate(), "onActivate");
         return true;
       }
@@ -3971,6 +3976,7 @@ function paint(ctx, rec, focused) {
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");
+    if (ctx.records && painter instanceof DiffView && o.onActivate) rec.diffSelection = painter.info.selected;
     if (ctx.recording) {
       // Capture now: a later painter can reuse or destroy the controller.
       const state = inspectPickerConfirmation(painter);

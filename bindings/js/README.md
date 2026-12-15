@@ -463,7 +463,7 @@ try {
 
 `selectedRow` returns a frozen copy, or `null` for an empty patch. Use `diff.row(index)` to inspect a row without moving. The unified index and hunk index start at 0. Original line numbers start at 1, with `null` for an absent side. Headers and notes have no source line. For a replacement in split view, `diff.pairedIndex` points to the opposite row. Press **t** to switch sides and keep that side as you move down.
 
-Pass keyboard events to `diff.handle(event)`. For manual pointer routing, call `diff.selectAt(x, y)` with absolute screen coordinates after drawing. `view(diff, { id, onActivate })` handles clicks for you. Redraw after a search, including a miss. A requested split returns to unified mode below 72 cells.
+Pass keyboard events to `diff.handle(event)`. For manual pointer routing, call `diff.selectAt(x, y)` with absolute screen coordinates after drawing. `view(diff, { id, onActivate })` handles clicks for you. After a move or search, the getter updates immediately. Enter and Space activate the selection once the view has drawn that row or a click has selected it on the displayed frame. Redraw after a search, including a miss. A requested split returns to unified mode below 72 cells.
 
 Treat `path` as an untrusted patch label, and `text` as unescaped input that can include control characters. Call `diff.destroy()` when replacing a patch. The screen releases any remaining views on destruction. Compare [the same selections in seven languages](../../tests/diff_parity.py).
 

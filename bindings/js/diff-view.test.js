@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Tidal, DiffView, Focus, view, themes } from "tidal-kit";
+import { Tidal, DiffView, Focus, button, column, view, themes } from "tidal-kit";
 
 const patch = "--- a/old\n+++ b/海\0name\n@@ -10,2 +20,2 @@\n before\n-old\n+\uFEFFnew\0海\n" +
   "\\ No newline at end of file\n@@ -30 +40 @@\n-another\n+Kelvin\n";
@@ -147,6 +147,39 @@ test("composed clicks activate the correct side and ignore misses, empty views a
   focus.dispatch(key("enter"));
   focus.dispatch(click(3, 2));
   assert.deepEqual(seen, [3, 2, 2, 1]);
+});
+
+test("Enter and Space wait for the selected diff row to be drawn, including after refocus", async t => {
+  const ui = await screen(t), diff = ui.diffView(patch), focus = new Focus(), seen = [];
+  const draw = () => ui.draw(column({},
+    view(diff, { id: "patch", height: 3, onActivate() { seen.push(diff.selectedRow.index); } }),
+    button("Other", { id: "other" })), { focus });
+  draw();
+  const enter = () => focus.dispatch(key("enter"));
+  focus.dispatch(key("end"));
+  assert.equal(diff.selectedRow.index, 7);
+  assert.doesNotMatch(ui.snapshot(), /Kelvin/);
+  assert.equal(enter(), true);
+  assert.equal(focus.dispatch(key("char", " ")), true);
+  assert.deepEqual(seen, []);
+  draw();
+  enter();
+  assert.deepEqual(seen, [7]);
+  focus.dispatch(key("tab"));
+  assert.equal(focus.id, "other");
+  assert.equal(diff.find("before"), true);
+  assert.equal(diff.selectedRow.index, 1);
+  focus.focus("patch");
+  enter();
+  assert.deepEqual(seen, [7]);
+  draw();
+  enter();
+  diff.selectRow(2);
+  enter();
+  assert.deepEqual(seen, [7, 1]);
+  draw();
+  enter();
+  assert.deepEqual(seen, [7, 1, 2]);
 });
 
 test("invalid input and old modules fail only at the requested operation", async t => {
