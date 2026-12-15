@@ -28,7 +28,7 @@ NATIVE = ("c", "go", "python", "rust")
 EXCLUDE = {".git", ".zig-cache", "zig-out", "__pycache__", "node_modules", "vendor",
            "target", "dist", "sdk", ".venv", "skills"}
 SOURCES = {".zig", ".zon", ".py", ".rs", ".go", ".mod", ".c", ".h", ".toml",
-           ".js", ".mjs", ".mts", ".ts", ".json", ".css", ".txt", ".tsv", ".md", ".jsonl"}
+           ".js", ".mjs", ".mts", ".ts", ".json", ".css", ".txt", ".tsv", ".csv", ".png", ".md", ".jsonl"}
 
 
 def check_input(path, state):
@@ -162,12 +162,17 @@ class Project:
         run(command, self.path)
         return exe
 
+    def check_node_install(self):
+        # Keep an unrelated parent workspace from supplying a different SDK.
+        if not (self.path / "node_modules/tidal-kit/package.json").is_file():
+            raise ValueError("Run npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund in the app directory.")
+
     def test(self, tmp):
         lang = self.language
         if lang == "c":
             command = [self.compile_c(tmp, "test_" + Path(self.entry).stem)]
         elif lang == "python":
-            command = [*python_command(tmp), "-m", "unittest", "test_" + Path(self.entry).stem]
+            command = [*python_command(tmp), "-m", "unittest", "discover"]
         elif lang == "go":
             command = ["go", "test", "-p", "2", "./..."]
         elif lang == "rust":
@@ -175,6 +180,7 @@ class Project:
         elif lang == "zig":
             command = ["zig", "build", "test", "-j2"]
         else:
+            self.check_node_install()
             command = [shutil.which("npm") or "npm", "test", "--prefix", ".", "--workspaces=false"]
         # Some Node starters write a rendered ANSI frame as their test.
         result = run(command, self.path, env=self.environment(), capture=lang in NODE)
@@ -211,8 +217,7 @@ class Project:
             return [self.compile_c(tmp, Path(self.entry).stem)]
         if lang == "python":
             return [*python_command(tmp), self.entry]
-        if not (self.path / "node_modules/tidal-kit/package.json").is_file():
-            raise ValueError("Run npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund in the app directory.")
+        self.check_node_install()
         return ["node", "run.mjs" if lang == "ts" else self.entry]
 
     def preview(self, command, size, args):
@@ -318,38 +323,63 @@ def show_preview(path, frame, fit_bounds):
         print(f"Watching {path}  ·  Ctrl+C to stop", file=sys.stderr)
 
 
+def argument_files(directory, values):
+    """Watch standalone regular file arguments, including files created after startup."""
+    outputs = [os.fstat(fd) for fd in (1, 2)]
+    for value in values:
+        if value.startswith("-"):
+            continue
+        path = directory / value
+        try:
+            state = path.stat()
+        except OSError:
+            # This may be ordinary text, such as a label or a long search term.
+            continue
+        if stat.S_ISREG(state.st_mode) and not any(os.path.samestat(state, out) for out in outputs):
+            yield path, state.st_mtime_ns, state.st_size, state.st_ino
+
+
 def watch(project, args):
     if args.fit and not sys.stdout.isatty():
         raise ValueError("Use --fit in a terminal or --size COLS ROWS for redirected output.")
-    sources = previous_input = previous_bounds = command = None
+    def observe():
+        return (tuple(project.changes()), input_stamp(args.stdin_file),
+                tuple(argument_files(project.path, args.forwarded)),
+                terminal_size() if args.fit else args.size)
+
+    built = previous = command = None
     with ExitStack() as outputs:
         while True:
-            current = tuple(project.changes())
-            sample = input_stamp(args.stdin_file)
-            bounds = terminal_size() if args.fit else args.size
-            changed = current != sources
-            if changed or bounds != previous_bounds or sample != previous_input:
+            current = observe()
+            if current != previous:
                 # Debounce editor replacements and rapid terminal resizes.
                 time.sleep(.12)
-                if (current != tuple(project.changes()) or sample != input_stamp(args.stdin_file) or
-                        (args.fit and bounds != terminal_size())):
+                if current != observe():
                     continue
-                sources, previous_input, previous_bounds = current, sample, bounds
+                sources, _, _, bounds = current
                 size = (bounds[0], max(1, bounds[1] - 1)) if args.fit else bounds
                 try:
-                    if changed:
+                    if sources != built:
                         # Keep this build for pure resizes, including while the
                         # editor is open. A renamed output starts in a clean folder.
                         outputs.close()
                         command = None
+                        built = sources
                         folder = outputs.enter_context(tempfile.TemporaryDirectory(prefix="tidal-preview-"))
                         command = project.build(Path(folder))
                     frame = project.preview(command, size, args) if command else None
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    previous = current
                     print(f"Preview failed. {error}\nWatching for the next save.", file=sys.stderr)
                 else:
                     # An output failure cannot be repaired by saving the source.
-                    if frame is not None and (not args.fit or bounds == terminal_size()):
+                    # The app can take longer than a resize or a save. Suppress
+                    # obsolete output and retry even if bounds return to this size.
+                    if current != observe():
+                        previous = None
+                        continue
+                    previous = current
+                    if frame is not None:
                         show_preview(project.path, frame, bounds if args.fit else None)
             time.sleep(.25)
 
@@ -424,6 +454,8 @@ def main():
             if args.action in ("inspect", "bench", "dev"):
                 for arg in forwarded:
                     flag = arg.partition("=")[0]
+                    if arg in ("-h", "--help"):
+                        raise ValueError(f"Use tidal run APP -- {arg} for app help instead of a preview.")
                     if flag in ("--snapshot", "--preview"):
                         raise ValueError(f"The launcher supplies {flag}. Use --size COLS ROWS before --.")
                 args.forwarded = forwarded

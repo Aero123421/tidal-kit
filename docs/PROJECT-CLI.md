@@ -16,6 +16,8 @@ With Node.js 20+ and npm on PATH, create a file viewer. These commands use the l
 ./tidal run viewer -- README.md
 ```
 
+Add a test to the viewer as `selection.test.js` and run `./tidal test viewer`. The viewer checks its data source and runs Node’s test discovery. Python starters run `unittest discover`, so a new `test_selection.py` is picked up too. If a JS or TS project has moved, check the local installation before running the tests. The launcher refuses to use a parent project’s copy of Tidal Kit.
+
 The viewer opens **its own** README because `run` switches to the project directory. Press **End** to see the last bytes and **q** to leave. Supply a file from elsewhere with an absolute path after `--`.
 
 Now run `./tidal dev viewer` and open `viewer/main.js` in an editor. Find the call to `createViewer(stat.size,` and change `name: basename(path)` to `name: "Contents"`. Save. The preview opens the source itself, so both its name and byte count can change. Introduce a syntax error, then fix it. The next successful preview replaces the last good one. **Ctrl+C** stops the watcher.
@@ -63,6 +65,8 @@ Pass app arguments after `--` to `inspect`, `dev` or `bench`. Keep the launcher'
 ./tidal inspect notes --size 64 8 -- --filter meeting --theme light
 ./tidal bench draft --rounds 3 -- --wrap=prose
 ```
+
+Use `./tidal dev viewer -- ../data/rows.csv` to follow a file outside the app. Pass the path as its own argument. The watcher notices regular files created or replaced after startup, and discards a preview if its inputs or terminal dimensions changed during rendering. To read an app’s help, use `./tidal run APP -- --help`. The preview commands reject `-h` and `--help` so a help page cannot count as a measured frame.
 
 For an app that reads standard input, use `--stdin-file` with a regular file. Its path starts in the directory where you run the launcher. For example, try the Jobs starter with one tab-separated row.
 

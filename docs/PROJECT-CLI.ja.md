@@ -16,6 +16,8 @@ Node.js 20 以上と npm が使える環境で、ファイルビューアを作�
 ./tidal run viewer -- README.md
 ```
 
+ビューアに `selection.test.js` を追加して `./tidal test viewer` を実行してみてください。データの読み取りを検査した後、Node.js がテストを自動検出します。Python のテンプレートでは `unittest discover` が新しい `test_selection.py` も検出します。JS や TS のプロジェクトを移動したら、プロジェクト内の依存関係を確認してください。手元に SDK がない場合は、親ディレクトリに別の SDK があってもテストを中止します。
+
 `run` はアプリのディレクトリへ移動してから起動します。上の例で開くのは **viewer の README** です。**End** で末尾に移動し、**q** で終了します。ほかの場所のファイルを読むときは、`--` の後ろに絶対パスを指定できます。
 
 次に `./tidal dev viewer` を起動します。`viewer/main.js` の `createViewer(stat.size,` を探し、`name: basename(path)` を `name: "Contents"` に変更して保存してください。プレビューはソース自体を開くので、ファイル名とバイト数の両方が変わります。構文を間違えた場合も、修正して保存すれば表示が戻ります。**Ctrl+C** で監視を終了します。
@@ -63,6 +65,8 @@ JS と TS では、`new` が npm のライフサイクルスクリプトとワ�
 ./tidal inspect notes --size 64 8 -- --filter meeting --theme light
 ./tidal bench draft --rounds 3 -- --wrap=prose
 ```
+
+アプリの外にあるファイルも `./tidal dev viewer -- ../data/rows.csv` で監視できます。パスは独立した引数にします。起動後の作成や置き換えにも追従し、描画中にファイルや端末サイズが変わった場合は古い画面を破棄します。アプリのヘルプを読むときは `./tidal run APP -- --help` を使います。ヘルプを描画結果として計測しないよう、プレビューでは `-h` と `--help` を受け付けません。
 
 標準入力を読むアプリには `--stdin-file` で通常のファイルを指定します。この相対パスの起点はランチャーを実行したディレクトリです。次の例では Jobs にタブ区切りのデータを 1 行渡します。
 

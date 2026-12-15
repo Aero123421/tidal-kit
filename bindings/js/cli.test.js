@@ -117,7 +117,7 @@ test("CLI init produces an offline starter and refuses an existing path", () => 
     assert.match(readFileSync(join(project, "README.md"), "utf8"), /npm install --offline/);
     assert.match(readFileSync(join(project, ".gitignore"), "utf8"), /node_modules/);
     const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
-    assert.equal(manifest.scripts.test, "node main.js --check && node --test viewer.test.js");
+    assert.equal(manifest.scripts.test, "node main.js --check && node --test");
     linkVendor(project);
     const launch = flag => execFileSync(process.execPath, ["main.js", flag], {
       cwd: project, stdio: "pipe", encoding: "utf8",

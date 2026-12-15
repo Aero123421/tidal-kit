@@ -94,6 +94,23 @@ def exercise(language, template, default, prefix, sizes):
             replay.write_bytes(saved + b'\nthrow new Error("viewer-replay-failed");\n')
             invoke(base, "test", "moved", status=1, diagnostic=b"viewer-replay-failed")
             replay.write_bytes(saved)
+            extra = moved / "extra.test.js"
+            extra.write_text('throw new Error("additional-test-failed");', encoding="utf-8")
+            invoke(base, "test", moved, status=1, diagnostic=b"additional-test-failed")
+            extra.unlink()
+            # npm can otherwise fall back to a different SDK in the parent.
+            installed = moved / "node_modules"
+            installed.rename(base / "node_modules")
+            try:
+                for action in ("test", "inspect"):
+                    invoke(base, action, moved, status=1, diagnostic=b"npm install --prefix .")
+            finally:
+                (base / "node_modules").rename(installed)
+        if language == "python" and template == default:
+            extra = moved / "test_extra.py"
+            extra.write_text('raise AssertionError("additional-test-failed")', encoding="utf-8")
+            invoke(base, "test", moved, status=1, diagnostic=b"additional-test-failed")
+            extra.unlink()
         plain = invoke(base, "inspect", moved)
         assert plain == frame, (language, template, len(plain), len(frame), plain[-40:], frame[-40:])
         assert frame.endswith(b"\n")
@@ -142,6 +159,8 @@ def main():
             for flag in ("--preview", "--snapshot", "--snapshot=12"):
                 invoke(root, command, "--", flag, status=1, diagnostic=b"Use --size")
             invoke(root, command, "--stdin-file", root, status=1, diagnostic=b"regular file")
+            for flag in ("--help", "-h"):
+                invoke(root, command, "--", flag, status=1, diagnostic=b"tidal run")
     for language in args.languages or catalog:
         default = catalog[language]["default"]
         templates = catalog[language]["templates"] if args.all else [default]

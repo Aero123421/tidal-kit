@@ -151,7 +151,87 @@ def input_edits(app):
     print("PASS preview arguments, stdin edits, recovery, FIFO and output conflicts")
 
 
+def file_arguments(app):
+    # The input path belongs to the app. It may be missing on the first build
+    # and may refer to a sibling directory outside the source tree.
+    (app / "counter.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "print(Path(sys.argv[-1]).read_text(encoding='utf-8').strip())\n", encoding="utf-8")
+    base = app.parent
+    for name in ("路線.csv", "image.png", "../review sample.bin"):
+        sample = app / name
+        frame, errors = app / "preview.txt", app / "diagnostics.txt"
+        with frame.open("wb") as out, errors.open("wb") as err:
+            args = [*CLI, "dev", app.name, "--", name]
+            with subprocess.Popen(args, cwd=base, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as process:
+                try:
+                    until(process, errors, b"Preview failed")
+                    sample.write_bytes(b"first")
+                    until(process, frame, b"first\n")
+                    tmp = base / "replacement"
+                    tmp.write_bytes(b"later")
+                    tmp.replace(sample)
+                    until(process, frame, b"later\n")
+                    process.send_signal(signal.SIGINT)
+                    assert process.wait(timeout=5) == 130
+                    assert frame.read_bytes() == b"first\nlater\n"
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+    print("PASS create and replace app file arguments inside and outside the project")
+
+
+def interrupted_previews():
+    """Change one input during rendering, then leave the watcher idle."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+
+    with patch.object(sys, "path", [str(Path(CLI[-1]).parent / "tools"), *sys.path]):
+        import projects
+
+    for fit in (False, True):
+        args = SimpleNamespace(fit=fit, size=None, stdin_file=None, forwarded=[])
+        app = Mock(path=Path("app"))
+        source = 1
+        app.changes.side_effect = lambda: [source]
+        app.build.side_effect = lambda folder: source
+        bounds = (40, 6)
+        size = Mock(return_value=bounds)
+
+        def preview(command, area, options):
+            nonlocal source
+            assert command == source
+            assert area == ((40, 5) if fit else None)
+            if app.preview.call_count == 1:
+                if fit:
+                    # Different at presentation, back to the original size
+                    # by the next poll. Reuse the build, retry the frame.
+                    size.side_effect = [(40, 8)] + [bounds] * 32
+                else:
+                    source += 1  # An editor saved while this preview ran.
+                return "stale\n"
+            return "current\n"
+
+        app.preview.side_effect = preview
+        # Bound the watch loop even when the retry never arrives.
+        clock = Mock()
+        clock.sleep.side_effect = [None] * 8
+        with patch.object(sys.stdout, "isatty", return_value=True), \
+                patch.object(projects, "time", clock), \
+                patch.object(projects, "terminal_size", size), \
+                patch.object(projects, "show_preview") as show:
+            try:
+                projects.watch(app, args)
+            except StopIteration:
+                pass
+        show.assert_called_once_with(app.path, "current\n", bounds if fit else None)
+        assert app.build.call_count == (1 if fit else 2)
+        assert app.preview.call_count == 2
+    print("PASS save during preview and round-trip resize retry without stale frames")
+
+
 def check(prefix):
+    interrupted_previews()
     with tempfile.TemporaryDirectory(prefix="tidal watch ") as directory:
         base = Path(directory)
         invoke(base, "new", "python", "app", "--prefix", prefix)
@@ -189,6 +269,7 @@ def check(prefix):
         print("PASS redirected watch, invalid edit, atomic save, recovery and interrupt")
         helper_edits(app)
         input_edits(app)
+        file_arguments(app)
 
 
 if __name__ == "__main__":

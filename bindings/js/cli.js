@@ -192,7 +192,7 @@ async function init(args) {
     dependencies: { [pkg.name]: dependency },
   };
   if (dashboard) {
-    project.scripts.test = "node main.js --check && node --test viewer.test.js";
+    project.scripts.test = "node main.js --check && node --test";
     files.set("viewer.test.js", String.raw`import test from "node:test";
 import assert from "node:assert/strict";
 import { TestScreen } from "tidal-kit/testing";
@@ -238,7 +238,7 @@ test("End reaches the final four bytes after closing help and resizing", async t
     files.set("main.mts", await asset("typescript-starter.mts"));
     files.set("run.mjs", await asset("typescript-run.mjs"));
   } else if (embed) {
-    project.scripts.test = "node --test review.test.js";
+    project.scripts.test = "node --test";
     for (const [src, dest] of [["embed-main.js","main.js"], ["embed-app.js","review.js"], ["embed-check.js","review.test.js"]])
       files.set(dest, await asset(src));
   } else {
