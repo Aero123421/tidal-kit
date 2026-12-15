@@ -169,7 +169,7 @@ Omit the snapshot argument to try Projects in a terminal. Both languages have th
 
 Edit `src/main.rs` or `main.go`. Keep `sdk/` in your source tree. The binding directory under `sdk/bindings/` includes the static libraries, both headers and a `.gitignore` exception for each archive. Every generated project includes `skills/tidal-kit/SKILL.md`.
 
-In a generated Go app, run `go mod vendor` and `go test -mod=vendor ./...` at the app root to test a vendored build. Both headers and archives travel with the module. Refresh the vendor directory when you upgrade.
+To vendor just the generated Go app, run `GOWORK=off go mod vendor` and `GOWORK=off go test -mod=vendor ./...` at its root. To share a vendor directory across a Go 1.22+ workspace, include the app in `go.work`, run `go work vendor` from the workspace root and leave workspace mode enabled when testing. Both headers and archives travel with the module. Refresh the vendor directory when you upgrade.
 
 There are no absolute SDK paths. You can rename or move the directory. Change the initial package name `tidal-app` in Cargo or module path `example.com/tidalapp` in Go to suit your project. The generator refuses existing destinations. The parent directory must exist. A write error can leave a partial directory.
 
@@ -181,8 +181,8 @@ To prepare files for another machine, pass `--target linux-x64`, `linux-arm64`, 
 
 The generated app is a standalone project. If you place it under a workspace, decide whether it should join that workspace.
 
-- **Rust.** If Cargo reports that the package believes it is in a workspace, add the app’s relative path to `members` in the parent `[workspace]` table. To build independently, add it to that table’s `exclude` list instead. For an app at `tools/queue` relative to the workspace root, use `exclude = ["tools/queue"]` or append the path to the existing list.
-- **Go.** If a parent `go.work` omits the app, run `go work use ./tools/draft` from the workspace root, adjusting the path. To build independently, run `GOWORK=off go test ./...` and `GOWORK=off go build .` from the app directory.
+- **Rust.** To build independently, keep the app’s `[workspace]` line. If the parent includes the app through a glob such as `members = ["tools/*"]`, add its relative path to the parent’s `workspace.exclude` list. For an app at `tools/queue`, use `exclude = ["tools/queue"]` if there is no existing list. This also works with v2.0.0 apps without `[workspace]`. To join the parent, remove the app’s `[workspace]` line if present and include its path in the parent’s `workspace.members`.
+- **Go.** If a parent `go.work` omits the app, run `go work use ./tools/draft` from the workspace root, adjusting the path. To build independently, run `GOWORK=off go test ./...` and `GOWORK=off go build .` from the app directory. If two modules use different `replace` paths for the binding, one `replace` in `go.work` can select a shared copy.
 
 If `go build .` reports `error obtaining VCS status`, check that `git status`
 works in the app directory. An extracted project can inherit an incomplete

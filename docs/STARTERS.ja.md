@@ -161,5 +161,5 @@ python3 tools/new.py go go-queue --template projects
 
 ### 親のワークスペース内で試す
 
-- **Rust**　開発版で生成したアプリの `Cargo.toml` には空の `[workspace]` があります。v2.0.0 のアプリで親のワークスペースに所属していないというエラーが出たら、アプリの `Cargo.toml` の末尾にこの行を追加します。親に参加させるときは、この行を外して親の `workspace.members` にアプリのパスを追加します。
-- **Go**　上記の `GOWORK=off` はコマンドごとに親の `go.work` を無視します。開発版の Windows 用手順では `cmd.exe` の子プロセス内だけに設定します。親に参加させるには、ワークスペースのルートで `go work use ./go-queue` を実行してください。パスはアプリの場所に合わせます。以後はアプリ内で `go test ./...` と `go run .` を使えます。
+- **Rust**　アプリの `Cargo.toml` に空の `[workspace]` があります。v2.0.0 のひな形にこの行がなければ末尾に追記します。親の `members = ["tools/*"]` がアプリの `tools/queue` にも一致する場合、独立して使うには親の `workspace.exclude` に `"tools/queue"` を追加します。親に参加するには、アプリ側の `[workspace]` を削除し、親の `workspace.members` にパスが含まれるようにします。
+- **Go**　上記の `GOWORK=off` はコマンドごとに親の `go.work` を無視します。開発版の Windows 用手順では `cmd.exe` の子プロセス内だけに設定します。親に参加させるには、ワークスペースのルートで `go work use ./go-queue` を実行してください。パスはアプリの場所に合わせます。以後はアプリ内で `go test ./...` と `go run .` を使えます。複数のモジュールが `replace` で別々の SDK を指定している場合、親の `go.work` の `replace` で一つに揃えるか、引き続き `GOWORK=off` を使います。

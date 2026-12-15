@@ -24,7 +24,7 @@ go test ./...
 go run . --snapshot
 ```
 
-Remove `--snapshot` to use the terminal. To start from another template, replace `jobs` in both `--template` arguments. Edit `main.go` and `main_test.go`. Keep `sdk/` with the app, including the archive for your target. The generated module can move independently of the full SDK. To vendor it, run `go mod vendor` and `go test -mod=vendor ./...` in the app directory. The header and static archive live inside `sdk/bindings/go/` and travel with the module. The original examples live under `bindings/go/cmd/` in the full SDK. If a parent workspace excludes it, add it to `go.work` or set `GOWORK=off` for a standalone build.
+Remove `--snapshot` to use the terminal. To start from another template, replace `jobs` in both `--template` arguments. Edit `main.go` and `main_test.go`. Keep `sdk/` with the app, including the archive for your target. The generated module can move independently of the full SDK. For an app-local vendor directory, run `GOWORK=off go mod vendor` and `GOWORK=off go test -mod=vendor ./...` from the app. The header and static archive live inside `sdk/bindings/go/` and travel with the module. The original examples live under `bindings/go/cmd/` in the full SDK. Inside a parent workspace, keep `GOWORK=off` for independent builds. To join the workspace, add the app to `go.work`. To vendor the whole workspace with Go 1.22+, use `go work vendor` at its root and leave workspace mode enabled for tests.
 
 | Template | Try it | Headless preview |
 | --- | --- | --- |

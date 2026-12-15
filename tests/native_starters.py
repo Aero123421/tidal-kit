@@ -1,5 +1,6 @@
 """Relocate and test standalone C, Python, Rust and Go apps offline on Linux x64."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -328,6 +329,31 @@ class NativeStarters(unittest.TestCase):
         for name, data in manifests.items():
             self.assertEqual((parent / name).read_bytes(), data)
         self.assertEqual({p.name for p in parent.iterdir()}, {*manifests, "rust", "go"})
+
+    def test_rust_parent_matches_nested_starter(self):
+        # A parent glob can pick up the app even with its own [workspace].
+        # Exercise both options in the starter guide from each directory.
+        parent = self.work / "monorepo"
+        app = parent / "tools/queue"
+        app.parent.mkdir(parents=True)
+        self.generate("rust", app, "--template", "jobs")
+        root = parent / "Cargo.toml"
+        project = app / "Cargo.toml"
+        members = '[workspace]\nresolver = "2"\nmembers = ["tools/*"]\n'
+        root.write_text(members + 'exclude = ["tools/queue"]\n', encoding="utf-8")
+
+        def workspace(path):
+            meta = subprocess.check_output(
+                ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
+                cwd=path, env=self.env, timeout=30)
+            return Path(json.loads(meta)["workspace_root"])
+
+        self.assertEqual(workspace(parent), parent)
+        self.assertEqual(workspace(app), app)
+        project.write_text(project.read_text(encoding="utf-8").replace("[workspace]\n", ""), encoding="utf-8")
+        root.write_text(members, encoding="utf-8")
+        self.assertEqual(workspace(parent), parent)
+        self.assertEqual(workspace(app), parent)
 
     def test_offline_apps(self):
         for template in ("counter", "projects", "compose", "jobs"):

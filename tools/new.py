@@ -378,8 +378,10 @@ tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
         ignore = b"/target/\n"
         commands = ("cargo test --offline", SNAPSHOT_COMMANDS[lang], "cargo run --offline")
         requires = "Rust 1.74 or later with Cargo and a native linker"
-        workspace = ("The empty `[workspace]` table keeps this app independent of parent Cargo workspaces. "
-                     "To join one, remove that line and add this app to the parent's `workspace.members`.")
+        workspace = ("This app has its own `[workspace]` table. If a parent workspace includes this path "
+                     "through a pattern such as `members = [\"tools/*\"]`, add the app's relative path to "
+                     "the parent's `workspace.exclude` list. To join the parent, remove the app's "
+                     "`[workspace]` line and make sure the parent includes the app in `workspace.members`.")
         usage = "Browse the API with `cargo doc --offline --open`."
     else:
         module = read_version("bindings/go/go.mod", r"^module (\S+)$")
@@ -402,7 +404,9 @@ replace {module} => ./sdk/bindings/go
         requires = "Go 1.20 or later with cgo enabled and a C compiler"
         workspace = ("Each command sets `GOWORK=off` for that process so this app runs independently of a parent "
                      "`go.work`. To join the parent workspace, run `go work use .` here, "
-                     "then use plain `go test ./...` and `go run .`.")
+                     "then use plain `go test ./...` and `go run .`. If another module replaces Tidal Kit "
+                     "with a different directory, choose one shared SDK in the parent `go.work` with a "
+                     "`replace` directive or keep using `GOWORK=off`.")
         usage = (f"Run `{app_command(lang, target, 'go mod vendor')}` from the app root "
                  "to vendor the binding, header and archive. "
                  "Repeat after upgrading or after checkout if Git ignores `vendor/`. "

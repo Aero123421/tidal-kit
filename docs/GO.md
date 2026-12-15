@@ -19,7 +19,7 @@ go test ./...
 go run . --snapshot
 ```
 
-生成したアプリは常に Tidal を静的リンクするため、ビルドタグは不要です。対話操作を試すには `go run .` を実行します。`main.go` と `main_test.go` を編集し、対象環境のライブラリを含む `sdk/` も一緒に保存してください。生成後はフル SDK から切り離してビルドできます。生成先で `go mod vendor`、`go test -mod=vendor ./...` も使えます。`sdk/bindings/go/` 内のヘッダーと静的ライブラリもモジュールと一緒にコピーされます。
+生成したアプリは常に Tidal を静的リンクするため、ビルドタグは不要です。対話操作を試すには `go run .` を実行します。`main.go` と `main_test.go` を編集し、対象環境のライブラリを含む `sdk/` も一緒に保存してください。生成後はフル SDK から切り離してビルドできます。親に `go.work` があっても、アプリ単位で依存をまとめるには生成先で `GOWORK=off go mod vendor` と `GOWORK=off go test -mod=vendor ./...` を実行します。ワークスペース全体で一つの `vendor/` を使う場合は、Go 1.22 以降でアプリを `go.work` に追加し、親のルートで `go work vendor` を実行します。その場合はテストでもワークスペースを有効にします。`sdk/bindings/go/` 内のヘッダーと静的ライブラリもモジュールと一緒にコピーされます。
 
 `go build .` が `error obtaining VCS status` で止まったら、作成先で `git status` が動くか確認してください。親の Git 情報を読み取れない展開先では、リビジョン情報を省いて `go build -buildvcs=false .` でローカルビルドできます。
 
