@@ -28,7 +28,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
-           "Oklch", "IndexedColor", "indexed_color",
+           "Oklch", "IndexedColor", "indexed_color", "IndexedLine", "AnsiMatch",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "GuidePosition", "HintGuideLayout", "measure_hint_guide",
            "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
@@ -76,6 +76,7 @@ class Mode(IntEnum):
 _Library = Optional[Union[str, os.PathLike[str]]]
 _Mode = Union[Mode, int, str]
 _Text = Union[str, bytes]
+_AnsiColors = Literal["all", "foreground", "plain"]
 _Records = Iterable[dict[str, Any]]
 _Area = Union[tuple[int, int, int, int], list[int]]
 _Fit = Literal["contain", "stretch", "cover"]
@@ -503,6 +504,13 @@ def _measure_image_api(lib: C.CDLL) -> _Native:
     u, p = C.c_uint32, C.c_void_p
     measure.argtypes, measure.restype = (p, u, u, u, u, p), u
     return measure
+
+
+def _ansi_colors(colors: _AnsiColors) -> int:
+    policies = ("all", "foreground", "plain")
+    if type(colors) is not str or colors not in policies:
+        raise ValueError("Expected colors='all', 'foreground' or 'plain'")
+    return policies.index(colors)
 
 
 @lru_cache(maxsize=4)
@@ -1539,16 +1547,14 @@ class Tidal(_Owned, _Controls):
     def ansi_line(self, x: int, y: int, value: Union[str, bytes], *,
                   fg: int = _FG, bg: int = _BG, attrs: int = 0, max_width: Optional[int] = None,
                   scroll: int = 0, tab_stop: int = 4,
-                  colors: Literal["all", "foreground", "plain"] = "all") -> int:
+                  colors: _AnsiColors = "all") -> int:
         """Draw one ANSI line, returning cells drawn. Use plain for untrusted styles."""
         data = _encode(value)
-        policies = ("all", "foreground", "plain")
-        if type(colors) is not str or colors not in policies:
-            raise ValueError("Expected colors='all', 'foreground' or 'plain'")
+        policy = _ansi_colors(colors)
         limit = self.width if max_width is None else _uint(max_width)
         drawn: int = _cell_api(self._lib).tidal_ansi_line(
             self._ctx, _uint(x), _uint(y), limit, data, len(data), _rgb(fg), _rgb(bg),
-            _attrs(attrs), _uint(scroll), _uint(tab_stop, 255), policies.index(colors))
+            _attrs(attrs), _uint(scroll), _uint(tab_stop, 255), policy)
         if drawn == 0xFFFFFFFF:
             raise ValueError("Tidal rejected ANSI line")
         return drawn
@@ -1796,6 +1802,87 @@ class Canvas(_Controls):
                  bg: int = _BG) -> None:
         x, y, w, h = _clip(self.bounds, x, y, width, 1)
         self._ui.progress(x, y, w if h else 0, value, fg=fg, bg=bg)
+
+
+class AnsiMatch(NamedTuple):
+    """Half-open display columns in an IndexedLine, before scrolling."""
+    start: int
+    end: int
+
+
+class IndexedLine(_Owned):
+    """An owned ANSI line for repeated horizontal scrolling.
+
+    Accept up to 1 MiB of str or arbitrary bytes. Only the first line is
+    indexed. Keep on the creating thread and use with or close().
+    """
+    __slots__ = ("_api",)
+
+    def __init__(self, value: _Text, *, tab_stop: int = 4, library: _Library = None) -> None:
+        if hasattr(self, "_cleanup"):
+            raise RuntimeError("IndexedLine is already initialized")
+        data = _encode(value)
+        tab_stop = _uint(tab_stop, 255)
+        self._lib = _library(library)
+        try:
+            self._api = _widget_api(self._lib, "ansi_index")
+        except RuntimeError as err:
+            raise NotImplementedError("Rebuild Tidal for IndexedLine") from err
+        handle = self._api.create(data, len(data), tab_stop)
+        if not handle:
+            raise MemoryError("Cannot allocate ANSI line index")
+        self._adopt(handle, self._api.destroy)
+
+    @property
+    def width(self) -> int:
+        """Width in display cells, including expanded tabs."""
+        width: int = self._api.width(self._ctx)
+        if width == 0xFFFFFFFF:
+            raise RuntimeError("Cannot read ANSI line width")
+        return width
+
+    def find(self, query: _Text) -> Optional[AnsiMatch]:
+        """Find the first visible literal using Unicode simple case folding.
+
+        Pass up to 512 UTF-8 bytes. An empty query or a miss returns None.
+        """
+        needle = _encode(query, 512)
+        out = (C.c_uint32 * 2)()
+        result = self._api.find(self._ctx, needle, len(needle), out)
+        if result == 0xFFFFFFFF:
+            raise ValueError("Expected a valid UTF-8 query")
+        return AnsiMatch(out[0], out[1]) if result else None
+
+    def draw(self, ui: Union[Tidal, Canvas], x: int = 0, y: int = 0, *,
+             fg: int = _FG, bg: int = _BG, attrs: int = 0, max_width: Optional[int] = None,
+             scroll: int = 0, colors: _AnsiColors = "all", ellipsis: bool = False,
+             highlight: Optional[tuple[int, int]] = None, highlight_style: Optional[Style] = None) -> int:
+        """Draw in local cells and return the number written.
+
+        Pass find()'s result or a (start, end) pair in source columns. The
+        default highlight swaps the base colors and clears attributes.
+        With ellipsis=True, mark right clipping in the last visible cell.
+        """
+        self._check_screen(ui._ui if isinstance(ui, Canvas) else ui)
+        bounds = ui.bounds
+        x, y, w, h = _clip(bounds, x, y, bounds[2] if max_width is None else max_width, 1)
+        fg, bg = _rgb(fg), _rgb(bg)
+        mark = None
+        if highlight_style is not None:
+            if not isinstance(highlight_style, Style):
+                raise TypeError("Expected a Style")
+            style = _rgb(highlight_style.fg), _rgb(highlight_style.bg), _attrs(highlight_style.attrs)
+        else:
+            style = bg, fg, 0
+        if highlight is not None:
+            if not isinstance(highlight, tuple) or len(highlight) != 2:
+                raise TypeError("Expected a (start, end) pair of display columns")
+            mark = (C.c_uint32 * 5)(_uint(highlight[0]), _uint(highlight[1]), *style)
+        drawn: int = self._api.draw(ui._ctx, self._ctx, x, y, w if h else 0, fg, bg,
+                                    _attrs(attrs), _uint(scroll), _ansi_colors(colors), _flag(ellipsis), mark)
+        if drawn == 0xFFFFFFFF:
+            raise ValueError("Tidal rejected indexed ANSI line drawing")
+        return drawn
 
 
 @dataclass(frozen=True)
@@ -4153,6 +4240,12 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("event", u, p, p, p)
         return api
     bind("destroy", None, p)
+    if kind == "ansi_index":
+        bind("create", p, b, u, u)
+        bind("width", u, p)
+        bind("find", u, p, b, u, p)
+        bind("draw", u, p, p, u, u, u, u, u, u, u, u, u, p)
+        return api
     if kind == "layer":
         bind("capture", p, p, p, p)
         bind("draw", u, p, p, p, u, u, u)

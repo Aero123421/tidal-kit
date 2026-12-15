@@ -532,6 +532,27 @@ The parser skips terminal commands and hyperlink URLs, keeping the visible link 
 
 On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the grid without committing a frame. A `Cell` is an immutable copy with `text`, `width`, original RGB `fg` and `bg`, and `attrs`. A continuation column has empty text and width zero. Coordinates must be nonnegative. A position beyond the grid or under a pending high-resolution image returns `None`. The requested cursor is an in-grid `(x, y)` or `None`. Both `ui.clear()` and `ui.clear_text_cursor()` hide it.
 
+### Scroll and search a long log line
+
+Create an `IndexedLine` once per record and reuse it as you pan. It copies the first line of a string or arbitrary bytes (1 MiB total input limit). You can measure and search it without a screen. Here the match starts after a tab and crosses a color reset.
+
+```python
+from tidal import Attr, IndexedLine, Style, Tidal
+
+raw = "trace\t\x1b[31m東京\x1b[0m FAILED retry"
+with IndexedLine(raw) as line, Tidal(12, 2) as ui:
+    hit = line.find("東京 failed")
+    assert hit is not None and line.width == 25
+    line.draw(ui, colors="plain", ellipsis=True)
+    line.draw(ui.view(0, 1, 12, 1), scroll=hit.start, colors="plain",
+              highlight=hit, highlight_style=Style(0, 0xFFCC88, Attr.BOLD), ellipsis=True)
+    assert ui.snapshot().splitlines()[1] == "東京 FAILED…"
+```
+
+`find()` searches visible text with Unicode simple case folding. Tabs match spaces. Pass up to 512 UTF-8 bytes. An empty query or a miss returns `None`. The first `AnsiMatch(start, end)` gives display columns before scrolling, with `end` excluded.
+
+`draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. Use this checkout’s module and native library. Older libraries still support `ansi_line()` and raise `NotImplementedError` when constructing an index.
+
 ## Review a patch without opening a terminal
 
 Pass a unified UTF-8 patch to `DiffView`. This example searches the supplied text and prints a snapshot. It reads no files and runs no Git commands.

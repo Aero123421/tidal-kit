@@ -9,8 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import tidal
 from tidal import (
-    Action, Attr, Batch, Canvas, Cell, Decoder, Focus, FocusEvent, IndexedColor, KeyEvent,
-    Layer, Mode, MouseEvent, Oklch, PasteEvent, Picker, Region, TestScreen, TextArea, Theme,
+    Action, AnsiMatch, Attr, Batch, Canvas, Cell, Decoder, Focus, FocusEvent, IndexedColor, IndexedLine, KeyEvent,
+    Layer, Mode, MouseEvent, Oklch, PasteEvent, Picker, Region, Style, TestScreen, TextArea, Theme,
     Tidal, VirtualList, color_scale, contrast_ratio, indexed_color, ink, live_size, wrapped_height,
 )
 
@@ -656,6 +656,129 @@ class TestCells(unittest.TestCase):
             self.assertEqual(ui.cell_at(0, 0).fg, 0x00CD00)
             self.assertEqual(ui.cell_at(3, 0).fg, 0x00CD00)
             self.assertEqual(ui.cell_at(4, 0).fg, 0xCD0000)
+
+    def test_indexed_line_searches_visible_columns(self):
+        data = (b"\x1b]8;;https://hidden.test\x07" + "A\x1b[31m海\x1b[0m".encode() +
+                b"\x1b]8;;\x07\0\x1b[2JB\t" + "Σe\x1b[34m\u0301".encode() + b"\xff\nnext")
+        with IndexedLine(data) as line:
+            self.assertEqual(line.width, 11)
+            hit = line.find("a海b")
+            self.assertEqual(hit, AnsiMatch(0, 4))
+            self.assertEqual(line.find("海b".encode()), (1, 4))
+            self.assertEqual(line.find("    σ"), (4, 9))
+            self.assertEqual(line.find("\u0301"), (9, 10))
+            self.assertEqual(line.find("\ufffd"), (10, 11))
+            for missing in ("", b"\x00", "hidden", "next", "é", "2J"):
+                self.assertIsNone(line.find(missing))
+            with Tidal(11, 1) as ui:
+                self.assertEqual(line.draw(ui, colors="plain", highlight=hit), 11)
+                self.assertEqual(ui.snapshot(), "A海B    Σe\u0301\ufffd")
+                self.assertNotIn(b"hidden", ui.render())
+        self.assertEqual((hit.start, hit.end), (0, 4))
+
+    def test_indexed_pans_match_direct_ansi_styles_and_tab_expansion(self):
+        value = "\x1b[1;7;38;2;17;34;51;48;2;68;85;102m" + "x" * 8191 + "海\t\x1b[0mend"
+        with Tidal(12, 2) as ui:
+            for tab_stop in (0, 7, 255):
+                with IndexedLine(value, tab_stop=tab_stop) as line:
+                    self.assertEqual(line.width, ui.ansi_width(value, tab_stop=tab_stop))
+                    for policy in ("all", "foreground", "plain"):
+                        for scroll in (8189, 8192, 0, line.width - 3, line.width):
+                            ui.clear()
+                            opts = dict(colors=policy, fg=12, bg=34, attrs=Attr.ITALIC, scroll=scroll)
+                            width = ui.ansi_line(0, 0, value, tab_stop=tab_stop, **opts)
+                            self.assertEqual(line.draw(ui, 0, 1, **opts), width)
+                            self.assertEqual([ui.cell_at(x, 0) for x in range(12)],
+                                             [ui.cell_at(x, 1) for x in range(12)])
+
+    def test_indexed_highlight_and_ellipsis_in_local_cells(self):
+        with IndexedLine("fooA\x1b[31m海\x1b[7mBxy\x1b[0m") as line, Tidal(12, 3) as ui:
+            ui.fill(0, 0, 12, 3, "_")
+            pane = ui.view(1, 1, 10, 2).view(2, 0, 6, 1)
+            hit = line.find("a海B")
+            self.assertEqual(hit, (3, 7))
+            self.assertEqual(line.draw(pane, 1, 0, scroll=3, max_width=20, fg=12, bg=34, attrs=Attr.ITALIC,
+                                       highlight=hit, ellipsis=True), 5)
+            self.assertEqual(ui.snapshot(), "____________\n____A海B…___\n____________")
+            for x, text, width in ((4, "A", 1), (5, "海", 2), (7, "B", 1)):
+                self.assertEqual(ui.cell_at(x, 1), Cell(text, width, 34, 12, Attr(0)))
+            self.assertEqual(ui.cell_at(8, 1), Cell("…", 1, 12, 34, Attr.ITALIC))
+            style = Style(56, 78, Attr.UNDERLINE)
+            self.assertEqual(line.draw(pane, scroll=3, colors="plain", highlight=(5, 6),
+                                       highlight_style=style, ellipsis=True), 6)
+            self.assertEqual(pane.cell_at(1, 0), Cell("海", 2, *style))
+            self.assertEqual(pane.cell_at(5, 0).text, "y")  # A trailing reset alone does not clip.
+            self.assertEqual(line.draw(pane, scroll=4, max_width=1, ellipsis=True), 1)
+            self.assertEqual(pane.cell_at(0, 0).text, "…")
+            ui.render()
+            self.assertEqual(line.draw(pane, y=1), 0)
+            self.assertEqual(line.draw(pane, x=6), 0)
+            self.assertEqual(line.draw(pane, max_width=0), 0)
+            self.assertEqual(ui.render(), b"")
+
+    def test_indexed_limits_and_atomic_validation(self):
+        with IndexedLine(b"") as empty:
+            self.assertEqual(empty.width, 0)
+            self.assertIsNone(empty.find("a"))
+        with IndexedLine(b"x" * ((1 << 20) - 512) + "é".encode() * 256) as line:
+            self.assertEqual(line.find("É" * 256), (line.width - 256, line.width))
+        with self.assertRaises(ValueError):
+            IndexedLine(b"\n" + b"x" * (1 << 20))
+        with self.assertRaises(ValueError):
+            IndexedLine("x", tab_stop=256)
+        with IndexedLine("abc") as line, Tidal(4, 1) as ui:
+            for query in (b"\xff", "é" * 256 + "a", b"a" * 513):
+                with self.assertRaises(ValueError):
+                    line.find(query)
+            ui.text(0, 0, "keep")
+            ui.render()
+            for options in (dict(scroll=-1), dict(x=True), dict(y=-1), dict(max_width=-1),
+                            dict(colors="mono"), dict(ellipsis=1), dict(attrs=64), dict(fg=-1),
+                            dict(highlight=(-1, 0)), dict(highlight=(1,)), dict(highlight=(2, 1)),
+                            dict(highlight=(0, 4)), dict(highlight=(0, True)), dict(highlight_style=1),
+                            dict(highlight=(0, 1), highlight_style=Style(0, 0x1000000))):
+                with self.subTest(options=options), self.assertRaises((TypeError, ValueError)):
+                    line.draw(ui, **options)
+            self.assertEqual(ui.snapshot(), "keep")
+            self.assertEqual(ui.render(), b"")
+            self.assertEqual(line.draw(ui, highlight=(3, 3)), 3)
+
+    def test_indexed_lifetime_and_optional_library(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name.startswith("tidal_ansi_index_"):
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), Tidal(5, 1) as ui:
+            self.assertEqual(ui.ansi_line(0, 0, "abc"), 3)
+            with self.assertRaisesRegex(NotImplementedError, "IndexedLine"):
+                IndexedLine("abc")
+
+        with Tidal(4, 1) as ui:
+            with IndexedLine("abc") as line:
+                pane = ui.view(0, 0, 3, 1)
+                with self.assertRaises(TypeError):
+                    copy.copy(line)
+                with self.assertRaises(RuntimeError):
+                    line.__init__("new")
+                with ThreadPoolExecutor(1) as pool:
+                    for method in (line.close, lambda: line.width, lambda: line.find("a")):
+                        with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                            pool.submit(method).result()
+                with patch.object(line, "_lib", MagicMock(_handle=-1)), self.assertRaisesRegex(
+                        ValueError, "same native library"):
+                    line.draw(pane)
+                ui.resize(3, 1)
+                with self.assertRaisesRegex(RuntimeError, "expired"):
+                    line.draw(pane)
+                self.assertEqual(line.draw(ui), 3)
+            line.close()
+            for method in (lambda: line.width, lambda: line.find("a"), lambda: line.draw(ui)):
+                with self.assertRaisesRegex(RuntimeError, "closed"):
+                    method()
 
     def test_ansi_limits(self):
         with Tidal(2, 1) as ui:

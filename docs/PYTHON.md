@@ -310,6 +310,27 @@ with Tidal(12, 1) as ui:
 
 `Tidal` と `TestScreen` の `cell_at(x, y)` と `text_cursor` は次の差分に影響を与えません。`Cell` は変更できないコピーで、`text`、`width`、端末向けに変換する前の RGB 値 `fg` と `bg`、属性 `attrs` を持ちます。幅 2 の文字の後半は空文字で幅 0 です。座標には非負整数を指定します。画面外や高解像度画像の表示を予約した位置では `None` が返ります。カーソルの指定位置は画面内の `(x, y)`、非表示なら `None` です。`ui.clear()` と `ui.clear_text_cursor()` はどちらもカーソルを隠します。
 
+### 長いログ行を横スクロールして検索する
+
+同じ行を繰り返し描くときは、レコードごとに `IndexedLine` を一度だけ作ります。文字列または任意のバイト列（入力全体で最大 1 MiB）の先頭行をコピーし、画面がなくても幅の取得と検索ができます。次の例ではタブの後から始まり、色のリセットをまたぐ文字列を強調します。
+
+```python
+from tidal import Attr, IndexedLine, Style, Tidal
+
+raw = "trace\t\x1b[31m東京\x1b[0m FAILED retry"
+with IndexedLine(raw) as line, Tidal(12, 2) as ui:
+    hit = line.find("東京 failed")
+    assert hit is not None and line.width == 25
+    line.draw(ui, colors="plain", ellipsis=True)
+    line.draw(ui.view(0, 1, 12, 1), scroll=hit.start, colors="plain",
+              highlight=hit, highlight_style=Style(0, 0xFFCC88, Attr.BOLD), ellipsis=True)
+    assert ui.snapshot().splitlines()[1] == "東京 FAILED…"
+```
+
+`find()` はタブを空白に展開し、表示される文字だけを Unicode の単純ケースフォールディングで検索します。検索語は UTF-8 で最大 512 バイトです。検索語が空のときや一致しないときは `None`、一致したときは最初の範囲を `AnsiMatch(start, end)` で返します。位置はスクロール前の表示列で、`end` は含みません。
+
+`draw()` は描いたセル数を返します。`highlight_style` を省略すると、一致部分の文字色と背景色を基本色から入れ替え、属性を解除します。`ellipsis=True` は右端の省略を `…` で示します。このチェックアウトの Python モジュールと共有ライブラリが必要です。旧版では `ansi_line()` は使えますが、`IndexedLine` の作成時に `NotImplementedError` が発生します。
+
 ## 差分の選択行にコメントを付ける
 
 このチェックアウトの Python モジュールとライブラリでは、`DiffView.row(index)` で統一差分の 1 行を変更不可の `DiffRow` として取得できます。選択や検索の強調表示は変わりません。左右に分割して表示しても削除行と追加行には別々の番号があるので、同じパッチ内のコメントを行番号で管理できます。
