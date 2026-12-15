@@ -2998,6 +2998,7 @@ export class Focus {
   #top = 0;
   #targets = [];
   #pending = false;
+  #retired = false;
   #pendingTree;
   #stalePick = false;
   #views = false;
@@ -3077,7 +3078,7 @@ export class Focus {
     this.#history.clear();
     this.#stride = 0;
     this.#cells = new Int32Array(0);
-    this.#views = this.#pending = this.#stalePick = false;
+    this.#views = this.#pending = this.#retired = this.#stalePick = false;
     this.#pendingTree = undefined;
     this.#replaced = this.#changed = inputSequence();
     // Clear routing before invoking user callbacks. Keep ignoring the
@@ -3086,6 +3087,7 @@ export class Focus {
   }
 
   get hasViews() { return this.#views; }
+  get _needsPaint() { return this.#pending; }
   get id() { return this.#active?.node.options.id; }
   get modalId() { return this.#dialog?.node.options.id; }
 
@@ -3177,6 +3179,9 @@ export class Focus {
   invalidate(current) {
     const allow = !this.#pending || this.#pendingTree;
     this.#pending = !!(this.#dialog || this.#stride);
+    // An explicit retirement ends the old input stream. Supplying a
+    // pending tree instead allows edits to continue on the same control.
+    if (current === undefined && this.#pending) this.#retired = true;
     this.#pendingTree = allow && this.#pending && this.#active?.inputKey ? current : undefined;
     if (this.#capture?.target.release || this.#capture?.target.pointerFrame) this.#cancelPointer();
   }
@@ -3313,7 +3318,7 @@ export class Focus {
     // A terminal read can span redraws before its next report starts.
     // Earlier Tabs may move focus, but a repaint must not retarget that
     // report. Once started, even a temporary owner change invalidates it.
-    if (origin?.received < this.#replaced || origin?.start < this.#changed) {
+    if (origin && (this.#retired || origin.received < this.#replaced || origin.start < this.#changed)) {
       origin.stale = true;
       return true;
     }
@@ -3645,7 +3650,10 @@ export class Focus {
     this.#active = suspended ? undefined :
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const sameOwner = sameScope && previousLayout?.screen.deref() === ui && sameControl(prior, this.#active);
-    if (!sameOwner) this.#replaced = this.#changed = inputSequence();
+    // Include reports begun while waiting for this draw, even if the
+    // replacement reused every ID, coordinate and visible pixel.
+    if (!sameOwner || this.#retired) this.#replaced = this.#changed = inputSequence();
+    this.#retired = false;
     // Preserve the keyboard owner and its dialog history while inactive.
     if (!this.#windowFocused || blurredFrames.has(ui)) {
       if (this.#active?.inputKey) this.#active.retainCaretSpace = true;

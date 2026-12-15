@@ -2495,14 +2495,14 @@ test("an invalid UTF-8 paste cannot replace a selection or submit a changed comm
 test("a redraw between keys of one read cannot retarget pastes or submit a replacement editor", async t => {
   const { LineEditor } = await import("./line-editor.js");
   const clock = frameClock(t), paste = "\x1b[200~private\x1b[201~";
-  for (const mode of ["queued", "yield", "same-size", "same-owner"]) {
+  for (const mode of ["queued", "yield", "same-size", "retired", "same-owner"]) {
     const ui = await screen(t), host = terminal(), focus = new Focus(), submits = [], events = [];
     const original = new LineEditor(), replacement = new LineEditor();
     const send = data => host.stdin.emit("data", Buffer.from(data));
     let editor = original;
     function change() {
-      if (mode !== "same-owner") editor = replacement;
-      if (mode === "same-size") return focus.invalidate();
+      if (mode !== "same-owner" && mode !== "retired") editor = replacement;
+      if (mode === "same-size" || mode === "retired") return focus.invalidate();
       host.stdout.columns++;
       host.stdout.emit("resize");
     }
@@ -2817,6 +2817,81 @@ test("focusedInput filters before queuing typeahead for the first usable size", 
     host.stdout.emit("resize");
     await tick();
     assert.deepEqual(events, ["a", false, true, "c"]);
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+});
+
+test("explicit invalidation retires split paste input and adjacent Enter on an identical field", async t => {
+  const { LineEditor } = await import("./line-editor.js");
+  const ui = await screen(t), host = terminal(), focus = new Focus(), line = new LineEditor();
+  const tree = () => view(line, { id: "query", onSubmit() { submitted.push(line.value); } });
+  const submitted = [], send = data => host.stdin.emit("data", Buffer.from(data));
+  let redraw;
+  const session = runSession(ui, await core(), {
+    draw(grid, frame) { redraw = frame.redraw; grid.draw(tree(), { focus }); },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  try {
+    await tick();
+    for (const [head, tail] of [["\x1b[20", "0~old\x1b[201~"], ["\x1b[200~old", "\x1b[201~"]]) {
+      send(head);
+      focus.invalidate();
+      redraw();
+      await tick();
+      send(tail + "\r\n");
+      assert.equal(focus.id, "query");
+      assert.equal(line.value, "");
+      assert.deepEqual(submitted, []);
+    }
+    send("\x1b[200~fresh");
+    focus.invalidate({ ui, tree }); // Same editor during a reactive update.
+    redraw();
+    await tick();
+    send("\x1b[201~\r");
+    assert.deepEqual(submitted, ["fresh"]);
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+});
+
+test("explicit invalidation retires split presses with no change of pixels, bounds or ID", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus();
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const down = "\x1b[<0;1;1M", up = "\x1b[<0;1;1m";
+  let redraw, calls = 0;
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid, frame) {
+      redraw = frame.redraw;
+      grid.draw(button("Run", { id: "run", activateOn: "release", onActivate() { calls++; } }), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  try {
+    await tick();
+    send(down);
+    assert.equal(focus.pressedId, "run");
+    focus.invalidate();
+    assert.equal(focus.capturedId, undefined);
+    redraw();
+    await tick();
+    send(up);
+    assert.equal(calls, 0);
+    for (const pending of [false, true]) {
+      if (pending) focus.invalidate();
+      send(down.slice(0, -1));
+      if (!pending) focus.invalidate();
+      redraw();
+      await tick();
+      send("M" + up + "\r\n");
+      assert.equal(calls, 0);
+      assert.equal(focus.pressedId, undefined);
+    }
+    send(down + up);
+    assert.equal(calls, 1);
   } finally {
     host.emit("SIGTERM");
     await session;

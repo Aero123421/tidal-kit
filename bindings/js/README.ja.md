@@ -990,6 +990,46 @@ await runApp({
 });
 ```
 
+### ヘルプを閉じて元のボタンに戻る
+
+Tab、Enter で Review を開き、もう一度 Tab、Enter で Help を開きます。Esc で Help ボタンに戻り、もう一度 Esc を押すと最初の画面の Review ボタンに戻ります。Help を表示している間も外側のダイアログはツリーに残します。
+
+```js
+import { Focus, button, column, modal, runApp, stack, text } from "tidal-kit";
+
+const focus = new Focus();
+let depth = 0;
+function show(next) {
+  focus.invalidate();
+  depth = next;
+}
+
+await runApp({
+  mouse: true, focusedInput: true,
+  draw(ui, { stop }) {
+    const home = column({},
+      button("Quit", { id: "quit", onActivate: stop }),
+      button("Review", { id: "review", onActivate: () => show(1) }));
+    const actions = column({},
+      button("Cancel", { id: "cancel", onActivate: () => show(0) }),
+      button("Help", { id: "help", onActivate: () => show(2) }));
+    const help = modal({ id: "tips", width: 26, height: 5, onDismiss: () => show(1) },
+      text("Esc returns to Review"),
+      button("Close", { id: "close", onActivate: () => show(1) }));
+    const review = modal({ id: "review-dialog", width: 34, height: 9, onDismiss: () => show(0) },
+      stack({}, actions, ...(depth === 2 ? [help] : [])));
+    ui.draw(stack({}, home, ...(depth ? [review] : [])), { focus });
+  },
+  onEvent(event) { focus.dispatch(event); },
+});
+```
+
+親に属するダイアログは例のように入れ子にします。同じ階層のダイアログは別々に履歴を持ちます。特定のレビューに属する Help を同じ階層に置く場合は、`JSON.stringify([reviewInstance, helpInstance])` のように親を含む安定した ID を使い、レビューを入れ替えるときに親の ID を変えます。React の key を使う場合もダイアログの `id` を指定します。
+
+操作や文書を切り替えるときは `focus.invalidate()` を呼びます。フォーカス先は記憶しますが、描画結果が同じでも受信途中の貼り付けや左ボタン押下の通知は破棄します。`focus.dispatch` には元のイベントを渡します。進捗の更新だけなら再描画だけで十分です。`runApp` は入力後に再描画を要求します。非同期の変更後は保存しておいた `frame.redraw()` を呼んでください。
+
+### 領域と座標
+
 自作の描画関数では `const pane = ui.region(bounds)` として、`pane.text(0, 0, "処理中")` のように領域内の左上を原点に描けます。`pane.region({ x: 2 })` でさらに 2 列内側から始まる領域を作れます。`pane.x` と `pane.y` は画面上の絶対座標です。`pane.draw(tree)` の子ビューにも元の画面と絶対座標の bounds が渡るため、子の描画関数でも `ui.region(bounds)` を使ってください。`pane.inspect(tree)` と `Focus` も絶対座標を返します。全角文字が端に収まらない場合はその直前で描画を終えます。描画済みの全角文字の片側を上書きすると、領域の境界をまたぐ場合ももう片側を空白にします。
 
 `focus.bounds()` でフォーカス中の部品、`focus.bounds("save")` で指定した部品の配置を、再描画せずに取得できます。戻り値は直前の描画で表示領域内に収めた矩形のコピーで、座標は画面の左上を基準にします。非表示、無効、モーダルの対象外なら `undefined` です。部分的に隠れた部品では見えているセルだけがクリックに反応します。画面のサイズ変更や破棄の後は、フォーカス先の ID を記憶したまま、次の描画まで古い配置への操作を無視します。

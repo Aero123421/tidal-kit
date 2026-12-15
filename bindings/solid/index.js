@@ -128,7 +128,7 @@ function attach(ui, setup, { stop = noop, redraw = noop, recorder }, initialFram
           });
           publishingClock = false;
           // A deck needs its placements on every frame, including idle redraws.
-          if (dirty || focus.hasViews || paintedId !== focus.id || paintedPress !== focus.pressedId) {
+          if (dirty || focus._needsPaint || focus.hasViews || paintedId !== focus.id || paintedPress !== focus.pressedId) {
             track(() => ui.draw(sync(view(), "Solid view"), { focus, recorder }));
             paintedId = focus.id;
             paintedPress = focus.pressedId;

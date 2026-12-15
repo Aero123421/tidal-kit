@@ -779,6 +779,10 @@ test("direct focus and cancelled pointer capture repaint an otherwise idle butto
   root.draw();
   assert.ok(ui.render().length > 0);
   const { x, y } = root.focus.bounds();
+  root.focus.invalidate();
+  assert.equal(root.focus.hit(x, y), undefined);
+  root.draw();
+  assert.equal(root.focus.hit(x, y), "save");
   assert.equal(root.focus.dispatch({ type: "mouse", kind: "press", button: "left", x, y }), true);
   root.draw();
   assert.equal(root.focus.pressedId, "save");

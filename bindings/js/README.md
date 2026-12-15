@@ -673,6 +673,44 @@ await runApp({
 - `focus.hit(x, y)` returns the control ID at an absolute cell without changing focus, even during pointer capture. It returns `undefined` for covered, disabled or out-of-scope controls and while the hit map is invalidated.
 - Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `ui.draw(tree, { focus, recorder })`. For the last draw, `recorder.hit(x, y)` returns the target index at an absolute cell. `recorder.pick(x, y)` also considers decoration when there is no target. Both return `undefined` on a miss. Use `recorder.records.find(r => r.focusSuspended)` to see which control lost its space but is waiting to regain keyboard focus. For example, if Cancel no longer fits in a dialog, Enter cannot silently activate Delete. The snapshot omits captions and input values. It includes IDs, so use fixed names without sensitive data.
 
+### Return to the same button after Help
+
+Press Tab and Enter to open Review, then Tab and Enter to open Help. Esc returns to the Help button. A second Esc returns to Review on the home screen. The outer dialog stays mounted while Help is open.
+
+```js
+import { Focus, button, column, modal, runApp, stack, text } from "tidal-kit";
+
+const focus = new Focus();
+let depth = 0;
+function show(next) {
+  focus.invalidate();
+  depth = next;
+}
+
+await runApp({
+  mouse: true, focusedInput: true,
+  draw(ui, { stop }) {
+    const home = column({},
+      button("Quit", { id: "quit", onActivate: stop }),
+      button("Review", { id: "review", onActivate: () => show(1) }));
+    const actions = column({},
+      button("Cancel", { id: "cancel", onActivate: () => show(0) }),
+      button("Help", { id: "help", onActivate: () => show(2) }));
+    const help = modal({ id: "tips", width: 26, height: 5, onDismiss: () => show(1) },
+      text("Esc returns to Review"),
+      button("Close", { id: "close", onActivate: () => show(1) }));
+    const review = modal({ id: "review-dialog", width: 34, height: 9, onDismiss: () => show(0) },
+      stack({}, actions, ...(depth === 2 ? [help] : [])));
+    ui.draw(stack({}, home, ...(depth ? [review] : [])), { focus });
+  },
+  onEvent(event) { focus.dispatch(event); },
+});
+```
+
+Nest a dependent dialog inside its parent as above. Sibling dialogs keep separate histories. If Help must be a sibling and belongs to a specific review, use a stable ID such as `JSON.stringify([reviewInstance, helpInstance])`. Change the instance ID when replacing the review. In React, set the modal’s `id` even if you also use a React key.
+
+Call `focus.invalidate()` when switching actions or documents. It keeps the preferred focus but discards unfinished paste and left-press reports even if the next draw looks identical. Pass the original event to `focus.dispatch`. For ordinary status updates, just redraw. `runApp` requests a draw after input. Call the saved `frame.redraw()` after an asynchronous change.
+
 ### Align labelled inputs
 
 Save this as `name.mjs` and run `node name.mjs`. Click in the field to position the caret. Enter accepts a nonblank name and Esc cancels. Resize to see the label move above the input.

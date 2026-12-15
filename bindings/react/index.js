@@ -237,7 +237,7 @@ function attach(ui, { stop = noop, redraw = noop, recorder }) {
     check();
     // Custom views may read mutable controllers and reserve image placements
     // between overlay.begin() and overlay.prepare(), even on a clean commit.
-    if (!dirty && !focus.hasViews && paintedId === focus.id && paintedPress === focus.pressedId) return;
+    if (!dirty && !focus._needsPaint && !focus.hasViews && paintedId === focus.id && paintedPress === focus.pressedId) return;
     ui.draw(hostTree(root), { focus, recorder });
     paintedId = focus.id;
     paintedPress = focus.pressedId;

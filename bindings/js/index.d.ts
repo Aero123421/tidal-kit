@@ -531,8 +531,10 @@ export declare class Focus {
   buttonCaption(id: string): "hidden" | "partial" | "full";
   /** Detach the tree and cancel capture without clearing the screen. Reusable after a new draw. */
   reset(): void;
-  /** Suppress stale actions until draw. A synchronous, side-effect-free tree
-   * lets an unchanged, visible editor keep accepting input meanwhile. */
+  /** Suppress stale actions until draw. With no argument, discard in-flight
+   * paste and left-press reports even if the next frame reuses the same IDs.
+   * A synchronous, side-effect-free tree lets an unchanged, visible editor
+   * keep accepting input meanwhile. Request a redraw separately. */
   invalidate(current?: { ui: Tidal; tree: () => Tree }): void;
   focus(id: string): boolean;
   /** Visible neighbor in an arrow direction, without changing focus. No wrapping. */
