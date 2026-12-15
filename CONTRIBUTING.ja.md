@@ -40,11 +40,14 @@ zig build apps -Dapp=choose -Dapp=plot
 
 ```sh
 zig build test -Dtest-filter=view_input_test --summary all
+zig build test -Dtest-filter=view_layout_test -Dtest-filter=view_focus_test --summary all
 zig build test-apps -Dtest-app=files -Dtest-filter=reload --summary all
 zig build test-apps -Dtest-app=files -Dtest-app=logs --summary all
 ```
 
-`-Dtest-filter` を繰り返すと、いずれかに一致するテストが対象になります。`-Dtest-app` が対象を絞るのは `test-apps` だけです。Zig が読み込み用の無名テストを実行しても、名前付きのテストが 1 件も一致しなければ失敗します。絞り込んだテストはコンパイル結果を再利用し、実行は毎回行います。変更を提出する前には上の全体テストも実行してください。
+`-Dtest-filter` を繰り返すと、いずれかに一致するテストが対象になります。2 番目の例では配置とフォーカスの両方を確認します。型付きビューの部品は `view_controls_test`、編集は `view_editing_test`、外観は `view_style_test` で検査できます。`-Dtest-app` が対象を絞るのは `test-apps` だけです。
+
+Zig の実行件数には読み込み用の無名テストも含まれます。名前付きのテストが 1 件も一致しなければ失敗します。絞り込んだテストはコンパイル結果を再利用し、実行は毎回行います。変更を提出する前には上の全体テストも実行してください。
 
 `python3 -I tests/zig_package.py --from-source` を使うと、`dist/zig` を上書きせずに一時アーカイブから 4 種類のアプリを生成し、移動後に検証できます。ReleaseSafe での全体テストも含みます。オプションを省略した場合は、従来どおり手元の配布物と比較します。
 

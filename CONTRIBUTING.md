@@ -40,11 +40,14 @@ In this checkout, use a substring of the Zig test name or module name. Use the a
 
 ```sh
 zig build test -Dtest-filter=view_input_test --summary all
+zig build test -Dtest-filter=view_layout_test -Dtest-filter=view_focus_test --summary all
 zig build test-apps -Dtest-app=files -Dtest-filter=reload --summary all
 zig build test-apps -Dtest-app=files -Dtest-app=logs --summary all
 ```
 
-Repeat `-Dtest-filter` to include any of several substrings. `-Dtest-app` limits only the `test-apps` step. A filtered suite fails if it runs no named tests, even if Zig ran anonymous imports. Filtered test binaries run again on a warm build. Compiled code stays cached. Run the unfiltered suites above before submitting a change.
+Repeat `-Dtest-filter` to include any of several substrings. The second command checks both layout and focus. To test other parts of a typed view, use `view_controls_test`, `view_editing_test` or `view_style_test`. `-Dtest-app` limits only the `test-apps` step.
+
+Zig includes anonymous imports in the test count. A filtered suite fails if it runs no named tests. Filtered test binaries run again on a warm build. Compiled code stays cached. Run the unfiltered suites above before submitting a change.
 
 To test a starter without replacing anything in `dist/zig`, run `python3 -I tests/zig_package.py --from-source`. It builds a temporary archive, checks all four generated projects after moving them and runs the full ReleaseSafe suites. The default invocation still compares the archive with the local distribution.
 
