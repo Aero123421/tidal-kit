@@ -22,6 +22,18 @@ Now run `./tidal dev viewer` and open `viewer/main.js` in an editor. Find the ca
 
 `dev` builds and runs a fresh headless preview after a save. Selection, input and undo history start over. It watches source and common data files inside the app, skipping hidden directories, dependencies and build outputs. Redirecting its output writes a sequence of frames. Use `run` to exercise real input and [test screens](TEST-SCREEN.md) to reproduce a particular interaction.
 
+## Check a split pane
+
+Run the same app at two widths. Try **End** in the interactive viewer to test scrolling separately.
+
+```sh
+./tidal inspect viewer --size 36 8
+./tidal inspect viewer --size 96 24
+./tidal dev viewer --fit
+```
+
+`--fit` follows the terminal as you drag its edge, leaving a line for the dimensions and stop key. A resize reuses the existing build. To compare the same layout on different machines, pass `--size COLS ROWS` to `inspect`, `bench` or `dev`. All templates support 1–256 columns and 1–128 rows. Below its usable size an app may display a resize instruction or a blank cell. These limits apply to the launcher preview.
+
 ## Choose a starting point
 
 Use a fresh destination with an existing parent. Run commands at the checkout root or call the launcher by absolute path. The directory is optional for `test`, `inspect`, `dev`, `run` and `bench` when the current directory is a generated project. Only run these commands on projects you trust. They execute the project's code.
@@ -52,7 +64,7 @@ For JS and TS, `new` installs the vendored dependency offline, with lifecycle sc
 ```
 
 - Save the first output once, review it and keep it in version control. Run only the check in CI. A difference prints a unified diff on stderr and exits with status 1. Spaces at the end of a row count. Output is UTF-8 with LF line endings and a final newline. The check accepts CRLF files.
-- The JSON frame contains `language`, `entry`, `text` and the SHA-256 of the UTF-8 text. Each starter chooses its preview size. For colors or cell attributes use the [snapshot API](SNAPSHOTS.md).
+- The JSON frame contains `language`, `entry`, `size`, `text` and the SHA-256 of the UTF-8 text. A null size uses the starter’s default. For colors or cell attributes use the [snapshot API](SNAPSHOTS.md).
 - The benchmark builds once, runs one warm-up, then reports median and p95 wall time in milliseconds. Each timed launch includes starting a process, loading its runtime, writing and reading the preview, exiting and validating the text. TypeScript on older Node versions can run the compiler in each launch. A change in frame bytes stops the run. Use [performance checks](PERFORMANCE.en.md) to measure rendering or actual terminal startup separately.
 
 The launcher recognizes the generated entry point and local SDK layout. After renaming the entry point, switching dependencies or adding multiple binary targets, use the language's build tool directly. The [integration test](../tests/project_commands.py) exercises creation, relocation, tests, snapshot comparison and timing.

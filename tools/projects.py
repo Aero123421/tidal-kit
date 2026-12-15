@@ -1,5 +1,6 @@
 """Project commands for trusted Tidal Kit starters. Python 3.9+, standard library only."""
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
 from difflib import unified_diff
 import hashlib
@@ -184,13 +185,18 @@ class Project:
             raise ValueError("Run npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund in the app directory.")
         return ["node", "run.mjs" if lang == "ts" else self.entry]
 
-    def preview(self, command):
+    def preview(self, command, size):
         option = "--preview" if self.language in NODE else "--snapshot"
-        data = run([*command, option], self.path, capture=True, env=self.environment())
+        dimensions = list(map(str, size)) if size else []
+        data = run([*command, option, *dimensions], self.path, capture=True, env=self.environment())
         text = data.decode("utf-8").replace("\r\n", "\n")
         if not text or any(c != "\n" and (ord(c) < 32 or 127 <= ord(c) < 160) for c in text):
             raise ValueError(f"Expected a plain UTF-8 frame from {option}. Use a current starter.")
-        return text if text.endswith("\n") else text + "\n"
+        if not text.endswith("\n"):
+            text += "\n"
+        if size and text.count("\n") != size[1]:
+            raise ValueError(f"The starter did not emit {size[1]} rows. Use a current starter.")
+        return text
 
     def changes(self):
         outputs = [os.fstat(fd) for fd in (1, 2)]
@@ -213,7 +219,7 @@ def digest(frame):
 
 
 def inspect(project, tmp, args):
-    frame = project.preview(project.build(tmp))
+    frame = project.preview(project.build(tmp), args.size)
     if args.check:
         expected = args.check.read_text(encoding="utf-8")
         if frame == expected:
@@ -223,7 +229,7 @@ def inspect(project, tmp, args):
             sys.stderr.write(line)
         return 1
     if args.json:
-        emit(json.dumps(dict(language=project.language, entry=project.entry,
+        emit(json.dumps(dict(language=project.language, entry=project.entry, size=args.size,
                              sha256=digest(frame), text=frame), ensure_ascii=False) + "\n")
     else:
         emit(frame)
@@ -232,41 +238,72 @@ def inspect(project, tmp, args):
 
 def bench(project, tmp, args):
     command = project.build(tmp, release=True)
-    reference = project.preview(command)
+    reference = project.preview(command, args.size)
     times = []
     for _ in range(args.rounds):
         start = time.perf_counter_ns()
-        frame = project.preview(command)
+        frame = project.preview(command, args.size)
         times.append((time.perf_counter_ns() - start) / 1e6)
         if frame != reference:
             raise ValueError("Preview changed between runs. Use deterministic sample data.")
-    print(json.dumps(dict(language=project.language, entry=project.entry, rounds=len(times),
+    print(json.dumps(dict(language=project.language, entry=project.entry, size=args.size, rounds=len(times),
                           metric="process-to-preview-and-exit-ms", sha256=digest(reference),
                           median=statistics.median(times), p95=sorted(times)[math.ceil(.95 * len(times)) - 1])))
 
 
-def watch(project):
-    last = None
-    while True:
-        current = tuple(project.changes())
-        if current != last:
-            # Debounce editors that replace files or save several modules together.
-            time.sleep(.12)
-            if current != tuple(project.changes()):
-                continue
-            last = current
-            try:
-                # A rename in build.zig must not leave a second executable behind.
-                with tempfile.TemporaryDirectory(prefix="tidal-preview-") as folder:
-                    frame = project.preview(project.build(Path(folder)))
-            except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                print(f"Preview failed. {error}\nWatching for the next save.", file=sys.stderr)
-            else:
-                if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and not WINDOWS:
-                    emit("\x1b[H\x1b[2J")
-                emit(frame)
-                print(f"Watching {project.path}  ·  Ctrl+C to stop", file=sys.stderr)
-        time.sleep(.25)
+def terminal_size():
+    cols, rows = os.get_terminal_size()
+    # Leave the last row for the watch status. No wrap at the bottom edge.
+    return max(1, min(cols, 256)), max(1, min(rows - 1, 128))
+
+
+def watch_status(size):
+    cols, rows = size
+    grid = f"{cols}x{rows}"
+    # Avoid wrapping past the last cell. Always keep key names whole.
+    for label in (f"{grid}   Ctrl+C stop", f"{grid}  ^C", grid, "^C"):
+        if len(label) < cols:
+            return label
+    return ""
+
+
+def watch(project, args):
+    if args.fit and not sys.stdout.isatty():
+        raise ValueError("Use --fit in a terminal or --size COLS ROWS for redirected output.")
+    sources = size = command = None
+    with ExitStack() as outputs:
+        while True:
+            current = tuple(project.changes())
+            bounds = terminal_size() if args.fit else args.size
+            changed = current != sources
+            if changed or bounds != size:
+                # Debounce editor replacements and rapid terminal resizes.
+                time.sleep(.12)
+                if current != tuple(project.changes()) or (args.fit and bounds != terminal_size()):
+                    continue
+                sources, size = current, bounds
+                try:
+                    if changed:
+                        # Keep this build for pure resizes, including while the
+                        # editor is open. A renamed output starts in a clean folder.
+                        outputs.close()
+                        command = None
+                        folder = outputs.enter_context(tempfile.TemporaryDirectory(prefix="tidal-preview-"))
+                        command = project.build(Path(folder))
+                    if command is not None:
+                        frame = project.preview(command, size)
+                        if args.fit and size != terminal_size():
+                            continue
+                        if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and not WINDOWS:
+                            emit("\x1b[H\x1b[2J")
+                        emit(frame)
+                        if args.fit:
+                            print(watch_status(size), end="\r", file=sys.stderr, flush=True)
+                        else:
+                            print(f"Watching {project.path}  ·  Ctrl+C to stop", file=sys.stderr)
+                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    print(f"Preview failed. {error}\nWatching for the next save.", file=sys.stderr)
+            time.sleep(.25)
 
 
 def parser():
@@ -287,6 +324,12 @@ def parser():
                        ("bench", "measure repeatable preview launches as JSON")):
         sub = commands.add_parser(name, help=desc, description=desc + " (trusted projects only)")
         sub.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
+        if name in ("dev", "inspect", "bench"):
+            sizing = sub.add_mutually_exclusive_group()
+            sizing.add_argument("--size", nargs=2, type=int, metavar=("COLS", "ROWS"),
+                                help="render at 1..256 columns and 1..128 rows")
+            if name == "dev":
+                sizing.add_argument("--fit", action="store_true", help="follow the terminal size")
         if name == "run":
             sub.epilog = "Pass arguments to the app after --, e.g. tidal run viewer -- notes.txt"
         if name == "inspect":
@@ -323,17 +366,20 @@ def main():
                     print(f"{name:7} " + "  ".join(t + ("*" if t == doctor.DEFAULTS[name] else "") for t in templates))
                 print("* default")
         else:
+            if getattr(args, "size", None) and not (1 <= args.size[0] <= 256 and 1 <= args.size[1] <= 128):
+                raise ValueError("Choose 1..256 columns and 1..128 rows.")
             if args.action == "bench" and not 1 <= args.rounds <= 1000:
                 raise ValueError("Choose --rounds between 1 and 1000.")
             project = Project.find(args.directory)
+            if args.action == "dev":
+                watch(project, args)
+                return 0
             with tempfile.TemporaryDirectory(prefix="tidal-") as folder:
                 tmp = Path(folder)
                 if args.action == "test":
                     project.test(tmp)
                 elif args.action == "run":
                     return subprocess.call([*project.build(tmp), *forwarded], cwd=project.path, env=project.environment())
-                elif args.action == "dev":
-                    watch(project)
                 elif args.action == "inspect":
                     return inspect(project, tmp, args)
                 else:

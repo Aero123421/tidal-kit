@@ -19,7 +19,23 @@ def invoke(directory, *args, status=0):
     return result.stdout
 
 
-def exercise(language, template, default, prefix):
+def check_sizes(app, prefix):
+    sys.path.insert(0, str(ROOT / "bindings/python"))
+    from tidal import Tidal
+    filename = {"win32": "bin/tidal.dll", "darwin": "lib/libtidal.dylib"}.get(sys.platform, "lib/libtidal.so")
+    library = prefix / filename if prefix else None
+    with Tidal(1, 1, library=library) as ui:
+        for width, height in ((1, 1), (36, 8), (256, 128)):
+            args = ["--size", str(width), str(height)]
+            info = json.loads(invoke(app, "inspect", "--json", *args))
+            assert info["size"] == [width, height]
+            lines = info["text"].split("\n")
+            assert lines[-1] == "" and len(lines) == height + 1, (width, height, len(lines))
+            for i, line in enumerate(lines[:-1]):
+                assert ui.measure(line) == width, (info["language"], info["entry"], width, i, line)
+
+
+def exercise(language, template, default, prefix, sizes):
     with tempfile.TemporaryDirectory(prefix="tidal projects ") as directory:
         base = Path(directory)
         project = "東京 sample"
@@ -52,6 +68,8 @@ def exercise(language, template, default, prefix):
             assert (moved / "node_modules/tidal-kit/package.json").is_file()
         if language == "python":
             assert invoke(base, "run", moved, "--", "--snapshot").rstrip(b"\n") == frame.rstrip(b"\n")
+        if sizes:
+            check_sizes(moved, prefix)
         expected = base / "expected.txt"
         expected.write_bytes(frame)
         invoke(base, "inspect", "moved", "--check", "expected.txt")
@@ -68,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("languages", nargs="*", help=", ".join(catalog))
     parser.add_argument("--prefix", type=Path, help="native build prefix")
+    parser.add_argument("--sizes", action="store_true", help="measure three layouts using the native library")
     parser.add_argument("--all", action="store_true", help="check every template in each language")
     args = parser.parse_args()
     prefix = args.prefix.resolve(strict=True) if args.prefix else None
@@ -77,6 +96,9 @@ def main():
         root = Path(directory)
         invoke(root, "inspect", status=1)
         invoke(root, "bench", "--rounds", "0", status=1)
+        for width, height in ((0, 5), (4, 0), (257, 1), (1, 129)):
+            message = ["inspect", "--size", str(width), str(height)]
+            invoke(root, *message, status=1)
         invoke(root, "new", "zig", "test", "--template", "palette", status=1)
         invoke(root, "new", "js", "test", "--prefix", "build", status=1)
         assert not (root / "test").exists()
@@ -84,7 +106,7 @@ def main():
         default = catalog[language]["default"]
         templates = catalog[language]["templates"] if args.all else [default]
         for template in templates:
-            exercise(language, template, default, prefix)
+            exercise(language, template, default, prefix, args.sizes)
 
 
 if __name__ == "__main__":

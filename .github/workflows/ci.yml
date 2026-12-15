@@ -274,7 +274,7 @@ jobs:
           (cd bindings/js && "$TSC" --strict --exactOptionalPropertyTypes --noUncheckedIndexedAccess --noEmit --module nodenext --target es2022 *.types.mts typescript-starter.mts)
           python -I tests/coverage_atlas.py
           python -I tests/cross_language.py --prefix zig-out
-          python -I tests/project_commands.py --prefix zig-out
+          python -I tests/project_commands.py --sizes --prefix zig-out
           python -I tests/project_watch.py zig-out
           python -I tests/git_review_stage.py
           node --test examples/approvals/review.test.mjs
