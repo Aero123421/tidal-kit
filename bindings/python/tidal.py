@@ -6455,9 +6455,12 @@ def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Op
             return Action.QUIT
         return Action.IGNORE if result is Choice.IGNORED else Action.REDRAW
 
+    def draw(ui: Tidal) -> None:
+        picker.draw(ui, focused=foreground._focused)
+
     with App(mouse=inline_rows == 0, controlling_tty=controlling_tty, inline_rows=inline_rows,
              mode=mode, max_paste_bytes=_QUERY_BYTES + 2, handle_signals=handle_signals, library=library) as app:
-        app.run(picker.draw, update)
+        app.run(draw, update)
     if app.termination_signal is not None:
         raise SystemExit(128 + app.termination_signal)
     return chosen

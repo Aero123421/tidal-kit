@@ -43,6 +43,28 @@ class TestPick(unittest.TestCase):
                 self.assertEqual(prompt(["one", "two"]), expected)
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0, 0)
 
+    def test_standalone_prompt_hides_caret_on_blur_and_restores_query(self):
+        def run(draw, update):
+            with TestScreen(32, 5, draw, update) as screen:
+                screen.feed(b"be")
+                cursor = screen.text_cursor
+                self.assertIsNotNone(cursor)
+                self.assertTrue(screen.cell_at(*cursor).attrs & Attr.REVERSE)
+                screen.feed(b"\x1b[O")
+                self.assertIsNone(screen.text_cursor)
+                self.assertFalse(screen.cell_at(*cursor).attrs & Attr.REVERSE)
+                screen.resize(33, 5)
+                self.assertIsNone(screen.text_cursor)
+                screen.feed(b"x\r\x1b[I")
+                self.assertFalse(screen.done)
+                self.assertEqual(screen.text_cursor, cursor)
+                self.assertTrue(screen.cell_at(*cursor).attrs & Attr.REVERSE)
+                screen.feed(b"\r")
+
+        for prompt, expected in ((pick, 1), (pick_many, (1,))):
+            with self.subTest(prompt=prompt), legacy_app_api(), patch.object(App, "run", side_effect=run):
+                self.assertEqual(prompt(["apple", "berry"]), expected)
+
     def test_native_blur_interrupts_a_partial_paste_in_both_prompt_hosts(self):
         # A Win32 focus record can occur within a bracketed paste. Older
         # libraries still supply the tail. The guarded App never receives it.
