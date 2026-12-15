@@ -2,20 +2,14 @@
 
 Use [`tidal.PickCLI`](#cancel-a-prompt-during-shutdown) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same build. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. The [v2.0.0 downloads](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) work without Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
-- **Drawing an image?** [Preview RGB in cells or enable the pixel renderer](#draw-images-in-terminal-cells).
-- **Windows x64?** [Build Projects and the chart in PowerShell](#windows-x64-preview).
-- **Starting a project?** Use the [app generator](#start-an-app) with the full SDK or checkout.
-- **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) from [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0).
-- **Already have the Go package?** Check the [native files](#build-with-an-installed-or-copied-package) before building.
+[Add a local module](#add-tidal-to-an-existing-module) · [Run the SDK examples](#explore-the-full-sdk) · [Find a task](#go-task-guide)
 
 | Where the binding comes from | Linking the Tidal runtime |
 | --- | --- |
 | Standalone Go archive, generated app or `--library` dependency | Always static, including in vendor mode. Use plain Go commands. The `tidal_static` tag is optional. |
 | Full SDK or checkout’s `bindings/go` | Shared by default. Add `-tags tidal_static` to build, run and test with the static archive. |
-
-**After v2.0.0**, try the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen) from this checkout. It shows how a detail pane and shortcuts adapt to a narrow screen.
 
 ## Start an app
 
@@ -42,6 +36,21 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go run . --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Try `--wrap=prose` for mixed East Asian and Latin text. Omit `--snapshot` to edit a blank draft. All modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
 
 Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
+
+## Go task guide
+
+| Task | In the v2.0.0 SDK |
+| --- | --- |
+| Build a CLI | [Add a local module](#add-tidal-to-an-existing-module), [check native files](#build-with-an-installed-or-copied-package) or [build on Windows](#windows-x64-preview). |
+| Select rows | [Pick one label](#cancel-a-prompt-during-shutdown), [check multiple rows](#choose-multiple-rows) or [filter a changing list](#filter-a-changing-list). |
+| Fit the screen | [Arrange panes](#keep-the-editor-visible-on-narrow-screens), [clip a custom row](#clip-a-custom-control) and [choose theme colors](#build-a-theme-from-three-colors). |
+| Show keys and open a dialog | [Fit shortcut labels](#fit-shortcuts-on-one-row) and [route focus with `FocusRouter.Sync`](#route-focus-between-controls). |
+| Edit text | [Validate a `Field`](#add-a-setting-and-validate-before-saving) or [paste into a draft](#paste-clipboard-bytes). |
+| Show data | [Select table cells](#select-cells-in-a-data-grid) or [draw an image](#draw-images-in-terminal-cells). |
+| Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
+| Run a CLI | [Wake the UI from a goroutine](#run-a-worker-without-polling) and [restore the terminal on exit](#restore-the-terminal-on-shutdown). |
+
+**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Save a screen as SVG
 
@@ -879,7 +888,7 @@ At 80 columns the detail pane explains why Build 42 failed. At 23 columns the li
 
 ### Wrap shortcuts across rows
 
-Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
+**Checkout only.** Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
 example, reserve up to four rows for a floating bar and disable Quit while
 saving.
 
@@ -1017,7 +1026,9 @@ sequence from `PasteBegin` through `PasteEnd`. If routing drops the end
 event, call `draft.CancelPaste()` to abandon the unfinished paste without
 changing the selection, text or undo history.
 
-For a Send button or Ctrl+S, take the accepted text in one call. An empty
+The v2.0.0 SDK provides [`Field.Submission`](#add-a-setting-and-validate-before-saving) for single-line input.
+
+**Checkout only.** For a Send button or Ctrl+S in a multiline editor, use `TextArea.Submission`. An empty
 draft is valid. Use `Text` or `TextWithRevision` for autosave at any time.
 
 ```go
@@ -1813,7 +1824,7 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 
 ### Draw shortcuts in pixels
 
-For a live terminal with `tidal_pixels`, create a dedicated scratch image
+**Checkout only.** For a live terminal with `tidal_pixels`, create a dedicated scratch image
 once with `tidal.NewPixelSurface(1, 1)`. Check the error, keep the image on
 your model, and close it when the app exits. Enable [embedded images](#mix-high-resolution-images-and-cell-widgets)
 by returning `tidal.ImagesAuto` from your app’s `ImageProtocol()` method. On each
@@ -2246,7 +2257,13 @@ succeed even when the cursor or alternate screen cannot be reset. Check
 and native library with `tidal_app_request_stop` support. A missing
 `Wake` method with a configured channel returns `tidal.ErrRange`.
 
-### Test worker updates and inline layouts
+## Test a resize
+
+From `bindings/go` in the full SDK, run `go test -tags tidal_static ./cmd/projects -run TestReviewPointerAndResize`. Projects checks that resizing a dialog preserves focus and that Enter cannot print when the action no longer fits.
+
+In your own `TestScreen` test, draw once with `screen.Step(0)`, then call `screen.Resize(32, 8)` and step again. Check each error and compare the visible rows from `screen.Snapshot()`. Repeat at the original size to check that the selection returns.
+
+## Test worker updates and inline layouts
 
 `NewTestScreen` uses physical terminal dimensions. With `InlineRows: 1`, a
 60 × 24 terminal gives the model a 60 × 1 grid. Changing only the physical

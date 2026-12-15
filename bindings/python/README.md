@@ -1,17 +1,14 @@
 # Tidal Kit for Python
 
-[Pick a color from a PNG](../../docs/VIEWPORT.md) · [Check localized labels and export a PNG](../../docs/LABELS.md)
+Use `App` for interactive terminal input and `Tidal` for a grid you can render or test without a terminal. Both use standard-library `ctypes`.
 
-Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
-
-- **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
-- **Run and test** · [Show progress](#show-progress-on-stderr) · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
-- **Build a view** · [Split a list and preview](#split-a-list-and-preview) · [Style shortcuts](#style-and-wrap-shortcuts) · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
-- **Draw** · [Export SVG](#export-a-frame-as-svg) · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
+[Install a wheel](#install-offline) · [Build this checkout](#build-from-a-source-checkout) · [Find a task](#find-a-task)
 
 ## Generate a local app
 
-From the extracted full SDK root, use 64-bit Python 3.9+ with `ctypes`. On Windows x64 use `python` in place of `python3`. Choose a new directory. The test and snapshot run without a terminal or pip install.
+From the **extracted SDK** root, use 64-bit Python 3.9+ and choose a new directory. On Windows x64 use `python` in place of `python3`. The tests and preview need no terminal or pip install.
+
+**Working from source?** [Build both libraries](#build-from-a-source-checkout) first, then append `--prefix zig-out` to both `doctor.py` and `new.py` below.
 
 ```sh
 python3 tools/doctor.py python --template snippets
@@ -21,13 +18,31 @@ python3 -m unittest test_snippets
 python3 snippets.py --snapshot
 ```
 
-Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
+The preview shows **SNIPPETS** and **DRAFT**. Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
 
 Keep the local `tidal/` package beside the script. It includes both shared libraries for one target and the notices. From the SDK root, `python3 tools/new.py python my-counter` generates the smaller Enter/click counter and `test_counter.py`.
 
-### Add Tidal to an existing app
+## Find a task
 
-Run `python3 tools/new.py python my-deps --library` from the SDK root. Copy the entire `my-deps/tidal/` folder so `from tidal import Tidal` works with your launch command.
+The **v2.0.0 release** includes the counter and snippets examples. Links marked **source** use newer APIs. [Install this checkout](#install-directly-from-a-checkout) to get the matching Python module and native libraries.
+
+| I want to… | Start here |
+| --- | --- |
+| Integrate Tidal | [Add a local dependency](#add-tidal-to-an-existing-app) · [Install offline](#install-offline) · [Render a status line](#render-a-status-line) |
+| Build a CLI | [Progress on stderr](#show-progress-on-stderr) · [Interactive input](#run-an-interactive-app) · [Restore the terminal on exit](#exit-a-standalone-cli-on-posix-signals) |
+| Search and select | [Pick rows in a script](#pick-one-or-more-rows-in-a-script) · [Search a changing list](#search-a-changing-list-with-a-single-line-field) · [Check Enter eligibility](#show-what-enter-will-accept) **source** |
+| Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) **source** |
+| Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) **source** |
+| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** |
+| Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Discard stale results](#ignore-stale-field-validation) |
+| Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) **source** · [Ignore background input](#ignore-input-while-another-window-is-active) **source** |
+| Test resizing | [Responsive panes](#keep-the-main-pane-visible-on-resize) · [Simulate a resize](#resize-a-pair-of-panes) · [Test events and snapshots](#test-the-same-callbacks-without-a-terminal) |
+| Work with images | [Display images](#draw-images-alongside-text) · [Pick a PNG color](../../docs/VIEWPORT.md) · [Check localized labels](../../docs/LABELS.md) · [Export PNG](#save-a-png) or [SVG](#export-a-frame-as-svg) |
+| Draw graphics | [Plot measurements](#plot-irregular-measurements) · [Draw and hit-test paths](#draw-and-hit-test-reusable-paths) |
+
+## Add Tidal to an existing app
+
+Run `python3 tools/new.py python my-deps --library` from the SDK root. For a local build, append `--prefix zig-out`. Copy the entire `my-deps/tidal/` folder so `from tidal import Tidal` works with your launch command.
 
 | How you run the app | Where to put `tidal/` |
 | --- | --- |
@@ -59,13 +74,16 @@ To start from a working file, run `.venv/bin/python -c "from tidal.examples impo
 
 ### Install directly from a checkout
 
-In a virtual environment, run this from the repository root or an extracted SDK. Use a recent pip with in-place local builds (21.3+). No Python build packages or registry access are needed.
+Use a virtual environment with a recent pip that supports `--config-settings`. From the repository root with Zig 0.14.1 on your PATH, build both libraries and point pip at that build.
 
 ```sh
-python -m pip install --no-index --no-deps ./bindings/python
+zig build native pixels -Doptimize=ReleaseSafe
+python -m pip install --no-index --no-deps --config-settings=tidal-prefix=zig-out ./bindings/python
 ```
 
-The local [wheel builder](build_wheels.py) uses `dist/<host>` if the host's shared library is present. In a fresh checkout it runs Zig 0.14.1 from your PATH to build both native libraries. To select a specific build, run `zig build native pixels -Doptimize=ReleaseSafe` and add `--config-settings=tidal-prefix=zig-out` to the pip command. Relative prefixes start at the repository root. Keep `bindings/python` inside the source tree during installation. For other machines, use `pip wheel` on that tree or transfer a matching wheel from the SDK.
+The checkout and the released wheel can share the same version number. Add `--force-reinstall` if replacing a copy already installed in this environment.
+
+Keep `bindings/python` inside the source tree during installation. Relative prefixes start at the repository root. Without an explicit prefix the [wheel builder](build_wheels.py) prefers the host libraries in `dist/`, which may belong to an older release. If those are absent it runs Zig from your PATH. For other machines, use `pip wheel` on the matching tree or transfer a matching wheel from the SDK.
 
 Wheels and generated projects include `py.typed`. Type an event handler as `def update(event: Event) -> Optional[Action]` with `Event` and `Action` from `tidal` and `Optional` from `typing`. Narrow with `isinstance(event, KeyEvent)` before reading keyboard fields. See the [external type-checking example](../../tests/python_consumer.py).
 
@@ -383,6 +401,8 @@ The surface is resized and reused for an optional high-resolution overlay. Cell-
 
 ### Draw a pixel bar with a cell fallback
 
+This example uses the [shortcut bar APIs](#style-and-wrap-shortcuts) from **this checkout**.
+
 ```python
 from tidal import Hint, HintBarOptions, PixelSurface, Tidal
 
@@ -621,7 +641,7 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 
 ### Exit a standalone CLI on POSIX signals
 
-On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
+On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. The following block uses `App`, `draw` and `on_event` from the [interactive counter](#run-an-interactive-app). They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
 
 ```python
 with App(mouse=True, handle_signals="cli") as app:
@@ -658,7 +678,7 @@ Use `interrupt_paste=True` on `App` or `run_async` to enable the stalled paste g
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
 - Exit may discard a pending update. Closing the UI or cancelling `run_async` interrupts the producer and waits for the iterator’s `aclose()` if available. If `aclose()` has already started, it runs to completion. Keep reads cancellation-friendly and give cleanup I/O a timeout.
 - Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback, source and iterator cleanup errors propagate after shutdown and take precedence over cancellation. A blocked output stream can delay exit.
-- If both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
+- In this checkout, if both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
 
 ### Track hover and subcell positions
 
@@ -922,7 +942,7 @@ with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
 
 ### Submit a draft after review
 
-Use `editor.can_submit` to enable a button. Read `editor.submission()` again when the shortcut or button fires, even before repaint. It returns the current string (including `""`) or `None` when blocked. Use `editor.text` for an unconditional snapshot such as a recovery journal.
+With **this checkout**, use `editor.can_submit` to enable a button. Read `editor.submission()` again when the shortcut or button fires, even before repaint. It returns the current string (including `""`) or `None` when blocked. Use `editor.text` for an unconditional snapshot such as a recovery journal.
 
 ```python
 from tidal import Edit, PasteEvent, SubmissionState, TextArea
@@ -1343,7 +1363,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 ### Restore focus through nested dialogs
 
-Use `focus.sync_path(ui, regions, modal_ids)` on every draw. Pass the full sequence of open dialog IDs, outermost first. Use up to 16 distinct integers from 1 through 4,294,967,295. Dialog IDs are independent of control IDs. Keep them stable while a dialog is open and change the ID when replacing it, even if both dialogs use the same buttons.
+With **this checkout**, use `focus.sync_path(ui, regions, modal_ids)` on every draw. Pass the full sequence of open dialog IDs, outermost first. Use up to 16 distinct integers from 1 through 4,294,967,295. Dialog IDs are independent of control IDs. Keep them stable while a dialog is open and change the ID when replacing it, even if both dialogs use the same buttons.
 
 Mark only the top dialog's controls with `modal=True`. Omit controls from intermediate dialogs. You may include unmarked background regions with unique IDs. Even an empty top dialog blocks the background. The app owns the stack and each dialog's data. The router remembers keyboard focus at each level.
 

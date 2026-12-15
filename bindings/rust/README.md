@@ -1,12 +1,10 @@
 # Tidal Kit for Rust
 
-Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](examples/pick.rs) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
+Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](#add-tidal-to-an-existing-cli) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
 
 The Rust crate in [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS 13+ on ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
 
-If you have the standalone Rust tarball, [add it to your CLI](#add-tidal-to-an-existing-cli). The Projects example uses the full SDK.
-
-**After v2.0.0**, try the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen) from this checkout. It shows how a detail pane and shortcuts adapt to a narrow screen.
+[Use the standalone Rust tarball](#add-tidal-to-an-existing-cli) · [Start a new app](#start-a-new-app) · [Find a task](#rust-task-guide)
 
 ## Try a screen without opening a terminal
 
@@ -42,6 +40,20 @@ $choice
 ```
 
 [Choose](examples/choose.rs) uses `TerminalOptions { controlling_tty: true, inline_rows: 0 }` on Windows. The UI uses the attached console while stdin and stdout carry application data. Interactive inline mode is available on Linux and macOS only.
+
+## Rust task guide
+
+| Task | In the v2.0.0 SDK |
+| --- | --- |
+| Add a prompt | [Connect Cargo and pick one label](#add-tidal-to-an-existing-cli) or [check multiple rows](#choose-multiple-rows). |
+| Fit the screen | [Arrange panes](#keep-the-editor-visible-on-narrow-screens), [clip a custom row](#clip-a-custom-row-to-its-pane) and [choose theme colors](#build-a-theme-from-your-colors). |
+| Show keys and open a dialog | [Fit shortcut labels](#fit-shortcuts-to-a-footer) and [route focus with `FocusRouter::sync`](#route-input-to-multiple-controls). |
+| Edit text | [Lay out a `Field`](#align-labelled-inputs), [filter a list](#filter-a-growing-list) or [paste into a draft](#paste-clipboard-bytes-into-a-draft). |
+| Show data | [Navigate a table](#navigate-a-data-grid) or [draw an image](#draw-images-in-a-terminal). |
+| Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
+| Run a CLI | [Wake the UI from a worker thread](#wake-an-idle-screen-from-a-worker) and [restore the terminal on exit](#recover-the-terminal-in-a-foreground-cli). |
+
+**Checkout only.** Build the crate and native library together for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#submit-a-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Start a new app
 
@@ -360,7 +372,7 @@ At 80 columns the detail pane explains why Build 42 failed. At 23 columns the li
 
 ### Wrap shortcuts across rows
 
-Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
+**Checkout only.** Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
 
 ```rust
 use tidal_kit::{measure_hint_bar, Hint, HintBarOptions, HintVariant, Result,
@@ -592,7 +604,9 @@ Widths range from 0 to 8,192 cells. Zero width or a zero cap gives zero rows. Me
 
 ## Submit a draft
 
-For a Send button or Ctrl+S, take the accepted draft with `submission()`.
+The v2.0.0 SDK provides `Field::submission` for single-line input.
+
+**Checkout only.** For a Send button or Ctrl+S in a multiline editor, use `TextArea::submission`.
 Both `TextArea` and single-line `Field` return `Some(String::new())` for an
 accepted empty value and `None` for pending pastes or rejected input.
 Use `text()?` for autosave at any time.
@@ -612,6 +626,8 @@ In a `Field`, Escape also clears the rejection.
 
 When your host reads the clipboard, pass the bytes and the reader's truncation flag to `TextArea::paste` in one call. A successful paste replaces the selection as one undo step. Bare CR becomes LF and CRLF stays intact.
 
+With v2.0.0, omit the block marked `Checkout only` that tests the [submission guard](#submit-a-draft).
+
 ```rust
 use tidal_kit::{EditResult, Result, TextArea};
 
@@ -620,6 +636,8 @@ fn main() -> Result<()> {
     assert_eq!(draft.paste(b"one\rtwo\r\n", false)?, EditResult::Edited);
     assert_eq!(draft.paste(b"partial", true)?, EditResult::Rejected);
     assert_eq!(draft.text()?, "Notes\none\ntwo\r\n");
+
+    // Checkout only.
     assert_eq!(draft.submission()?, None);
     assert!(draft.acknowledge_rejection()); // The user chose Keep.
     assert_eq!(draft.submission()?.as_deref(), Some("Notes\none\ntwo\r\n"));
@@ -1196,13 +1214,13 @@ When managing terminal output yourself on a known Kitty Graphics terminal, `imag
 
 ### Present shortcuts in a live terminal
 
-Return `ImageProtocol::Auto` from `App::image_protocol` to enable terminal graphics. Create a dedicated `let mut scratch = PixelSurface::new(1, 1)?;` once. In each draw, use `let layout = ui.present_hint_bar(area, &items, options, &mut scratch)?;` on either `Tidal` or a nested `Canvas`. Use the returned cell layout for pointer events.
+**Checkout only.** Return `ImageProtocol::Auto` from `App::image_protocol` to enable terminal graphics. Create a dedicated `let mut scratch = PixelSurface::new(1, 1)?;` once. In each draw, use `let layout = ui.present_hint_bar(area, &items, options, &mut scratch)?;` on either `Tidal` or a nested `Canvas`. Use the returned cell layout for pointer events.
 
 This paints ordinary shortcuts first and queues high-resolution artwork when the terminal and glyphs support it. The overlay may resize and overwrite the scratch image. Snapshots retain the text. Headless and monochrome draws skip the image and leave the scratch surface intact.
 
 ### Draw a shortcut bar on a pixel surface
 
-Use `image.hint_bar(area, 10, 24, &items, options)?` on a `PixelSurface` or clipped `PixelCanvas`. The integer `Rect` is in absolute pixels. `Some(layout)` includes the same `layout.cells` as a terminal bar with `area.w / 10` columns and `area.h / 24` rows. Pass absolute pixels to `layout.hit(x, y)`. Use `layout.rect(slot.key)` to project a cell rectangle before clipping.
+**Checkout only.** Use `image.hint_bar(area, 10, 24, &items, options)?` on a `PixelSurface` or clipped `PixelCanvas`. The integer `Rect` is in absolute pixels. `Some(layout)` includes the same `layout.cells` as a terminal bar with `area.w / 10` columns and `area.h / 24` rows. Pass absolute pixels to `layout.hit(x, y)`. Use `layout.rect(slot.key)` to project a cell rectangle before clipping.
 
 If a visible glyph is unavailable or the type is too small, the call returns `None` and leaves the surface untouched. Draw `ui.hint_bar(dest, &items, options)?` in a terminal rectangle with the same column and row budget. A successful draw with no visible shortcuts still returns `Some(layout)`.
 
@@ -1519,6 +1537,12 @@ fn main() -> Result<()> {
 **Handle failures.** `Waker::new` and `notify` return `Error::Waker` on native resource or signaling failure. Success can mean a wake is already pending. It does not guarantee a running receiver. If notification fails while the app is idle, Esc still lets you leave the loop and retrieve the worker error. Only one terminal session can run at a time.
 
 **Test without timing races.** Enqueue results directly and call `TestScreen::wake()` to run the callback synchronously. It returns the callback’s action. Call `step` to paint. The harness does not consume a native waker.
+
+## Test a resize
+
+From `bindings/rust` in the full SDK, run `cargo test --offline --features static --example projects resize`. Projects checks that a resize between a press and release cannot confirm an action.
+
+In your own `TestScreen` test, draw once with `screen.step(Duration::ZERO)?`, then call `screen.resize(32, 8)?` and step again. Check `screen.snapshot()?` for the visible rows. Repeat at the original size to check that the selection returns.
 
 ## Test an inline prompt
 

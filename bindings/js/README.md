@@ -1,6 +1,6 @@
 # Tidal Kit for JavaScript and TypeScript
 
-English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE)
+English · [日本語](README.ja.md) · [Find an example](#find-an-example) · [API types](index.d.ts) · [MIT](LICENSE)
 
 Build a terminal interface in Node.js 20+ with ES modules. Tidal Kit lays out text and controls in terminal cells. Its Zig renderer runs in WebAssembly and emits ANSI updates for changed cells. The core package includes the Wasm binaries and has no runtime npm dependencies.
 
@@ -40,6 +40,16 @@ await runApp({
 
 `runApp` owns the terminal until its promise settles. Start it before `readline` or another input consumer. Use byte-mode stdin and an interactive TTY for both selected streams. The default is stdin and stdout. Print results after `await runApp(...)` so they appear on the restored screen.
 
+## Find an example
+
+- **Start an app** with a [JavaScript starter](#choose-a-cli-starter) or [TypeScript color picker](#build-a-typescript-color-picker).
+- **Build a CLI** with a [text prompt](#add-a-prompt-to-a-typescript-cli), [multiline editor](#edit-a-multiline-note) or [picker that pipes results to stdout](#keep-stdout-clean-for-pipelines).
+- **Handle input** with [keyboard and mouse events](#rendering-and-input), [arrow-key navigation](#let-users-drag-away-to-cancel-a-click) or [nested dialogs](#return-to-the-same-button-after-help).
+- **Test a layout** with [headless input and resize checks](#test-input-and-resizing-without-a-terminal), [narrow panes](#keep-the-editor-visible-on-narrow-screens) or an [SVG snapshot](#save-a-frame-as-svg).
+- **Draw a screen** with [themes](#switch-themes), [charts](#plot-irregular-measurements) or [RGB images](#draw-rgb-images-in-a-layout).
+
+The counter and generated picker work with v2.0.0. Examples using `focusedInput`, `TextArea.submission()` or `hintBar` need the current checkout. From your app directory, run `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` to use its JavaScript, types and Wasm together.
+
 ## Build a TypeScript color picker
 
 With the SDK installed locally, generate a project and run its headless test. Initialization copies local files without downloading tools.
@@ -62,7 +72,7 @@ With the compiler installed, run `npm run typecheck` for strict validation witho
 
 ## Add a prompt to a TypeScript CLI
 
-Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
+This prompt uses [the checkout package](#find-an-example) for `focusedInput`. Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
 
 ```ts
 import assert from "node:assert/strict";
@@ -141,6 +151,10 @@ node query.mjs --stderr > result.txt
 Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses decoded events and a manual clock. Await each render before the next operation. It does not emulate terminal input parsing or an IME.
 
 Check `line.canSubmit` before accepting Enter. A rejected edit or truncated paste keeps it false across cursor movement and selection changes. A successful edit, undo, redo or assignment to `value` enables submission again.
+
+### Test input and resizing without a terminal
+
+In the [prompt test](#add-a-prompt-to-a-typescript-cli), insert `screen.resize(12, 2)` just after `screen.press("backspace")`. Recompile `query.mts` and run `node query.mjs --check` again. The next `await screen.render()` should still show `検索` with the caret at `x: 4`. To test a list that changes layout with the terminal width, see `run.mjs` in the [generated picker](#build-a-typescript-color-picker).
 
 ## Show progress without reading stdin
 
@@ -455,6 +469,8 @@ The notebook accepts up to eight PNGs. Press **:** to write a note and **Enter**
 While you type, the heading shows the original entry number and the first eight characters of its image digest. The notebook keeps your draft and blocks saving if that entry or capture goes away. Press **Esc** to cancel. A pane smaller than 34 × 9 suspends editing. Enlarge it and press **Enter** again to save.
 
 When embedding `SessionView`, read `session.draftTarget` during composition or inside `onSubmit`. It holds the original `{ seq, image, imageKey }` or is `undefined` without an entry. Check the current entry and capture before saving, as in `review.js`. Keep callbacks synchronous. Queue asynchronous work in your host and handle failures there.
+
+### Choose a CLI starter
 
 `init` creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
 

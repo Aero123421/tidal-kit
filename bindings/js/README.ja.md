@@ -1,6 +1,6 @@
 # Tidal Kit · JavaScript / TypeScript
 
-[English](README.md) · 日本語
+[English](README.md) · 日本語 · [目的別の作例](#目的別の作例) · [API の型定義](index.d.ts)
 
 [GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
@@ -16,6 +16,16 @@ npx --no-install tidal doctor
 ```
 
 `doctor` は端末の状態や Wasm の動作を JSON で報告します。対話端末では `npx --no-install tidal demo` で波形のデモも試せます。終了は **q** です。
+
+## 目的別の作例
+
+- **アプリを作る**　[JavaScript のカウンター](#node-で対話アプリを作る)・[ファイルビューアー](#オフラインでアプリを作る)・[TypeScript のカラーピッカー](#typescript-でカラーピッカーを作る)
+- **CLI に組み込む**　[入力欄](#既存の-typescript-cli-に入力欄を追加する)・[複数行のメモ](#複数行のメモを編集する)・[選択結果をパイプに渡す](#標準出力に選択結果だけを返す)
+- **操作を設定する**　[キーとマウスのイベント](#node-で対話アプリを作る)・[独自のキー操作](#モーダルとフォーカス)・[ダイアログを重ねる](#ヘルプを閉じて元のボタンに戻る)
+- **画面を検証する**　[端末なしで入力とリサイズを試す](#端末なしで入力とリサイズを試す)・[狭い画面に対応する](#画面が狭くても編集欄を残す)・[SVG に保存する](#画面を-svg-に保存する)
+- **画面を描く**　[配色](#配色を切り替える)・[グラフ](#不規則な間隔の測定値を描く)・[RGB 画像](#rgb-画像を文字画面に描く)
+
+カウンターの例と自動生成したカラーピッカーは v2.0.0 でも動きます。`focusedInput`、`TextArea.submission()`、`hintBar` を使う例には現在のソースが必要です。アプリのフォルダで `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` を実行すると、同じチェックアウトの JavaScript、型定義、Wasm をまとめて使えます。
 
 ## TypeScript でカラーピッカーを作る
 
@@ -39,10 +49,10 @@ Node 22.18 以降と 24 では標準の型除去機能を利用します。Node 
 
 ## 既存の TypeScript CLI に入力欄を追加する
 
-Node.js 20 以降で、アプリのフォルダから手元の配布ファイルをインストールします。次の例は `query.mts` として保存します。TypeScript と Node の型定義は開発時だけ使います。
+`focusedInput` を使うため、Node.js 20 以降でアプリのフォルダから現在のチェックアウトを指定します。次の例は `query.mts` として保存します。TypeScript と Node の型定義は開発時だけ使います。
 
 ```sh
-npm install /path/to/tidal-kit-2.0.0.tgz
+npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
 npm install --save-dev typescript@5.9 @types/node@22
 ```
 
@@ -120,6 +130,10 @@ node query.mjs --stderr > result.txt
 `--check` は端末を開かず、同じ描画と入力処理を CI で確認します。対話時は Enter で確定、Esc でキャンセルします。既存の CLI では `readline` などが標準入力を読み始める前に呼び出し、結果の出力は `await runApp(app)` の後に行います。パイプやリダイレクトを使う場合は最後の分岐を既存の非対話処理に置き換えます。
 
 Enter で確定する前に `line.canSubmit` を確認します。編集が拒否された場合や貼り付けが途中で切れた場合は、カーソルを移動したり選択範囲を変更したりしても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると、再び確定できます。
+
+### 端末なしで入力とリサイズを試す
+
+[入力欄のテスト](#既存の-typescript-cli-に入力欄を追加する)で `screen.press("backspace")` の直後に `screen.resize(12, 2)` を追加し、再コンパイルして `node query.mjs --check` を実行します。次の `await screen.render()` で画面が狭くなっても `検索` が表示され、カーソルの位置は `x: 4` のままです。幅に応じて表示が変わる一覧のテストは、[カラーピッカー](#typescript-でカラーピッカーを作る)の `run.mjs` にあります。
 
 ## 標準入力を読まずに進捗を表示する
 
