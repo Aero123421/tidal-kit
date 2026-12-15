@@ -94,6 +94,25 @@ fn peak(x: f32, y: f32, cx: f32, cy: f32, w: f32, h: f32) f32 {
     return @exp(-(dx * dx + dy * dy));
 }
 
+// Center each interval on its contour, including underwater. Map heights
+// are small enough for the integer product to be exact in f32, avoiding
+// a general floating-point remainder for every pixel.
+fn contour(z: f32, interval: f32) f32 {
+    const shifted = z + interval / 2;
+    const lower = @floor(shifted / interval) * interval;
+    return @abs((shifted - lower) - interval / 2);
+}
+
+test "contour distance matches centered remainder above and below sea level" {
+    for ([_]f32{ 12, 20, 100 }) |interval| {
+        for (0..8193) |i| {
+            const z = @as(f32, @floatFromInt(i)) / 8 - 512;
+            const half = interval / 2;
+            try std.testing.expectEqual(@abs(@mod(z + half, interval) - half), contour(z, interval));
+        }
+    }
+}
+
 fn relief(rgb: []u8) void {
     const stride = width * 3;
     if (@import("builtin").single_threaded) return reliefBand(rgb, 0);
@@ -149,14 +168,14 @@ fn reliefBand(rgb: []u8, first_row: usize) void {
             var color: u32 = undefined;
             if (z < 0) {
                 color = ui.mix(0x3c8992, 0x0f435c, -z / 58);
-                const d = @abs(@mod(z + 6, 12) - 6);
+                const d = contour(z, 12);
                 color = ui.mix(color, 0xa5dcd8, 0.24 * std.math.clamp(1.1 - d / slope, 0, 1) * @max(0, 1 + z * 0.011));
             } else {
                 color = ui.mix(0xbccfa6, 0x6d9981, z / 175);
                 if (z > 175) color = ui.mix(color, 0xefdda9, (z - 175) / 137);
                 color = ui.mix(color, if (sun > 0) paper else 0x1b4d45, @abs(sun));
-                const d = @abs(@mod(z + 10, 20) - 10);
-                const major = @abs(@mod(z + 50, 100) - 50) < 10;
+                const d = contour(z, 20);
+                const major = contour(z, 100) < 10;
                 color = ui.mix(color, 0x204b42, (if (major) @as(f32, 0.57) else 0.32) * std.math.clamp((if (major) @as(f32, 1.45) else 1.0) - d / slope, 0, 1));
             }
             color = ui.mix(color, paper, 2.1 - @abs(z) / slope);
