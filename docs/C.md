@@ -123,7 +123,7 @@ If a selection and cancellation race, the selection may finish first. The return
 
 ## Route input to controls
 
-The queue combines `TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT` in the program flags. If a terminal reports focus loss, a stray Tab and Enter can no longer release a job. Both focus events still reach the callback, so pass them to `tidal_focus_event` to cancel a press in progress. [Focus handling](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) also covers hosts that poll the C API directly.
+The queue combines `TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT` in the program flags. If a terminal reports focus loss, a stray Tab and Enter can no longer release a job. Both focus events still reach the callback, so pass them to `tidal_focus_event` to cancel a press in progress. The [queue test](../examples/test_queue.c) in this checkout sends focus events directly. The dialog remembers the selected button while the window is inactive, removes the focus cue and ignores Enter. Focus-in restores the cue. [Focus handling](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) also covers hosts that poll the C API directly.
 
 For actions that change data, let the user drag away before committing. [queue.c](../examples/queue.c) registers both dialog buttons with `TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL`. After `tidal_focus_event` succeeds, it checks `tidal_focus_confirmed(focus) == APPLY`. Plain Enter and Space confirm the focused control. A pointer must press and release over the same exposed button. Moving off the button disarms it. Moving back before release arms it again.
 

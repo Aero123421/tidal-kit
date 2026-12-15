@@ -22,7 +22,7 @@ typedef struct {
     tidal_picker *picker;
     tidal_focus *focus;
     int released[JOBS];
-    int modal, small, pasting;
+    int modal, small, pasting, inactive;
 } Queue;
 
 static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
@@ -92,7 +92,8 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     uint32_t flags = TIDAL_FOCUS_MODAL | TIDAL_FOCUS_CAPTURE;
     tidal_focus_region controls[] = {{LIST, list, 0}, {CANCEL, pair[0], flags}, {APPLY, pair[1], flags}};
     if (!tidal_focus_sync(q->focus, ctx, controls, q->modal ? 3 : 1, q->modal)) return 0;
-    uint32_t focus = tidal_focus_current(q->focus);
+    /* Keep the focus ID for restoration, but hide its cue while inactive. */
+    uint32_t focus = q->inactive ? 0 : tidal_focus_current(q->focus);
     if (!tidal_picker_draw(q->picker, ctx, &list, focus == LIST, NULL)) return 0;
     if (!q->modal)
         return label(ctx, bands[2], screen.w < 44 ? "Enter review  Esc clear/quit" :
@@ -100,7 +101,7 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
 
     tidal_rect inside;
     snprintf(title, sizeof title, "%s job?", action);
-    uint32_t pressed = tidal_focus_pressed(q->focus);
+    uint32_t pressed = q->inactive ? 0 : tidal_focus_pressed(q->focus);
     /* Dim the fresh list without losing the job names. Keep the held
      * caption in place even when its text has no upper-case form. */
     return selected && tidal_restyle(ctx, &bands[1], 0x0b0e18, 0x0b0e18, 80, 0, 0) &&
@@ -114,10 +115,20 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
 static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
     Queue *q = model;
     if (step != TIDAL_EVENT) return TIDAL_IGNORE;
+    if (e->kind == TIDAL_FOCUS) q->inactive = !e->focused;
+    else if (q->inactive) return TIDAL_IGNORE;
     int escape = e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ESCAPE;
     if (q->small) return escape ? TIDAL_QUIT : TIDAL_IGNORE;
     tidal_focus_result r;
     if (!tidal_focus_event(q->focus, e->words, &r)) return TIDAL_FAIL;
+    if (e->kind == TIDAL_FOCUS) {
+        if (q->inactive && q->pasting)
+            return cancel_paste(q) ? TIDAL_REDRAW : TIDAL_FAIL;
+        /* A missed release must not leave the list dragging on focus-in. */
+        if (q->inactive && tidal_picker_event(q->picker, e->words) == UINT32_MAX)
+            return TIDAL_FAIL;
+        return TIDAL_REDRAW;
+    }
     /* A second event can arrive before draw registers the next layer. */
     if (!r.focused) return TIDAL_IGNORE;
     if (q->modal) {
@@ -135,8 +146,6 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
         return TIDAL_REDRAW;
     }
     if (r.target != LIST) return TIDAL_IGNORE;
-    if (q->pasting && e->kind == TIDAL_FOCUS && !e->focused)
-        return cancel_paste(q) ? TIDAL_REDRAW : TIDAL_FAIL;
     if (e->kind == TIDAL_PASTE_BEGIN) q->pasting = 1;
     if (e->kind == TIDAL_PASTE_END) q->pasting = 0;
     uint32_t result = tidal_picker_event(q->picker, e->words);

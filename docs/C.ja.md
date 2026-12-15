@@ -116,7 +116,7 @@ Windows ではコンソールのシグナル設定を変更しません。どの
 
 ## 入力を部品に渡す
 
-キューではプログラムのフラグに `TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT` を指定しています。端末からフォーカス喪失の通知があると、別の画面を操作中に届いた Tab と Enter で印刷が始まるのを防げます。喪失と復帰のイベントはどちらもコールバックに届くので、押下中の操作を取り消せるように `tidal_focus_event` に渡します。C API を直接ポーリングする場合も[フォーカスの扱い](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused)を参照してください。
+キューではプログラムのフラグに `TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT` を指定しています。端末からフォーカス喪失の通知があると、別の画面を操作中に届いた Tab と Enter で印刷が始まるのを防げます。喪失と復帰のイベントはどちらもコールバックに届くので、押下中の操作を取り消せるように `tidal_focus_event` に渡します。現行の[キューのテスト](../examples/test_queue.c)では、コールバックにフォーカスイベントを直接渡します。別のウィンドウに移動したときは選択中のボタンを記憶し、強調表示を外して Enter を無視します。戻ると同じボタンが再び強調されます。C API を直接ポーリングする場合も[フォーカスの扱い](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused)を参照してください。
 
 データを変更するボタンでは、押したまま外に動かして中止できるようにします。[queue.c](../examples/queue.c) ではダイアログの両方のボタンに `TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL` を指定し、`tidal_focus_event` の成功後に `tidal_focus_confirmed(focus) == APPLY` を確認します。修飾キーなしの Enter と Space ではフォーカス中の操作を実行します。マウスではボタン上で押し、同じボタンの見えている部分で離したときに実行します。押したまま外に出てからボタン上に戻すこともできます。
 

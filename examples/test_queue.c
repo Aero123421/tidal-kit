@@ -80,6 +80,16 @@ int main(void) {
     tidal_ctx *ctx = tidal_create(72, 12);
     assert(ctx);
     frame(&q, ctx, 72, "Night bus maps");
+    uint32_t cursor[2];
+    assert(tidal_text_cursor(ctx, cursor));
+    send_event(&q, TIDAL_FOCUS, 0);
+    frame(&q, ctx, 72, "Night bus maps");
+    assert(!tidal_text_cursor(ctx, cursor));
+    tidal_event ignored = tidal_key_event(TIDAL_KEY_CHAR, 'x', 0);
+    assert(update(&q, TIDAL_EVENT, &ignored) == TIDAL_IGNORE);
+    send_event(&q, TIDAL_FOCUS, 1);
+    frame(&q, ctx, 72, "Night bus maps");
+    assert(tidal_text_cursor(ctx, cursor));
 
     /* A filter changes the visible row, not the job's original index. */
     send_key(&q, TIDAL_KEY_CHAR, 0x6771); /* 東 */
@@ -97,6 +107,22 @@ int main(void) {
     send_key(&q, TIDAL_KEY_TAB, 0);
     frame(&q, ctx, 72, "Release job?");
     assert(tidal_focus_current(q.focus) == APPLY);
+    tidal_rect apply;
+    uint32_t active[14], inactive[14], restored[14];
+    assert(tidal_focus_bounds(q.focus, APPLY, &apply));
+    assert(tidal_cell_at(ctx, apply.x, apply.y, active));
+    send_event(&q, TIDAL_FOCUS, 0);
+    frame(&q, ctx, 72, "Release job?");
+    assert(tidal_cell_at(ctx, apply.x, apply.y, inactive));
+    assert(memcmp(active, inactive, sizeof active));
+    ignored = tidal_key_event(TIDAL_KEY_ENTER, 0, 0);
+    assert(update(&q, TIDAL_EVENT, &ignored) == TIDAL_IGNORE);
+    assert(q.modal && !q.released[4]);
+    send_event(&q, TIDAL_FOCUS, 1);
+    frame(&q, ctx, 72, "Release job?");
+    assert(tidal_focus_current(q.focus) == APPLY);
+    assert(tidal_cell_at(ctx, apply.x, apply.y, restored));
+    assert(!memcmp(active, restored, sizeof active));
     send_key(&q, TIDAL_KEY_ENTER, 0);
     frame(&q, ctx, 72, "Ready for print");
     assert(q.released[4] && !q.released[0]);
