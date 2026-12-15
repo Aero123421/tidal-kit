@@ -97,6 +97,37 @@ int main(void) {
     check(tidal_hint_guide(ui, &normal, &sys, keys, 4, &opts, &g));
     page(g);
     snapshot(ui);
+
+    check(tidal_resize(ui, 84, 7));
+#define FACT(text, alt, part, rank, right, reserve) \
+    {text, sizeof(text)-1, alt, sizeof(alt)-1, TIDAL_PART_##part, rank, right, reserve}
+    const tidal_status_fact facts[] = {
+        FACT("4 errors", "E 4", DANGER, 5, 0, 12),
+        FACT("Cafe\u0301", "", TITLE, 6, 1, 0),
+        FACT("6 alerts", "W 6", WARNING, 5, 0, 0),
+        FACT("位置 1/4", "1/4", SECONDARY, 10, 1, 14),
+        FACT("7 skipped", "", SECONDARY, 5, 0, 0),
+    };
+    const tidal_status_fact guard = FACT("###", "", SECONDARY, 0, 0, 0);
+    tidal_status_slot slots[5];
+    for (unsigned y = 1; y <= 6; y += 5) {
+        const tidal_rect area = {1, y, 3, 1};
+        check(tidal_workspace_status(ui, &area, &sys, &guard, 1, slots));
+    }
+    const uint32_t status_widths[] = {1, 20, 36, 45, 80};
+    for (unsigned i = 0; i < 5; ++i) {
+        const tidal_rect area = {2, i+1, status_widths[i], 2};
+        for (unsigned paint = 0; paint <= 1; ++paint) {
+            check(tidal_workspace_status(paint ? ui : NULL, &area, &sys, facts, 5, slots));
+            for (unsigned j = 0; j < 5; ++j) {
+                if (j) putchar(',');
+                rect(slots[j].bounds);
+                printf(",%u", slots[j].form);
+            }
+            putchar(0);
+        }
+    }
+    snapshot(ui);
     tidal_destroy(ui);
     return fflush(stdout) != 0;
 }

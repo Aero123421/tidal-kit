@@ -1,4 +1,4 @@
-"""Compare workspace geometry, Unicode labels and shortcut pages across the SDKs."""
+"""Compare workspace geometry, Unicode labels, status phrases and shortcut pages across the SDKs."""
 from pathlib import Path
 import sys
 
@@ -6,12 +6,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from control_clients import ROOT, compare
 
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from tidal import Attr, DesignSystem, Hint, PartPatch, Theme, Tidal, measure_hint_guide
+from tidal import Attr, DesignSystem, Hint, PartPatch, StatusFact, Theme, Tidal, measure_hint_guide
+
+# Each visible slot is (absolute x, width, form). Both edges keep input
+# order. At 36 only one tied 3-cell phrase can expand to eight cells.
+# At 45 four spare cells cover the first reservation but not both.
+STATUS = {
+    1: (None,) * 5,
+    20: ((2, 3, "short"), (13, 4, "full"), (7, 3, "short"), (19, 3, "short"), None),
+    36: ((2, 8, "full"), (25, 4, "full"), (11, 3, "short"), (30, 8, "full"), (15, 9, "full")),
+    45: ((2, 8, "full"), (33, 4, "full"), (12, 8, "full"), (39, 8, "full"), (22, 9, "full")),
+    80: ((2, 8, "full"), (60, 4, "full"), (18, 8, "full"), (74, 8, "full"), (30, 9, "full")),
+}
 
 RECORDS = ("tiny spacing", "normal spacing", "79 columns", "80 columns", "96 columns",
            "panel interior", "measure full", "draw full", "measure clipped", "draw clipped",
            "measure short match", "draw short match", "styled workspace SVG",
-           "stacked keys", "wrapped captions", "next action", "styled guide SVG")
+           "stacked keys", "wrapped captions", "next action", "styled guide SVG",
+           *(f"{action} status {width}" for width in STATUS for action in ("measure", "draw")),
+           "styled status SVG")
 
 
 def fields(*values):
@@ -85,7 +98,39 @@ def python_client(library):
                          g.end, g.count, g.rows, g.total_rows, g.label_x)
         yield ui.snapshot_svg().encode()
 
+        ui.resize(84, 7)
+        facts = [
+            StatusFact("4 errors", "E 4", "danger", priority=5, reserve_cells=12),
+            StatusFact("Cafe\u0301", part="title", priority=6, trailing=True),
+            StatusFact("6 alerts", "W 6", "warning", priority=5),
+            StatusFact("位置 1/4", "1/4", priority=10, trailing=True, reserve_cells=14),
+            StatusFact("7 skipped", priority=5),
+        ]
+        # One cell must clear the old phrase without touching either neighbor.
+        for y in (1, 6):
+            ui.workspace_status(1, y, 3, 1, [StatusFact("###")], system=system)
+        for y, (width, expected) in enumerate(STATUS.items(), 1):
+            area = (2, y, width, 2)
+            measured = system.measure_status(area, facts, library=library)
+            drawn = ui.workspace_status(*area, facts, system=system)
+            assert measured == drawn and len(drawn) == len(expected)
+            for slot, want in zip(drawn, expected):
+                if want is None:
+                    assert slot == ((0, 0, 0, 0), "hidden")
+                else:
+                    x, cells, form = want
+                    assert slot == ((x, y, cells, 1), form)
+            for slots in (measured, drawn):
+                yield fields(*(v for slot in slots for v in
+                               (*slot.bounds, ("hidden", "full", "short").index(slot.form))))
+        rows = ui.snapshot().splitlines()
+        assert rows[1].strip() == "# #" and rows[6].strip() == "###"
+        assert rows[2].strip() == "E 4  W 6   Cafe\u0301  1/4"
+        assert rows[3].strip() == "4 errors W 6 7 skipped Cafe\u0301 位置 1/4"
+        assert ui.cell_at(60, 5).attrs & Attr.ITALIC
+        yield ui.snapshot_svg().encode()
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/workspace_parity", python_client, RECORDS, cpp=True)
-    print("PASS workspace geometry, Unicode rows, shortcut pages and styled SVG across Zig, C, C++, Go, Rust, Python, JS and TS")
+    print("PASS workspace geometry, Unicode rows, status phrases, shortcut pages and styled SVG across Zig, C, C++, Go, Rust, Python, JS and TS")

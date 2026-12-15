@@ -73,4 +73,30 @@ pub fn main() !void {
     try page(try t.hints.guide(c.view(.{ .x = 2, .y = 1, .w = 24, .h = 4 }), &keys, opts));
     try t.snapshot.writeSvgWithOptions(&ui.grid, out, .{ .mode = ui.mode });
     try out.writeByte(0);
+
+    try ui.resize(84, 7);
+    const facts = [_]ws.Fact{
+        .{ .text = "4 errors", .short = "E 4", .part = .danger, .priority = 5, .reserve_cells = 12 },
+        .{ .text = "Cafe\u{301}", .part = .title, .priority = 6, .trailing = true },
+        .{ .text = "6 alerts", .short = "W 6", .part = .warning, .priority = 5 },
+        .{ .text = "位置 1/4", .short = "1/4", .priority = 10, .trailing = true, .reserve_cells = 14 },
+        .{ .text = "7 skipped", .priority = 5 },
+    };
+    for ([_]usize{ 1, 6 }) |y| {
+        const guard = ui.canvas().view(.{ .x = 1, .y = y, .w = 3, .h = 1 });
+        _ = try ws.paintStatus(guard, system, &.{.{ .text = "###" }});
+    }
+    for ([_]usize{ 1, 20, 36, 45, 80 }, 1..) |width, y| {
+        const area = t.Rect{ .x = 2, .y = y, .w = width, .h = 2 };
+        for ([_]ws.StatusLayout{ try ws.measureStatus(area, system, &facts), try ws.paintStatus(ui.canvas().view(area), system, &facts) }) |layout| {
+            for (layout.placements(), 0..) |slot, i| {
+                if (i != 0) try out.writeByte(',');
+                try rect(slot.bounds);
+                try out.print(",{d}", .{@intFromEnum(slot.form)});
+            }
+            try out.writeByte(0);
+        }
+    }
+    try t.snapshot.writeSvgWithOptions(&ui.grid, out, .{ .mode = ui.mode });
+    try out.writeByte(0);
 }

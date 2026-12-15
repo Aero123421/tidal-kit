@@ -102,4 +102,36 @@ func main() {
 	svg, err = ui.SnapshotSVG(t.SVGOptions{})
 	check(err)
 	fmt.Printf("%s\x00", svg)
+
+	check(ui.Resize(84, 7))
+	danger, title, warning := t.PartDanger, t.PartTitle, t.PartWarning
+	facts := []t.StatusFact{
+		{Text: "4 errors", Short: "E 4", Part: &danger, Priority: 5, ReserveCells: 12},
+		{Text: "Cafe\u0301", Part: &title, Priority: 6, Trailing: true},
+		{Text: "6 alerts", Short: "W 6", Part: &warning, Priority: 5},
+		{Text: "位置 1/4", Short: "1/4", Priority: 10, Trailing: true, ReserveCells: 14},
+		{Text: "7 skipped", Priority: 5},
+	}
+	for _, y := range []int{1, 6} {
+		_, err := ui.WorkspaceStatus(t.Rect{X: 1, Y: y, Width: 3, Height: 1}, []t.StatusFact{{Text: "###"}}, system)
+		check(err)
+	}
+	status := func(slots []t.StatusSlot, err error) {
+		check(err)
+		for i, slot := range slots {
+			if i != 0 {
+				fmt.Print(",")
+			}
+			fmt.Printf("%s,%d", rect(slot.Bounds), slot.Form)
+		}
+		fmt.Print("\x00")
+	}
+	for i, width := range []int{1, 20, 36, 45, 80} {
+		area := t.Rect{X: 2, Y: i + 1, Width: width, Height: 2}
+		status(system.MeasureStatus(area, facts))
+		status(ui.WorkspaceStatus(area, facts, system))
+	}
+	svg, err = ui.SnapshotSVG(t.SVGOptions{})
+	check(err)
+	fmt.Printf("%s\x00", svg)
 }

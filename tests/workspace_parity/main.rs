@@ -103,5 +103,59 @@ fn main() -> tidal_kit::Result<()> {
         );
     }
     print!("{}\0", ui.snapshot_svg(Default::default())?);
+
+    use tidal_kit::StatusFact;
+    ui.resize(84, 7)?;
+    let facts = [
+        StatusFact {
+            short: "E 4",
+            part: DesignPart::Danger,
+            priority: 5,
+            reserve_cells: 12,
+            ..StatusFact::new("4 errors")
+        },
+        StatusFact {
+            part: DesignPart::Title,
+            priority: 6,
+            trailing: true,
+            ..StatusFact::new("Cafe\u{301}")
+        },
+        StatusFact {
+            short: "W 6",
+            part: DesignPart::Warning,
+            priority: 5,
+            ..StatusFact::new("6 alerts")
+        },
+        StatusFact {
+            short: "1/4",
+            priority: 10,
+            trailing: true,
+            reserve_cells: 14,
+            ..StatusFact::new("位置 1/4")
+        },
+        StatusFact {
+            priority: 5,
+            ..StatusFact::new("7 skipped")
+        },
+    ];
+    for y in [1, 6] {
+        ui.workspace_status(Rect::new(1, y, 3, 1), &[StatusFact::new("###")], &system)?;
+    }
+    for (i, width) in [1, 20, 36, 45, 80].into_iter().enumerate() {
+        let area = Rect::new(2, i as u32 + 1, width, 2);
+        for slots in [
+            system.measure_status(area, &facts)?,
+            ui.workspace_status(area, &facts, &system)?,
+        ] {
+            for (j, slot) in slots.iter().enumerate() {
+                if j != 0 {
+                    print!(",");
+                }
+                print!("{},{}", rect(slot.bounds), slot.form as u8);
+            }
+            print!("\0");
+        }
+    }
+    print!("{}\0", ui.snapshot_svg(Default::default())?);
     Ok(())
 }

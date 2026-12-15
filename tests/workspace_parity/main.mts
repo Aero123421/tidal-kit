@@ -47,6 +47,25 @@ export async function run(wasm = new Uint8Array()) {
       records.push([...points.flatMap(p => [p.item, p.line]), g.end, g.count, g.rows, g.totalRows, g.labelX].join(","));
     }
     records.push(ui.snapshotSvg());
+
+    ui.resize(84, 7);
+    const facts = [
+      Object.freeze({ text: "4 errors", short: "E 4", part: "danger", priority: 5, reserveCells: 12 }),
+      Object.freeze({ text: "Cafe\u0301", part: "title", priority: 6, trailing: true }),
+      Object.freeze({ text: "6 alerts", short: "W 6", part: "warning", priority: 5 }),
+      { text: "位置 1/4", short: "1/4", priority: 10, trailing: true, reserveCells: 14 },
+      { text: "7 skipped", priority: 5 },
+    ];
+    for (const y of [1, 6]) {
+      ui.workspaceStatus({ x: 1, y, width: 3, height: 1 }, [{ text: "###" }], system);
+    }
+    for (const [i, width] of [1, 20, 36, 45, 80].entries()) {
+      const area = { x: 2, y: i + 1, width, height: 2 };
+      for (const slots of [system.measureStatus(area, facts), ui.workspaceStatus(area, facts, system)]) {
+        records.push(slots.flatMap(s => [rect(s.bounds), ["hidden", "full", "short"].indexOf(s.form)]).join(","));
+      }
+    }
+    records.push(ui.snapshotSvg());
     return records;
   } finally {
     ui.destroy();
