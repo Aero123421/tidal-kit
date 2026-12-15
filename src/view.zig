@@ -49,6 +49,7 @@ pub const FlowOptions = struct {
 pub const max_depth = forms.max_depth;
 pub const max_children = 64;
 pub const max_nodes = 1024;
+pub const max_dialogs = 16;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
 
 const Kind = enum {
@@ -131,7 +132,7 @@ pub fn UI(comptime Id: type) type {
         regions: [Index.count]scene.Region = undefined,
         controls: [Index.count]Control = undefined,
         len: usize = 0,
-        scopes: [1]scene.Scope = undefined,
+        scopes: [max_dialogs]scene.Scope = undefined,
         depth: usize = 0,
         focus_id: ?scene.Id = null,
         input_epoch: usize = 0,
@@ -169,6 +170,9 @@ pub fn UI(comptime Id: type) type {
         };
 
         pub const Dialog = struct {
+            /// A stable, nonzero identity for this dialog instance. Use
+            /// distinct IDs along an open path. Independent of control IDs.
+            scope_id: scene.Id = 1,
             title: Text = "",
             width: usize = 44,
             height: usize = 9,
@@ -835,6 +839,17 @@ pub fn UI(comptime Id: type) type {
             return self.depth != 0;
         }
 
+        /// Dialogs in the last successful frame, outermost first. Useful
+        /// for checking transitions when several events arrive together.
+        pub fn modalDepth(self: *const Self) usize {
+            return self.depth;
+        }
+
+        /// Identity of the dialog that owns input, or null at the root.
+        pub fn modalId(self: *const Self) ?scene.Id {
+            return if (self.depth == 0) null else self.scopes[self.depth - 1].id;
+        }
+
         /// Absolute outer rectangle, including the border. A modal with no
         /// visible frame still blocks the underlying controls.
         pub fn modalBounds(self: *const Self) ?core.Rect {
@@ -853,7 +868,13 @@ pub fn UI(comptime Id: type) type {
 
         /// A non-null dialog traps focus and pointer events until removed.
         pub fn drawModal(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) void {
-            self.tryDraw(model, c, root, dialog) catch |err| {
+            self.drawDialogs(model, c, root, if (dialog) |d| &.{d} else &.{});
+        }
+
+        /// Paint the root and each open dialog in order. Only the top layer
+        /// receives input. Invalidate when changing layers between frames.
+        pub fn drawDialogs(self: *Self, model: anytype, c: Canvas, root: Node, dialogs: []const Dialog) void {
+            self.tryDrawDialogs(model, c, root, dialogs) catch |err| {
                 c.clear(self.appearance().surface());
                 widgets.label(c, @errorName(err), .left, self.appearance().surface());
             };
@@ -862,6 +883,13 @@ pub fn UI(comptime Id: type) type {
         /// Validate the tree before touching the canvas. Failure clears old
         /// hit regions and focus. A subsequent valid frame recovers normally.
         pub fn tryDraw(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) DrawError!void {
+            return self.tryDrawDialogs(model, c, root, if (dialog) |d| &.{d} else &.{});
+        }
+
+        /// Use distinct nonzero scope IDs for up to max_dialogs open layers.
+        /// Control IDs remain unique across the whole tree. Closing a layer
+        /// restores its parent's focus, subject to visibility and eligibility.
+        pub fn tryDrawDialogs(self: *Self, model: anytype, c: Canvas, root: Node, dialogs: []const Dialog) DrawError!void {
             // A manual host can signal focus via handle(), the built-in
             // runtime also supplies it while painting. Never leak an inactive
             // nested view's state into the rest of the frame.
@@ -888,27 +916,42 @@ pub fn UI(comptime Id: type) type {
                 _ = self.interruptPaste(model);
             }
             var s = self.router();
-            s.beginFrame();
-            if (dialog != null and s.depth == 0) s.push(1) catch unreachable;
-            if (dialog == null and s.depth != 0) _ = s.pop();
+            if (dialogs.len > max_dialogs) return error.TooDeep;
+            var ids: [max_dialogs]scene.Id = undefined;
+            for (dialogs, 0..) |d, i| {
+                if (d.scope_id == scene.root_scope) return error.InvalidControl;
+                ids[i] = d.scope_id;
+            }
+            const changed = s.beginScopedFrame(ids[0..dialogs.len]) catch |err| switch (err) {
+                error.DuplicateScope => return error.DuplicateId,
+                error.ScopesFull => return error.TooDeep,
+            };
+            if (changed) {
+                self.input_epoch +%= 1;
+                self.cancelTextDrag(model);
+                _ = self.interruptPaste(model);
+                _ = self.reconcileSlider(model, true);
+                self.press = .{};
+            }
             // The first pass discovers the complete Tab order, including
             // keyboard-only rows. Only a newly hidden focus needs a second
             // geometry pass. Both are paint-free, even for custom controls.
             var pass = Pass{ .s = &s, .inspector = self.inspector };
-            try self.measure(model, &pass, c, &root, dialog);
+            var anchors: [max_dialogs]?core.Rect = undefined;
+            try self.measure(model, &pass, c, &root, dialogs, &anchors);
             var reveal = Slot{};
             var path: forms.Path = @splat(.{});
             if (s.focused_id) |focused_id| {
                 const slot = self.controls[@intCast(focused_id)].slot;
                 if (slot.offscreen) {
                     reveal = slot;
-                    const surface = if (dialog) |*d| &d.body else &root;
+                    const surface = if (dialogs.len > 0) &dialogs[dialogs.len - 1].body else &root;
                     const found = surface.findPath(Index.keyForIndex(@intCast(focused_id)), &path, 0);
                     std.debug.assert(found);
                     s.beginFrame();
                     if (self.inspector) |sink| sink.reset(false);
                     pass = .{ .s = &s, .reveal = reveal, .path = &path, .inspector = self.inspector };
-                    try self.measure(model, &pass, c, &root, dialog);
+                    try self.measure(model, &pass, c, &root, dialogs, &anchors);
                 }
             }
             // Offscreen children skip paint. Reconcile after validation so
@@ -934,15 +977,16 @@ pub fn UI(comptime Id: type) type {
             self.dismiss_outside = false;
 
             c.clear(self.appearance().surface());
-            const anchor = pass.anchor;
             pass = .{ .s = &s, .painting = true, .reveal = reveal, .path = &path };
             try self.walk(model, &pass, c, &root, self.appearance(), false, 1);
-            if (dialog) |d| {
-                pass.scope = 1;
-                const overlay = scene.modal(c, d.title, d.options(self.appearance().theme, anchor));
+            for (dialogs, 0..) |*d, i| {
+                pass.scope = d.scope_id;
+                const overlay = scene.modal(c, d.title, d.options(self.appearance().theme, anchors[i]));
                 const f = overlay.frame;
-                if (f.w != 0 and f.h != 0)
-                    self.dialog_frame = .{ .x = f.ox, .y = f.oy, .w = f.w, .h = f.h };
+                self.dialog_frame = if (f.w != 0 and f.h != 0)
+                    .{ .x = f.ox, .y = f.oy, .w = f.w, .h = f.h }
+                else
+                    null;
                 self.dismiss_outside = d.dismiss_outside;
                 try self.walk(model, &pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
@@ -977,7 +1021,6 @@ pub fn UI(comptime Id: type) type {
             inspector: ?*inspection.Sink = null,
             scope: scene.Id = 0,
             remaining: usize = max_nodes,
-            anchor: ?core.Rect = null,
             columns: u16 = 0,
             slot: Slot = .{},
             reveal: Slot = .{},
@@ -987,11 +1030,11 @@ pub fn UI(comptime Id: type) type {
             branch: ?*const forms.Path = null,
         };
 
-        fn measure(self: *Self, model: anytype, pass: *Pass, c: Canvas, root: *const Node, dialog: ?Dialog) DrawError!void {
+        fn measure(self: *Self, model: anytype, pass: *Pass, c: Canvas, root: *const Node, dialogs: []const Dialog, anchors: *[max_dialogs]?core.Rect) DrawError!void {
             try self.walk(model, pass, c, root, self.appearance(), false, 1);
-            if (dialog) |d| {
-                pass.scope = 1;
-                if (d.anchor) |target| pass.anchor = switch (target) {
+            for (dialogs, 0..) |*d, i| {
+                pass.scope = d.scope_id;
+                anchors[i] = if (d.anchor) |target| switch (target) {
                     .control => |id| blk: {
                         // Only controls already measured in this frame can
                         // anchor a dialog. Scroll placeholders have no pixels.
@@ -1003,8 +1046,8 @@ pub fn UI(comptime Id: type) type {
                     },
                     .area => |r| r,
                     .point => |p| core.Rect{ .x = p.x, .y = p.y, .w = 1, .h = 1 },
-                };
-                const overlay = scene.measureModal(c, d.options(self.appearance().theme, pass.anchor));
+                } else null;
+                const overlay = scene.measureModal(c, d.options(self.appearance().theme, anchors[i]));
                 try self.walk(model, pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
             pass.s.endFrame();
@@ -4310,5 +4353,142 @@ test "a background window frame disarms a modal even in a host that only forward
         _ = s.press(.escape);
         _ = s.step(0);
         try t.expect(!m.v.modalActive() and m.v.focused() == .save);
+    }
+}
+
+test "stacked dialogs restore each layer, anchor to previous controls and guard a stale release" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 60, 18);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const c = grid.canvas().view(.{ .x = 3, .y = 1, .w = 52, .h = 16 });
+    const root = V.column(.{}, &.{ V.button(.save, "Save"), V.button(.menu, "More") });
+    const review = V.Dialog{
+        .scope_id = 7,
+        .title = "Review",
+        .width = 27,
+        .height = 6,
+        .body = V.column(.{}, &.{ V.button(.cancel, "Cancel"), V.button(.status, "Details") }),
+    };
+    const help = V.Dialog{
+        .scope_id = 9,
+        .title = "Help",
+        .width = 21,
+        .height = 5,
+        .anchor = .{ .control = .status },
+        .dismiss_outside = true,
+        .body = V.column(.{}, &.{ V.button(.other, "Back").onRelease(), V.button(.done, "Next") }),
+    };
+    try v.tryDrawDialogs(&m, c, root, &.{});
+    try t.expect(v.focus(.menu));
+    v.drawModal(&m, c, root, review);
+    try t.expect(v.focused() == .cancel and v.focus(.status));
+    _ = v.invalidate();
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    try v.tryDrawDialogs(&m, c, root, &.{ review, help });
+    try t.expectEqual(2, v.modalDepth());
+    try t.expectEqual(9, v.modalId().?);
+    const f = v.modalBounds().?;
+    try t.expect(f.x >= c.ox and f.y >= c.oy and f.x + f.w <= c.ox + c.w and f.y + f.h <= c.oy + c.h);
+    try t.expect(v.focused() == .other and v.bounds(.menu) == null and v.bounds(.status) == null);
+    try t.expect(!v.focus(.cancel));
+    _ = v.handle(&m, keyEvent(.tab));
+    try t.expect(v.focused() == .done);
+    _ = v.handle(&m, keyEvent(.tab));
+    try t.expect(v.focused() == .other);
+    const target = v.bounds(.other).?;
+    var click = mouseEvent(target.x, target.y, .left);
+    _ = v.handle(&m, click);
+    try v.tryDrawDialogs(&m, c, root, &.{ review, help });
+    try t.expect(v.pressed() == .other);
+    var sibling = help;
+    sibling.scope_id = 12;
+    try v.tryDrawDialogs(&m, c, root, &.{ review, sibling });
+    try t.expect(v.captured() == null and v.pressed() == null);
+    click.mouse.kind = .release;
+    try t.expect(v.handle(&m, click).activated == null);
+    const outside = v.handle(&m, mouseEvent(c.ox, c.oy, .left));
+    try t.expect(outside.cancelled);
+    v.drawModal(&m, c, root, review);
+    try t.expect(v.focused() == .status and v.modalId().? == 7);
+    var tail = mouseEvent(c.ox, c.oy, .left);
+    tail.mouse.kind = .release;
+    try t.expect(v.handle(&m, tail).target == null);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .menu and v.modalId() == null and v.modalBounds() == null);
+}
+
+test "a changed dialog ancestor interrupts paste even if input bounds and ID match" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 40, 16);
+    defer grid.deinit();
+    var bytes: [32]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    const c = grid.canvas();
+    const root = V.button(.menu, "Open");
+    var review = V.Dialog{ .scope_id = 7, .body = V.button(.save, "Save") };
+    const entry = V.Dialog{ .scope_id = 9, .body = V.field(.query, "Label") };
+    v.draw(&m, c, root);
+    v.drawDialogs(&m, c, root, &.{ review, entry });
+    try t.expect(v.focused() == .query);
+    const area = v.bounds(.query);
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'a' });
+    grid.input_targets = .{};
+    v.drawDialogs(&m, c, root, &.{ review, entry });
+    try t.expect(m.query.paste.active);
+    const stable = grid.input_targets;
+    grid.input_targets = .{};
+    review.scope_id += 1;
+    v.drawDialogs(&m, c, root, &.{ review, entry });
+    try t.expectEqualDeep(area, v.bounds(.query));
+    try t.expect(grid.input_targets.owner != stable.owner and grid.input_targets.pointer != stable.pointer);
+    try t.expect(!m.query.paste.active);
+    _ = v.handle(&m, .{ .paste_byte = 'b' });
+    try t.expect(v.handle(&m, .paste_end).rejected == .query);
+    try t.expectEqualStrings("", m.query.value());
+    _ = pasteInto(&v, &m, "new");
+    try t.expectEqualStrings("new", m.query.value());
+    try v.tryDrawDialogs(&m, c, root, &.{review});
+    try t.expect(v.focused() == .save);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .menu);
+}
+
+test "an invalid dialog chain never paints a partial frame or leaves a stale target" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 40, 12);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const c = grid.canvas();
+    const root = V.button(.save, "Save");
+    const dialog = V.Dialog{ .scope_id = 4, .body = V.text("Waiting") };
+    var stack = [_]V.Dialog{dialog} ** (max_dialogs + 1);
+    for (&stack, 1..) |*d, index| d.scope_id = index;
+    try v.tryDrawDialogs(&m, c, root, stack[0..max_dialogs]);
+    try t.expect(v.modalActive() and v.modalDepth() == max_dialogs and v.focused() == null);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    for ([_]DrawError{ error.DuplicateId, error.InvalidControl, error.TooDeep, error.DuplicateId }, 0..) |expected, i| {
+        v.draw(&m, c, root);
+        try t.expect(v.focused() == .save);
+        c.put(0, 0, '*', .{});
+        var bad = dialog;
+        bad.scope_id = 0;
+        const result = switch (i) {
+            0 => v.tryDrawDialogs(&m, c, root, &.{ dialog, dialog }),
+            1 => v.tryDrawDialogs(&m, c, root, &.{bad}),
+            2 => v.tryDrawDialogs(&m, c, root, &stack),
+            else => v.tryDrawDialogs(&m, c, root, &.{.{ .body = V.button(.save, "Again") }}),
+        };
+        try t.expectError(expected, result);
+        try t.expectEqual(@as(u21, '*'), c.get(0, 0).cp);
+        try t.expect(v.focused() == null and v.modalId() == null and v.modalBounds() == null);
+        try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
     }
 }

@@ -168,6 +168,31 @@ pub const Scene = struct {
         s.len = 0;
         s.building = true;
     }
+
+    /// Reconcile the open dialog IDs (outermost first) before registration.
+    /// Returns true on a transition, including a change of ancestor with
+    /// otherwise identical controls. Cancel any host-owned gestures then.
+    /// Invalid input retires the hit map but preserves the last valid path.
+    pub fn beginScopedFrame(s: *Scene, path: []const Id) ScopeError!bool {
+        errdefer s.invalidate();
+        if (path.len > s.scopes.len) return error.ScopesFull;
+        var common: usize = 0;
+        while (common < s.depth and common < path.len and s.scopes[common].id == path[common]) common += 1;
+        for (path[common..], common..) |id, i| {
+            if (id == root_scope or std.mem.indexOfScalar(Id, path[0..i], id) != null)
+                return error.DuplicateScope;
+        }
+
+        s.beginFrame();
+        if (common == s.depth and common == path.len) return false;
+        // While building, pop restores the saved ID without resolving it
+        // against the temporary empty layout. A sibling inherits that
+        // return address, never the previous dialog's active control.
+        while (s.depth > common) _ = s.pop();
+        for (path[common..]) |id| s.push(id) catch unreachable;
+        return true;
+    }
+
     fn find(s: *const Scene, id: Id) ?usize {
         for (s.regions[0..s.len], 0..) |r, i| if (r.id == id) return i;
         return null;
@@ -1330,4 +1355,52 @@ test "spatial focus ranks diagonals using parent clips and stable ties" {
     try t.expect(s.neighbor(.up) == 4);
     try t.expect(s.neighbor(.down) == 1);
     try t.expect(s.capture(10) and s.neighbor(.right) == 42 and s.captured_id == 10);
+}
+
+test "scoped frames track replacements and skips like a stack, including empty ancestors" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 2, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [2]Region = undefined;
+    var storage: [4]Scope = undefined;
+    var s = Scene.init(&regions, &storage);
+
+    // A frame may close multiple dialogs, replace an ancestor and open a
+    // child before its parent ever painted. Reuse button IDs at every level.
+    var chosen = [_]Id{1} ** 5;
+    var previous = [_]Id{0} ** 4;
+    var depth: usize = 0;
+    var rng = std.Random.DefaultPrng.init(202612);
+    const rand = rng.random();
+    for (0..2048) |i| {
+        var path: [4]Id = undefined;
+        const next = rand.uintLessThan(usize, 5);
+        for (path[0..next], 0..) |*id, j| id.* = 2 * j + 1 + @as(usize, rand.int(u1));
+        var common: usize = 0;
+        while (common < @min(next, depth) and path[common] == previous[common]) common += 1;
+        @memset(chosen[common + 1 ..], 1);
+        if (i % 13 == 0) s.invalidate();
+        const changed = try s.beginScopedFrame(path[0..next]);
+        try t.expectEqual(common != next or common != depth, changed);
+        try t.expectEqual(if (next == 0) root_scope else path[next - 1], s.activeScope());
+        for (0..2) |x| {
+            try s.register(x + 1, c.view(.{ .x = x, .w = 1, .h = 1 }), .{ .scope = s.activeScope() });
+        }
+        s.endFrame();
+        try t.expectEqual(chosen[next], s.focused_id.?);
+        chosen[next] = 1 + @as(usize, rand.int(u1));
+        try t.expect(s.focus(chosen[next]));
+        @memcpy(previous[0..next], path[0..next]);
+        depth = next;
+
+        if (i % 7 == 0) {
+            try t.expectError(error.DuplicateScope, s.beginScopedFrame(&.{ 9, 10, 9 }));
+            try t.expect(!s.building and s.len == 0 and s.focused_id == null);
+            try t.expectEqual(next, s.depth);
+            try t.expectError(error.ScopesFull, s.beginScopedFrame(&.{ 1, 2, 3, 4, 5 }));
+            try t.expectError(error.DuplicateScope, s.beginScopedFrame(&.{0}));
+            try t.expectEqual(next, s.depth);
+        }
+    }
 }

@@ -94,11 +94,6 @@ const Focus = struct {
         const regions: []const Region = if (count == 0) &.{} else (raw orelse return false)[0..count];
         const surface = &ctx.?.lifetime;
         const previous = s.focused_id;
-        // Repainting the same chain keeps the current target. Replacing an
-        // ancestor changes the action even if the last ID and geometry match.
-        var common: usize = 0;
-        while (common < s.depth and common < path.len and self.scopes[common].id == path[common]) common += 1;
-        const path_changed = common != s.depth or common != path.len;
         // A press belongs to the painted surface, even when the replacement
         // has identical bounds and IDs or was resized back to the old size.
         if (self.surface != null and (self.surface != surface or !self.live())) {
@@ -107,13 +102,10 @@ const Focus = struct {
             // surface change or modal transition always drops the tail.
             self.retire(self.surface == surface);
         }
-        s.beginFrame();
+        var ids: [max_depth]scene.Id = undefined;
+        for (path, 0..) |id, i| ids[i] = id;
+        const path_changed = s.beginScopedFrame(ids[0..path.len]) catch return false;
         if (path_changed) {
-            // During a frame, pop restores the saved ID without resolving it
-            // against the temporary empty layout. A sibling inherits that
-            // return address, never the old dialog's active control.
-            while (s.depth > common) _ = s.pop();
-            for (path[common..]) |id| s.push(id) catch return false;
             self.paste_owner = null;
             self.grab = null;
             self.press = .{};
