@@ -153,6 +153,8 @@ A fixed mid-gray background such as `#808080` cannot reach 7∶1 even with black
 
 For Markdown in Zig, pass `ui.richtext.Theme.fromBase(theme)`. It selects syntax colors for the inset code surface. Use `ui.diff.Theme.fromBase(theme)` for plus and minus lines. Native bindings do this when you supply a base theme. The [rendering tests](../src/palette.zig) check the text of a Rust code block, inline code and unified and split diffs under both high-contrast presets. If you set your own syntax colors or draw translucent [overlays](CANVAS.md), check the final cells again.
 
+The [frozen layout viewer](LAYOUT-INSPECTION.md#check-the-selected-row-in-256-colors) shows the contrast of an individual cell in RGB and indexed color. Move between a normal row and the selected one to see how the background affects secondary text. Measure the unrounded value in tests, especially near 4.5.
+
 ## Check your app
 
 1. Start with the [headless caret tests](TEST-SCREEN.md). Assert the cursor position and reverse attribute, then move focus away. A selection and an insertion point should be distinguishable. Cell inspection returns the original RGB values even in indexed and monochrome modes.

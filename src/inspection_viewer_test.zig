@@ -275,3 +275,69 @@ test "viewer opens on the selected tab and compares the label with its own slot"
     try t.expect(std.mem.indexOf(u8, text, "Slot       10,1  8×1") != null);
     try t.expect(std.mem.indexOf(u8, text, "label not visible") == null);
 }
+
+test "frozen contrast follows the composed cell through selection, wide hits and reversal" {
+    var source = try core.Grid.init(t.allocator, 32, 2);
+    defer source.deinit();
+    const c = source.canvas();
+    _ = c.text(0, 0, "海", .{ .fg = 0xb094c0, .bg = 0x071b27 });
+    _ = c.text(0, 1, "海", .{ .fg = 0xb094c0, .bg = 0x071b27 });
+    // Blend after drawing the text. The final background is #133748.
+    c.view(.{ .y = 1, .w = 2, .h = 1 }).restyle(.{ .bg = 0x1f5369, .opacity = 0.5, .add = .{ .reverse = true, .dim = true } });
+    var v = try Viewer.capture(t.allocator, c, null);
+    defer v.deinit();
+    c.clear(.{});
+
+    var out = try core.Grid.init(t.allocator, 96, 19);
+    defer out.deinit();
+    var buf: [16384]u8 = undefined;
+    v.draw(out.canvas());
+    try t.expect(std.mem.indexOf(u8, contents(&out, &buf), "Contrast      RGB 6.56  256 5.61") != null);
+    key(&v, .down);
+    for (0..2) |x| {
+        mouse(&v, x, 1, .left);
+        v.draw(out.canvas());
+        try t.expectEqual(@as(usize, 0), v.x);
+        try t.expectEqual(@as(u32, 0x133748), v.cell().style.bg);
+        const text = contents(&out, &buf);
+        for ([_][]const u8{ "Contrast      RGB 4.70  256 4.34", "dim reverse", "U+6D77" }) |needle|
+            try t.expect(std.mem.indexOf(u8, text, needle) != null);
+    }
+}
+
+test "the frozen contrast readout keeps both full ratios reachable on narrow screens" {
+    var source = try core.Grid.init(t.allocator, 60, 2);
+    defer source.deinit();
+    source.canvas().clear(.{ .fg = 0xffffff, .bg = 0 });
+    var v = try Viewer.capture(t.allocator, source.canvas(), null);
+    defer v.deinit();
+    key(&v, .tab);
+    try t.expect(v.details);
+    var buf: [8192]u8 = undefined;
+    for (9..48) |w| {
+        var grid = try core.Grid.init(t.allocator, w, if (w == 36) 8 else 6);
+        defer grid.deinit();
+        key(&v, .home);
+        const label_gap: []const u8 = switch (w) {
+            15...21 => " ratio ",
+            22...31 => " ratio  ",
+            32...33 => " ratio     ",
+            else => " ",
+        };
+        var rgb_buf: [32]u8 = undefined;
+        var indexed_buf: [32]u8 = undefined;
+        const rgb = try std.fmt.bufPrint(&rgb_buf, "RGB{s}21.00", .{label_gap});
+        const indexed = try std.fmt.bufPrint(&indexed_buf, "256{s}21.00", .{label_gap});
+        var seen_rgb = false;
+        var seen_indexed = false;
+        for (0..32) |_| {
+            v.draw(grid.canvas());
+            const text = contents(&grid, &buf);
+            seen_rgb = seen_rgb or std.mem.indexOf(u8, text, rgb) != null;
+            seen_indexed = seen_indexed or std.mem.indexOf(u8, text, indexed) != null;
+            if (v.detail_top == v.detail_limit) break;
+            key(&v, .down);
+        }
+        try t.expect(seen_rgb and seen_indexed);
+    }
+}

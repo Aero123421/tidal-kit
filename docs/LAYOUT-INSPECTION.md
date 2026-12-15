@@ -105,6 +105,44 @@ test "a tab reveals its full name as the pane grows" {
 
 `selection.index` starts at zero. `selection.slot` excludes a list scrollbar. `textWidth()` also excludes the marker and its spacing. A clipped but legible name can still accept Enter. When no identifying character fits, `input_issue` is `.unreadable`. Use short, distinct names for actions that could be mistaken for each other.
 
+## Check the selected row in 256 colors
+
+Move to the ellipsis in the file name above. **Contrast** shows 8.44 for RGB and 7.66 after mapping both colors to the standard xterm palette. On a narrow screen press **Tab** and scroll to **RGB ratio** and **256 ratio**. The viewer uses the final foreground and background before drawing its cursor. A reversed cell has the same ratio. The estimates exclude dimming, custom terminal palettes and the user's monochrome colors.
+
+A [design system](DESIGN.md) patch can look fine until the user selects a row. Try changing the secondary text on the default theme. Here are the ratios for the `i` in `7 KiB` with a target of 4.5 for normal text.
+
+| Text | Row | RGB | 256 colors |
+| --- | --- | ---: | ---: |
+| `#B094C0` | Normal | 6.56 | 5.61 |
+| `#B094C0` | Selected | 4.70 | 4.34 |
+| `#B99CC6` | Selected | 5.18 | 6.25 |
+
+The middle row passes in RGB and misses the target in indexed mode. This test uses the lighter shade and checks the unrounded ratios. Change the color back to `0xb094c0` to reproduce the failure.
+
+```zig
+test "check the final color of selected metadata in both terminal modes" {
+    var grid = try ui.Grid.init(std.testing.allocator, 32, 2);
+    defer grid.deinit();
+
+    const system = ui.design.System{ .styles = .{ .secondary = .{ .fg = 0xb99cc6 } } };
+    for (0..2) |y| {
+        const line = grid.canvas().view(.{ .y = y, .w = 32, .h = 1 });
+        _ = ui.workspace.row(line, system, .{
+            .label = "東京.md",
+            .meta = "7 KiB",
+            .state = .{ .selected = y == 1 },
+        });
+        const cell = line.get(29, 0);
+        try std.testing.expect(cell.cp == 'i');
+        const ink = cell.style;
+        inline for (.{ .rgb, .indexed }) |mode| {
+            const ratio = ui.testing.contrastRatio(ink.fg, ink.bg, mode).?;
+            try std.testing.expect(ratio >= 4.5);
+        }
+    }
+}
+```
+
 ## Record a JavaScript or TypeScript view
 
 The JS recorder returns immutable metadata from one draw. You can use it on a full screen or a region. It uses absolute cell coordinates and keeps IDs, geometry and sampled styles. Give controls stable IDs that contain no user data.

@@ -105,6 +105,44 @@ test "a tab reveals its full name as the pane grows" {
 
 `selection.index` は 0 始まりです。`selection.slot` はスクロールバーを除いた範囲です。`textWidth()` では、さらに選択マークと余白を除きます。末尾が省略されても先頭の文字が読めれば Enter で確定できます。項目を識別できる文字が一つも収まらない場合は `input_issue` が `.unreadable` になります。取り違えるおそれのある操作には、短く区別しやすい名前を付けてください。
 
+## 選択行の文字を 256 色でも確認する
+
+上のファイル名の省略記号にカーソルを移すと、**Contrast** に RGB で 8.44、標準の xterm パレットに変換した場合は 7.66 と表示されます。幅が狭いときは **Tab** を押し、**RGB ratio** と **256 ratio** の行までスクロールします。計算には検査用カーソルを重ねる直前の文字色と背景色を使います。反転しても比率は同じです。端末の減光処理、独自パレット、白黒表示で実際に使われる色は反映できません。
+
+[デザインシステム](DESIGN.ja.md)の補足文字を変えると、行を選択して初めて読みにくくなることがあります。標準テーマで `7 KiB` の `i` を調べてみましょう。通常の文字に対する目安を 4.5 とします。
+
+| 文字色 | 行の状態 | RGB | 256 色 |
+| --- | --- | ---: | ---: |
+| `#B094C0` | 通常 | 6.56 | 5.61 |
+| `#B094C0` | 選択中 | 4.70 | 4.34 |
+| `#B99CC6` | 選択中 | 5.18 | 6.25 |
+
+中央の行は 256 色のときだけ目安を下回ります。次のテストは少し明るい色を使い、丸める前の値で両方の表示を検査します。文字色を `0xb094c0` に戻すと、失敗を再現できます。
+
+```zig
+test "check the final color of selected metadata in both terminal modes" {
+    var grid = try ui.Grid.init(std.testing.allocator, 32, 2);
+    defer grid.deinit();
+
+    const system = ui.design.System{ .styles = .{ .secondary = .{ .fg = 0xb99cc6 } } };
+    for (0..2) |y| {
+        const line = grid.canvas().view(.{ .y = y, .w = 32, .h = 1 });
+        _ = ui.workspace.row(line, system, .{
+            .label = "東京.md",
+            .meta = "7 KiB",
+            .state = .{ .selected = y == 1 },
+        });
+        const cell = line.get(29, 0);
+        try std.testing.expect(cell.cp == 'i');
+        const ink = cell.style;
+        inline for (.{ .rgb, .indexed }) |mode| {
+            const ratio = ui.testing.contrastRatio(ink.fg, ink.bg, mode).?;
+            try std.testing.expect(ratio >= 4.5);
+        }
+    }
+}
+```
+
 ## JavaScript / TypeScript のビューを記録する
 
 JS では 1 回の描画結果を読み取り専用のデータとして取得できます。画面全体にも、一部の領域にも使えます。座標は画面の左上が原点です。ID、配置、描画したスタイルのサンプルが残るので、ID には利用者の情報を含まない固定値を使ってください。

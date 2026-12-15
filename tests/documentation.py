@@ -146,7 +146,7 @@ test "documentation controls receive real input" {
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "CHARTS",
                  "WORKERS", "GRAPHICS", "PANES", "SPLIT", "FLOW", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
-        expected_count = {"DESIGN": 2, "DIFF": 2, "TRACE": 2, "HINT_BARS": 3, "LAYOUT-INSPECTION": 2}.get(name, 1)
+        expected_count = {"DESIGN": 2, "DIFF": 2, "TRACE": 2, "HINT_BARS": 3, "LAYOUT-INSPECTION": 3}.get(name, 1)
         if len(snippets) != expected_count:
             raise ValueError(
                 f"docs/{name}.md: expected {expected_count} Zig blocks, got {len(snippets)}")

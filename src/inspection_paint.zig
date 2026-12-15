@@ -196,6 +196,27 @@ const Properties = struct {
         };
     }
 
+    // Measure the captured colors before drawing the inspection cursor.
+    // Reverse is symmetric. Dim and user terminal palettes are unknowable.
+    fn contrast(self: *Properties, style: core.Style) void {
+        const ratio = @import("color.zig").contrastRatio;
+        const rgb = ratio(style.fg, style.bg, .rgb).?;
+        const indexed = ratio(style.fg, style.bg, .indexed).?;
+        const label = "Contrast";
+        // Use the wide label column for the breakpoint so that growing
+        // from 31 to 32 columns never adds another line.
+        if (self.c.w >= 14 + "RGB 21.00  256 21.00".len) {
+            self.pair(label, "RGB {d:.2}  256 {d:.2}", .{ rgb, indexed });
+        } else if (self.c.w >= self.column("RGB ratio") + "21.00".len) {
+            // Either line can be the first visible row after scrolling.
+            self.pair("RGB ratio", "{d:.2}", .{rgb});
+            self.pair("256 ratio", "{d:.2}", .{indexed});
+        } else {
+            self.pair("RGB", "{d:.2}", .{rgb});
+            self.pair("256", "{d:.2}", .{indexed});
+        }
+    }
+
     fn describe(self: *Properties) void {
         const v = self.v;
         const sys = &v.system;
@@ -246,6 +267,7 @@ const Properties = struct {
                 if (line.w > left + 9) line.put(left + 9, 0, ' ', .{ .bg = color });
             }
         }
+        self.contrast(cell.style);
         var attrs: [64]u8 = undefined;
         var used: usize = 0;
         inline for (.{ "bold", "dim", "italic", "underline", "reverse", "strike" }) |name| {
