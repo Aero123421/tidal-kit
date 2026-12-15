@@ -286,6 +286,21 @@ class Browse(TerminalTest):
         self.assertTrue(out.endswith(b"\n") and out.isascii())
         self.assertEqual(json.loads(out), {"file": 2, "path": name, "line": 4})
 
+    def test_pick_disambiguates_identical_names_after_filtering_at_minimum_size(self):
+        self.resize(24, 4)
+        names = ["east/release-stage.log", "west/release-stage.log"]
+        for name in names:
+            path = self.cwd / name
+            path.parent.mkdir()
+            path.write_text("ERROR same\n")
+        self.launch_attached("--pick", *names)
+        self.expect("#1")
+        self.expect("Pick")
+        self.command(b"\twest\r", "#2")
+        self.expect("Pick")
+        out = self.finish_attached(b"\r")
+        self.assertEqual(json.loads(out), {"file": 2, "path": names[1], "line": 1})
+
     def test_pick_retry_empty_replacement_and_click(self):
         self.resize(36, 8)
         self.launch_attached("--pick", "later.log")

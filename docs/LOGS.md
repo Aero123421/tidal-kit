@@ -67,7 +67,7 @@ With this checkout, run `zig-out/bin/logs --pick build.log test.log > location.j
 {"file":2,"path":"test.log","line":20}
 ```
 
-After restoring the terminal, Logs writes one JSON object and a newline. File number (argument order) and log line number start at 1. The path is the original UTF-8 argument, so keep the same working directory. The record contains no log text. This example passes the path as a single argument even if it contains spaces or quotes.
+After restoring the terminal, Logs writes one JSON object and a newline. File number (argument order) and log line number start at 1. With several files, the heading shows the original argument number, such as `#2`. Two paths ending in the same name stay distinguishable even after filtering. The path is the original UTF-8 argument, so keep the same working directory. The record contains no log text. This example passes the path as a single argument even if it contains spaces or quotes.
 
 ```sh
 python3 -c '

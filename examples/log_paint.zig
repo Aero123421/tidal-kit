@@ -46,7 +46,13 @@ fn header(v: *const View, c: Canvas) void {
     } else "Unreadable";
     const path = v.picker.labels[i];
     const name = std.fs.path.basename(path);
-    ui.workspace.heading(c, sys, .{
+    // Identical basenames can outlive the directory context on a narrow
+    // screen. Keep the JSON file number visible even after filtering.
+    const prefix_width = if (v.pick != null and v.picker.labels.len > 1)
+        c.print(0, 0, " #{d}", .{i + 1}, style(teal, ink, true))
+    else
+        0;
+    ui.workspace.heading(columns(c, prefix_width), sys, .{
         .title = if (name.len == 0) path else name,
         .context = if (name.len == 0) "" else path[0 .. path.len - name.len],
         .meta = status,
