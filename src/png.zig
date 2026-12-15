@@ -52,6 +52,32 @@ const max_pixels = 16 * 1024 * 1024;
 const RGB = [3]u8;
 const Sum = [3]u32;
 
+// Slicing-by-four CRC32. Precompute the contribution of a byte followed
+// by zero to three zero bytes, then combine four independent lookups.
+fn checksum(data: []const u8) u32 {
+    const table = comptime blk: {
+        @setEvalBranchQuota(20000);
+        var tables: [4][256]u32 = undefined;
+        for (0..256) |i| {
+            var c = std.hash.Crc32{ .crc = i };
+            for (&tables) |*tab| {
+                c.update(&.{0});
+                tab[i] = c.crc;
+            }
+        }
+        break :blk tables;
+    };
+    var crc = std.hash.Crc32.init();
+    var bytes = data;
+    while (bytes.len >= 4) : (bytes = bytes[4..]) {
+        // Reflected CRC32 consumes the low byte first on every host.
+        const v = crc.crc ^ std.mem.readInt(u32, bytes[0..4], .little);
+        crc.crc = table[3][v & 255] ^ table[2][v >> 8 & 255] ^ table[1][v >> 16 & 255] ^ table[0][v >> 24];
+    }
+    crc.update(bytes);
+    return crc.final();
+}
+
 const Info = struct {
     width: usize,
     height: usize,
@@ -104,7 +130,7 @@ const Info = struct {
             for (kind) |ch| if (!std.ascii.isAlphabetic(ch)) return error.InvalidPng;
             if (!std.ascii.isUpper(kind[2])) return error.InvalidPng;
             const data = tail[8..][0..n];
-            if (std.hash.Crc32.hash(tail[4 .. 8 + n]) != std.mem.readInt(u32, tail[8 + n ..][0..4], .big))
+            if (checksum(tail[4 .. 8 + n]) != std.mem.readInt(u32, tail[8 + n ..][0..4], .big))
                 return error.InvalidPng;
             pos += n + 12;
             const eql = std.mem.eql;
@@ -242,8 +268,14 @@ fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
 
 // Each input pixel spans out_w × out_h integer units, and each output pixel
 // spans src_w × src_h. No rounding at fractional box boundaries. Even at the
-// source pixel limit, 255 * area + area/2 fits u32.
+// source pixel limit, 255 * area + area/2 fits u32. The wrapping operators
+// on RGB sums avoid redundant overflow checks in Wasm. No sum can wrap:
+// the weights are nonnegative and together cover at most one output box.
 const Band = struct {
+    comptime {
+        std.debug.assert(255 * max_pixels + max_pixels / 2 <= std.math.maxInt(u32));
+    }
+
     weight: u32,
     carry: u32,
     area: u32,
@@ -270,7 +302,7 @@ const Band = struct {
                 else => try info.pixel(row[x * info.channels ..], bg),
             };
             const take = @min(room, out);
-            inline for (0..3) |i| line[i] += rgb[i] * take;
+            inline for (0..3) |i| line[i] +%= rgb[i] *% take;
             room -= take;
             if (room == 0) {
                 const spill = out - take;
@@ -278,12 +310,12 @@ const Band = struct {
                 // Emit a completed box and seed the next in the same pass.
                 const sum = &b.sums[dx];
                 inline for (0..3) |i| {
-                    const total = sum[i] + line[i] * b.weight;
+                    const total = sum[i] +% line[i] *% b.weight;
                     if (b.dest) |dest| {
                         dest[dx * 3 + i] = @intCast((total + b.area / 2) / b.area);
-                        sum[i] = line[i] * b.carry;
+                        sum[i] = line[i] *% b.carry;
                     } else sum[i] = total;
-                    line[i] = rgb[i] * spill;
+                    line[i] = rgb[i] *% spill;
                 }
                 room = width - spill;
                 dx += 1;
@@ -455,6 +487,20 @@ const Fixture = struct {
         try t.expectEqualSlices(u8, expected, out.image().bytes);
     }
 };
+
+test "PNG chunk CRC agrees with the bytewise checksum at every alignment" {
+    try t.expectEqual(0, checksum(""));
+    try t.expectEqual(0xcbf43926, checksum("123456789"));
+    var data: [513]u8 = undefined;
+    var rng = std.Random.DefaultPrng.init(0x274a8);
+    rng.random().bytes(&data);
+    for (0..4) |start| {
+        for (start..data.len + 1) |end| {
+            const bytes = data[start..end];
+            try t.expectEqual(std.hash.Crc32.hash(bytes), checksum(bytes));
+        }
+    }
+}
 
 test "PNG indexed color with alpha, multiple IDAT boundaries and empty chunks" {
     var f = Fixture.init(3, 2, 3);
