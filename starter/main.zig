@@ -40,7 +40,7 @@ const Counter = struct {
     }
 };
 pub fn main() !void {
-    const usage = "usage: {s} [--snapshot]\n" ++
+    const usage = "usage: {s} [--snapshot [COLS ROWS]]\n" ++
         "Press Enter or click to count. Esc quits.\n" ++
         "--snapshot  Print a plain preview without opening a terminal.\n";
     const a = std.heap.page_allocator;
@@ -50,10 +50,12 @@ pub fn main() !void {
     var model = Counter{};
     const arg = args.next() orelse return ui.run(a, &model, .{ .terminal = .{ .standalone = true, .mouse = true } });
     const out = std.io.getStdOut();
-    if (args.next() == null) {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return ui.terminal.printUtf8(out, usage, .{command});
-        if (std.mem.eql(u8, arg, "--snapshot")) {
-            var screen = try ui.testing.init(a, &model, 42, 7, .{});
+    if ((std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) and args.next() == null)
+        return ui.terminal.printUtf8(out, usage, .{command});
+    if (std.mem.eql(u8, arg, "--snapshot")) {
+        const size: ?ui.terminal.Size = if (args.next()) |cols| ui.snapshot.parseSize(cols, args.next()) else .{ .w = 42, .h = 7 };
+        if (size != null and args.next() == null) {
+            var screen = try ui.testing.init(a, &model, size.?.w, size.?.h, .{});
             defer screen.deinit();
             _ = screen.step(0);
             const text = try screen.text(a);

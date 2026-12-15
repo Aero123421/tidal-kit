@@ -61,34 +61,35 @@ func (c *counter) Draw(ui *tidal.Surface) error {
 }
 
 func run(args []string) error {
-	const usage = "usage: counter [--snapshot]"
-	app := &counter{}
-	options := tidal.Options{Mouse: true}
-	switch {
-	case len(args) == 0:
-		return tidal.RunCLI(app, options)
-	case len(args) == 1 && args[0] == "--snapshot":
-		screen, err := tidal.NewTestScreen(app, 33, 2, options)
-		if err != nil {
-			return err
-		}
-		defer screen.Close()
-		if _, _, err := screen.Step(0); err != nil {
-			return err
-		}
-		frame, err := screen.Snapshot()
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Println(frame)
-		return err
-	case len(args) == 1 && (args[0] == "--help" || args[0] == "-h"):
+	const usage = "usage: counter [--snapshot [WIDTH HEIGHT]]"
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := fmt.Println(usage + "\nPress Enter or click to count. Esc quits.\n" +
 			"--snapshot  Print a plain preview without opening a terminal.")
 		return err
-	default:
+	}
+	snapshot, rest, err := tidal.ParseSnapshot(args, 33, 2)
+	if err != nil || len(rest) != 0 {
 		return errors.New(usage)
 	}
+	app := &counter{}
+	options := tidal.Options{Mouse: true}
+	if snapshot == nil {
+		return tidal.RunCLI(app, options)
+	}
+	screen, err := tidal.NewTestScreen(app, snapshot.Width, snapshot.Height, options)
+	if err != nil {
+		return err
+	}
+	defer screen.Close()
+	if _, _, err := screen.Step(0); err != nil {
+		return err
+	}
+	frame, err := screen.Snapshot()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Println(frame)
+	return err
 }
 
 func main() {

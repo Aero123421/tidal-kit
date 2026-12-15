@@ -1,6 +1,7 @@
 #include <tidal_app.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct { uint64_t count; } Counter;
@@ -47,23 +48,32 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
 static const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
 
 #ifndef TIDAL_NO_MAIN
-static int snapshot(Counter *c) {
-    const tidal_rect screen = {0, 0, 36, 2};
-    tidal_ctx *ctx = tidal_create(screen.w, screen.h);
+static uint32_t dimension(const char *arg, uint32_t limit) {
+    char *end;
+    unsigned long n = strtoul(arg, &end, 10);
+    return *arg >= '0' && *arg <= '9' && !*end && n <= limit ? (uint32_t)n : 0;
+}
+
+static int snapshot(Counter *c, uint32_t width, uint32_t height) {
+    tidal_ctx *ctx = tidal_create(width, height);
     if (!ctx) return 0;
-    uint8_t text[256];
-    uint32_t n = draw(c, ctx, screen) ? tidal_snapshot(ctx, text, sizeof text) : 0;
+    const tidal_rect screen = {0, 0, width, height};
+    uint32_t n = draw(c, ctx, screen) ? tidal_snapshot(ctx, NULL, 0) : TIDAL_RENDER_ERROR;
+    uint8_t *text = n == TIDAL_RENDER_ERROR ? NULL : malloc(n);
+    int ok = text && tidal_snapshot(ctx, text, n) == n && fwrite(text, 1, n, stdout) == n && fflush(stdout) == 0;
+    free(text);
     tidal_destroy(ctx);
-    return n && n <= sizeof text && fwrite(text, 1, n, stdout) == n && fflush(stdout) == 0;
+    return ok;
 }
 
 int main(int argc, char **argv) {
-    const char usage[] = "usage: counter [--snapshot]";
+    const char usage[] = "usage: counter [--snapshot [width height]]";
     Counter c = {0};
     const char *error;
     if (argc == 1) error = tidal_run(&app, &c);
-    else if (argc == 2 && !strcmp(argv[1], "--snapshot"))
-        error = snapshot(&c) ? NULL : "Cannot export counter";
+    else if ((argc == 2 || argc == 4) && !strcmp(argv[1], "--snapshot"))
+        error = snapshot(&c, argc == 4 ? dimension(argv[2], 256) : 36,
+                             argc == 4 ? dimension(argv[3], 128) : 2) ? NULL : "Cannot export counter";
     else if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
         int n = printf("%s\nPress Enter or click to count. Esc quits.\n"
                        "--snapshot  Print a plain preview without opening a terminal.\n", usage);

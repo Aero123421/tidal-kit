@@ -303,9 +303,11 @@ impl App for Projects {
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    const USAGE: &str = "usage: projects [--snapshot]";
-    match env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => {
+    const USAGE: &str = "usage: projects [--snapshot [WIDTH HEIGHT]]";
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let snapshot = tidal_kit::take_snapshot_size(&mut args, (80, 12));
+    match (args.as_slice(), snapshot) {
+        ([], None) => {
             let mut app = Projects::new()?;
             run_standalone(
                 &mut app,
@@ -322,8 +324,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 writeln!(io::stdout().lock(), "{}", LABELS[index])?;
             }
         }
-        [arg] if arg == "--snapshot" => {
-            let mut ui = Tidal::new(80, 12)?;
+        ([], Some((width, height))) => {
+            let mut ui = Tidal::new(width, height)?;
             // A text snapshot has no background color for partial downward bars.
             ui.set_mode(tidal_kit::Mode::Mono)?;
             Projects::new()?.draw(&mut ui)?;
@@ -331,11 +333,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             write!(out, "{}", ui.snapshot()?)?;
             out.flush()?;
         }
-        [arg] if arg == "--help" || arg == "-h" => {
+        ([arg], None) if arg == "--help" || arg == "-h" => {
             writeln!(
                 io::stdout().lock(),
                 "{USAGE}\nType to filter. Use the arrows to select. Enter prints the label. Esc quits.\n\
-                 --snapshot  Print an 80 x 12 preview without opening a terminal."
+                 --snapshot  Print a preview without opening a terminal (default 80 x 12, max 256 x 128)."
             )?;
         }
         _ => {

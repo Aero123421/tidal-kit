@@ -175,7 +175,7 @@ async function init(args) {
     if (pkg.name !== "tidal-kit" || !Array.isArray(pkg.files) ||
         pkg.files.some(name => typeof name !== "string" || /[\\/]/.test(name) || !name || name === ".."))
       throw new Error("Invalid package.json. Reinstall the complete tidal-kit package.");
-    for (const name of ["index.js", "app.js", "tidal.wasm", "pixel.wasm", "cli.js", "abi.js", "input.js", "batch.js",
+    for (const name of ["index.js", "app.js", "tidal.wasm", "pixel.wasm", "cli.js", "starter-preview.js", "abi.js", "input.js", "batch.js",
       "data-grid.js", "diff-view.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js", ...required]) {
       if (!pkg.files.includes(name))
         throw new Error(`Missing ${name} in package.json. Reinstall the complete tidal-kit package.`);
@@ -192,6 +192,7 @@ async function init(args) {
     dependencies: { [pkg.name]: dependency },
   };
   if (dashboard) project.scripts.test = "node main.js --check";
+  files.set("starter-preview.js", await asset("starter-preview.js"));
   if (agent || session || embed) files.set("sources.js", await asset("sources.js"));
   if (session) files.set("session-sample.js", await asset("session-sample.js"));
   if (agent) files.set("review-view.js", await asset("review-view.js"));

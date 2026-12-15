@@ -1,6 +1,7 @@
 // The same paint() works with a Canvas 2D host via scene.blit(ctx).
 import { Tidal, runApp } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
+import { previewArgs } from "./starter-preview.js";
 
 const tones = [0x86ecfd, 0xffaf75, 0xe699fc];
 export function paint(s, seconds, theme = 0) {
@@ -61,6 +62,7 @@ export function createPlayer(s) {
 }
 
 export async function start() {
+  const { preview, width, height } = previewArgs(process.argv.slice(2), 96, 30);
   const s = await PixelSurface.create(640, 360);
   const app = createPlayer(s);
   try {
@@ -69,11 +71,11 @@ export async function start() {
       paint(s, 0);
       process.stdout.write("P6\n640 360\n255\n");
       process.stdout.write(s.rgb());
-    } else if (process.argv.includes("--snapshot") || process.argv.includes("--preview")) {
-      const ui = await Tidal.create(96, 30);
+    } else if (preview || process.argv.includes("--snapshot")) {
+      const ui = await Tidal.create(width, height);
       try {
         app.draw(ui, { delta: 0, focused: true });
-        if (process.argv.includes("--preview")) return process.stdout.write(ui.snapshot());
+        if (preview) return process.stdout.write(ui.snapshot());
         const bytes = ui.render().length;
         if (!bytes || ui.render().length) throw new Error("Invalid frame");
         console.log(JSON.stringify({ bytes, width: s.width, height: s.height }));

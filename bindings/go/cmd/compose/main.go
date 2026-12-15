@@ -166,21 +166,23 @@ func drawFooter(s *ui.Surface, row ui.Rect, state ui.SubmissionState, theme ui.T
 	return ui.ErrABI
 }
 
-const usage = `usage: compose [--snapshot] [--wrap=word|glyph|prose]
+const usage = `usage: compose [--snapshot [WIDTH HEIGHT]] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
 After rejected input, edit or press F2 to keep the draft (64 KiB max).
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.
   --wrap=prose  Prefer word and East Asian punctuation breaks.
-  --snapshot    Print a 60 x 12 sample without opening a terminal.`
+  --snapshot    Print a sample (default 60 x 12) without opening a terminal.`
 
 func run(args []string) (string, error) {
-	snapshot, wrap := false, ui.WrapNone
-	for _, arg := range args {
+	snapshot, rest, err := ui.ParseSnapshot(args, 60, 12)
+	if err != nil {
+		return "", errors.New(usage)
+	}
+	wrap := ui.WrapNone
+	for _, arg := range rest {
 		switch {
-		case arg == "--snapshot" && !snapshot:
-			snapshot = true
 		case arg == "--wrap=word" && wrap == ui.WrapNone:
 			wrap = ui.WrapWord
 		case arg == "--wrap=glyph" && wrap == ui.WrapNone:
@@ -194,7 +196,7 @@ func run(args []string) (string, error) {
 		}
 	}
 	initial := ""
-	if snapshot {
+	if snapshot != nil {
 		initial = "Release notes\n日本語のガイド"
 		if wrap != ui.WrapNone {
 			initial += "\n\nThe editor now wraps long sentences as you resize the terminal. Saving keeps the original line breaks.\n\n" +
@@ -211,8 +213,8 @@ func run(args []string) (string, error) {
 	}
 	app := &compose{editor: editor}
 	options := ui.Options{Mouse: true, Terminal: ui.TerminalOptions{ControllingTTY: true}}
-	if snapshot {
-		screen, err := ui.NewTestScreen(app, 60, 12, options)
+	if snapshot != nil {
+		screen, err := ui.NewTestScreen(app, snapshot.Width, snapshot.Height, options)
 		if err != nil {
 			return "", err
 		}

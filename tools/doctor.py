@@ -397,7 +397,7 @@ def node_project(language, template, details, commands):
     base = ROOT / "bindings/js"
     package = json.loads(require_file(base / "package.json").read_text(encoding="utf-8"))
     assets = package["files"]
-    required = {"index.js", "cli.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm",
+    required = {"index.js", "cli.js", "starter-preview.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm",
                 "input.js", "batch.js", "abi.js", "data-grid.js", "diff-view.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js"}
     required.update({
         "dashboard": ("starter.js",),

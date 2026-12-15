@@ -1,11 +1,36 @@
 """Run python -m unittest test_snippets to exercise the editor without a TTY."""
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO, TextIOWrapper
 
-from snippets import Composer, SNIPPETS
+from snippets import Composer, SNIPPETS, main
 from tidal import Action, Attr, Focus, FocusEvent, Picker, TestScreen, TextArea
 
 
+def preview(*args: str) -> str:
+    data = BytesIO()
+    with TextIOWrapper(data) as output, redirect_stdout(output):
+        main(list(args))
+        return data.getvalue().decode("utf-8")
+
+
 class ComposerTest(unittest.TestCase):
+    def test_snapshot_sizes(self) -> None:
+        default = preview("--snapshot")
+        self.assertEqual(default, preview("--snapshot", "76", "10"))
+        self.assertEqual(default, preview())
+        self.assertEqual(preview("--snapshot", "1", "1"), "E\n")
+        self.assertEqual(preview("--snapshot", "8", "2"), "48x6    \nEsc     \n")
+        wide = preview("--theme", "light", "--snapshot", "256", "128", "--filter", "meeting").splitlines()
+        self.assertEqual((len(wide), len(wide[0])), (128, 256))
+        self.assertIn("> Meeting notes", wide[2])
+
+    def test_invalid_snapshot_sizes(self) -> None:
+        for args in ("1", "1 2 3", "0 2", "2 0", "257 1", "1 129", "+1 1", "1_0 1", "1 ２", "--snapshot", "-i"):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                preview("--snapshot", *args.split())
+            self.assertEqual(error.exception.code, 2)
+
     def test_print_requires_visible_editor(self) -> None:
         with Picker(["one"]) as picker, TextArea() as draft, Focus(6) as focus:
             editor = Composer(picker, draft, focus)

@@ -81,6 +81,24 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+func TestSnapshotSizeWithWrap(t *testing.T) {
+	for _, args := range [][]string{
+		{"--snapshot", "14", "4", "--wrap=word"},
+		{"--wrap=prose", "--snapshot", "14", "4"},
+	} {
+		grid, err := run(args)
+		rows := strings.Split(grid, "\n")
+		if err != nil || len(rows) != 4 {
+			t.Fatalf("%q: %q %v", args, grid, err)
+		}
+		for _, row := range rows {
+			if w, err := ui.Width(row); err != nil || w != 14 {
+				t.Fatalf("%q: %q width %d, %v", args, row, w, err)
+			}
+		}
+	}
+}
+
 func TestComposeRequiresRecovery(t *testing.T) {
 	editor, err := ui.NewTextArea("draft", 5)
 	if err != nil {

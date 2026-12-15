@@ -59,25 +59,26 @@ impl App for Counter {
 }
 
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    const USAGE: &str = "usage: counter [--snapshot]";
+    const USAGE: &str = "usage: counter [--snapshot [WIDTH HEIGHT]]";
     let mut app = Counter::default();
     let options = Options {
         mouse: true,
         ..Options::default()
     };
-    let mut args = std::env::args_os().skip(1);
-    match (args.next(), args.next()) {
-        (None, None) => run_standalone(&mut app, options)?,
-        (Some(flag), None) if flag == "--snapshot" => {
-            let mut screen = TestScreen::new(&mut app, 33, 2, options)?;
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let snapshot = tidal_kit::take_snapshot_size(&mut args, (33, 2));
+    match (args.as_slice(), snapshot) {
+        ([], None) => run_standalone(&mut app, options)?,
+        ([], Some((width, height))) => {
+            let mut screen = TestScreen::new(&mut app, width, height, options)?;
             screen.step(Duration::ZERO)?;
             writeln!(io::stdout().lock(), "{}", screen.snapshot()?)?;
         }
-        (Some(flag), None) if flag == "--help" || flag == "-h" => {
+        ([flag], None) if flag == "--help" || flag == "-h" => {
             writeln!(
                 io::stdout().lock(),
                 "{USAGE}\nPress Enter or click to count. Esc quits.\n\
-                 --snapshot  Print a plain preview without opening a terminal."
+                 --snapshot  Print a plain preview without opening a terminal (default 33 x 2, max 256 x 128)."
             )?;
         }
         _ => return Err(USAGE.into()),

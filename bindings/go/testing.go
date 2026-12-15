@@ -4,8 +4,49 @@ package tidal
 
 import (
 	"math"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// SnapshotSize is the requested preview grid in terminal cells.
+type SnapshotSize struct{ Width, Height int }
+
+// ParseSnapshot extracts one --snapshot [WIDTH HEIGHT] from flag arguments,
+// returning nil for the size if absent. Bare --snapshot uses the given defaults.
+// Sizes must be 1..256 columns by 1..128 rows. Other flags retain their order.
+func ParseSnapshot(args []string, width, height int) (*SnapshotSize, []string, error) {
+	var size *SnapshotSize
+	var rest []string
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if arg != "--snapshot" {
+			rest = append(rest, arg)
+			continue
+		}
+		if size != nil {
+			return nil, nil, ErrRange
+		}
+		if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+			if len(args) < 2 {
+				return nil, nil, ErrRange
+			}
+			w, errW := strconv.ParseUint(args[0], 10, 16)
+			h, errH := strconv.ParseUint(args[1], 10, 16)
+			if errW != nil || errH != nil {
+				return nil, nil, ErrRange
+			}
+			width, height = int(w), int(h)
+			args = args[2:]
+		}
+		if width < 1 || width > 256 || height < 1 || height > 128 {
+			return nil, nil, ErrRange
+		}
+		size = &SnapshotSize{width, height}
+	}
+	return size, rest, nil
+}
 
 // TestScreen drives an App on an RGB grid without a terminal or wall clock.
 // Copies share one session. Use it from one goroutine, outside app callbacks.

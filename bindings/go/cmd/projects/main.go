@@ -370,7 +370,7 @@ func drawDetails(s *ui.Surface, pane ui.Rect, i int, selected bool, theme ui.The
 	return activity(s, right, used, i)
 }
 
-func run(snapshot bool) error {
+func run(snapshot *ui.SnapshotSize) error {
 	picker, err := ui.NewPicker(labels)
 	if err != nil {
 		return err
@@ -382,8 +382,8 @@ func run(snapshot bool) error {
 	}
 	defer focus.Close()
 	app := &projects{picker: picker, focus: focus}
-	if snapshot {
-		s, err := ui.New(80, 12)
+	if snapshot != nil {
+		s, err := ui.New(snapshot.Width, snapshot.Height)
 		if err != nil {
 			return err
 		}
@@ -416,16 +416,14 @@ func run(snapshot bool) error {
 }
 
 func main() {
-	const usage = "usage: projects [--snapshot]"
-	var err error
+	const usage = "usage: projects [--snapshot [WIDTH HEIGHT]]"
+	snapshot, rest, err := ui.ParseSnapshot(os.Args[1:], 80, 12)
 	switch {
-	case len(os.Args) == 1:
-		err = run(false)
-	case len(os.Args) == 2 && os.Args[1] == "--snapshot":
-		err = run(true)
+	case err == nil && len(rest) == 0:
+		err = run(snapshot)
 	case len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h"):
 		_, err = fmt.Println(usage + "\nType to filter. Use the arrows to select. Enter prints the label. Esc quits.\n" +
-			"--snapshot  Print an 80 x 12 preview without opening a terminal.")
+			"--snapshot  Print a preview (default 80 x 12) without opening a terminal.")
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(1)

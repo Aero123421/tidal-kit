@@ -72,14 +72,14 @@ fn drawFooter(row: ui.Canvas, state: ui.TextArea.SubmissionState, system: *const
 }
 
 const usage =
-    \\usage: {s} [--snapshot] [--wrap=word|glyph|prose]
+    \\usage: {s} [--snapshot [COLS ROWS]] [--wrap=word|glyph|prose]
     \\Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
     \\After rejected input, edit or press F2 to keep the draft (64 KiB max).
     \\Long lines scroll horizontally by default. Wrapping adds no newlines.
     \\  --wrap=word   Prefer breaks after spaces and tabs.
     \\  --wrap=glyph  Break at grapheme boundaries.
     \\  --wrap=prose  Prefer word and East Asian punctuation breaks.
-    \\  --snapshot    Print a 60 x 12 sample without opening a terminal.
+    \\  --snapshot    Print a sample without opening a terminal (default 60 x 12).
     \\
 ;
 
@@ -95,6 +95,7 @@ pub fn main() !void {
     const command = ui.terminal.commandName(args.next(), "compose");
     const out = std.io.getStdOut();
     var snapshot = false;
+    var size: ?ui.terminal.Size = null;
     var wrap: ?ui.TextArea.Wrap = null;
     while (args.next()) |arg| {
         if (!snapshot and std.mem.eql(u8, arg, "--snapshot")) {
@@ -108,6 +109,10 @@ pub fn main() !void {
         } else if (!snapshot and wrap == null and (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) and args.next() == null) {
             return ui.terminal.printUtf8(out, usage, .{command});
         } else {
+            if (snapshot and size == null) {
+                size = ui.snapshot.parseSize(arg, args.next());
+                if (size != null) continue;
+            }
             try ui.terminal.printUtf8(std.io.getStdErr(), usage, .{command});
             std.process.exit(1);
         }
@@ -118,7 +123,8 @@ pub fn main() !void {
     defer app.draft.deinit();
     try app.draft.setWrap(wrap);
     if (snapshot) {
-        var screen = try ui.testing.init(a, &app, 60, 12, .{});
+        const frame = size orelse ui.terminal.Size{ .w = 60, .h = 12 };
+        var screen = try ui.testing.init(a, &app, frame.w, frame.h, .{});
         defer screen.deinit();
         _ = screen.step(0);
         if (@import("builtin").os.tag == .windows and out.isTty()) {

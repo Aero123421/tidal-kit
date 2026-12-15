@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { Tidal, runApp } from "tidal-kit";
 import { ImageDeck } from "tidal-kit/attachments";
 import { PixelSurface } from "tidal-kit/pixels";
+import { previewArgs } from "./starter-preview.js";
 
 // A clipped measurement can turn 390 × 790 into a misleading 390 × 7.
 // Keep the image number when the filename won't fit, including wide names.
@@ -42,9 +43,10 @@ export function resizePrompt(ui) {
   return ui.height > 1 && ui.width >= 5 ? ["38×12", quit] : [quit];
 }
 
-export async function start(argv = process.argv.slice(2)) {
+export async function start(args = process.argv.slice(2)) {
+  const { args: argv, preview, width, height } = previewArgs(args, 110, 32, { files: true });
   const paths = [];
-  let events, html, cell, snapshot = false, preview = false, compare = false, mode = "auto";
+  let events, html, cell, snapshot = preview, compare = false, mode = "auto";
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--") {
       paths.push(...argv.slice(i + 1));
@@ -58,7 +60,6 @@ export async function start(argv = process.argv.slice(2)) {
       if (!html || !/\.html?$/i.test(html)) throw new Error("Use --html OUTPUT.html");
     } else if (argv[i] === "--compare") compare = true;
     else if (argv[i] === "--snapshot") snapshot = true;
-    else if (argv[i] === "--preview") snapshot = preview = true;
     else if (argv[i] === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
     else if (argv[i] === "--sixel") { mode = "sixel"; cell = sixelCells(argv[++i]); }
     else if (argv[i] === "--kitty") mode = "kitty";
@@ -256,7 +257,7 @@ export async function start(argv = process.argv.slice(2)) {
     if (snapshot) {
       await tick();
       if (failed.size) throw new Error([...failed].map(([i, reason]) => `Image ${i + 1} · ${reason}`).join("\n"));
-      const ui = await Tidal.create(110, 32);
+      const ui = await Tidal.create(width, height);
       try { draw(ui, { redraw() {} }); process.stdout.write(preview ? ui.snapshot() : ui.render()); }
       finally { ui.destroy(); }
       return;

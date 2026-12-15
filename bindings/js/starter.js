@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runApp, Tidal, Attr, Focus, Viewport, button, column, defaultTheme, modal,
   row, stack, text, view, virtualList } from "tidal-kit";
+import { previewArgs } from "./starter-preview.js";
 
 const hex = (n, digits) => n.toString(16).padStart(digits, "0");
 const groups = bytes => Array.from(bytes, (b, i) => (i === 8 ? " " : "") + hex(b, 2)).join(" ");
@@ -98,11 +99,11 @@ export function createViewer(size, read, { name = "Bytes", preset = "harbor" } =
 
 export async function start(args = process.argv.slice(2)) {
   if (args.length === 1 && args[0] === "--check") return checkViewer();
-  const preview = args[0] === "--preview";
-  const snapshot = preview || args[0] === "--snapshot";
-  if (snapshot) args = args.slice(1);
+  const { preview, width, height, args: rest } = previewArgs(args, 80, 24, { files: true });
+  const snapshot = rest[0] === "--snapshot";
+  args = snapshot ? rest.slice(1) : rest;
   if (args.length > 1 || args[0]?.startsWith("--"))
-    throw Error("Usage: node main.js [--snapshot|--preview] [FILE]");
+    throw Error("Usage: node main.js [--snapshot|--preview [WIDTH HEIGHT]] [FILE]");
   const path = args[0] ?? fileURLToPath(import.meta.url);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -118,8 +119,8 @@ export async function start(args = process.argv.slice(2)) {
       }
       return buf;
     }, { name: basename(path) });
-    if (!snapshot) return await runApp(app);
-    const ui = await Tidal.create(80, 24);
+    if (!preview && !snapshot) return await runApp(app);
+    const ui = await Tidal.create(width, height);
     try {
       app.draw(ui);
       if (preview) return process.stdout.write(ui.snapshot());

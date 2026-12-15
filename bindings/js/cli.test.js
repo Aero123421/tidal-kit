@@ -393,3 +393,36 @@ test("the pipeline guide rejects hidden and stale results, including after a rej
       { cwd: new URL(".", import.meta.url), encoding: "utf8", stdio: "pipe" }), "Ice blue\n");
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
+
+test("generated previews draw the requested grid and reject incomplete or invalid sizes", async t => {
+  const { Tidal } = await import("./index.js");
+  const ui = await Tidal.create(1, 1);
+  t.after(() => ui.destroy());
+  for (const [name, width, height] of [
+    ["dashboard", 80, 24], ["pixels", 96, 30], ["agent", 110, 32],
+    ["session", 140, 36], ["embed", 112, 22], ["typescript", 40, 10],
+  ]) {
+    if (name === "typescript" && !process.features.typescript) continue;
+    const temp = mkdtempSync(join(tmpdir(), "tidal-preview-"));
+    try {
+      const cwd = join(temp, name);
+      run("init", cwd, ...(name === "dashboard" ? [] : ["--" + name]));
+      linkVendor(cwd);
+      const entry = name === "typescript" ? "run.mjs" : "main.js";
+      const preview = (...args) => execFileSync(process.execPath, [entry, "--preview", ...args.map(String)],
+        { cwd, encoding: "utf8", stdio: "pipe" });
+      assert.equal(preview(), preview(width, height), name);
+      for (const [w, h] of [[1, 1], [31, 8], [256, 128]]) {
+        const frame = preview(w, h);
+        assert.ok(!frame.includes("\x1b"), name);
+        const rows = frame.split("\n");
+        assert.equal(rows.length, h, name);
+        for (const row of rows) assert.equal(ui.measure(row), w, name);
+      }
+      if (name === "dashboard") assert.match(preview(80, 24, "package.json"), /package\.json/);
+      if (name === "session") assert.equal(preview(80, 24, "--dark", "--preview-max", "400x240").split("\n").length, 24);
+      assert.throws(() => preview(40), err => err.status === 1 && !err.stdout && /--preview/.test(err.stderr));
+      assert.throws(() => preview(257, 1), err => err.status === 1 && !err.stdout && /--preview/.test(err.stderr));
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  }
+});

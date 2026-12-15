@@ -665,3 +665,28 @@ func TestScreenReadTargets(t *testing.T) {
 	}
 	confirmed(2, 2, 2, 3, 2)
 }
+
+func TestParseSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want *SnapshotSize
+	}{
+		{[]string{"--tsv"}, nil},
+		{[]string{"--snapshot", "--tsv"}, &SnapshotSize{80, 12}},
+		{[]string{"--tsv", "--snapshot", "1", "1"}, &SnapshotSize{1, 1}},
+		{[]string{"--snapshot", "256", "128", "--tsv"}, &SnapshotSize{256, 128}},
+	} {
+		got, rest, err := ParseSnapshot(tc.args, 80, 12)
+		if err != nil || !reflect.DeepEqual(got, tc.want) || !reflect.DeepEqual(rest, []string{"--tsv"}) {
+			t.Fatalf("%q: size %v, remaining %q, err %v", tc.args, got, rest, err)
+		}
+	}
+	for _, tail := range [][]string{
+		{"--snapshot"}, {"1"}, {"1", "--tsv"}, {"1", "1", "--snapshot"},
+		{"0", "1"}, {"1", "0"}, {"257", "1"}, {"1", "129"}, {"+1", "2"}, {"1", "2x"},
+	} {
+		if _, _, err := ParseSnapshot(append([]string{"--snapshot"}, tail...), 80, 12); err != ErrRange {
+			t.Errorf("accepted --snapshot %q: %v", tail, err)
+		}
+	}
+}

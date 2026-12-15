@@ -147,14 +147,14 @@ fn draw_footer(ui: &mut Tidal, row: Rect, state: SubmissionState, theme: Theme) 
     Ok(())
 }
 
-const USAGE: &str = "usage: compose [--snapshot] [--wrap=word|glyph|prose]
+const USAGE: &str = "usage: compose [--snapshot [WIDTH HEIGHT]] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
 After rejected input, edit or press F2 to keep the draft (64 KiB max).
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.
   --wrap=prose  Prefer word and East Asian punctuation breaks.
-  --snapshot    Print a 60 x 12 sample without opening a terminal.";
+  --snapshot    Print a sample without opening a terminal (default 60 x 12, max 256 x 128).";
 
 const SAMPLE: &str = "Release notes\n日本語のガイド";
 const PARAGRAPHS: &str = "\n\n\
@@ -162,34 +162,31 @@ const PARAGRAPHS: &str = "\n\n\
     入力中の文章は画面の幅に合わせて折り返されます。保存した文章には改行が追加されません。";
 
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut snapshot = false;
-    let mut wrap = None;
-    let mut args = env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--snapshot") if !snapshot => snapshot = true,
-            Some("--wrap=word") if wrap.is_none() => wrap = Some(Wrap::Word),
-            Some("--wrap=glyph") if wrap.is_none() => wrap = Some(Wrap::Glyph),
-            Some("--wrap=prose") if wrap.is_none() => wrap = Some(Wrap::Prose),
-            Some("--help" | "-h") if !snapshot && wrap.is_none() && args.len() == 0 => {
-                writeln!(io::stdout().lock(), "{USAGE}")?;
-                return Ok(());
-            }
-            _ => return Err(USAGE.into()),
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let snapshot = tidal_kit::take_snapshot_size(&mut args, (60, 12));
+    let wrap = match args.as_slice() {
+        [] => None,
+        [arg] if arg == "--wrap=word" => Some(Wrap::Word),
+        [arg] if arg == "--wrap=glyph" => Some(Wrap::Glyph),
+        [arg] if arg == "--wrap=prose" => Some(Wrap::Prose),
+        [arg] if snapshot.is_none() && (arg == "--help" || arg == "-h") => {
+            writeln!(io::stdout().lock(), "{USAGE}")?;
+            return Ok(());
         }
-    }
+        _ => return Err(USAGE.into()),
+    };
     let mut app = Compose::new()?;
     app.editor.set_wrap(wrap)?;
     let mut options = Options {
         mouse: true,
         ..Options::default()
     };
-    if snapshot {
+    if let Some((width, height)) = snapshot {
         app.editor.set(SAMPLE)?;
         if wrap.is_some() {
             app.editor.insert(PARAGRAPHS)?;
         }
-        let mut screen = TestScreen::new(&mut app, 60, 12, options)?;
+        let mut screen = TestScreen::new(&mut app, width, height, options)?;
         screen.step(Duration::ZERO)?;
         io::stdout()
             .lock()

@@ -112,7 +112,7 @@ use std::{
     rc::Rc,
     slice,
 };
-pub use testing::TestScreen;
+pub use testing::{take_snapshot_size, TestScreen};
 pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 #[cfg(feature = "pixels")]
 pub use viewport::{ImageViewport, Sampling};

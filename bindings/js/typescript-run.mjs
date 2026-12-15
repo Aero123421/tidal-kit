@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { runApp } from "tidal-kit";
+import { previewArgs } from "./starter-preview.js";
 
 if (!process.features.typescript) {
   // Direct launches do not inherit npm's node_modules/.bin PATH. Resolve
@@ -22,9 +23,10 @@ const { createPicker } = await import(process.features.typescript ? "./main.mts"
 let choice;
 const app = createPicker(value => { choice = value; });
 
-if (process.argv.includes("--preview")) {
+const { preview, width, height } = previewArgs(process.argv.slice(2), 40, 10);
+if (preview) {
   const { TestScreen } = await import("tidal-kit/testing");
-  const screen = await TestScreen.create({ ...app, width: 40, height: 10 });
+  const screen = await TestScreen.create({ ...app, width, height });
   try { process.stdout.write((await screen.render()).text); }
   finally { await screen.close(); }
 } else if (process.argv.includes("--check")) {

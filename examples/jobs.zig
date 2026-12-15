@@ -158,7 +158,7 @@ fn parse(allocator: std.mem.Allocator, bytes: []const u8, bad_row: *usize) ![]Jo
 }
 
 const usage =
-    \\usage: {s} [--snapshot] [--tsv]
+    \\usage: {s} [--snapshot [COLS ROWS]] [--tsv]
     \\  --tsv       Read ID<TAB>name<TAB>status lines from stdin
     \\  --snapshot  Print the first page without opening a terminal
     \\
@@ -168,6 +168,7 @@ fn run(args: *std.process.ArgIterator, command: []const u8, bad_row: *usize) !vo
     const allocator = std.heap.page_allocator;
     const out = std.io.getStdOut();
     var preview = false;
+    var size: ?ui.terminal.Size = null;
     var tsv = false;
     while (args.next()) |flag| {
         if (!preview and std.mem.eql(u8, flag, "--snapshot")) {
@@ -176,6 +177,8 @@ fn run(args: *std.process.ArgIterator, command: []const u8, bad_row: *usize) !vo
             tsv = true;
         } else if (std.mem.eql(u8, flag, "--help") or std.mem.eql(u8, flag, "-h")) {
             return ui.terminal.printUtf8(out, usage, .{command});
+        } else if (preview and size == null) {
+            size = ui.snapshot.parseSize(flag, args.next()) orelse return error.InvalidOption;
         } else return error.InvalidOption;
     }
 
@@ -192,7 +195,8 @@ fn run(args: *std.process.ArgIterator, command: []const u8, bad_row: *usize) !vo
     }
     defer if (app.records) |records| allocator.free(records);
     if (preview) {
-        var screen = try ui.testing.init(allocator, &app, 80, 12, .{});
+        const frame = size orelse ui.terminal.Size{ .w = 80, .h = 12 };
+        var screen = try ui.testing.init(allocator, &app, frame.w, frame.h, .{});
         defer screen.deinit();
         _ = screen.step(0);
         const snapshot = try screen.text(allocator);

@@ -12,7 +12,7 @@ use tidal_kit::{
 
 const MAX_ROWS: usize = 100_000;
 const MAX_BYTES: usize = 16 << 20;
-const USAGE: &str = "usage: jobs [--tsv] [--snapshot]";
+const USAGE: &str = "usage: jobs [--tsv] [--snapshot [WIDTH HEIGHT]]";
 type Record<'a> = [&'a str; 3];
 
 fn read_tsv(input: impl Read) -> std::result::Result<Vec<u8>, &'static str> {
@@ -284,18 +284,15 @@ impl App for Jobs<'_> {
 }
 
 fn jobs() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let (tsv, snapshot) = match args.as_slice() {
-        [] => (false, false),
-        [arg] if arg == "--help" => {
-            writeln!(io::stdout().lock(), "{USAGE}\n  --tsv       Read UTF-8 ID<TAB>NAME<TAB>STATUS rows from redirected stdin (no header)\n  --snapshot  Print an 80 × 12 preview without opening the terminal\nEnter prints the selected ID. Esc cancels.")?;
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let snapshot = tidal_kit::take_snapshot_size(&mut args, (80, 12));
+    let tsv = match args.as_slice() {
+        [] => false,
+        [arg] if arg == "--help" && snapshot.is_none() => {
+            writeln!(io::stdout().lock(), "{USAGE}\n  --tsv       Read UTF-8 ID<TAB>NAME<TAB>STATUS rows from redirected stdin (no header)\n  --snapshot  Print a preview without opening the terminal (default 80 × 12, max 256 × 128)\nEnter prints the selected ID. Esc cancels.")?;
             return Ok(());
         }
-        [arg] if arg == "--snapshot" => (false, true),
-        [arg] if arg == "--tsv" => (true, false),
-        [a, b] if (a == "--snapshot" && b == "--tsv") || (a == "--tsv" && b == "--snapshot") => {
-            (true, true)
-        }
+        [arg] if arg == "--tsv" => true,
         _ => return Err(USAGE.into()),
     };
     let input;
@@ -310,8 +307,8 @@ fn jobs() -> std::result::Result<(), Box<dyn std::error::Error>> {
         Queue::Sample
     };
     let mut app = Jobs::new(queue);
-    if snapshot {
-        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+    if let Some((width, height)) = snapshot {
+        let mut screen = TestScreen::new(&mut app, width, height, Options::default())?;
         screen.step(Duration::ZERO)?;
         write!(io::stdout().lock(), "{}", screen.snapshot()?)?;
     } else {

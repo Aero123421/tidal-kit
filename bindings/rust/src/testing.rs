@@ -3,7 +3,36 @@ use super::{
     check_size, Action, App, Button, Cell, Error, Event, FrameInfo, ImageProtocol, Key, Mode,
     MouseKind, MousePixelMode, MousePixels, Options, Parser, Result, SvgOptions, Tidal,
 };
-use std::{rc::Rc, time::Duration};
+use std::{ffi::OsString, rc::Rc, time::Duration};
+
+/// Remove one `--snapshot [WIDTH HEIGHT]` option from application arguments.
+/// Without dimensions, use `default`. Accept 1..=256 columns and 1..=128 rows.
+/// Missing, repeated or malformed options return `None` and leave the arguments intact.
+/// Always reject unrecognized arguments before starting an interactive session.
+pub fn take_snapshot_size(args: &mut Vec<OsString>, default: (u32, u32)) -> Option<(u32, u32)> {
+    let i = args.iter().position(|s| s == "--snapshot")?;
+    if args[i + 1..].iter().any(|s| s == "--snapshot") {
+        return None;
+    }
+    let parse = |s: &OsString| {
+        let s = s.to_str()?;
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u32>().ok()
+    };
+    let (size, count) = match &args[i + 1..] {
+        [] => (default, 1),
+        [flag, ..] if flag.to_str()?.starts_with("--") => (default, 1),
+        [w, h, ..] => ((parse(w)?, parse(h)?), 3),
+        _ => return None,
+    };
+    if !(1..=256).contains(&size.0) || !(1..=128).contains(&size.1) {
+        return None;
+    }
+    args.drain(i..i + count);
+    Some(size)
+}
 
 /// A caller-owned app on a grid (RGB by default). No terminal, environment reads or sleeps.
 /// Input calls run event handlers synchronously. Only [Self::step] ticks or draws.

@@ -202,7 +202,10 @@ func TestJobArguments(t *testing.T) {
 	if _, err := f.WriteString("abc\tTest 日本語\tqueued\r\n"); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"--tsv", "--snapshot"}, {"--snapshot", "--tsv"}} {
+	for _, args := range [][]string{
+		{"--tsv", "--snapshot"}, {"--snapshot", "--tsv"},
+		{"--tsv", "--snapshot", "72", "6"}, {"--snapshot", "72", "6", "--tsv"},
+	} {
 		if _, err := f.Seek(0, 0); err != nil {
 			t.Fatal(err)
 		}

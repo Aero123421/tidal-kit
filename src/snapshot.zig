@@ -20,6 +20,29 @@ test {
     _ = @import("snapshot_svg.zig");
 }
 
+/// Parse an explicit COLS ROWS pair for starter previews. Keep this CLI
+/// budget separate from the larger grids supported by the renderer.
+pub fn parseSize(cols: []const u8, rows: ?[]const u8) ?@import("terminal.zig").Size {
+    const height = rows orelse return null;
+    for ([_][]const u8{ cols, height }) |arg| {
+        for (arg) |ch| if (!std.ascii.isDigit(ch)) return null;
+    }
+    const w = std.fmt.parseUnsigned(usize, cols, 10) catch return null;
+    const h = std.fmt.parseUnsigned(usize, height, 10) catch return null;
+    if (w == 0 or w > 256 or h == 0 or h > 128) return null;
+    return .{ .w = w, .h = h };
+}
+
+test "starter snapshot dimensions require a complete decimal pair" {
+    const t = std.testing;
+    try t.expectEqual(@as(usize, 1), parseSize("1", "1").?.w);
+    try t.expectEqual(@as(usize, 128), parseSize("256", "128").?.h);
+    try t.expect(parseSize("80", null) == null);
+    for ([_][]const u8{ "", "+1", "-1", "0", "1_0", " 1", "257", "1" ** 50 }) |bad|
+        try t.expect(parseSize(bad, "1") == null and parseSize("1", bad) == null);
+    try t.expect(parseSize("1", "129") == null);
+}
+
 const max_cell_bytes = unicode.max_glyph_bytes;
 
 /// Encode one lead cell, including its stored combining marks and emoji.

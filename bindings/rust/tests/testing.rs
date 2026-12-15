@@ -1,7 +1,42 @@
-use std::time::Duration;
+use std::{ffi::OsString, time::Duration};
 use tidal_kit::{
-    Action, App, Error, Event, Key, Modifiers, Options, Result, Style, TestScreen, Tidal,
+    take_snapshot_size, Action, App, Error, Event, Key, Modifiers, Options, Result, Style,
+    TestScreen, Tidal,
 };
+
+#[test]
+fn snapshot_dimensions_preserve_other_flags_and_reject_partial_input() {
+    let args = |s: &str| s.split_whitespace().map(OsString::from).collect::<Vec<_>>();
+    for (input, size) in [
+        ("--tsv", None),
+        ("--snapshot --tsv", Some((80, 12))),
+        ("--tsv --snapshot 1 1", Some((1, 1))),
+        ("--snapshot 256 128 --tsv", Some((256, 128))),
+    ] {
+        let mut rest = args(input);
+        assert_eq!(take_snapshot_size(&mut rest, (80, 12)), size);
+        assert_eq!(rest, args("--tsv"));
+    }
+    for tail in [
+        "--snapshot",
+        "1",
+        "1 --tsv",
+        "1 1 --snapshot",
+        "0 1",
+        "1 0",
+        "257 1",
+        "1 129",
+        "-1 2",
+        "+1 2",
+        "1 2x",
+        "4294967297 2",
+    ] {
+        let input = args(&format!("--snapshot {tail}"));
+        let mut rest = input.clone();
+        assert_eq!(take_snapshot_size(&mut rest, (80, 12)), None, "{tail}");
+        assert_eq!(rest, input);
+    }
+}
 
 #[derive(Default)]
 struct Probe {

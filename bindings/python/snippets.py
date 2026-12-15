@@ -278,15 +278,27 @@ def emit(text: str) -> None:
     _example_write(text.encode("utf-8") + b"\n")
 
 
-def main() -> None:
+def dimension(value: str) -> int:
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("Expected a decimal dimension")
+    return int(value)
+
+
+def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     output = parser.add_mutually_exclusive_group()
-    output.add_argument("--snapshot", action="store_true", help="print a plain 76 x 10 preview")
+    output.add_argument("--snapshot", action="append", nargs="*", type=dimension, metavar=("COLS", "ROWS"),
+                        help="print a plain preview, optionally sized COLS ROWS (default 76 x 10)")
     output.add_argument("-i", "--interactive", action="store_true",
                         help="edit on the attached terminal even when stdin or stdout is redirected")
     parser.add_argument("--filter", default="", help="initial snippet filter")
     parser.add_argument("--theme", choices=THEMES, help="use Dusk or a high-contrast dark or light palette")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.snapshot and (len(args.snapshot) != 1 or len(args.snapshot[0]) not in (0, 2)):
+        parser.error("Use --snapshot or --snapshot COLS ROWS once")
+    width, height = (args.snapshot and args.snapshot[0]) or (76, 10)
+    if not (1 <= width <= 256 and 1 <= height <= 128):
+        parser.error("Preview size must be 1..256 columns and 1..128 rows")
     labels = [title for title, _ in SNIPPETS]
     with Picker(labels) as picker, TextArea() as draft, Focus(6) as focus:
         composer = Composer(picker, draft, focus, theme=THEMES.get(args.theme))
@@ -294,7 +306,7 @@ def main() -> None:
             parser.error("Use a single filter line up to 1024 UTF-8 bytes")
         redirected = not _example_tty()
         if args.snapshot or (redirected and not args.interactive):
-            with TestScreen(76, 10, composer.draw, composer.on_event) as scene:
+            with TestScreen(width, height, composer.draw, composer.on_event) as scene:
                 emit(scene.snapshot())
             return
         with App(mouse=True, controlling_tty=redirected, handle_signals="cli",

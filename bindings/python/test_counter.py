@@ -1,11 +1,36 @@
 """Run python -m unittest test_counter without opening a terminal."""
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO, TextIOWrapper
 
-from counter import Counter
+from counter import Counter, main
 from tidal import Action, KeyEvent, MouseEvent, TestScreen
 
 
+def preview(*args: str) -> str:
+    data = BytesIO()
+    with TextIOWrapper(data) as output, redirect_stdout(output):
+        main(list(args))
+        return data.getvalue().decode("utf-8")
+
+
 class CounterTest(unittest.TestCase):
+    def test_snapshot_sizes(self) -> None:
+        default = preview("--snapshot")
+        self.assertEqual(default, preview("--snapshot", "33", "2"))
+        self.assertEqual(default, preview())
+        self.assertEqual(preview("--snapshot", "1", "1"), "0\n")
+        self.assertEqual(preview("--snapshot", "8", "2"), "0       \nEsc     \n")
+        wide = preview("--snapshot", "256", "128").splitlines()
+        self.assertEqual(len(wide), 128)
+        self.assertEqual(wide[1], "Enter / click  +1       Esc  quit".ljust(256))
+
+    def test_invalid_snapshot_sizes(self) -> None:
+        for args in ("1", "1 2 3", "0 2", "2 0", "257 1", "1 129", "+1 1", "1_0 1", "1 ２", "--snapshot"):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                preview("--snapshot", *args.split())
+            self.assertEqual(error.exception.code, 2)
+
     def test_count_never_shows_partial_digits(self) -> None:
         counter = Counter()
         counter.count = 9

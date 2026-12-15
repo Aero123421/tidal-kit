@@ -16,14 +16,14 @@ import (
 const (
 	maxRows  = 100_000
 	maxBytes = 16 << 20
-	usage    = "usage: jobs [--tsv] [--snapshot]"
+	usage    = "usage: jobs [--tsv] [--snapshot [WIDTH HEIGHT]]"
 	help     = usage + `
 Browse 100000 sample jobs or pass --tsv to read redirected UTF-8 input.
 Each row is ID<TAB>NAME<TAB>STATUS, without a header (up to 100000 rows, 16 MiB).
 IDs use 1–64 ASCII letters, digits or #._:/-. Names and statuses use 1–4096
 bytes each. Control characters are forbidden in fields.
 Use arrows, PgUp/PgDn, Home/End or mouse. Enter prints the ID. Esc cancels.
---snapshot prints an 80×12 preview without opening a terminal.
+--snapshot prints a preview (default 80×12) without opening a terminal.
 `
 )
 
@@ -272,16 +272,10 @@ func run(args []string, stdin *os.File) (string, error) {
 	if len(args) == 1 && args[0] == "--help" {
 		return help, nil
 	}
-	var snapshot, tsv bool
-	for _, arg := range args {
-		switch {
-		case arg == "--snapshot" && !snapshot:
-			snapshot = true
-		case arg == "--tsv" && !tsv:
-			tsv = true
-		default:
-			return "", errors.New(usage)
-		}
+	snapshot, rest, err := ui.ParseSnapshot(args, 80, 12)
+	tsv := len(rest) == 1 && rest[0] == "--tsv"
+	if err != nil || (len(rest) > 0 && !tsv) {
+		return "", errors.New(usage)
 	}
 	var rows []job
 	if tsv {
@@ -296,8 +290,8 @@ func run(args []string, stdin *os.File) (string, error) {
 	}
 	app := newJobs(rows)
 	options := ui.Options{Mouse: true, Terminal: ui.TerminalOptions{ControllingTTY: true}}
-	if snapshot {
-		screen, err := ui.NewTestScreen(app, 80, 12, options)
+	if snapshot != nil {
+		screen, err := ui.NewTestScreen(app, snapshot.Width, snapshot.Height, options)
 		if err != nil {
 			return "", err
 		}

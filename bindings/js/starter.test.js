@@ -226,3 +226,16 @@ test("monochrome and light themes retain a marker, and the title preserves whole
     assert.match((await screen.render()).rows[0], /東京�{5}abcdef/);
   }
 });
+
+test("preview sizes reject invalid dimensions and preserve file options", async () => {
+  const { previewArgs } = await import("./starter-preview.js");
+  for (const args of [["0", "2"], ["1", "0"], ["1", "129"], ["257", "1"], ["1.5", "2"],
+    ["-1", "2"], ["2"], ["2", "1e2"], ["001", "2"], ["80x24"]])
+    assert.throws(() => previewArgs(["--preview", ...args], 80, 24), /--preview/);
+  const args = ["--dark", "--preview", "100", "25", "--", "--preview"];
+  assert.deepEqual(previewArgs(Object.freeze(args), 80, 24, { files: true }),
+    { preview: true, width: 100, height: 25, args: ["--dark", "--", "--preview"] });
+  assert.equal(previewArgs(["--", "--preview"], 80, 24, { files: true }).preview, false);
+  assert.deepEqual(previewArgs(["--preview", "1.png"], 80, 24, { files: true }),
+    { preview: true, width: 80, height: 24, args: ["1.png"] });
+});
