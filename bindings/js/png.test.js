@@ -9,7 +9,43 @@ import { fileURLToPath } from "node:url";
 import { PixelSurface } from "tidal-kit/pixels";
 import { ImageDeck } from "tidal-kit/attachments";
 import { Tidal } from "tidal-kit";
-import { pairCaption } from "./agent-starter.js";
+import { pairCaption, resizePrompt, reviewHints } from "./agent-starter.js";
+
+test("review only advertises actions available for this image set and viewport", async t => {
+  const ui = await Tidal.create(112, 24);
+  t.after(() => ui.destroy());
+  const row = state => reviewHints(ui, { files: 0, sidebar: 36, ...state });
+  assert.equal(row({}), "Q quit   Z zoom");
+  assert.equal(row({ files: 1 }), "Q quit   Z zoom   R reload");
+  const pair = { files: 2, pair: true, sidebar: 0, follow: true };
+  assert.equal(row(pair), "Q quit   ← → image   C single   Z zoom   F pin   R reload");
+  assert.equal(row({ ...pair, pair: false, zoom: true, follow: false }),
+    "Q quit   ← → image   C compare   Z restore   F follow   R reload");
+  assert.match(row({ history: true }), /↑ ↓ history$/);
+  ui.resize(71, 15);
+  assert.equal(row({ files: 2, sidebar: 0 }), "Q quit   ← → image   R reload");
+  ui.resize(38, 12);
+  assert.equal(row({ sidebar: 0 }), "Q quit");
+  const raw = execFileSync(process.execPath, [fileURLToPath(new URL("cli.js", import.meta.url)), "review", "--snapshot"]);
+  assert.ok(raw.includes("Q quit   Z zoom"));
+  for (const term of ["Following", "Pinned", "← → image", "F follow", "R reload", "↑ ↓ history"])
+    assert.ok(!raw.includes(term), term);
+});
+
+test("an undersized review keeps the whole resize target or just the exit key", async t => {
+  const ui = await Tidal.create(37, 1);
+  t.after(() => ui.destroy());
+  for (let width = 1; width <= 38; width++) {
+    for (const height of [1, 2, 11]) {
+      ui.resize(width, height);
+      const rows = resizePrompt(ui);
+      assert.ok(rows.length <= height && rows.every(line => ui.measure(line) <= width));
+      assert.match(rows.at(-1), /Q( quit)?$/);
+      if (width >= 7 || (width >= 5 && height > 1)) assert.ok(rows[0].includes("38×12"));
+      else assert.deepEqual(rows, [width < 6 ? "Q" : "Q quit"]);
+    }
+  }
+});
 
 test("Review keeps whole dimensions in narrow comparison panes", async t => {
   const ui = await Tidal.create(144, 38);

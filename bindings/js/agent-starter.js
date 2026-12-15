@@ -19,6 +19,29 @@ export function pairCaption(ui, cols, active, number, name, measure) {
   return ui.measure(stem) <= cols ? stem : prefix + " " + compact;
 }
 
+// The sample has no files to switch or reload. Keep the remaining keys whole.
+export function reviewHints(ui, { files, pair, zoom, sidebar, follow, history }) {
+  const hints = ["Q quit"];
+  if (files > 1) {
+    hints.push("← → image");
+    if (ui.width >= 72) hints.push(pair ? "C single" : "C compare");
+  }
+  if (zoom || pair || sidebar) hints.push(zoom ? "Z restore" : "Z zoom");
+  if (follow != null) hints.push(follow ? "F pin" : "F follow");
+  if (files) hints.push("R reload");
+  if (history) hints.push("↑ ↓ history");
+  while (hints.length && ui.measure(hints.join("   ")) > ui.width - 2) hints.pop();
+  return hints.join("   ");
+}
+
+export function resizePrompt(ui) {
+  for (const text of ["Resize to 38×12   Q quit", "38×12  Q quit", "38×12 Q"]) {
+    if (ui.measure(text) <= ui.width) return [text];
+  }
+  const quit = ui.width >= 6 ? "Q quit" : "Q";
+  return ui.height > 1 && ui.width >= 5 ? ["38×12", quit] : [quit];
+}
+
 export async function start(argv = process.argv.slice(2)) {
   const paths = [];
   let events, html, cell, snapshot = false, compare = false, mode = "auto";
@@ -127,15 +150,16 @@ export async function start(argv = process.argv.slice(2)) {
     };
     ui.clear(paper);
     if (w < 38 || h < 12) {
-      label(0, 0, "Review   38 × 12   Q quit", w);
+      resizePrompt(ui).forEach((text, y) => label(0, y, text, w));
       return;
     }
     const pair = compare && !zoom && names.length >= 2 && w >= 72;
     const sidebar = w >= (pair ? 128 : 76) && !zoom ? Math.min(38, Math.floor(w / 3)) : 0;
     const nameX = w < 52 ? 10 : 23;
     label(2, 1, w < 52 ? "Review" : "Tidal   /   Review", nameX - 2, ink, paper, 1);
-    label(nameX, 1, names[selected], w - nameX - 15, accent, paper, 1);
-    label(w - 12, 1, followLatest ? "Following" : "Pinned", 10, muted);
+    const follow = events && paths.length > 1 ? followLatest : undefined;
+    label(nameX, 1, names[selected], w - nameX - (follow != null ? 15 : 2), accent, paper, 1);
+    if (follow != null) label(w - 12, 1, follow ? "Following" : "Pinned", 10, muted);
     const refreshing = i => loading === i || refresh.has(i);
     const pending = i => refreshing(i) && !deck.info(String(i));
     const hasPng = !refreshing(selected) && originals.get(selected);
@@ -149,6 +173,7 @@ export async function start(argv = process.argv.slice(2)) {
       : details.length <= w - 4 ? details : deck.mode + src;
     label(2, 2, reloading ? "Reloading · Previous preview" : summary, w - 4, reloading ? accent : muted);
     ui.fill(0, 3, w, 1, "─", { fg: 0xb8bab6, bg: paper });
+    let history = false;
     if (sidebar) {
       const n = Math.min(names.length, Math.max(2, Math.floor((h - 10) * 0.45)));
       const start = Math.min(Math.max(selected - n + 1, 0), names.length - n);
@@ -160,6 +185,7 @@ export async function start(argv = process.argv.slice(2)) {
       const top = 6 + n;
       label(2, top, events ? "Activity" : "Images", sidebar - 3, ink, paper, 1);
       const count = Math.max(0, Math.floor((h - top - 4) / 2));
+      history = count > 0 && lines.length > count;
       const end = Math.max(count, lines.length - offset);
       lines.slice(end - count, end).forEach(([who, what], j) => {
         label(2, top + j * 2 + 2, who, sidebar - 3, muted);
@@ -203,11 +229,7 @@ export async function start(argv = process.argv.slice(2)) {
       }
     } else pane(selected, x, width);
     ui.fill(0, h - 1, w, 1, " ", { bg: ink });
-    const hints = ["Q quit", "← → image", "Z zoom"];
-    if (names.length > 1 && w >= 72) hints.push("C compare");
-    hints.push("F follow", "R reload", "↑ ↓ history");
-    while (hints.join("   ").length > w - 2) hints.pop();
-    const hint = hints.join("   ");
+    const hint = reviewHints(ui, { files: paths.length, pair, zoom, sidebar, follow, history });
     label(1, h - 1, hint, w - 2, paper, ink);
   }
 
@@ -239,13 +261,13 @@ export async function start(argv = process.argv.slice(2)) {
       return;
     }
     schedule();
-    await runApp({ draw, interruptPaste: true, maxRedrawFps: 30, overlay: deck, focus: true,
+    await runApp({ draw, interruptPaste: true, focusedInput: true, maxRedrawFps: 30, overlay: deck, focus: true,
       onEvent(event, { stop }) {
         if (event.type !== "key") return;
         const k = event.code === "char" ? event.text.toLowerCase() : event.code;
         if (k === "q" || k === "escape") stop();
         if (k === "z") zoom = !zoom;
-        if (k === "c" && names.length > 1) { compare = !compare; zoom = false; }
+        if (k === "c" && names.length > 1) { compare = zoom || !compare; zoom = false; }
         if (k === "f") {
           followLatest = !followLatest;
           if (followLatest) { selected = latest; offset = 0; }
