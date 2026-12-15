@@ -444,7 +444,7 @@ pub fn canIdentify(m: *const Model, label: Text) bool {
 fn review(m: *Model, c: Canvas) void {
     const marks = &m.marks;
     const sys = m.system;
-    marks.painted = m.focus and c.w >= 30 and c.h >= 5;
+    marks.painted_index = null;
     if (c.w < 30 or c.h < 5) {
         _ = c.text(0, 0, "Grow to 30 × 5   Esc Back", sys.style(.warning, .{}));
         m.footer.invalidate();
@@ -458,6 +458,7 @@ fn review(m: *Model, c: Canvas) void {
     const list = rows(c, 1, c.h - 3);
     m.list = ui.data.area(list);
     marks.selection.fit(marks.count(), list.h);
+    if (m.focus) marks.painted_index = marks.selection.index;
     for (0..@min(list.h, marks.count() - marks.selection.first)) |y| {
         const i = y + marks.selection.first;
         const p = marks.entries.items[i].path;

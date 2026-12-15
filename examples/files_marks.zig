@@ -22,7 +22,9 @@ pub const Marks = struct {
     bytes: usize = 0,
     selection: ui.widgets.Selection = .{},
     reviewing: bool = false,
-    painted: bool = false,
+    /// Removing a row requires the highlight from the last visible review.
+    /// A mutation invalidates it even if the next row reuses the index.
+    painted_index: ?usize = null,
     confirmed: bool = false,
     failed: ?usize = null,
 
@@ -59,8 +61,10 @@ pub const Marks = struct {
         self.bytes -= removed.raw.len;
         removed.deinit(a);
         self.selection.index = @min(self.selection.index, self.count() -| 1);
-        self.failed = null;
-        self.painted = false;
+        if (self.failed) |failed| {
+            self.failed = if (i == failed) null else if (i < failed) failed - 1 else failed;
+        }
+        self.painted_index = null;
         if (self.count() == 0) self.reviewing = false;
     }
 
@@ -74,7 +78,7 @@ pub const Marks = struct {
             src.checkKind(e.raw, e.kind) catch {
                 self.selection.index = i;
                 self.failed = i;
-                self.painted = false;
+                self.painted_index = null;
                 return false;
             };
         }

@@ -175,6 +175,36 @@ class Selection(Pipeline):
         self.command(b" \r", "1/1")
         self.select_path(b"\r", first)
 
+    def test_multi_remove_waits_for_visible_selection_and_keeps_mouse_actions(self):
+        for name in ("a", "b", "c"):
+            (self.cwd / name).touch()
+        self.launch("--multi")
+        self.command(b" \x1b[B \x1b[B ", "Review 3")
+        self.command(b"\x1bOR", "3/3")
+        # Navigation can repeat, but Space must not remove an unseen choice.
+        self.command(b"\x1b[A\x1b[A ", "1/3")
+        self.command(b"  ", "1/2")  # The replacement at index zero is new.
+        self.command(b"\x1b[<0;4;3M\x1b[<0;4;3m", "2/2")
+        self.command(b"\x1b[<0;16;16M\x1b[<0;16;16m", "1/1")
+        self.select_path(b"\r", self.cwd / "b")
+
+    def test_multi_remove_keeps_unavailable_status_on_the_same_path(self):
+        for name in ("a", "b", "c"):
+            (self.cwd / name).touch()
+        self.launch("--multi")
+        self.command(b" \x1b[B \x1b[B ", "Review 3")
+        self.command(b"\x1bOR", "3/3")
+        (self.cwd / "b").unlink()
+        self.command(b"\r", "Unavailable")
+        self.expect("Retry")
+        for move, position, remaining in [(b"\x1b[B", "3/3", "2/2"), (b"\x1b[A", "1/2", "1/1")]:
+            self.command(move, position)
+            self.command(b" ", remaining)
+            self.expect("Unavailable")
+            self.expect("Retry")
+        (self.cwd / "b").touch()
+        self.select_path(b"\r", self.cwd / "b")
+
     def test_multi_invalid_bytes_and_resize(self):
         first = self.cwd / os.fsdecode(b"a\n\xff\x1b]9;bad\x07")
         second = self.cwd / r"a\n"

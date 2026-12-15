@@ -310,16 +310,16 @@ pub const Model = struct {
             .review => {
                 if (self.marks.count() == 0) return .redraw;
                 self.marks.reviewing = true;
-                self.marks.painted = false;
+                self.marks.painted_index = null;
                 self.list = .{};
                 _ = self.marks.validate();
             },
-            .remove => if (self.marks.painted) {
+            .remove => if (self.marks.painted_index == self.marks.selection.index) {
                 self.marks.remove(self.a, self.marks.selection.index);
                 self.list = .{};
                 if (!self.marks.reviewing) self.resuming = true;
             },
-            .send => if (self.marks.painted and self.marks.validate()) {
+            .send => if (self.marks.painted_index != null and self.marks.validate()) {
                 self.marks.confirmed = true;
                 return .quit;
             },
@@ -350,7 +350,7 @@ pub const Model = struct {
             },
             .back => if (self.marks.reviewing) {
                 self.marks.reviewing = false;
-                self.marks.painted = false;
+                self.marks.painted_index = null;
                 self.resuming = true;
                 self.list = .{};
             } else if (self.inspection != null) {
@@ -577,7 +577,7 @@ pub const Model = struct {
         const hints = self.footer.handle(ev);
         if (ev == .focus) {
             self.focus = ev.focus;
-            if (!ev.focus) self.marks.painted = false;
+            if (!ev.focus) self.marks.painted_index = null;
             self.hover = null;
             self.pressed = null;
             self.bytes = 0;

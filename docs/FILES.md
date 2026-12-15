@@ -48,7 +48,7 @@ zig-out/bin/files --multi --print0 . |
 
 1. Open a folder with **Enter**. On a file, **Space** or a click on the checkbox toggles its mark. While typing a filter, **Enter** marks a file and **Space** inserts a space. Clear the filter with **Esc**. Marks survive navigation, filtering and reloads.
 2. Press **F3** or click **Review** to see paths in marking order. Select a row with **↑↓** or a click. The quoted path below the list scrolls with **←→**, **Home** and **End**. The review needs at least 30 × 5 cells.
-3. **Space** removes the highlighted mark. **Esc** goes back to browsing. **q** cancels the review and exits with empty stdout. **Enter** checks all marked entries, closes the terminal UI and writes one record per path. The default is one safe UTF-8 line per path. Use `--print0` with redirected output for the original bytes.
+3. **Space** removes the highlighted mark after its row has appeared. If an unavailable file blocks sending, removing a different mark keeps the warning on the original file. **Esc** goes back to browsing. **q** cancels the review and exits with empty stdout. **Enter** checks all marked entries, closes the terminal UI and writes one record per path. The default is one safe UTF-8 line per path. Use `--print0` with redirected output for the original bytes.
 
 If a path disappeared, became inaccessible or changed type, **Unavailable** identifies the first problem. Nothing is sent. Remove that mark or restore the entry and press **Enter** to retry. A [selection](../examples/files_marks.zig) holds up to 256 paths and 1 MiB of raw path bytes. Removing and marking a path again moves it to the end.
 
