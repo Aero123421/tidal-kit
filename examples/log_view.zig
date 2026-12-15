@@ -94,7 +94,13 @@ pub fn init(storage: *Storage, source: data.Source, reader: ?*data.Reader) !View
 }
 
 pub fn deinit(self: *View) void {
-    self.clearSearch();
+    self.releaseDocument();
+    self.query.len = 0;
+}
+
+// A term belongs to the session. A search result belongs to one document.
+fn releaseDocument(self: *View) void {
+    self.discardResults();
     if (self.document) |doc| doc.release();
     self.document = null;
 }
@@ -104,7 +110,7 @@ fn request(self: *View) void {
     if (self.selected) |old| {
         if (self.list.selected()) |i| self.bookmarks[old] = i;
     }
-    self.deinit();
+    self.releaseDocument();
     self.list = .{};
     self.scroll = 0;
     self.plot = .{};
@@ -112,6 +118,7 @@ fn request(self: *View) void {
     self.selected = self.picker.selected();
     self.generation +%= 1;
     self.pending = self.selected != null;
+    self.searching = self.pending and self.query.len > 0;
     const index = self.selected orelse return;
     if (self.reader) |reader| reader.request(.{ .index = index, .generation = self.generation });
 }
@@ -185,12 +192,16 @@ fn jumpIn(self: *View, hits: *const ui.data.Marks, backwards: bool, found: bool)
 }
 
 fn clearSearch(self: *View) void {
+    self.discardResults();
+    self.query.len = 0;
+}
+
+fn discardResults(self: *View) void {
     self.search_id +%= 1;
     self.searching = false;
     self.search_error = null;
     self.finding = false;
     self.reveal_match = false;
-    self.query.len = 0;
     if (self.hits) |*hits| hits.deinit();
     self.hits = null;
 }
@@ -210,7 +221,10 @@ fn searchEvent(self: *View, ev: Event) Action {
         .submitted => {
             self.clearSearch();
             const term = self.field.value();
-            if (term.len == 0) return .redraw;
+            if (term.len == 0) {
+                self.scroll = 0;
+                return .redraw;
+            }
             self.searching = true;
             self.query = Hits.Term.init(term);
             if (!self.pending) self.startSearch();
@@ -220,9 +234,9 @@ fn searchEvent(self: *View, ev: Event) Action {
     return .redraw;
 }
 
-/// A user can submit Find before the first read finishes. Only queue a
-/// search once that generation's document has been received. Switching
-/// files or clearing the query cancels the waiting submission.
+/// Find may be submitted while a read is pending or carried across a
+/// file change. Wait for this generation's document before queuing work.
+/// Escape can clear the saved term at any point in that sequence.
 fn startSearch(self: *View) void {
     const doc = self.document orelse {
         self.searching = false;

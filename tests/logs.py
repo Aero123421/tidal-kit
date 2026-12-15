@@ -150,6 +150,76 @@ class Browse(TerminalTest):
         self.finish(b"\r")
         self.expect("file=1 lines=43 error_lines=4 warn_lines=6 first_error=20")
 
+    def test_search_follows_the_open_file_without_stealing_focus(self):
+        self.resize(56, 16)
+        for name, line in (("alpha", 19), ("beta", 20)):
+            rows = ["ordinary"] * 26
+            # The unique suffix is visible only after panning to the match.
+            rows[line - 1] = "x" * 90 + " Unicode suite-" + name
+            (self.cwd / (name + ".log")).write_text("\n".join(rows) + "\n")
+        self.launch("alpha.log", "beta.log")
+
+        def result(keys, line, name):
+            self.command(keys, "suite-" + name)
+            # Once the async search has finished, check the entire heading
+            # and footer on a full repaint, not just the changed digits.
+            self.command(b"", f"L{line} +")
+            self.expect("1/1")
+            self.expect("unicode")
+
+        result(b"\x06unicode\r", 19, "alpha")
+        self.command(b"\t", "Results")
+        self.command(b"\x1b[B", "beta.log")
+        self.expect("Results")
+        self.expect("Clear")
+        result(b"\t", 20, "beta")
+        self.command(b"/other", "other")
+        self.command(b"\x1b", "1/1")
+        self.expect("unicode")
+        self.resize(36, 8)
+        self.expect("1/1")
+        self.command(b"\t\x1b[A", "alpha.log")
+        self.expect("Results")
+        self.expect("Clear")
+        self.resize(56, 16)
+        result(b"\t", 19, "alpha")
+        self.command(b"\x1b", "Quit")
+        self.finish(b"\x1b")
+
+    def test_reload_repeats_search_on_the_new_contents(self):
+        path = self.cwd / "build.log"
+        path.write_bytes(b"Unicode first\nafter\n")
+        self.resize(96, 24)
+        self.launch(path)
+        self.command(b"\x06unicode\r", "1/1")
+        path.write_bytes(b"before\n" * 18 + b"Unicode RELOADED\n")
+        self.command(b"\x1b[15~", "RELOADED")
+        self.command(b"", "L19/19")
+        self.expect("1/1")
+        self.expect("unicode")
+        self.finish(b"\r")
+        self.expect("file=1 lines=19 error_lines=0 warn_lines=0 first_error=0")
+
+    def test_search_survives_empty_filter_and_unreadable_file(self):
+        self.resize(96, 24)
+        (self.cwd / "a.log").write_bytes(b"start\nUnicode original\n")
+        self.launch("a.log", "b.log")
+        self.command(b"\x06unicode\r", "1/1")
+        self.command(b"\tzzz", "No matching file")
+        self.command(b"\x15", "Results")  # Ctrl+U clears only the file filter.
+        self.command(b"\t", "1/1")
+        # Wheel over Files without taking keyboard focus away from Lines.
+        self.command(b"\x1b[<65;2;4M", "FileNotFound")
+        self.command(b"", "Retry")
+        (self.cwd / "b.log").write_bytes(b"before\nUnicode RECOVERED\n")
+        self.command(b"\x1b[15~", "RECOVERED")
+        self.expect("1/1")
+        # Cancel the next queued search before the reload finishes.
+        (self.cwd / "b.log").write_bytes(b"Unicode UPDATED\nafter\n")
+        self.command(b"\x1b[15~\x1b", "UPDATED")
+        self.command(b"", "Quit")
+        self.finish(b"\x1b")
+
     def test_replace_work_reload_and_only_the_selected_record(self):
         paths = [self.cwd / name for name in ("a.log", "b.log", "c.log")]
         paths[0].write_bytes(b"warn\n" * 100_000 + b"error bottom\n")
@@ -158,8 +228,17 @@ class Browse(TerminalTest):
         self.launch(*paths)
         self.expect("bottom")
         self.command(b"\x06warn\r\t\x1b[B\x1b[B", "TARGET")
+        self.command(b"\t", "No matches")
+        self.command(b"", "No matches")
+        footer = self.cursor
+        self.expect("warn")
+        self.expect("Clear")
+        for hint in (b"Next", b"Prev"):
+            self.assertNotIn(hint, self.output[footer:self.cursor])
         paths[2].write_bytes(b"warn UPDATED\nerror\n")
         self.command(b"\x1b[15~", "UPDATED")
+        self.command(b"", "1/1")
+        self.expect("warn")
         self.finish(b"\r")
         self.expect("file=3 lines=2 error_lines=1 warn_lines=1 first_error=2")
 

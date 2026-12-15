@@ -4,7 +4,7 @@
 
 A timetable checker reports a missing stop. Which input row should you check? Run `zig build logs`, press **Ctrl+F**, type **S19** and press **Enter**. Line 20 reports the missing stop. Line 21 points to `stop_times.txt:1282`. Press **N** to see row 1282 on line 19, where Ferry Road still uses S19. Press **n** to follow the matching lines forward.
 
-**This guide covers the current checkout.** The v2.0.0 release also includes Logs. Build from source with Zig 0.14.1 for the updated layout, clickable shortcuts and search during loading.
+**This guide covers the current checkout.** The v2.0.0 release also includes Logs. Build from source with Zig 0.14.1 for the updated layout, clickable shortcuts and searches that follow you between files.
 
 <picture>
   <source media="(max-width: 700px)" srcset="logs-narrow.png">
@@ -45,11 +45,17 @@ Logs reads up to 64 local regular files, 4 MiB each. Put `--` before names start
 | Lines | e, w, [, ] | Select errors or warnings. Use [ for the previous issue and ] for the next |
 | Lines | ↑ ↓, Page Up, Page Down, ← →, 0 | Move by line or page, pan eight cells or return to column one |
 | Divider | F4, arrows, Shift, Enter, Esc | F4 focuses a visible divider. Move with arrows, hold Shift for larger steps, press Enter to reset or Esc to finish |
-| Either pane | F5 | Reload the selected file |
+| Either pane | F5 | Reload the selected file and repeat the current search |
 | Either pane | Enter | Restore the terminal and print the selected summary |
 | Either pane | F1 | Open help. Scroll with ↑ ↓ and close with Esc |
 
-The file filter accepts 256 UTF-8 bytes and the search accepts 512, each on one line. The first hit on each matching line is underlined, with the current hit in reverse video. Changing files or reloading clears the search. Returning to a file rereads it and restores the line number when possible.
+The file filter accepts 256 UTF-8 bytes and the search accepts 512, each on one line. The first hit on each matching line is underlined, with the current hit in reverse video. Press Esc while editing to discard just the edit. Press Esc again to clear an active search. Submitting an empty term also clears it.
+
+### Follow one message across files
+
+Try the sample above. With **S19** active, press **Tab**, **↓**, then **Tab**. The second log reports **No matches**. Return with **Tab**, **↑**, **Tab** and the first log shows the hit again. **F5** repeats the search on a fresh read. If a file failed to open, you can retry after it becomes available.
+
+Only the selected document is searched. Logs starts at the remembered line when possible, then wraps once. With no hits it leaves the cursor at the starting line. The file filter is separate. Even if it hides every file, **Ctrl+U** in Files restores the list and keeps the search term. The [terminal tests](../tests/logs.py) run through a file replacement, a read failure and a narrow pane.
 
 Click a file or line to select it, or a chart column to jump to its group of lines. The wheel moves the selection under the pointer without changing keyboard focus. Drag across the filter to select text for replacement. Drag the divider to resize, or press Esc during the drag to cancel. Logs remembers separate proportions for each orientation. Press and release on the same single-action footer hint to run it.
 

@@ -278,7 +278,10 @@ test "queued searches own their input while the UI changes files or exits" {
                 if (timer.read() > 3 * std.time.ns_per_s) return error.NoProgress;
                 if (view.onWake() == .ignore) std.Thread.yield() catch {};
             }
-            try t.expect(view.selected == 1 and view.hits == null and !view.searching);
+            // This wake delivered only the document. The next search is
+            // waiting for a result, with no marks carried over from file 0.
+            try t.expect(view.selected == 1 and view.hits == null and view.searching);
+            try t.expectEqualStrings("s19", view.query.value());
             screen.feed("\x06error\r");
             while (view.searching) {
                 if (timer.read() > 3 * std.time.ns_per_s) return error.NoProgress;
@@ -443,7 +446,7 @@ test "wheel scrolls under the pointer without stealing the filter" {
     try t.expect(!screen.finished() and !view.help);
 }
 
-test "Find entered before a read belongs to that document and can be cancelled" {
+test "pending Find follows the selected document until cancelled" {
     var storage = Model.Storage{};
     var view = try Model.init(&storage, data.Source.demo, null);
     defer view.deinit();
@@ -463,7 +466,8 @@ test "Find entered before a read belongs to that document and can be cancelled" 
     _ = screen.press(.f5);
     screen.feed("/Road\r\t\x1b[B");
     load(&view);
-    try t.expect(view.selected == 1 and view.hits == null and !view.searching);
+    try t.expect(view.selected == 1 and view.hits.?.marks.count() == 0 and !view.searching);
+    try t.expectEqualStrings("Road", view.query.value());
 }
 
 test "automatic split keeps source context while deliberate resizing survives reflow" {
@@ -586,4 +590,109 @@ test "expanding a filter keeps the second document, search and print target" {
     try screen.expectContains("broken link: guide.md");
     _ = screen.press(.enter);
     try t.expect(screen.finished() and view.choice == 1);
+}
+
+test "reloading repeats Find from the bookmark and replacement results outlive stale messages" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 56, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\rn");
+    _ = screen.step(0);
+    try screen.expectContains("3/6");
+    const selected = view.list.selected().?;
+    const generation = view.generation;
+    const result = data.Result{ .id = view.search_id, .hits = view.hits };
+    view.hits = null; // Simulate a worker which still owns the old result.
+    _ = screen.press(.f5);
+    _ = screen.step(0);
+    try screen.expectContains("Reading…");
+    try t.expect(view.hits == null and view.searching);
+    load(&view);
+    view.receive(.{ .index = 0, .generation = generation, .result = result });
+    try t.expectEqual(selected, view.list.selected().?);
+    try t.expectEqual(6, view.hits.?.marks.count());
+    screen.feed("\t\x1b[B");
+    load(&view);
+    try t.expectEqual(Model.Focus.files, view.focus);
+    try t.expectEqualStrings("S19", view.query.value());
+    try t.expectEqual(0, view.hits.?.marks.count());
+    try t.expectEqual(2, view.list.selected().?); // No hits. Keep the issue in view.
+    _ = screen.press(.up);
+    load(&view);
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try screen.expectContains("3/6");
+    try t.expectEqual(selected, view.list.selected().?);
+}
+
+test "the file filter and saved search have separate reset and cancellation paths" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06missing\r\tnothing");
+    _ = screen.step(0);
+    try t.expect(view.selected == null and !view.searching and view.hits == null);
+    try t.expectEqualStrings("missing", view.query.value());
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try t.expect(view.footer.bounds(.clear_filter) != null);
+    try t.expect(view.footer.bounds(.edit) == null);
+    try screen.clickId(&view.footer, .clear_filter);
+    try t.expect(view.pending and view.searching);
+    _ = screen.press(.escape);
+    try t.expect(!view.searching and view.pending and !screen.finished());
+    load(&view);
+    try t.expect(view.query.len == 0 and view.hits == null);
+    screen.feed("\x06S19\r/another");
+    _ = screen.press(.escape);
+    try t.expectEqualStrings("S19", view.query.value());
+    _ = screen.step(0);
+    _ = screen.press(.right);
+    try t.expect(view.scroll > 0);
+    screen.feed("/\x15\r");
+    try t.expect(view.query.len == 0 and !screen.finished());
+    try t.expectEqual(0, view.scroll);
+}
+
+test "a unique hit gives compact footer space to the term and the next action" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06window\r");
+    for (36..97) |w| {
+        try screen.resize(w, 8);
+        _ = screen.step(0);
+        try screen.expectContains("1/1");
+        try screen.expectContains("window");
+        try screen.expectContains("Tab Files");
+        try t.expect(view.footer.bounds(.next) == null and view.footer.bounds(.previous) == null);
+        _ = screen.press(.tab);
+        _ = screen.step(0);
+        try screen.expectContains("Tab Results");
+        try screen.expectContains("Esc Clear search");
+        _ = screen.press(.tab);
+    }
+    try screen.resize(36, 8);
+    _ = screen.step(0);
+    try screen.expectContains("1/1 window");
+    _ = screen.press(.down);
+    _ = screen.step(0);
+    try t.expect(view.footer.bounds(.next) != null);
+    try screen.clickId(&view.footer, .next);
+    _ = screen.step(0);
+    try screen.expectContains("1/1 window");
+    screen.feed("/unicode\r");
+    try screen.resize(56, 16);
+    _ = screen.step(0);
+    try screen.expectContains("No matches  unicode");
+    try t.expect(view.footer.bounds(.next) == null and view.footer.bounds(.previous) == null);
 }

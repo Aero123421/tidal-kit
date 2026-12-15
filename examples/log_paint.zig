@@ -212,7 +212,7 @@ fn detail(v: *View, c: Canvas) void {
     v.file_version = null;
     if (c.w == 0 or c.h == 0) return;
     const i = v.selected orelse {
-        ui.widgets.label(row(c, c.h / 2), "No matches   Ctrl+U to clear", .center, graph.normal());
+        ui.widgets.label(row(c, c.h / 2), "No matching file   Ctrl+U All files", .center, graph.normal());
         return;
     };
     const doc = v.document orelse {
@@ -317,16 +317,22 @@ fn results(v: *View, c: Canvas) void {
         break :blk std.fmt.bufPrint(&buf, "{d} match{s}", .{ m.count(), if (m.count() == 1) @as(Text, "") else "es" }) catch unreachable;
     } else if (v.pending) "Reading…" else "Searching…";
     const info = style(if (v.search_error != null) coral else teal, rail, true);
-    const can_jump = if (v.hits) |*hits| hits.marks.count() > 0 else false;
+    // If we are already on the only hit, spend those cells on the term.
+    const can_jump = if (v.hits) |*hits|
+        hits.marks.count() > 1 or (hits.marks.count() == 1 and !hits.marks.has(v.list.selection.index))
+    else
+        false;
     const start: usize = @intFromBool(c.w > 10);
     const room = c.w -| 5;
     var x = start;
     if (c.w >= 48 and room >= start + ui.width(status) + 5) x += c.text(x, 0, "Find ", style(dim, rail, false));
     if (room >= x + ui.width(status)) x += c.text(x, 0, status, info);
-    // At 36 cells the status and query leave just enough space for
-    // "n Next Tab Files Esc Clear" and a one-cell margin on each side.
+    // In 36 columns reserve "n Next Tab Files Esc Clear" for repeated
+    // matches, or just "Tab Files Esc Clear" for a single match or miss.
     const gap: usize = if (c.w >= 48) 2 else 1;
-    const budget: usize = if (c.w >= 56) 36 else if (c.w >= 36) 28 else if (c.w >= 26) 18 else 10;
+    const budget: usize = if (can_jump)
+        (if (c.w >= 56) 36 else if (c.w >= 36) 28 else if (c.w >= 26) 18 else 10)
+    else if (c.w >= 56) 29 else if (c.w >= 32) 21 else 10;
     const query_w = @min(ui.width(v.query.value()), c.w -| (x + budget + gap));
     if (query_w > 0 and x > start) {
         x += gap;
@@ -340,8 +346,11 @@ fn results(v: *View, c: Canvas) void {
         bar.add(.next, "n", "Next", 8);
         if (space >= 35) bar.add(.previous, "N", "Prev", 7);
     }
-    if (c.w >= 60 or !can_jump) bar.add(.edit, "/", "Edit", 4);
-    if (space >= 28) bar.add(.tab, "Tab", "Files", 6);
+    if (!v.pending and v.document == null)
+        bar.add(.reload, "F5", "Retry", 7)
+    else if (c.w >= 60 or (!can_jump and space >= 28))
+        bar.add(.edit, "/", "Edit", 4);
+    if (space >= 28 or (!can_jump and space >= 21)) bar.add(.tab, "Tab", "Files", 6);
     if (v.has_divider and space >= 60) bar.add(.resize, "F4", "Resize", 2);
     bar.right = bar.n;
     if (c.w >= 72) bar.add(.help, "F1", "Help", 3);
@@ -359,7 +368,8 @@ fn footer(v: *View, c: Canvas) void {
         return bar.draw(v, c);
     }
     if (v.finding) return findBar(v, c);
-    if (v.query.len > 0 and v.focus == .lines) return results(v, c);
+    if (v.query.len > 0 and v.focus == .lines and v.selected != null and !v.picker.rejected)
+        return results(v, c);
     if (v.focus == .divider) {
         bar.add(null, if (v.split.options.axis == .vertical) "↑↓" else "←→", "Resize", 9);
         if (c.w >= 48) bar.add(null, "Shift", "Fast", 1);
@@ -370,10 +380,16 @@ fn footer(v: *View, c: Canvas) void {
     }
     const files_active = v.focus == .files;
     if (v.selected == null or v.picker.rejected) {
-        bar.add(.clear_filter, "Ctrl+U", "Clear", 9);
+        if (v.query.len > 0 and c.w >= 36)
+            bar.named(.clear_filter, "Ctrl+U", if (c.w >= 44) "Clear filter" else "All files", 9)
+        else
+            bar.add(.clear_filter, "Ctrl+U", "Clear", 9);
     } else {
         if (!files_active and v.document != null and c.w >= 30) bar.add(.edit, "/", "Find", 7);
-        bar.add(.tab, "Tab", if (!files_active) "Files" else if (v.query.len > 0) "Results" else "Lines", 9);
+        if (files_active and v.query.len > 0 and c.w >= 30)
+            bar.named(.tab, "Tab", "Results", 9)
+        else
+            bar.add(.tab, "Tab", if (!files_active) "Files" else if (v.query.len > 0) "Results" else "Lines", 9);
         if (files_active and v.picker.editor.text().len != 0) {
             if (c.w >= 44) bar.named(.clear_filter, "Ctrl+U", "Clear filter", 8) else bar.add(.clear_filter, "Ctrl+U", "Clear", 8);
         }
@@ -408,9 +424,9 @@ const keys = [_][2]Text{
     .{ "e / w", "Errors / warnings" },
     .{ "← →", "Pan by 8 cells   0 reset" },
     .{ "F4", "Resize panes  Enter reset" },
-    .{ "F5", "Reread file" },
+    .{ "F5", "Reload and repeat search" },
     .{ "Enter", "Print selected summary" },
-    .{ "Esc", "Cancel or quit" },
+    .{ "Esc", "Cancel, clear or quit" },
 };
 
 fn shortcuts(v: *View, c: Canvas) void {
