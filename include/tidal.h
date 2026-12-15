@@ -88,6 +88,12 @@ uint32_t tidal_ansi_index_width(const tidal_ansi_index *line);
  * untouched on a miss or error. out must address two uint32_t values. */
 uint32_t tidal_ansi_index_find(const tidal_ansi_index *line, const char *query,
                               uint32_t len, uint32_t out[2]);
+/* Same column and error contract. Pass 0 for an exact forward search.
+ * TIDAL_SEARCH_BACKWARD selects the rightmost hit, including overlaps.
+ * TIDAL_SEARCH_IGNORE_CASE alone matches tidal_ansi_index_find. These two
+ * bits can be combined. All other flags, including NO_WRAP, are invalid. */
+uint32_t tidal_ansi_index_find_ex(const tidal_ansi_index *line, const char *query,
+                                 uint32_t len, uint32_t options, uint32_t out[2]);
 /* Pass NULL or [start, end, fg, bg, attrs] to highlight source columns
  * before scrolling. Require start <= end <= width. ellipsis is 0 or 1.
  * Returns the number of cells drawn. As with width and find, invalid

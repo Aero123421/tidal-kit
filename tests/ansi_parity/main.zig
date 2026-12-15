@@ -3,6 +3,13 @@ const ui = @import("tidal");
 
 pub fn main() !void {
     const a = std.heap.page_allocator;
+    var repeated = try ui.ansi.IndexedLine.init(a, "aba\x1b[31mba ABA", 4);
+    defer repeated.deinit(a);
+    const first_hit = try repeated.find("aba") orelse return error.MissingHit;
+    const last_exact = try repeated.findWithOptions("aba", .{ .backward = true, .case_sensitive = true }) orelse return error.MissingHit;
+    const last_folded = try repeated.findWithOptions("aba", .{ .backward = true }) orelse return error.MissingHit;
+    if (first_hit.start != 0 or first_hit.end != 3 or last_exact.start != 2 or
+        last_exact.end != 5 or last_folded.start != 6 or last_folded.end != 9) return error.WrongHit;
     var grid = try ui.Grid.init(a, 14, 2);
     defer grid.deinit();
     const c = grid.canvas();

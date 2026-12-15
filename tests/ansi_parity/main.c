@@ -32,6 +32,17 @@ int main(void) {
 #ifdef _WIN32
     CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
 #endif
+    const char overlap[] = "aba\x1b[31mba ABA";
+    tidal_ansi_index *repeated = tidal_ansi_index_create(overlap, sizeof overlap - 1, 4);
+    CHECK(repeated);
+    uint32_t hit[2];
+    CHECK(tidal_ansi_index_find(repeated, "aba", 3, hit) == 1);
+    CHECK(hit[0] == 0 && hit[1] == 3);
+    CHECK(tidal_ansi_index_find_ex(repeated, "aba", 3, TIDAL_SEARCH_BACKWARD, hit) == 1);
+    CHECK(hit[0] == 2 && hit[1] == 5);
+    CHECK(tidal_ansi_index_find_ex(repeated, "aba", 3, TIDAL_SEARCH_BACKWARD | TIDAL_SEARCH_IGNORE_CASE, hit) == 1);
+    CHECK(hit[0] == 6 && hit[1] == 9);
+    tidal_ansi_index_destroy(repeated);
     const char bytes[] = "!\t\x1b]0;hidden\x07\x1b[31mX\0E\x1b[32mRR\x1b[0mOR海 details\nskip";
     const char query[] = "error海";
     tidal_ansi_index *line = tidal_ansi_index_create(bytes, sizeof bytes - 1, 4);
@@ -39,7 +50,6 @@ int main(void) {
     CHECK(line && large);
     uint32_t width = tidal_ansi_index_width(line), total = tidal_ansi_index_width(large);
     CHECK(width == 20 && total == 12294);
-    uint32_t hit[2];
     CHECK(tidal_ansi_index_find(line, query, sizeof query - 1, hit) == 1);
     CHECK(tidal_ansi_index_find(line, "hidden", 6, hit) == 0);
     CHECK(tidal_ansi_index_find(line, "skip", 4, hit) == 0);

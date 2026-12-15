@@ -356,12 +356,21 @@ export fn tidal_ansi_index_width(handle: ?*const ansi.IndexedLine) u32 {
 }
 
 export fn tidal_ansi_index_find(handle: ?*const ansi.IndexedLine, ptr: ?[*]const u8, len: u32, out: ?*[2]u32) u32 {
+    return tidal_ansi_index_find_ex(handle, ptr, len, 2, out);
+}
+
+export fn tidal_ansi_index_find_ex(handle: ?*const ansi.IndexedLine, ptr: ?[*]const u8, len: u32, options: u32, out: ?*[2]u32) u32 {
     const line = handle orelse return failed;
     const result = out orelse return failed;
+    // Match tidal_textarea_find. This search has no cursor to wrap around.
+    if (options > 3) return failed;
     if (len == 0) return 0;
     if (len > ansi.Query.capacity) return failed;
     const text = (ptr orelse return failed)[0..len];
-    const hit = (line.find(text) catch return failed) orelse return 0;
+    const hit = (line.findWithOptions(text, .{
+        .backward = options & 1 != 0,
+        .case_sensitive = options & 2 == 0,
+    }) catch return failed) orelse return 0;
     result.* = .{ @intCast(hit.start), @intCast(hit.end) };
     return 1;
 }
@@ -1875,6 +1884,29 @@ test "cell inspection expands all ten scalars and leaves output, cursor and imag
     try t.expect(q.active and q.used == 1);
     try t.expectEqual(1, tidal_cell_at(ctx, 1, 0, &cell));
     try t.expect(q.active and q.used == 1);
+}
+
+test "indexed ANSI search flags select overlapping matches without exposing stale writes" {
+    const t = std.testing;
+    const bytes = "aba\x1b[31mba ABA";
+    const line = tidal_ansi_index_create(bytes, bytes.len, 4).?;
+    defer tidal_ansi_index_destroy(line);
+    var hit: [2]u32 = .{ 99, 99 };
+    for ([_]u32{ 0, 2, 0, 6 }, 0..) |start, flags| {
+        try t.expectEqual(1, tidal_ansi_index_find_ex(line, "aba", 3, @intCast(flags), &hit));
+        try t.expectEqualDeep([2]u32{ start, start + 3 }, hit);
+    }
+    try t.expectEqual(1, tidal_ansi_index_find_ex(line, "ABA", 3, 0, &hit));
+    try t.expectEqualDeep([2]u32{ 6, 9 }, hit);
+    try t.expectEqual(1, tidal_ansi_index_find_ex(line, "ABA", 3, 2, &hit));
+    try t.expectEqualDeep([2]u32{ 0, 3 }, hit);
+    try t.expectEqual(0, tidal_ansi_index_find_ex(line, "AbA", 3, 0, &hit));
+    try t.expectEqual(0, tidal_ansi_index_find_ex(line, null, 0, 1, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find_ex(line, null, 0, 4, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find_ex(line, "aba", 3, 0x80000001, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find_ex(line, "\xe2", 1, 3, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find_ex(null, "aba", 3, 3, &hit));
+    try t.expectEqualDeep([2]u32{ 0, 3 }, hit);
 }
 
 test "indexed ANSI owns only the first row and returns visible columns without changing the screen" {
