@@ -269,7 +269,8 @@ function gallerySection({key,name,options,compact}){
     image.alt=name+" · "+option.label;
     frame.replaceChildren(image);
     insertImage(frame);
-    note.textContent=option.note;
+    // Keep each flag and its value together. All other text stays literal.
+    note.replaceChildren(...option.note.split("`").map((part,i)=>i%2?node("code",part):part));
     guide.href=url(docFor("docs/"+option.guide+".md"),option.section);
     source.href=url(option.source);
     nameControl(guide,name+" · "+guide.textContent);

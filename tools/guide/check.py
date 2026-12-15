@@ -109,6 +109,9 @@ def gallery_navigation(page):
             button.getBoundingClientRect().bottom <= innerHeight;
         }""", arg=[group, view])
 
+    flags = select('files', 'paper').locator('.demoCaption code')
+    assert flags.all_text_contents() == ['--theme paper', '--density spacious']
+    assert flags.evaluate_all('els => els.every(el => el.getClientRects().length === 1)')
     files = select('files', 'layout')
     assert files.locator('img').get_attribute('data-image') == 'docs/layout-viewer.png'
     assert files.locator('.demoCaption a').last.get_attribute('href') == '#/examples/files_layout.zig'
