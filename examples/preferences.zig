@@ -100,24 +100,24 @@ const Profile = struct {
     }
 
     // Every action has a long caption, even when only the key fits the footer.
-    fn editing(self: *Profile, width: usize) [7]V.HintAction {
+    fn editing(self: *Profile) [7]V.HintAction {
         return .{
-            .{ .id = .review_key, .key = "Ctrl+S", .label = self.tr("Review", "確認"), .priority = 8, .disabled = self.problem().len != 0 },
+            .{ .id = .review_key, .key = "Ctrl+S", .label = self.tr("Review", "確認"), .priority = 10, .disabled = self.problem().len != 0 },
             .{ .key = "Tab", .label = self.tr("Next control", "次の項目"), .compact = self.tr("Next", "次へ"), .priority = 2 },
             .{ .key = "Shift+Tab", .label = self.tr("Previous control", "前の項目") },
             .{ .key = "Ctrl+U", .label = self.tr("Clear name while editing", "編集中の名前を消去") },
             .{ .key = "Space", .label = self.tr("Toggle the daily digest checkbox", "日次メールのチェックを切り替え") },
-            .{ .id = .help_key, .key = "F1", .label = self.tr("Help", "操作"), .priority = 9, .compact = if (!self.ja and width < 36) "" else null },
-            .{ .id = .leave, .key = "Esc", .label = self.tr("Cancel", "中止"), .priority = 10, .compact = "" },
+            .{ .id = .help_key, .key = "F1", .label = self.tr("Help", "操作"), .priority = 7, .compact = "" },
+            .{ .id = .leave, .key = "Esc", .label = self.tr("Cancel", "中止"), .priority = 10 },
         };
     }
 
-    fn confirming(self: *Profile, width: usize) [4]V.HintAction {
+    fn confirming(self: *Profile) [4]V.HintAction {
         return .{
             .{ .key = "Enter", .label = self.tr("Select", "選択"), .priority = 8 },
             .{ .key = "← →", .label = self.tr("Move between buttons", "ボタン間を移動"), .compact = self.tr("Move", "移動") },
-            .{ .id = .more_key, .key = "F1", .label = self.tr("Help", "操作"), .priority = 9, .compact = if (!self.ja and width < 36) "" else null },
-            .{ .id = .cancel, .key = "Esc", .label = self.tr("Back", "戻る"), .priority = 10, .compact = "" },
+            .{ .id = .more_key, .key = "F1", .label = self.tr("Help", "操作"), .priority = 7, .compact = "" },
+            .{ .id = .cancel, .key = "Esc", .label = self.tr("Back", "戻る"), .priority = 10 },
         };
     }
 
@@ -129,8 +129,8 @@ const Profile = struct {
             _ = ui.widgets.paragraph(c, self.tr("Resize to 24×6", "24×6 以上に拡大"), system.style(.title, .{}));
             return;
         }
-        const edit = self.editing(c.w);
-        const confirm = self.confirming(c.w);
+        const edit = self.editing();
+        const confirm = self.confirming();
         const error_text = self.problem();
         const field = V.field(.name, "");
         const roomy = c.h >= 11;
@@ -217,9 +217,9 @@ const Guide = struct {
     count: usize,
 
     fn init(owner: *Profile) Guide {
-        var actions = owner.editing(0);
+        var actions = owner.editing();
         if (owner.decision != null) {
-            const confirm = owner.confirming(0);
+            const confirm = owner.confirming();
             const count = confirm.len - 2;
             actions[0..count].* = confirm[0..count].*;
             return .{ .owner = owner, .actions = actions, .count = count };
@@ -468,4 +468,26 @@ test "help captures the wheel only inside the guide and reaches every caption" {
     s.feed("\x13");
     _ = s.step(0);
     try t.expect(m.help and m.decision == null);
+}
+
+test "compact review keeps the escape destination in both languages" {
+    const t = std.testing;
+    for ([_]bool{ false, true }) |ja| {
+        var bytes: NameStorage = undefined;
+        var model = try Profile.init(&bytes, ja, cli.sample);
+        var s = try ui.testing.init(t.allocator, &model, 24, 6, .{ .mode = .mono });
+        defer s.deinit();
+        for (24..45) |w| {
+            try s.resize(w, if (w < 30) 6 else 8);
+            _ = s.step(0);
+            try s.expectContains(model.tr("Esc Cancel", "Esc 中止"));
+            try s.expectContains(model.tr("Ctrl+S Review", "Ctrl+S 確認"));
+            try s.clickId(&model.screen, .review_key);
+            _ = s.step(0);
+            try s.expectContains(model.tr("Esc Back", "Esc 戻る"));
+            try s.expectContains(model.tr("Enter Select", "Enter 選択"));
+            try s.clickId(&model.screen, .cancel);
+            try t.expect(model.decision == null and !s.finished());
+        }
+    }
 }

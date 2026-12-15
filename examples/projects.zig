@@ -54,11 +54,15 @@ const Projects = struct {
         // A second key in this read may still see the previous controls.
         if (ev != .focus and self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
         const editing = self.editingFilter();
+        const focus = self.screen.focused();
         const r = self.screen.handle(self, ev);
         // An old click on "Esc Clear" must never become "Esc Quit".
         if (editing != self.editingFilter()) self.footer.invalidate();
         if (self.reviewing) |index| {
-            if (self.screen.moveFocusForEvent(ev)) return .redraw;
+            const moved = self.screen.moveFocusForEvent(ev);
+            // A pressed Enter hint belongs to the action it named.
+            if (focus != self.screen.focused()) self.footer.invalidate();
+            if (moved) return .redraw;
             if (r.activated == .confirm) self.done[index] = !self.done[index];
             if (r.cancelled or r.activated == .confirm or r.activated == .back) {
                 self.reviewing = null;
@@ -147,9 +151,9 @@ const Projects = struct {
         const move = action{ .key = "↑↓", .label = "Move" };
         const next = action{ .id = .tab, .key = "Tab", .label = if (button) "Filter" else "Focus" };
         const can_review = !self.search.rejected and self.search.count != 0;
-        const actions: []const action = if (self.reviewing != null) &.{
+        const actions: []const action = if (self.reviewing) |index| &.{
             .{ .key = "←→", .label = "Switch", .compact = "Move" },
-            .{ .id = .enter, .key = "Enter", .label = "Select", .compact = "", .priority = 2 },
+            .{ .id = .enter, .key = "Enter", .label = if (self.screen.focused() == .back) "Cancel" else if (self.done[index]) "Reopen" else "Complete", .priority = 2 },
             .{ .id = .escape, .key = "Esc", .label = "Cancel", .priority = 3 },
         } else if (!can_review) &.{ leave, quit } else if (button)
             &.{ enter, next, if (editing) leave else quit }
@@ -205,6 +209,10 @@ const Projects = struct {
             V.picker(.search),
             V.text(total).muted().fixed(@intFromBool(wide and rows >= 9)),
         });
+        const review_label: []const u8 = if (wide)
+            (if (done) "Reopen" else "Mark complete")
+        else
+            (if (done) "Reopen…" else "Mark complete…");
         const state = if (done) V.text("Complete  100%").semantic(.success) else V.custom(null, p, progress);
         const details = if (selected == null) V.spacer() else V.column(.{}, &.{
             V.spacer().fixed(@intFromBool(!wide and spare >= 1)),
@@ -219,10 +227,12 @@ const Projects = struct {
             V.spacer().fixed(@intFromBool(chart_rows > 0)),
             V.custom(null, p, activity).fixed(chart_rows),
             V.spacer(),
-            if (self.search.rejected)
+            if (self.reviewing != null)
+                V.spacer().fixed(1)
+            else if (self.search.rejected)
                 V.text("Edit filter to review").semantic(.warning).alignText(.center)
             else
-                V.button(.review, if (done) "Reopen" else "Mark complete").onRelease(),
+                V.button(.review, review_label).onRelease(),
         });
         const body = if (wide)
             V.row(.{ .gap = 3 }, &.{ queue.fixed((c.w - 2 * inset) * 2 / 5), details })
@@ -670,4 +680,43 @@ test "a click on Esc Clear cannot quit after a batched Backspace" {
     try t.expect(model.screen.focused() == .search and model.search.query().len == 0);
     try screen.clickId(&model.footer, .escape);
     try t.expect(screen.finished());
+}
+
+test "compact review signals a second step for both project changes" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var s = try ui.testing.init(t.allocator, &model, 30, 9, .{ .mode = .mono });
+    defer s.deinit();
+    for ([_]bool{ false, true }) |done| {
+        _ = s.step(0);
+        try s.expectContains(if (done) "Reopen…" else "Mark complete…");
+        try s.clickId(&model.screen, .review);
+        _ = s.step(0);
+        try t.expect(model.done[0] == done);
+        try s.expectContains(if (done) "Enter Reopen" else "Enter Complete");
+        try s.expectContains("Esc Cancel");
+        try s.clickId(&model.footer, .enter);
+        try t.expect(model.done[0] != done);
+    }
+}
+
+test "a held Enter Cancel hint cannot complete a project after moving left" {
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var s = try ui.testing.init(std.testing.allocator, &model, 30, 9, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    _ = s.press(.enter);
+    _ = s.step(0);
+    _ = s.press(.right);
+    _ = s.step(0);
+    try s.expectContains("Enter Cancel");
+    const hit = model.footer.bounds(.enter).?;
+    _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = hit.x, .y = hit.y } });
+    _ = s.press(.left);
+    _ = s.step(0);
+    try s.expectContains("Enter Complete");
+    _ = s.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = hit.x, .y = hit.y } });
+    try std.testing.expect(model.reviewing == 0 and !model.done[0]);
 }
