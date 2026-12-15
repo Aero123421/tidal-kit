@@ -12,6 +12,13 @@ python3 -I examples/git_review_stage.py --repo /path/to/project --snapshot 80 16
 python3 -I examples/git_review_stage.py --repo /path/to/project
 ```
 
+<picture>
+  <source media="(max-width: 700px)" srcset="stage-narrow.png">
+  <img src="stage.png" alt="The second marked edit changes 次回のご予約日時 to 次回の予約. Both files are still waiting for confirmation.">
+</picture>
+
+In this example, the old heading ends in **日時**. At [36 columns](stage-narrow.png) those characters are just out of sight. Press **→** to [read the ending](stage-pan.png) before you decide. Use **n/p** to switch hunks and **Esc** to change the selection.
+
 1. Use **n** and **p** to visit hunks. Move with **↑↓**, pan with **←→** or click a line. At 72 columns or more, **s** switches between split and unified views. The minimum size is 36 × 8.
 2. Press **Space** to mark the current hunk, including both sides of a replacement. Press again to remove the mark. Continue across files. No index writes occur here.
 3. Press **Enter** to inspect just the marked hunks. Check the paths and totals. The new line numbers account for omitted edits. **Esc** returns with your marks intact. **q** cancels the entire review from either screen.

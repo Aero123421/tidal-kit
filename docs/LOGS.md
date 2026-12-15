@@ -15,6 +15,10 @@ Compare the [wide view](logs.png) and the [narrow view](logs-narrow.png). **Find
 
 At 79 columns or more, the panes sit side by side. The default split leaves at least 60 columns for the document. Narrower screens stack the panes at 18 rows or more. On shorter screens, **Tab** switches views. At 56 × 16 you can read lines 14–26 together. At 36 × 8 press **→** three times to see the end of line 20, then **0** to return to the timestamp.
 
+![The selected row ends after S19. The line above the list shows the missing filename stops.txt.](logs-compact.png)
+
+Shrink to 36 × 8. When the selected match fits but the text after it runs off the right edge, the status line can show more of the message. **L20** identifies the source line. The timestamps stay aligned. Press **n** for the next hit or **Esc** to clear the search and restore the counts.
+
 ## Use your own files
 
 ```sh

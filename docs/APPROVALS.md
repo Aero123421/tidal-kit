@@ -10,6 +10,13 @@ node examples/approvals.mjs > decisions.jsonl
 
 Use a fresh output path for each run. The shell truncates an existing file. Interactive mode draws on stderr and requires redirected stdout. To see a plain text frame without making a decision, run `node examples/approvals.mjs --snapshot 100 18`.
 
+<picture>
+  <source media="(max-width: 700px)" srcset="approvals-narrow.png">
+  <img src="approvals.png" alt="The stream has ended. Request edit-18 still awaits a decision about shortening a Japanese heading.">
+</picture>
+
+Press **→** to inspect the second request. Even after **Input ended**, each request needs a separate decision. At 36 × 11 the [request fills the pane](approvals-narrow.png). Press **D** and check the [ID in the confirmation](approvals-confirm.png). **Esc** returns to the request without writing a record.
+
 ## Review one request at a time
 
 - **← / →** switch pending requests. New arrivals leave the selected request in place.

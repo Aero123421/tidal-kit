@@ -12,6 +12,8 @@ Run `zig build preferences` with Zig 0.14.1 in this checkout. The example was ad
 
 These captures show the same Kitty window at 24 columns by 6 rows. **Ctrl+S** opens the confirmation with **Back** focused. Press **→** twice to select **Print**. **F1** shows the keys for this dialog. Press **Esc** to return to **Print**, then **Enter** to write the record.
 
+The [example](../examples/preferences.zig) enables `button_hover` on the view. Move the pointer over **Review** while editing a name. The caption gains an underline and typing still goes to the name field. Leave the button to clear the underline. The size and click target stay fixed.
+
 ## Use your own data
 
 Build the executables with `zig build apps`. In a shell with a controlling terminal, pass a file with `--from profile.json` or read a pipe with `--from -`.

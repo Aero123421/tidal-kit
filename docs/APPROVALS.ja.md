@@ -10,6 +10,13 @@ node examples/approvals.mjs > decisions.jsonl
 
 既存の出力ファイルはシェルが上書きするので、実行ごとに新しい保存先を指定してください。対話時は標準エラー出力に画面を描き、標準出力はリダイレクトします。判定せずに画面をテキストで確認するには `node examples/approvals.mjs --snapshot 100 18` を実行します。
 
+<picture>
+  <source media="(max-width: 700px)" srcset="approvals-narrow.png">
+  <img src="approvals.png" alt="入力が終了した後も、日本語の見出しを短くする提案 edit-18 が確認を待っている。">
+</picture>
+
+**→** で 2 件目の提案を開きます。**Input ended** と表示された後も、提案ごとに判断できます。36 列 × 11 行では[提案だけを表示](approvals-narrow.png)します。**D** を押して[確認画面の ID](approvals-confirm.png) を見てください。**Esc** で出力せずに提案へ戻れます。
+
 ## 1 件ずつ確認する
 
 - **← / →** で提案を切り替えます。新しい提案が届いても選択は変わりません。
