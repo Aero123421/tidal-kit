@@ -214,6 +214,7 @@ jobs:
           python tests/studio.py -v
           python tests/idle.py
           python -I bench/interactive.py --prefix dist/linux-x64 --seconds 4 --rate 25
+          python -I tests/launch_benchmark.py
           python -I bench/launch.py --prefix dist/linux-x64 --rounds 1
           python bench/typing.py --rounds 1
           python -I tools/zig_package.py

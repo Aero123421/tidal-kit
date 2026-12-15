@@ -1,6 +1,7 @@
 """Measure startup to a complete first frame and resident memory on Linux.
 
     python3 -I bench/launch.py --prefix dist/linux-x64 --rounds 60
+    python3 -I bench/launch.py --prefix zig-out --baseline ../previous/zig-out
 
 Uses a fresh private PTY per run. No real terminal, npm or network required.
 """
@@ -95,22 +96,20 @@ def launch(exe, args, expected=None):
         os.close(slave)
 
 
-def measure(prefix, rounds):
-    programs = list(APPS)
-    frames, samples = {}, {name: [] for name in programs}
+def calibrate(prefix):
+    frames = {}
     for name, (args, marker) in APPS.items():
         frame, _ = launch(prefix / "bin" / name, args)
         if b"\x1b[?1049h" not in frame or marker not in frame or b"\x1b[0m" not in frame:
-            raise ValueError(f"Missing app content for {name}")
+            raise ValueError(f"Missing app content for {prefix / 'bin' / name}")
         frames[name] = frame
-    for i in range(rounds):
-        start = i % len(programs)
-        for name in programs[start:] + programs[:start]:
-            _, sample = launch(prefix / "bin" / name, APPS[name][0], frames[name])
-            samples[name].append(sample)
+    return frames
 
+
+def summarize(prefix, frames, samples):
     apps = {}
     for name, cases in samples.items():
+        rounds = len(cases)
         times, memory = map(sorted, zip(*cases))
         binary = (prefix / "bin" / name).read_bytes()
         apps[name] = dict(args=APPS[name][0], sha256=sha256(binary).hexdigest(),
@@ -119,18 +118,47 @@ def measure(prefix, rounds):
                           p50ms=round(times[math.ceil(rounds * .50) - 1] / 1e6, 3),
                           p95ms=round(times[math.ceil(rounds * .95) - 1] / 1e6, 3),
                           p50rssKiB=memory[math.ceil(rounds * .50) - 1], trials=cases)
-    return dict(arch=platform.machine(), kernel=platform.release(), python=platform.python_version(),
-                runnerSha256=sha256(Path(__file__).read_bytes()).hexdigest(),
-                env=ENV, width=WIDTH, height=HEIGHT, rounds=rounds,
-                scope="Warm executable cache. Python Popen to last byte on a PTY. Excludes display.",
-                columns=["launchNs", "rssKiB"], apps=apps)
+    return apps
+
+
+def measure(prefix, rounds, baseline=None):
+    programs = list(APPS)
+    builds = {"current": prefix}
+    if baseline is not None:
+        builds["baseline"] = baseline
+    # The builds may intentionally render different content. Each must
+    # reproduce its own complete frame on every timed run.
+    frames = {key: calibrate(path) for key, path in builds.items()}
+    samples = {key: {name: [] for name in programs} for key in builds}
+    order = list(builds)
+    for i in range(rounds):
+        start = i % len(programs)
+        for name in programs[start:] + programs[:start]:
+            for key in order:
+                exe = builds[key] / "bin" / name
+                _, sample = launch(exe, APPS[name][0], frames[key][name])
+                samples[key][name].append(sample)
+        order.reverse()
+
+    report = dict(arch=platform.machine(), kernel=platform.release(), python=platform.python_version(),
+                  runnerSha256=sha256(Path(__file__).read_bytes()).hexdigest(),
+                  env=ENV, width=WIDTH, height=HEIGHT, rounds=rounds,
+                  scope="Warm executable cache. Python Popen to last byte on a PTY. Excludes display.",
+                  columns=["launchNs", "rssKiB"], apps=summarize(prefix, frames["current"], samples["current"]))
+    if baseline is not None:
+        report["baseline"] = summarize(baseline, frames["baseline"], samples["baseline"])
+        report["sameFirstFrame"] = {name: frames["current"][name] == frames["baseline"][name] for name in programs}
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=Path(__file__).resolve().parents[1] / "zig-out")
+    parser.add_argument("--baseline", type=Path,
+                        help="pair each launch with another build and reverse their order every round")
     parser.add_argument("--rounds", type=int, default=60)
     options = parser.parse_args()
     if sys.platform != "linux" or not 1 <= options.rounds <= 1000:
         parser.error("Use Linux and 1 to 1000 rounds")
-    print(json.dumps(measure(options.prefix.resolve(), options.rounds), indent=2))
+    baseline = options.baseline.resolve() if options.baseline is not None else None
+    print(json.dumps(measure(options.prefix.resolve(), options.rounds, baseline), indent=2))
