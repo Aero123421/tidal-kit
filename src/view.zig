@@ -244,13 +244,15 @@ pub fn UI(comptime Id: type) type {
 
             // Keep item and placement buffers out of recursive sizing and walk.
             noinline fn frame(spec: HintBar, c: Canvas) DrawError!core.Rect {
-                return (try spec.prepare(c, spec.options.palette(), false)).layout.frame;
+                var plan: PreparedBar = undefined;
+                try spec.prepare(&plan, c, spec.options.palette(), false);
+                return plan.layout.frame;
             }
 
-            fn prepare(spec: HintBar, c: Canvas, theme: Theme, inactive: bool) DrawError!PreparedBar {
+            fn prepare(spec: HintBar, plan: *PreparedBar, c: Canvas, theme: Theme, inactive: bool) DrawError!void {
                 var options = spec.options.*;
                 if (options.theme == null) options.theme = theme;
-                return PreparedBar.init(c.w, c.h, spec.actions, options, inactive) catch |err| switch (err) {
+                return plan.initInto(c.w, c.h, spec.actions, options, inactive) catch |err| switch (err) {
                     error.TooManyHints => error.TooManyChildren,
                     else => error.InvalidControl,
                 };
@@ -1409,7 +1411,8 @@ pub fn UI(comptime Id: type) type {
         }
 
         noinline fn walkHints(self: *Self, pass: *Pass, c: Canvas, spec: HintBar, theme: Theme, inactive: bool, depth: usize) DrawError!void {
-            var plan = try spec.prepare(c, theme, inactive);
+            var plan: PreparedBar = undefined;
+            try spec.prepare(&plan, c, theme, inactive);
             if (pass.painting) {
                 if (!c.grid.window_focused) return plan.paint(c);
                 if (self.pressed()) |held| {

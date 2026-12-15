@@ -3,6 +3,7 @@ const std = @import("std");
 const ffi = @import("ffi.zig");
 const abi = @import("abi_draw.zig");
 const hints = @import("hints.zig");
+const bar = @import("hint_bar.zig");
 const failed = std.math.maxInt(u32);
 
 const shared = @import("abi_hints.zig");
@@ -57,10 +58,11 @@ export fn tidal_hint_bar(ctx: ?*ffi.Context, area: ?*const abi.Rect, raw: ?[*]co
     var scratch: [hints.max_items]hints.Item = undefined;
     const items = scratch[0..count];
     const options = shared.decode(items, raw, style, theme) orelse return failed;
-    const result = if (ctx) |ui|
-        hints.bar(ui.renderer.canvas().view(rect.area()), items, options) catch return failed
+    var result: hints.BarLayout = undefined;
+    if (ctx) |ui|
+        bar.paintInto(&result, ui.renderer.canvas().view(rect.area()), items, options) catch return failed
     else
-        hints.measureBar(rect.w, rect.h, items, options) catch return failed;
+        bar.measureInto(&result, rect.w, rect.h, items, options) catch return failed;
     return shared.write(&result, slots, out);
 }
 

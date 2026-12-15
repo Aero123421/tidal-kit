@@ -15,15 +15,20 @@ pub const Prepared = struct {
     layout: hints.BarLayout = undefined,
 
     pub fn init(width: usize, height: usize, actions: anytype, options: hints.BarOptions, inactive: bool) hints.BarError!Prepared {
+        var result: Prepared = undefined;
+        try result.initInto(width, height, actions, options, inactive);
+        return result;
+    }
+
+    pub fn initInto(result: *Prepared, width: usize, height: usize, actions: anytype, options: hints.BarOptions, inactive: bool) hints.BarError!void {
         if (actions.len > limit) return error.TooManyHints;
-        var result = Prepared{ .options = options };
+        result.options = options;
         const items = result.items[0..actions.len];
         for (actions, items, 0..) |a, *item, i| {
             item.* = a.item();
             if (inactive or a.disabled) try result.options.setDisabled(i, true);
         }
-        result.layout = try hints.measureBar(width, height, items, result.options);
-        return result;
+        try bar.measureInto(&result.layout, width, height, items, result.options);
     }
 
     pub fn captionHash(self: *const Prepared, i: usize) u64 {
@@ -123,14 +128,22 @@ pub fn Controller(comptime Id: type) type {
 
         /// Plan the bar without painting or changing pointer state.
         pub fn measure(width: usize, height: usize, actions: []const Action, options: hints.BarOptions) hints.BarError!hints.BarLayout {
-            return (try Prepared.init(width, height, actions, options, false)).layout;
+            var prepared: Prepared = undefined;
+            try prepared.initInto(width, height, actions, options, false);
+            return prepared.layout;
         }
 
         /// Prepare and paint in the same draw callback. The returned plan
         /// borrows the strings in actions. Prefer draw or Painter.presentActions.
         pub fn prepare(self: *Self, c: core.Canvas, actions: []const Action, options: hints.BarOptions) hints.BarError!Prepared {
+            var result: Prepared = undefined;
+            try self.prepareInto(&result, c, actions, options);
+            return result;
+        }
+
+        fn prepareInto(self: *Self, result: *Prepared, c: core.Canvas, actions: []const Action, options: hints.BarOptions) hints.BarError!void {
             errdefer self.invalidate();
-            var result = try Prepared.init(c.w, c.h, actions, options, false);
+            try result.initInto(c.w, c.h, actions, options, false);
             const area = core.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
             if (!std.meta.eql(self.area, area)) self.invalidate();
             self.area = area;
@@ -159,11 +172,11 @@ pub fn Controller(comptime Id: type) type {
             self.save(&s);
             if (self.press.pressed()) |i| result.options.pressed = @intCast(i);
             if (self.hot(&s)) |i| result.options.hovered = @intCast(i);
-            return result;
         }
 
         pub fn draw(self: *Self, c: core.Canvas, actions: []const Action, options: hints.BarOptions) hints.BarError!hints.BarLayout {
-            const prepared = try self.prepare(c, actions, options);
+            var prepared: Prepared = undefined;
+            try self.prepareInto(&prepared, c, actions, options);
             prepared.paint(c);
             return prepared.layout;
         }

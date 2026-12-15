@@ -362,17 +362,25 @@ fn position(result: *BarLayout, flow: Flow, entries: []const Entry, opts: BarOpt
 /// permitted forms by priority. Then restore full labels in that order,
 /// then padding and gaps. Source order never changes, even when wrapping.
 pub fn measureBar(width: usize, height: usize, items: []const hints.Item, options: BarOptions) BarError!BarLayout {
+    var result: BarLayout = undefined;
+    try measureInto(&result, width, height, items, options);
+    return result;
+}
+
+// Build directly in the caller's plan. A complete layout holds five
+// rectangles per action, so nested error-union returns are expensive.
+pub fn measureInto(result: *BarLayout, width: usize, height: usize, items: []const hints.Item, options: BarOptions) BarError!void {
     if (items.len > max_items) return error.TooManyHints;
     if (width > max_axis) return error.InvalidWidth;
     if (height > max_axis) return error.InvalidHeight;
     try options.validate(items.len);
-    var result = BarLayout{ .count = items.len, .variant = options.variant };
+    result.* = .{ .count = items.len, .variant = options.variant };
     if ((result.variant == .floating and (width < 3 or height < 3)) or
         (result.variant == .toolbar and height < 2)) result.variant = .keycaps;
     const surface = options.baseStyles(result.variant).surface;
     result.background = if (surface.attrs.reverse) surface.fg else surface.bg;
     for (result.slots[0..items.len], 0..) |*s, i| s.disabled = options.isDisabled(i);
-    if (width == 0 or height == 0 or items.len == 0) return result;
+    if (width == 0 or height == 0 or items.len == 0) return;
 
     var indices: [max_items]u8 = undefined;
     const order = metrics.rank(items, &indices);
@@ -407,7 +415,7 @@ pub fn measureBar(width: usize, height: usize, items: []const hints.Item, option
         const cost = e.size(flow.variant, 0) + if (result.shown != 0) flow.min_gap else 0;
         if (flow.admit(entries, cost)) result.shown += 1 else e.form = .hidden;
     }
-    if (result.shown == 0) return result;
+    if (result.shown == 0) return;
     for (order) |i| {
         const e = &entries[i];
         if (e.form != .short) continue;
@@ -433,8 +441,7 @@ pub fn measureBar(width: usize, height: usize, items: []const hints.Item, option
     const divider = metrics.measure(options.separatorText(result.variant), flow.width);
     if (divider > result.gap and divider <= flow.width and flow.fits(entries, result.padding, divider, null))
         result.gap = divider;
-    position(&result, flow, entries, options, border, divider);
-    return result;
+    position(result, flow, entries, options, border, divider);
 }
 
 fn outline(c: core.Canvas, style: Style) void {
@@ -450,9 +457,14 @@ fn outline(c: core.Canvas, style: Style) void {
 /// shrinks, clear or repaint the old area first. Keys and events stay in
 /// the application. Use hit with coordinates relative to the same view.
 pub fn bar(c: core.Canvas, items: []const hints.Item, options: BarOptions) BarError!BarLayout {
-    const result = try measureBar(c.w, c.h, items, options);
-    paint(c, items, options, &result);
+    var result: BarLayout = undefined;
+    try paintInto(&result, c, items, options);
     return result;
+}
+
+pub fn paintInto(result: *BarLayout, c: core.Canvas, items: []const hints.Item, options: BarOptions) BarError!void {
+    try measureInto(result, c.w, c.h, items, options);
+    paint(c, items, options, result);
 }
 
 // Called only with a plan for the same canvas and borrowed items.
