@@ -54,6 +54,8 @@ Node.js 20 以上と npm が使える環境で、ファイルビューアを作�
 
 Git から取得したソースでは、C、Rust、Go、Python は `zig-out` を参照します。PATH に Zig があれば、`new` はブランチの切り替えなどによる変更を差分ビルドで反映します。ビルド済みのライブラリを指定するには、`doctor` と `new` の両方に `--prefix /path/to/build` を渡します。ネイティブライブラリ、ヘッダー、言語バインディングの版を揃えてください。対象環境は[開発環境の確認](DOCTOR.ja.md)を参照してください。Git 管理外のフル SDK では、同梱のホスト用ライブラリがあればそれを使います。
 
+TypeScript のひな形は、先に `./tidal doctor ts` で環境を確認してください。型情報の除去を有効にした Node.js 22.18 以降、または Node.js 20 以降と PATH にある TypeScript 5.5 以降の `tsc` が必要です。作成後はそのプロジェクト内にインストールしたコンパイラも使えます。
+
 JS と TS では、`new` が npm のライフサイクルスクリプトとワークスペースを無効にして、同梱の依存パッケージをオフラインでインストールします。移動後に再インストールするには、アプリ内で `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` を実行します。npm 版にも `tidal` という名前の [Node.js 向けコマンド](../bindings/js/README.md)があります。このページのコマンドは `./tidal` のようにパスを明記して呼び出してください。
 
 ## 手元のデータでプレビューする

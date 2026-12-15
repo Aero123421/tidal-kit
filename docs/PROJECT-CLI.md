@@ -54,6 +54,8 @@ Use a fresh destination with an existing parent. Run commands at the checkout ro
 
 In a Git checkout, C, Rust, Go and Python use `zig-out`. With Zig on PATH, `new` runs an incremental native build to pick up changes after a branch switch. For a prebuilt host SDK, pass `--prefix /path/to/build` to both `doctor` and `new`. The native libraries, headers and bindings must match. See [setup checks](DOCTOR.md) for supported targets. A full SDK without a Git checkout uses the packaged host libraries when available.
 
+For the TypeScript starter, run `./tidal doctor ts` first. Use Node.js 22.18+ with type stripping enabled, or Node.js 20+ with TypeScript 5.5+ on PATH as `tsc`. A compiler installed in the generated project also works for that project.
+
 For JS and TS, `new` installs the vendored dependency offline, with lifecycle scripts disabled and npm workspaces turned off. To repeat the install after moving the directory, run `npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund` inside it. The npm package also supplies a command named `tidal` with its own [Node development commands](../bindings/js/README.md). Use the explicit path `./tidal` for the project commands on this page.
 
 ## Preview your own data
