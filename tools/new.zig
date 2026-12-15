@@ -201,7 +201,9 @@ fn guide(template: Template) []const u8 {
     return switch (template) {
         .counter => "# Counter\n\nPress Enter or click to increment. Esc quits.\n\n" ++ start ++ edit ++
             "In [main.zig](main.zig), replace `カウント` with `Attempts` in the label and\n" ++
-            "all three test expectations. Keep the spaces before the number." ++ finish,
+            "all three test expectations. Keep the spaces before the number.\n\n" ++
+            "For a light background, replace `ui.widgets.Theme{}` with `ui.design.preset(.paper)`.\n" ++
+            "The text preview stays the same. Run `zig build run` to see the colors." ++ finish,
         .projects => "# Projects\n\nType `invoice` and press Enter to review. Press Enter again to mark the\n" ++
             "item complete. Ctrl+Q quits and discards the changes. Export an SVG with\n" ++
             "`zig build run -- --svg 84 20 > projects.svg`.\n\n" ++ start ++ " 60 17" ++ edit ++

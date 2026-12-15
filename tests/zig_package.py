@@ -17,13 +17,23 @@ from zig_command import zig_command
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--from-source", action="store_true",
-                    help="test a temporary archive built from this checkout, without reading or writing dist/zig")
+                    help="test a temporary archive and the first edits in the starter guides, leaving dist/zig alone")
 options = parser.parse_args()
 
 version = sdk_version()
 name = "tidal-" + version
 source = root / ("dist/zig/" + name + ".tar.gz")
 zig = zig_command()
+
+# The first exercise in each generated README. Edit only the disposable
+# downstream copy, after checking that the unmodified project is relocatable.
+first_edits = {
+    "counter": (("カウント", "Attempts"), ("ui.widgets.Theme{}", "ui.design.preset(.paper)")),
+    "projects": ((".percent = 85", ".percent = 75"), ("In review  85%", "In review  75%")),
+    "compose": (('"Compose"', '"Draft"'),),
+    "jobs": (("Build API", "Build CLI"),),
+}
+edited_text = {"counter": "Attempts   0", "projects": "In review  75%", "compose": "Draft", "jobs": "#000001 Build CLI"}
 
 
 def file_set(base):
@@ -186,8 +196,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         if not guide.startswith("# " + binary.title() + "\n") or "zig build test" not in guide:
             raise RuntimeError(f"Missing {binary} quickstart")
         preview = "zig build run -- --snapshot" + (" 60 17" if binary == "projects" else "")
-        expected_edit = {"counter": "Attempts", "projects": "75%", "compose": "Draft", "jobs": "Build CLI"}
-        if preview + "\n" not in guide or expected_edit[binary] not in guide:
+        if preview + "\n" not in guide or any(new.strip('"') not in guide for _, new in first_edits[binary]):
             raise RuntimeError(f"Missing {binary} preview or first change")
         for link in re.findall(r"\]\(([^)]+)\)", guide):
             target = (app / link).resolve()
@@ -336,3 +345,16 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
                 raise RuntimeError(f"{binary} did not forward {args} after relocation")
             print("PASS", binary, "run forwards", *args)
         print("PASS", name, "standalone", binary, exe.stat().st_size, "bytes")
+        if options.from_source:
+            main = moved / "main.zig"
+            edited = main.read_text(encoding="utf-8")
+            for old, new in first_edits[binary]:
+                if old not in edited:
+                    raise RuntimeError(f"{binary} starter has no {old!r} for its first edit")
+                edited = edited.replace(old, new)
+            main.write_text(edited, encoding="utf-8")
+            output([*zig, "build", "test"])
+            frame = output([*zig, "build", "run", "--", *previews[binary][0]])
+            if edited_text[binary].encode() not in frame:
+                raise RuntimeError(f"{binary} preview did not show the first edit: {frame!r}")
+            print("PASS", binary, "edited tests and preview")

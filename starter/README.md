@@ -34,6 +34,8 @@ Use the explicit path because Bash has a built-in `jobs` command. To run the pic
 
 For a smaller app, run `zig build new -- my-counter`. Enter or left click increments the counter. Esc quits. Run `zig build new -- --help` to see all choices.
 
+In the current checkout, try a light background by replacing `ui.widgets.Theme{}` with `ui.design.preset(.paper)` in the generated `main.zig`. The panel, number and shortcuts use that one theme. Run `zig build test` to check the text, then `zig build run` to see the colors. One test starts with a single column, increments 9 and checks that widening the window reveals 10.
+
 ## Share the app
 
 The generator requires a new directory with an existing parent. It copies the SDK into `vendor/tidal`. Commit that directory and the generated `.gitignore` with your app. Its rules keep the SDK and embedded fonts even when a parent repository ignores `vendor/` or `*.bin`. The generated `build.zig.zon` includes `vendor/tidal` in `.paths` so Zig keeps it when fetching a source archive.

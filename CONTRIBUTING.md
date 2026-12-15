@@ -49,7 +49,7 @@ Repeat `-Dtest-filter` to include any of several substrings. The second command 
 
 Zig includes anonymous imports in the test count. A filtered suite fails if it runs no named tests. Filtered test binaries run again on a warm build. Compiled code stays cached. Run the unfiltered suites above before submitting a change.
 
-To test a starter without replacing anything in `dist/zig`, run `python3 -I tests/zig_package.py --from-source`. It builds a temporary archive, checks all four generated projects after moving them and runs the full ReleaseSafe suites. The default invocation still compares the archive with the local distribution.
+To test a starter without replacing anything in `dist/zig`, run `python3 -I tests/zig_package.py --from-source`. It builds a temporary archive, checks all four generated projects after moving them and runs the full ReleaseSafe suites. It also applies the first edits from each generated README in the temporary projects, runs their tests again and checks the changed previews. The default invocation compares the archive with the local distribution.
 
 Choose the smallest test that can reproduce the problem.
 
