@@ -33,6 +33,9 @@ class Composer:
             _ = draft.submission_state
         except NotImplementedError:
             self.legacy_state = SubmissionState.READY
+        # An IME commit can arrive as several keys. A later character may
+        # fit even when an earlier one did not, before we can show a warning.
+        self.rejected_character = False
         self.review_available = False
         self.window_focused = True
         self.reset_regions = False
@@ -44,10 +47,18 @@ class Composer:
 
     @property
     def submission_state(self) -> SubmissionState:
-        return self.legacy_state or self.draft.submission_state
+        state = self.legacy_state or self.draft.submission_state
+        if self.rejected_character and state is SubmissionState.READY:
+            return SubmissionState.REJECTED
+        return state
 
     def edit(self, event: Event) -> Edit:
         result = self.draft.handle(event)
+        if isinstance(event, KeyEvent):
+            if result is Edit.REJECTED and event.code == "char":
+                self.rejected_character = True
+            elif result is Edit.EDITED and event.code in ("backspace", "delete"):
+                self.rejected_character = False
         if result in (Edit.REJECTED, Edit.EDITED):
             self.review_available = False
         if self.legacy_state is not None:
@@ -58,6 +69,9 @@ class Composer:
         return result
 
     def submit(self) -> Action:
+        # The global Ctrl+S shortcut can bypass an empty resize layout.
+        if self.focus.current is None or self.rejected_character:
+            return Action.REDRAW
         if self.legacy_state is None:
             self.output = self.draft.submission()
         elif self.legacy_state is SubmissionState.READY:
@@ -86,13 +100,18 @@ class Composer:
             self.focus.sync(ui, [], modal=self.confirming)
             size = "Resize to 48 x 6" if w >= 16 else "48x6"
             escape = "Esc return" if self.confirming else "Esc cancel"
+            if h == 1 and w < len(size) + len(escape) + 2:
+                size = "48x6"
+                if w < len(size) + len(escape) + 2:
+                    escape = "Esc"
             if w < len(size):
                 text(0, 0, "Esc")
             elif w >= len(size) + len(escape) + 2:
                 text(0, 0, f"{size}  {escape}")
             else:
                 text(0, 0, size)
-                text(0, 1, escape if w >= len(escape) else "Esc")
+                if h > 1:
+                    text(0, 1, escape if w >= len(escape) else "Esc")
             return
 
         left = min(w // 2, 28)
@@ -189,8 +208,12 @@ class Composer:
         if self.review_available and event == KeyEvent("f2"):
             if self.legacy_state is SubmissionState.REJECTED:
                 self.legacy_state = SubmissionState.READY
-            elif self.legacy_state is not None or not self.draft.acknowledge_rejection():
+            elif self.legacy_state is None and self.draft.submission_state is SubmissionState.REJECTED:
+                if not self.draft.acknowledge_rejection():
+                    return None
+            elif not self.rejected_character:
                 return None
+            self.rejected_character = False
             # Show the reviewed draft again before accepting a print command.
             return self.retire()
 
@@ -217,6 +240,7 @@ class Composer:
             if confirmed in (CLEAR, KEEP, DISCARD):
                 if confirmed == DISCARD:
                     self.draft.text = ""
+                    self.rejected_character = False
                     if self.legacy_state is not None:
                         self.legacy_state = SubmissionState.READY
                 return self.dialog(confirmed == CLEAR)

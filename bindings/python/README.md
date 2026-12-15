@@ -884,6 +884,8 @@ Forward keys to the focused slider and capture pointer moves and releases, even 
 
 Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. After a rejected edit, correct the draft or review it and press **F2** to keep it unchanged. Wait for the warning to clear, then use **Ctrl+S** or **Print**. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
 
+In this checkout, restore the window to at least 48 columns by 6 rows before typing or printing. The resize prompt ignores edits and Ctrl+S. Near the 65,536-byte limit, a multi-character input (including an IME commit) can fit only in part. Check the draft after a warning. Backspace or Delete to correct it, or press F2 to keep the displayed text. A bracketed paste still succeeds or fails as a whole.
+
 ```sh
 python3 bindings/python/snippets.py
 python3 bindings/python/snippets.py --theme light

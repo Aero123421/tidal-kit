@@ -6,6 +6,50 @@ from tidal import Action, Attr, Focus, FocusEvent, Picker, TestScreen, TextArea
 
 
 class ComposerTest(unittest.TestCase):
+    def test_print_requires_visible_editor(self) -> None:
+        with Picker(["one"]) as picker, TextArea() as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(16, 1, editor.draw, editor.on_event) as screen:
+                self.assertIn("48x6  Esc", screen.snapshot())
+                screen.feed(b"\x13")
+                self.assertFalse(screen.done)
+                screen.resize(64, 8)
+                screen.feed(b"\told")
+                screen.resize(30, 5)
+                screen.feed(b"NEW\x13")
+                self.assertFalse(screen.done)
+                self.assertFalse(editor.saved)
+                self.assertEqual(draft.text, "old")
+                screen.resize(64, 8)
+                self.assertEqual(screen.feed(b"NEW\x13"), Action.QUIT)
+                self.assertEqual(editor.output, "oldNEW")
+
+    def test_partial_character_input_needs_review_before_print(self) -> None:
+        with Picker(["one"]) as picker, TextArea("old", max_bytes=4) as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(48, 6, editor.draw, editor.on_event) as screen:
+                screen.feed(b"\t" + "海Z".encode() + b"\x1bOQ\x13")
+                self.assertFalse(editor.saved)
+                self.assertEqual(draft.text, "oldZ")
+                self.assertIn("Edit rejected. F2 keep draft", screen.snapshot())
+                screen.feed(b"\t\t\r")  # Print button
+                self.assertFalse(screen.done)
+                screen.feed(b"\x1bOQ\x13")
+                self.assertFalse(screen.done)
+                self.assertNotIn("Edit rejected", screen.snapshot())
+                self.assertEqual(screen.feed(b"\x13"), Action.QUIT)
+                self.assertEqual(editor.output, "oldZ")
+
+    def test_rejected_character_can_be_corrected_by_deleting(self) -> None:
+        with Picker(["one"]) as picker, TextArea("old", max_bytes=4) as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(64, 8, editor.draw, editor.on_event) as screen:
+                screen.feed(b"\t" + "海Z".encode() + b"\x13")
+                self.assertFalse(screen.done)
+                screen.feed(b"\x7f\x7f\x7f")
+                screen.feed(b"\x1b[200~" + "海".encode() + b"\x1b[201~\x13")
+                self.assertEqual(editor.output, "o海")
+
     def test_rejected_draft_needs_review_then_a_separate_print(self) -> None:
         with Picker(["one"]) as picker, TextArea("old", max_bytes=3) as draft, Focus(6) as focus:
             editor = Composer(picker, draft, focus)
