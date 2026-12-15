@@ -1,5 +1,6 @@
 """Plot data streams, exports and interaction through a separate controlling PTY."""
 import argparse
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -85,6 +86,32 @@ class Exports(unittest.TestCase):
         self.assertIn("<A> & B", "".join(ElementTree.fromstring(svg).itertext()))
         gaps = self.cli("--log-y", "--snapshot", "-", data=b"x,y\n0,-1\n1,0")
         self.assertIn(b"No positive", gaps)
+
+    def test_growing_a_pane_does_not_replace_distinct_names_with_identical_prefixes(self):
+        names = ["latency_p95_ms", "latency_p99_ms", "timeouts", "requests"]
+        data = ("s," + ",".join(names) + "\n1,3,8,0,1000\n").encode()
+        for width in (28, 48, 56, 96, 100, 104, 120, 124, 160, 192, 196):
+            lines = self.cli("--snapshot", "--width", str(width), "--height", "12",
+                             "-", data=data).decode().splitlines()
+            positions = [next(i for i, line in enumerate(lines) if name in line) for name in names]
+            self.assertIn(positions, [[1, 2, 3, 4], [1, 1, 2, 2], [1, 1, 1, 1]])
+            if "─●─" in lines[1]:
+                self.assertGreaterEqual(width // positions.count(1), len(names[0]) + 24 + 11)
+
+    def test_data_identity_survives_widths_where_the_x_value_rounds_up_to_infinity(self):
+        for value in ("1.7976931348623157e308", "-1.7976931348623157e308"):
+            raw = f"x,y\n{value},1\n".encode()
+            for width in range(28, 34):
+                lines = self.cli("--snapshot", "--width", str(width), "--height", "9",
+                                 "-", data=raw).decode().splitlines()
+                self.assertIn("Row 1", lines[0])
+                sample = lines[0].split()[-1]
+                parsed = float(sample.lstrip("≈"))
+                self.assertTrue(math.isfinite(parsed))
+                self.assertEqual(sample.startswith("≈"), parsed != float(value))
+                self.assertIn("e Row", lines[-1])
+                self.assertIn("Enter Range", lines[-1])
+            self.assertEqual(parsed, float(value))
 
     def test_invalid_data_and_arguments_fail_before_output(self):
         for data in (b"", b"x,y", b"x\n1", b"x,y\n1,", b"x,y\n1,2\n0,1", b"x,y\n1,nan",
@@ -174,6 +201,35 @@ class Browse(TerminalTest):
         self.resize(28, 9)
         self.expect("303.25")
         self.result(b"\r", selected(*ROWS))
+
+    def test_same_point_different_records_redraw_without_a_focus_event(self):
+        data = b"seconds,ms\n1,6\n1,6.0\n2,7\n"
+        self.launch(data, 28, 9)
+        self.command(HOME, "Row 1")
+        self.expect("Quit")
+        # No focus-in report here: moving between two overlapping records
+        # must generate its own update, even in a 28-column pane.
+        os.write(self.master, RIGHT)
+        self.expect("2")
+        for w, h in [(56, 12), (80, 16), (80, 17), (28, 9)]:
+            self.resize(w, h)
+            self.expect("Row 2")
+            self.expect("Quit")
+        self.result(b"e", b"seconds,ms\n1,6.0\n")
+
+    def test_one_row_footer_exports_the_highlight_instead_of_the_range(self):
+        data = b"seconds,ms\n1,6\n1,6.0\n2,7\n"
+        self.launch(data, 28, 9)
+        self.command(HOME, "Row 1")
+        self.expect("Quit")
+        self.result(b"\x1b[<0;2;9M\x1b[<0;2;9m", b"seconds,ms\n1,6\n")
+
+    def test_range_footer_keeps_duplicate_timestamps(self):
+        data = b"seconds,ms\n1,6\n1,6.0\n2,7\n"
+        self.launch(data, 28, 9)
+        self.command(HOME + RIGHT, "Row 2")
+        self.expect("Quit")
+        self.result(b"\x1b[<0;8;9M\x1b[<0;8;9m", data)
 
     def test_footer_press_cannot_survive_resize(self):
         # Derive the active export key's position from the corresponding

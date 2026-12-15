@@ -37,30 +37,65 @@ fn percent(buf: *[32]u8, x: f64) Text {
     return std.fmt.bufPrint(buf, "{e:.2}", .{x}) catch unreachable;
 }
 
+// Two source rows can project to exactly the same point. Keep the record
+// number visible at every usable size, including when the legend is full.
+fn dataHeading(m: *const Model, c: Canvas) void {
+    const row_width = "Row ".len + std.fmt.count("{d}", .{m.src.xs.len});
+    const room = c.w - row_width - 3; // margins and one separating cell
+    const value = m.src.xs[m.cursor];
+    const exact = Number.fit(value, Number.capacity).?;
+    const rounded = exact.len > room;
+    const sample = if (rounded) Number.fit(value, room - 1) else exact;
+    const text = if (sample) |*n| n.text() else "?";
+    const x = c.w - 1 - text.len;
+    const before = x - @as(usize, @intFromBool(rounded));
+    const row = @min((c.w - row_width) / 2, before - row_width - 1);
+    if (row >= 5) label(line(c, 1, 0, row - 3), m.src.names[0], .left, style(ink, paper, true));
+    _ = c.print(row, 0, "Row {d}", .{m.cursor + 1}, style(aqua, paper, true));
+    if (rounded and sample != null) c.put(before, 0, '≈', style(gray, paper, false));
+    _ = c.text(x, 0, text, style(ink, paper, true));
+}
+
 fn heading(m: *const Model, c: Canvas) void {
-    if (m.positive_x_required and c.h < 17) {
-        label(c, "Log X needs positive values", .center, style(Graph.colors[0], paper, true));
-        return;
-    }
+    if (!m.src.spectrum) return dataHeading(m, c);
     var buf: [64]u8 = undefined;
     const sample = Number.fit(m.src.xs[m.cursor], Number.capacity).?;
-    const readout = if (m.src.spectrum)
-        std.fmt.bufPrint(&buf, "{s} nm", .{sample.text()}) catch unreachable
-    else
-        sample.text();
+    const readout = std.fmt.bufPrint(&buf, "{s} nm", .{sample.text()}) catch unreachable;
     const size = readout.len;
     const x = c.w - size - 1;
     _ = c.text(x, 0, readout, style(ink, paper, true));
-    const title = if (m.src.spectrum and x >= 26) "Blackbody spectra" else m.src.names[0];
+    const title = if (x >= 26) "Blackbody spectra" else m.src.names[0];
     const title_w = @min(x - 3, @max(22, c.w / 2));
     label(line(c, 1, 0, title_w), title, .left, style(ink, paper, true));
-    if (m.src.spectrum and x >= 57) {
+    if (x >= 57) {
         const after = ui.width(title) + 4;
         label(line(c, after, 0, x - after - 2), "Radiance relative to each peak", .left, style(gray, paper, false));
     }
 }
 
-fn legend(m: *const Model, c: Canvas, columns: usize, layout: *Model.Layout) void {
+// Use the source headers, never the current readings, to decide where
+// rows break. Four series wrap in pairs so the graph stays balanced.
+const Legend = struct {
+    columns: usize,
+    name: usize = 2,
+
+    fn plan(m: *const Model, width: usize) Legend {
+        const n = m.src.count;
+        if (m.src.spectrum) return .{ .columns = @min(n, @max(1, width / 19)) };
+        var longest: usize = 2;
+        for (m.src.names[1..][0..n]) |name| longest = @max(longest, ui.width(name));
+        // Inset, shortcut, two spaces, trailing inset and twelve digits.
+        const ideal = longest + 5 + 12;
+        const columns: usize = if (width / n >= ideal) n else if (n >= 3 and width / 2 >= @min(ideal, 24)) 2 else 1;
+        return .{ .columns = columns, .name = longest };
+    }
+};
+
+fn legend(m: *const Model, c: Canvas, plan: Legend, layout: *Model.Layout) void {
+    const columns = plan.columns;
+    // Decorations can use spare cells only once every data column can
+    // still fit its full caption and any finite number.
+    const extra = c.w / columns >= plan.name + Number.capacity + 11;
     const rows = (m.src.count + columns - 1) / columns;
     for (0..rows) |j| line(c, 0, j, c.w).clear(style(gray, panel, false));
     for (0..m.src.count) |i| {
@@ -75,15 +110,23 @@ fn legend(m: *const Model, c: Canvas, columns: usize, layout: *Model.Layout) voi
         var key_style = style(color, bg, true);
         key_style.attrs.reverse = held or m.state.solo == i;
         if (held) cell.clear(style(gray, bg, false));
-        const inset: usize = if (cell.w >= 26) 2 else 1;
-        const swatch = active and cell.w >= 26;
+        const decorated = if (m.src.spectrum) cell.w >= 26 else extra;
+        const inset: usize = if (decorated) 2 else 1;
+        const swatch = active and decorated;
         cell.put(inset, 0, @intCast('1' + i), key_style);
         if (swatch) _ = cell.text(inset + 2, 0, "─●─", style(color, bg, false));
         const left = inset + @as(usize, if (swatch) 6 else 2);
         const v = m.src.ys[i][m.cursor];
         const suffix: Text = if (m.src.spectrum) "%" else "";
         var num: [32]u8 = undefined;
-        const fitted = if (active and !m.src.spectrum) Number.fit(v, cell.w -| (left + inset + 3)) else null;
+        const space = cell.w - left - inset - 1;
+        const caption = @min(plan.name, @max(2, space -| 12));
+        const budget = space - caption;
+        var fitted = if (active and !m.src.spectrum) Number.fit(v, budget) else null;
+        if (fitted) |n| {
+            if (n.rounded and n.len == budget) fitted = Number.fit(v, budget - 1);
+        }
+        const rounded = if (fitted) |n| n.rounded else false;
         const value: Text = if (!active) "off" else if (m.src.spectrum)
             percent(&num, v)
         else if (fitted) |*n|
@@ -93,11 +136,11 @@ fn legend(m: *const Model, c: Canvas, columns: usize, layout: *Model.Layout) voi
         else
             "?";
         const unit: Text = if (active) suffix else "";
-        const size = value.len + unit.len;
-        const room = cell.w >= size + left + inset + 3;
+        const size = value.len + unit.len + @intFromBool(rounded);
+        const room = space >= size + 2;
         const gap = if (room) cell.w - size - inset else cell.w - 1;
         label(line(cell, left, 0, gap - left - 1), m.src.names[i + 1], .left, style(if (active) ink else gray, bg, active));
-        if (room) _ = cell.print(gap, 0, "{s}{s}", .{ value, unit }, style(color, bg, false));
+        if (room) _ = cell.print(gap, 0, "{s}{s}{s}", .{ if (rounded) "≈" else "", value, unit }, style(color, bg, false));
     }
 }
 
@@ -142,19 +185,15 @@ fn status(m: *const Model, c: Canvas) void {
     if (m.positive_x_required) return label(c, "Log X needs positive values", .left, style(Graph.colors[0], paper, true));
     const range = m.drag() orelse m.state.rows;
     var buf: [96]u8 = undefined;
-    const note = std.fmt.bufPrint(&buf, "Rows {d}–{d} / {d}", .{ range.first + 1, range.end, m.src.xs.len }) catch unreachable;
-    const tail = if (m.drag() != null)
-        "Release to zoom"
-    else if (m.src.spectrum)
-        "Wavelength (nm)"
-    else
-        std.fmt.bufPrint(buf[48..], "Row {d}", .{m.cursor + 1}) catch unreachable;
+    var note = std.fmt.bufPrint(&buf, "Rows {d}–{d} / {d}", .{ range.first + 1, range.end, m.src.xs.len }) catch unreachable;
+    if (ui.width(note) > c.w)
+        note = std.fmt.bufPrint(&buf, "Rows {d}–{d}", .{ range.first + 1, range.end }) catch unreachable;
+    const tail = if (m.drag() != null) "Release to zoom" else if (m.src.spectrum) "Wavelength (nm)" else "";
     const room = c.w -| (ui.width(note) + 2);
-    if (room >= ui.width(tail)) label(line(c, 0, 0, room), tail, .left, s);
-    if (m.drag() == null and room >= ui.width(tail) + 31) {
-        const start = ui.width(tail) + 4;
-        _ = c.text(start, 0, "Drag to zoom   ← → Inspect", s);
-    }
+    if (room >= tail.len) label(line(c, 0, 0, room), tail, .left, s);
+    const start = if (tail.len > 0) tail.len + 4 else 0;
+    const guide = "Drag to zoom   ← → Inspect";
+    if (m.drag() == null and room >= start + ui.width(guide)) _ = c.text(start, 0, guide, s);
     label(c, note, .right, if (m.drag() != null) style(aqua, paper, true) else s);
 }
 
@@ -166,8 +205,9 @@ fn footer(m: *const Model, c: Canvas, layout: *Model.Layout) void {
         .{ .command = .fit, .hint = .{ .key = "0", .label = "Fit", .priority = 6 } },
         .{ .command = .undo, .hint = .{ .key = "u", .label = "Undo", .priority = 2 } },
         .{ .command = .redo, .hint = .{ .key = "r", .label = "Redo", .priority = 1 } },
-        .{ .command = .export_rows, .hint = .{ .key = "Enter", .label = "Rows", .priority = 5 } },
-        .{ .command = .keys, .hint = .{ .key = "?", .label = "Keys", .priority = 8 } },
+        .{ .command = .export_row, .hint = .{ .key = if (m.src.spectrum) "" else "e", .label = "Row", .priority = 10 } },
+        .{ .command = .export_rows, .hint = .{ .key = "Enter", .label = if (m.src.spectrum) "Rows" else "Range", .priority = if (m.src.spectrum) 5 else 9 } },
+        .{ .command = .keys, .hint = .{ .key = "?", .label = "Keys", .compact = if (m.src.spectrum) null else "", .priority = 8 } },
         .{ .command = .quit, .hint = .{ .key = "q", .label = "Quit", .priority = 7 } },
     };
     var items: [keys.len]ui.hints.Item = undefined;
@@ -242,11 +282,8 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     }
     var layout = Model.Layout{};
     const spacious = c.h >= 17;
-    // Reserve " 1 2856 K 5.67e-5% " even at the peak. Moving the cursor
-    // must not wrap the legend or shift the graph under the pointer.
-    const slot: usize = if (m.src.spectrum) 19 else 15;
-    const cols = @min(m.src.count, @max(1, c.w / slot));
-    const legend_h = (m.src.count + cols - 1) / cols;
+    const plan = Legend.plan(m, c.w);
+    const legend_h = (m.src.count + plan.columns - 1) / plan.columns;
     const top = if (spacious) @as(usize, 2) else 1;
     const start = top + legend_h + @intFromBool(spacious);
     const bottom: usize = if (spacious) 5 else 2;
@@ -261,7 +298,7 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     // drawing even the first numeric readout, then publish button targets.
     m.publish(layout);
     heading(m, c);
-    legend(m, c.view(.{ .y = top, .w = c.w, .h = legend_h }), cols, &m.layout);
+    legend(m, c.view(.{ .y = top, .w = c.w, .h = legend_h }), plan, &m.layout);
     const bar = line(c, 0, c.h - 1, c.w);
     bar.clear(style(ink, panel, false));
     footer(m, line(bar, 1, 0, c.w - 2), &m.layout);
@@ -274,6 +311,9 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     } else {
         g.cells(m, chart, frame.mode == .mono);
     }
-    ticks(c, chart, &g);
+    if (m.positive_x_required and !spacious)
+        label(line(c, 0, c.h - 2, c.w), "Log X needs positive values", .center, style(Graph.colors[0], paper, true))
+    else
+        ticks(c, chart, &g);
     if (spacious) status(m, line(c, 1, c.h - 3, c.w - 2));
 }

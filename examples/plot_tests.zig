@@ -59,6 +59,10 @@ test "all pane sizes clip controls to the owning view, and tiny views suspend co
                     try t.expect(r.x >= c.ox and r.x + r.w <= c.ox + w and r.y < plot.y);
                     try t.expect(r.w > 0);
                 }
+                const row = model.layout.buttons.get(.export_row);
+                const window = model.layout.buttons.get(.export_rows);
+                try t.expect(row.w == "e Row".len and window.w == "Enter Range".len);
+                try t.expect(row.x + row.w < window.x and row.y == window.y);
                 const quit = model.layout.buttons.get(.quit);
                 try t.expect(quit.w > 0 and quit.y == c.oy + h - 1);
             }
@@ -147,6 +151,37 @@ test "log view distinguishes missing data, and closing help disarms stale Enter"
     _ = screen.step(16);
     screen.feed("\r");
     try t.expect(screen.finished());
+}
+
+test "four data series wrap in pairs and never reflow on a new reading or solo" {
+    var data = readings;
+    data.names = .{ "sec", "latency_p95_ms", "latency_p99_ms", "遅延の中央値", "errors" };
+    data.ys[1] = &.{ 1, 2, 3, 7, 8, 9, -std.math.floatMax(f64) };
+    var m = try Model.init(t.allocator, data, .linear, .linear);
+    defer m.deinit();
+    var screen = try ui.testing.init(t.allocator, &m, 56, 12, .{});
+    defer screen.deinit();
+    for ([_]usize{ 28, 32, 45, 48, 56, 72, 80, 96, 100, 104, 120, 124, 160, 192 }) |w| {
+        try screen.resize(w, 12);
+        _ = screen.step(16);
+        _ = screen.press(.home);
+        _ = screen.step(16);
+        const graph = m.layout.graph.?.area;
+        const cells = m.layout.legend;
+        if (w >= 48 and w < 124) {
+            try t.expect(cells[0].y == cells[1].y and cells[0].y + 1 == cells[2].y and cells[2].y == cells[3].y);
+        }
+        for (data.names[1..]) |name| try screen.expectContains(name);
+        _ = screen.press(.end);
+        _ = screen.step(16);
+        try t.expectEqual(graph, m.layout.graph.?.area);
+        try t.expectEqual(cells, m.layout.legend);
+        screen.feed("1");
+        _ = screen.step(16);
+        try t.expectEqual(cells, m.layout.legend);
+        screen.feed("a");
+        _ = screen.step(16);
+    }
 }
 
 test "spectra keep temperatures and graph geometry across the full readout range" {

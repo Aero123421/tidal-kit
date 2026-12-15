@@ -9,7 +9,7 @@ const Mouse = ui.input.Mouse;
 const Action = ui.app.Action;
 const Range = Axes.Range;
 
-pub const Command = enum { fit, x, y, undo, redo, keys, export_rows, quit };
+pub const Command = enum { fit, x, y, undo, redo, keys, export_row, export_rows, quit };
 pub const Target = union(enum) { command: Command, solo: usize };
 pub const Layout = struct {
     graph: ?ui.image.PaneMap = null,
@@ -140,9 +140,12 @@ fn run(self: *Model, cmd: Command) Action {
         .fit => self.window(self.src.full()),
         .undo => if (self.history.undo(self.state)) |old| self.change(old, false),
         .redo => if (self.history.redo(self.state)) |future| self.change(future, false),
-        .export_rows => {
+        .export_row, .export_rows => {
             if (self.needs_paint or self.layout.graph == null) return .ignore;
-            self.accepted = self.state.rows;
+            self.accepted = if (cmd == .export_row)
+                .{ .first = self.cursor, .end = self.cursor + 1 }
+            else
+                self.state.rows;
             return .quit;
         },
     }
@@ -193,11 +196,7 @@ fn key(self: *Model, k: ui.input.Key) Action {
             'a' => self.solo(null),
             '=', '+' => self.zoom(true),
             '-' => self.zoom(false),
-            'e' => {
-                if (self.needs_paint or self.layout.graph == null) return .ignore;
-                self.accepted = .{ .first = self.cursor, .end = self.cursor + 1 };
-                return .quit;
-            },
+            'e' => return self.run(.export_row),
             else => return .ignore,
         },
         else => return .ignore,
