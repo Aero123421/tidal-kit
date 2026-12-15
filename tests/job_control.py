@@ -17,6 +17,10 @@ if os.name == "posix":
 ROOT = Path(__file__).resolve().parents[1]
 TIMEOUT = 5
 LEAVE = b"\x1b[?1049l"
+# Compose anchors the IME at the insertion point after painting each frame.
+# Wait for the actual editor state even if the hints use separate styles.
+EMPTY_CURSOR = b"\x1b[0m\x1b[2;2H"
+DRAFT_CURSOR = b"\x1b[0m\x1b[2;7H"
 
 
 def check(condition, detail):
@@ -81,9 +85,9 @@ def exercise(exe, master, slave, case, private=False):
                 check(b"NotForeground" in proc.stderr.read(), "Unexpected startup error")
                 check(not select.select([master], [], [], 0)[0], "Background job wrote to shell")
             else:
-                read(master, b"Esc Cancel")
+                read(master, EMPTY_CURSOR)
                 os.write(master, b"draft")
-                read(master, b"t")  # A slow machine may paint each letter separately.
+                read(master, DRAFT_CURSOR)
                 if case == "ignored":
                     proc.send_signal(signal.SIGTSTP)
                 elif case != "detached":
@@ -111,7 +115,7 @@ def exercise(exe, master, slave, case, private=False):
                         check(not select.select([master], [], [], 0)[0], "bg wrote to shell")
                     os.tcsetpgrp(slave, proc.pid)
                     proc.send_signal(signal.SIGCONT)
-                    frame = read(master, b"Esc Cancel")
+                    frame = read(master, DRAFT_CURSOR)
                     check(b"\x1b[?1049h" in frame and b"Compose" in frame and b"draft" in frame,
                           "Missing full repaint on fg")
                     check(not termios.tcgetattr(slave)[3] & (termios.ICANON | termios.ECHO),
