@@ -193,9 +193,9 @@ test "documentation controls receive real input" {
     translated = ("DIALOGS", "INSPECT", "LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR", "VECTOR-QUERIES", "PAINTS", "VIEWPORT",
                   "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "HINT_BARS", "DESIGN", "LAYERS",
                   "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION", "TILES", "SCALES", "ARRANGE", "LABELS", "LIVE",
-                  "LAYOUT-INSPECTION", "DIFF")
+                  "LAYOUT-INSPECTION", "DIFF", "FLOW", "SHORTCUTS", "READABLE-LABELS")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "CHARTS",
-                 "WORKERS", "GRAPHICS", "PANES", "SPLIT", "FLOW", *translated):
+                 "WORKERS", "GRAPHICS", "PANES", "SPLIT", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
         expected_count = {"DESIGN": 2, "DIFF": 2, "TRACE": 2, "HINT_BARS": 3, "LAYOUT-INSPECTION": 3}.get(name, 1)
         if len(snippets) != expected_count:
