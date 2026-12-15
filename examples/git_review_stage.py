@@ -182,7 +182,8 @@ class Review:
         if detail:
             ui.text(1, h - 2, detail, fg=theme.accent if self.proposal or marked else theme.muted, bg=theme.bg)
         if w >= 72:
-            actions.append(Shortcut("split", KeyEvent("char", "s"), "Unified" if info.split else "Split"))
+            # The draw above resolves the effective layout at this width.
+            actions.append(Shortcut("split", KeyEvent("char", "s"), "Unified" if self.view.info.split else "Split"))
         if info.hunks > 1:
             actions.append(Shortcut(caption="n/p", label="Hunk", priority=5))
         actions.extend([Shortcut(caption="↑↓", label="Move"), Shortcut(caption="←→", label="Pan"),

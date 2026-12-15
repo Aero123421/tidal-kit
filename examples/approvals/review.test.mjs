@@ -137,3 +137,65 @@ test("six proposal lines and an uncut withdrawal receipt fit at minimum size", a
     assert.match(draw(),/five/);
   }
 });
+
+test("confirmation names the current target instead of a previous or concurrent receipt", async t => {
+  const {view,draw,ui} = await setup(t);
+  const id = "x".repeat(24);
+  view.accept(request("first"));
+  view.accept(request(id));
+  draw();
+  key(view,"a");
+  assert.match(draw(), /Allow first\?/);
+  assert.deepEqual(key(view,"enter"), {id:"first",decision:"allow"});
+  assert.match(draw(), /Allowed first/);
+  for (const [w,h] of [[36,11],[36,13],[100,15]]) {
+    ui.resize(w,h);
+    const other = "old-"+w+"-"+h;
+    view.accept(request(other));
+    draw();
+    for (const [k,verb] of [["d","Deny"],["a","Allow"]]) {
+      key(view,k);
+      if (k === "d") view.accept({type:"withdraw",id:other});
+      const frame = draw();
+      const rows = frame.split("\n");
+      assert.ok(rows[h-(h<13?3:4)].includes(verb+" "+id+"?"));
+      assert.ok(rows[h-2].includes("Enter "+verb.toLowerCase()));
+      assert.doesNotMatch(frame,/Allowed first|Withdrawn/);
+      key(view,"escape");
+      assert.ok(draw().includes("Withdrawn "+other));
+      assert.equal(key(view,"enter"),undefined);
+    }
+  }
+});
+
+test("input completion keeps the reader's place and stops advertising live history", async t => {
+  const {view,draw,ui} = await setup(t,100,15);
+  view.accept({text:"one"});
+  view.accept({text:"two"});
+  assert.match(draw(),/Input open/);
+  key(view,"tab");
+  key(view,"up");
+  const selected = view.history.selected;
+  view.accept({text:"three"});
+  view.ended = true;
+  assert.match(draw(),/Input ended/);
+  assert.equal(view.history.selected, selected);
+  ui.resize(36,11);
+  key(view,"end");
+  const frame = draw();
+  assert.doesNotMatch(frame,/Live|Following|End live/);
+  assert.match(frame,/End latest/);
+  assert.equal(view.history.selected, view.log.latest);
+});
+
+test("a request-only file has no live transcript to browse after EOF", async t => {
+  const {view,draw} = await setup(t);
+  view.accept(request("a"));
+  view.ended = true;
+  assert.match(draw(), /No session records/);
+  key(view,"tab");
+  key(view,"/");
+  assert.doesNotMatch(draw(), /Live|Following|End live/);
+  key(view,"tab");
+  assert.match(draw(), /A allow/);
+});

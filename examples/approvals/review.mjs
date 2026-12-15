@@ -80,6 +80,7 @@ export class Review {
       return;
     }
     if (this.inHistory) {
+      if (this.ended && !this.log.length) return;
       this.history.handle(e);
       return;
     }
@@ -132,11 +133,26 @@ export class Review {
     const x = split ? Math.floor(w * .48) : 0;
     const count = this.pending.length;
     if (split || this.inHistory) {
-      this.history.draw(ui, { width:x || w, height:h-1, focused:this.inHistory });
+      // At EOF, pin the latest update only if we were following. Keep a
+      // reader's selection and search intact while input finishes.
+      if (this.ended && this.history.following && this.log.length)
+        this.history.select(this.history.index);
+      if (this.ended && !this.log.length && !this.history.editing) {
+        print(2, 0, "Session", ink, 1);
+        print(2, 2, "No session records", muted);
+      } else {
+        this.history.draw(ui, { width:x || w, height:h-1, focused:this.inHistory });
+      }
+      if (this.ended && this.inHistory && !this.history.editing) {
+        ui.fill(0, h-2, x || w, 1, " ", {bg:paper});
+        const keys = (x || w) < 70 ? "↑↓ move / find  End latest Q quit" :
+          "↑↓ move   Enter fold   / find   End latest   T theme   Q quit";
+        print(2, h-2, this.log.length ? keys : "Q quit");
+      }
       if (!this.inHistory) ui.fill(0, h-2, x, 1, " ", {bg:paper});
       if (split) ui.fill(x-1, 0, 1, h-1, "│", {fg:line, bg:paper});
     }
-    const source = this.ended ? "Input ended" : "Live";
+    const source = this.ended ? "Input ended" : "Input open";
     print(2, h-1, this.inHistory ? "Tab  Review (" + count + ")    " + source :
       "Tab Session  Q quit  " + source, accent);
     if (!split && this.inHistory) return;
@@ -151,7 +167,14 @@ export class Review {
     const lowerRule = h >= 13;
     const receipt = h - (lowerRule ? 4 : 3);
     if (idRow === 2) ui.fill(x, 1, w-x, 1, "─", {fg:line, bg:paper});
-    if (this.status) print(this.status.length > width ? x+1 : col, receipt, this.status, muted);
+    // The line above Enter always belongs to the active decision. Keep
+    // the latest receipt in memory so cancelling can reveal it again.
+    if (this.#choice) {
+      const verb = this.#choice.decision === "allow" ? "Allow" : "Deny";
+      print(col, receipt, verb + " " + item.id + "?", ink, 1);
+    } else if (this.status) {
+      print(this.status.length > width ? x+1 : col, receipt, this.status, muted);
+    }
     if (!item) {
       print(col, 3, this.ended ? "No pending requests" : "Waiting for requests…");
       return;
@@ -168,7 +191,7 @@ export class Review {
       offset:this.offset, fg:ink, bg:paper});
     if (this.inHistory) return;
     this.#painted = {item, choice:this.#choice, offset:this.offset};
-    if (lowerRule || !this.status) ui.fill(x, h-3, w-x, 1, "─", {fg:line, bg:paper});
+    if (lowerRule || (!this.status && !this.#choice)) ui.fill(x, h-3, w-x, 1, "─", {fg:line, bg:paper});
     if (this.#choice) {
       print(col, h-2, this.#choice.decision === "allow" ? "Enter allow    Esc cancel" : "Enter deny    Esc cancel", accent, 1);
     } else {

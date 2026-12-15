@@ -1,5 +1,5 @@
 """Exercise the Python hunk picker in disposable Git worktrees on Linux/macOS."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -92,6 +92,44 @@ class StageTest(unittest.TestCase):
         self.assertIn(b"0/1 marked", rows[0])
         self.assertIn(b"before", rows[-2])
         self.assertIn(b"Space Mark", rows[-1])
+        self.assertEqual(before, self.state())
+
+    def test_layout_action_matches_the_first_redraw_after_resize(self):
+        self.addCleanup(setattr, sys, "path", sys.path.copy())
+        sys.path.insert(0, str(APP.parent))
+        import git_review_stage as stage
+        before = self.state()
+        with ExitStack() as stack, stage.Tidal(71, 12) as ui:
+            changes = stage.Changes(stage.snapshot(self.repo, ["solo"]))
+            app = stage.Review(changes, stack)
+            app.draw(ui)
+            app.event(stage.KeyEvent("char", " "))
+            app.draw(ui)
+            for preview in (False, True):
+                if preview:
+                    app.event(stage.KeyEvent("enter"))
+                for width in (71, 82, 71, 82):
+                    ui.resize(width, 12)
+                    app.draw(ui)
+                    first = ui.snapshot()
+                    footer = first.splitlines()[-1]
+                    self.assertEqual(app.view.info.split, width >= 72)
+                    self.assertEqual("s Unified" in footer, width >= 72)
+                    self.assertNotIn("s Split", footer)
+                    app.draw(ui)
+                    self.assertEqual(first, ui.snapshot())
+                app.event(stage.KeyEvent("char", "s"))
+                app.draw(ui)
+                self.assertFalse(app.view.info.split)
+                x = ui.snapshot().splitlines()[-1].index("s Split")
+                for kind in ("press", "release"):
+                    app.event(stage.MouseEvent("left", kind, x, 11))
+                app.draw(ui)
+                self.assertTrue(app.view.info.split)
+                self.assertIn("s Unified", ui.snapshot().splitlines()[-1])
+                self.assertEqual(app.marked, {0})
+                self.assertEqual(app.view.info.hunk, 0)
+                self.assertFalse(app.confirmed)
         self.assertEqual(before, self.state())
 
     def test_partial(self):
