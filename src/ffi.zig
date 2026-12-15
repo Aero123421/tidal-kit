@@ -631,7 +631,7 @@ const input = @import("input.zig");
 const input_boundary = @import("input_boundary.zig");
 const Parser = struct {
     parser: input.Parser = .{ .buf = @splat(0) },
-    boundary: input_boundary.Boundary = .{},
+    boundary: input_boundary.Boundary = .{ .guard_click = false },
 
     fn step(self: *Parser, action: u32) ?input.Event {
         var next = action;
@@ -646,6 +646,10 @@ const Parser = struct {
                 257 => self.parser.timeout(),
                 258 => {
                     input_boundary.retire(self, true, false);
+                    return null;
+                },
+                259 => {
+                    self.boundary.inline_input = true;
                     return null;
                 },
                 else => return null,
@@ -665,6 +669,7 @@ fn beginParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u
     const ctx = handle orelse return 0;
     var decoder = p.*;
     decoder.boundary.beginRead();
+    decoder.boundary.guard_click = true;
     input_boundary.observe(&decoder, ctx.lifetime.targets());
     p.* = decoder;
     return 1;
@@ -678,6 +683,8 @@ fn endParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u32
     const ctx = handle orelse return 0;
     if (p.parser.state == .esc or p.parser.state == .csi or p.parser.state == .paste)
         p.boundary.last = ctx.lifetime.targets();
+    p.boundary.guard_click = false;
+    p.boundary.skip_enter = false;
     return 1;
 }
 
@@ -709,7 +716,7 @@ fn eventWords(e: input.Event) [6]u32 {
 
 /// Inputs 0..255 feed a byte, 256 drains pending events, 257 expires a
 /// partial sequence, 258 retires a partial pointer report after layout
-/// changes. Storage must be reset before use. Drain to zero before
+/// changes, 259 selects inline input until reset. Drain to zero before
 /// feeding another byte. The output words use little-endian byte order.
 export fn tidal_parser_step(storage: ?*anyopaque, byte_or_action: u32, out: ?[*]align(1) u32) u32 {
     const p: *align(1) Parser = @ptrCast(storage orelse return 0);
@@ -732,7 +739,7 @@ test "ABI parser accepts byte-aligned storage and writes little-endian events" {
     try std.testing.expect(tidal_parser_reset(null) == 0 and tidal_parser_reset(p) == 1);
     try std.testing.expect(tidal_parser_step(null, 27, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 27, null) == 0);
-    try std.testing.expect(tidal_parser_step(p, 259, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 260, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 27, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 257, out) == 1);
     try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0, 3, 0, 0, 0 }, bytes[1..9]);
@@ -800,6 +807,14 @@ test "ABI parser retirement drops only the interrupted gesture" {
         try t.expectEqual(0, w.send(release));
         try t.expectEqual(2, w.send(press ++ release));
     }
+    // Without begin_read there is no way to tell whether a subsequent
+    // Enter belongs to this read. Leave that decision to the raw caller.
+    try t.expectEqual(0, w.send(press[0..6]));
+    try w.retire();
+    try t.expectEqual(2, w.send(press[6..] ++ release ++ "\r\n"));
+    try t.expectEqual(0, tidal_parser_step(&w.storage, 259, &w.event));
+    try t.expectEqual(1, w.send(press ++ drag ++ release ++ wheel ++ "\r"));
+    try t.expectEqual(1, tidal_parser_reset(&w.storage));
     try t.expectEqual(1, w.send(press ++ drag[0..6]));
     try w.retire();
     try t.expectEqual(0, w.send(drag[6..]));

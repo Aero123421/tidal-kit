@@ -31,7 +31,14 @@ pub fn init(allocator: std.mem.Allocator, model: anytype, width: usize, height: 
     if (rows != 0 and options.terminal.mouse) return error.InlineMouseUnsupported;
     var renderer = try render.Renderer.init(allocator, width, if (rows == 0) height else @min(rows, height));
     renderer.setMode(loop.frame.mode);
-    return .{ .model = model, .renderer = renderer, .loop = loop, .inline_rows = rows, .physical_height = height };
+    return .{
+        .model = model,
+        .renderer = renderer,
+        .loop = loop,
+        .inline_rows = rows,
+        .physical_height = height,
+        .boundary = .{ .inline_input = rows != 0 },
+    };
 }
 
 pub fn Screen(comptime ModelPtr: type) type {
@@ -329,12 +336,13 @@ test "inline screens ignore window mouse reports, even after a physical resize" 
     var screen = try init(t.allocator, &model, 12, 20, .{ .terminal = .{ .inline_rows = 2 } });
     defer screen.deinit();
     for ([_]usize{ 20, 18, 1, 2 }, 1..) |h, i| {
+        screen.feed("\x1b[<0;2;1");
         try screen.resize(12, h);
         _ = screen.step(0);
         screen.click(1, 0);
-        screen.feed("\x1b[<0;2;1M\x1b[<0;2;1m");
+        screen.feed("M");
         try t.expect(screen.step(0) == null);
-        screen.feed("\r");
+        screen.feed("\x1b[<0;2;1m\r");
         try t.expectEqual(i, model.count);
     }
 }
@@ -766,4 +774,54 @@ test "a report cannot start on one screen and press a different target" {
     try t.expectEqual(0, trace.keys);
     s.feed("\r");
     try t.expectEqual(1, trace.keys);
+}
+
+test "split clicks discard only adjacent plain submits, including a later unmarked release" {
+    const t = std.testing;
+    const Trace = struct {
+        keys: usize = 0,
+        pointer: usize = 0,
+        pub fn event(self: *@This(), ev: input.Event) app.Action {
+            switch (ev) {
+                .key => self.keys += 1,
+                .mouse => self.pointer += 1,
+                else => {},
+            }
+            return .redraw;
+        }
+        pub fn draw(_: *@This(), _: @import("core.zig").Canvas, _: app.Frame) void {}
+    };
+    const down = "\x1b[<0;3;2M";
+    const drag = "\x1b[<32;3;2M";
+    const release = "\x1b[<0;3;2m";
+    for ([_]bool{ false, true }) |focused| {
+        var model: Trace = .{};
+        var s = try init(t.allocator, &model, 80, 24, .{ .focused_input = focused });
+        defer s.deinit();
+        _ = s.step(0);
+        for (1..down.len) |split| {
+            model = .{};
+            s.feed(down[0..split]);
+            try s.resize(40, 6);
+            _ = s.step(0);
+            const tail = down ++ "\r\n";
+            s.feed(tail[split..]);
+            s.feed(drag ++ "\r");
+            s.feed("\x1b[<3;3;2m\r\n");
+            try t.expectEqual(0, model.keys);
+            try t.expectEqual(0, model.pointer);
+            s.feed("\r");
+            try t.expectEqual(1, model.keys);
+
+            s.feed(down[0..split]);
+            try s.resize(80, 24);
+            _ = s.step(0);
+            const with_text = down ++ "\x1b[13;5u" ++ release ++ "x\r";
+            s.feed(with_text[split..]);
+            try t.expectEqual(4, model.keys);
+            s.feed(down ++ release ++ "\r");
+            try t.expectEqual(5, model.keys);
+            try t.expectEqual(2, model.pointer);
+        }
+    }
 }

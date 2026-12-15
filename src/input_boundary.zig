@@ -64,6 +64,10 @@ pub const Boundary = struct {
     // Keep stale presses separate from moves and releases of an older drag.
     buffered: enum { current, resizing, resized, owner_lost } = .current,
     stale_press: bool = false,
+    // A standalone byte decoder has no read boundary. Only a terminal
+    // or a host that marks each read can associate an adjacent Enter.
+    guard_click: bool = true,
+    inline_input: bool = false,
     skip_enter: bool = false,
 
     pub inline fn beginRead(self: *Boundary) void {
@@ -89,12 +93,20 @@ pub const Boundary = struct {
         return !dropped;
     }
 
+    pub fn adjacentSubmit(self: *Boundary, ev: input.Event) bool {
+        if (!self.skip_enter) return false;
+        // CRLF can decode as two plain Enter keys. A modifier or any
+        // intervening event starts a new, intentional action.
+        if (ev == .key and ev.key.code == .enter and ev.key.activates()) return true;
+        self.skip_enter = false;
+        return false;
+    }
+
     pub fn deliver(self: *Boundary, ev: input.Event) bool {
-        if (self.skip_enter) {
-            // An adjacent submit in the same read belongs to the lost paste.
-            if (ev == .key and ev.key.code == .enter and ev.key.activates()) return false;
-            self.skip_enter = false;
-        }
+        // Inline prompts have no window-relative origin. Mouse reports
+        // never take part in activation, even across a resize.
+        if (self.inline_input and ev == .mouse) return false;
+        if (self.adjacentSubmit(ev)) return false;
         switch (ev) {
             .paste_begin => self.dropping = self.paste,
             .paste_byte => {},
@@ -106,8 +118,14 @@ pub const Boundary = struct {
     }
 
     pub fn pointer(self: *Boundary, m: input.Mouse, retired: bool) bool {
-        self.skip_enter = false;
-        return self.blocked.accept(m, retired);
+        // An unmarked release may end a discarded left press. Check
+        // before accept clears the button, even if the release came in
+        // another read. Never suppress a valid drag's release or submit.
+        const lost_left = self.blocked.buttons & 1 != 0;
+        const left = m.button == .left or (m.kind == .release and m.button == .none and lost_left);
+        const accepted = self.blocked.accept(m, retired);
+        self.skip_enter = self.guard_click and !accepted and left and (m.kind == .press or lost_left);
+        return accepted;
     }
 };
 
@@ -185,8 +203,18 @@ pub fn painted(tty: anytype, grid: anytype) void {
 // Resizing can also wake a blocking read together with the final byte.
 // The loop must establish the new layout before delivering that event.
 pub fn hold(tty: anytype, ev: input.Event) bool {
-    const b = &decoder(tty).boundary;
-    if (ev == .mouse and ev.mouse.kind == .press) return b.pointer(ev.mouse, true);
+    const d = decoder(tty);
+    const b = &d.boundary;
+    if (ev == .mouse and ev.mouse.kind == .press) {
+        _ = b.pointer(ev.mouse, true);
+        // The event may have been popped from a read-ahead queue.
+        // In that case its suffix is at the head, not after the queue.
+        if (@hasField(@TypeOf(d.*), "pending") and d.pending.len != 0 and b.skip_enter) {
+            d.pending.after_press = true;
+            b.skip_enter = false;
+        }
+        return false;
+    }
     b.held_paste = ev == .paste_begin;
     return true;
 }

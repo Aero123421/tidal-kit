@@ -23,7 +23,10 @@ PGDN = b"\x1b[6~"
 class ZigResize(TerminalTest):
     def test_jobs_pages_in_resized_view(self):
         self.resize(80, 24)
-        cmd = attached([prefix / "bin/jobs"], self.slave)
+        jobs = prefix / "bin/jobs"
+        self.assertTrue(jobs.is_file() and os.access(jobs, os.X_OK),
+                        f"Missing or non-executable {jobs}. Build with zig build apps -Dapp=jobs --prefix {prefix}")
+        cmd = attached([jobs], self.slave)
         self.proc = subprocess.Popen(cmd, start_new_session=True, pass_fds=(self.slave,),
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, env=dict(os.environ, NO_COLOR="1"))
@@ -50,8 +53,9 @@ class NativeResize(TerminalTest):
             self.addCleanup(os.dup2, saved, fd)
             os.dup2(self.slave, fd)
 
-    def start(self, tick=0):
-        self.app = self.lib.tidal_app_open_ex(1, tick, 0x400, 0)  # zero-based pixel reports
+    def start(self, tick=0, *, focused_input=False):
+        flags = 0x400 | (0x80 if focused_input else 0)  # zero-based pixels, optional focused input
+        self.app = self.lib.tidal_app_open_ex(1, tick, flags, 0)
         self.assertTrue(self.app)
         self.addCleanup(self.lib.tidal_app_close, self.app)
         self.ctx = self.lib.tidal_create(80, 24)
@@ -79,8 +83,8 @@ class NativeResize(TerminalTest):
         self.assertEqual(self.lib.tidal_resize(self.ctx, w, h), 1)
         self.present_frame(self.ctx)
 
-    def focus(self):
-        self.start()
+    def focus(self, *, focused_input=False):
+        self.start(focused_input=focused_input)
         p, u = c.c_void_p, c.c_uint32
         for name, args, result in (
             ("create", [u], p), ("destroy", [p], None), ("sync", [p, p, p, u, u], u),
@@ -148,6 +152,48 @@ class NativeResize(TerminalTest):
         self.assertEqual(self.route(b"M\x1b[<32;1;1M\x1b[<0;1;1m!")[0], (1, 0, 33))
         self.assertEqual(self.route(b"\x1b[<0;1;1M\x1b[<0;1;1m"), ((2, 0, 0), 2, 0))
         self.assertEqual(self.route(), ((2, 0, 1), 2, 2))
+
+    def split_press(self, during_resize=b"", *, focused_input=False):
+        self.focus(focused_input=focused_input)
+        self.assertEqual(self.poll(b"\x1b[<0;1;1")[0], IDLE)
+        self.draw(40, 5, during_resize)
+        self.layout(2, 3)
+
+    def test_split_click_enter_during_resize(self):
+        # The size change can first become visible while polling the press.
+        self.split_press(b"M\x1b[<0;1;1m\r\n!")
+        self.assertEqual(self.route(), ((1, 0, 33), 2, 0))
+        self.assertEqual(self.route(b"\r"), ((1, 1, 0), 2, 2))
+
+    def test_split_click_enter_after_resize(self):
+        self.split_press()
+        self.assertEqual(self.route(b"M\x1b[<0;1;1m\r\n!"), ((1, 0, 33), 2, 0))
+
+    def test_stale_press_enter_before_release(self):
+        self.split_press()
+        self.assertEqual(self.route(b"M\r\n!"), ((1, 0, 33), 2, 0))
+        self.assertEqual(self.route(b"\r"), ((1, 1, 0), 2, 2))
+
+    def test_delayed_release_enter_after_resize(self):
+        # Focused input never saw the press. The release still belongs to it.
+        self.split_press(b"M", focused_input=True)
+        self.assertEqual(self.route(b"\x1b[<0;1;1m\r\n!"), ((1, 0, 33), 2, 0))
+
+    def test_split_click_keeps_later_read_enter(self):
+        self.split_press()
+        self.assertEqual(self.poll(b"M\x1b[<0;1;1m")[0], IDLE)
+        self.assertEqual(self.route(b"\r"), ((1, 1, 0), 2, 2))
+
+    def test_split_click_keeps_intentional_keys(self):
+        self.split_press()
+        # Ctrl+Enter after the stale press and Shift+Enter after its release.
+        self.assertEqual(self.poll(b"M\x1b[13;5u", 100), (EVENT, (1, 1, 0, 1, 0, 0)))
+        self.assertEqual(self.poll(b"\x1b[<0;1;1m\x1b[13;2u", 100), (EVENT, (1, 1, 0, 4, 0, 0)))
+        self.assertEqual(self.poll(b"\x1b[<0;1;1")[0], IDLE)
+        self.draw(80, 24)
+        self.layout(1, 3)
+        self.assertEqual(self.route(b"M\x1b[<0;1;1mx\r"), ((1, 0, ord("x")), 1, 0))
+        self.assertEqual(self.route(), ((1, 1, 0), 1, 1))
 
     def test_resize_observed_on_receiving_the_event(self):
         self.focus()

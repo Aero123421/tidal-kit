@@ -143,6 +143,13 @@ static void split_press(void) {
     assert(tidal_test_send(s, in) && tidal_test_step(s, 0));
     feed(s, "M\033[<0;2;1m");
     assert(p.clicks == 1 && p.events == 5);
+    feed(s, "\033[<0;2;1");
+    assert(tidal_test_resize(s, 44, 5) && tidal_test_step(s, 0));
+    feed(s, "M\r\n");
+    feed(s, "\033[<0;2;1m\r\n");
+    assert(p.clicks == 1 && !p.enters);
+    feed(s, "\r");
+    assert(p.enters == 1);
     tidal_test_deinit(s);
 }
 
@@ -159,9 +166,10 @@ static void inline_input(void) {
      * physical height changes without changing the drawable rows. */
     const uint32_t heights[] = {24, 20, 1, 2};
     for (size_t i = 0; i < sizeof heights / sizeof heights[0]; ++i) {
+        feed(s, "\033[<0;2;1");
         assert(tidal_test_resize(s, 80, heights[i]) && tidal_test_step(s, 0));
         assert(s->drawn && s->bytes && s->screen.h == (heights[i] < 2 ? heights[i] : 2));
-        feed(s, "\033[<0;2;1M\033[<0;2;1m\r");
+        feed(s, "M\033[<0;2;1m\r");
         assert(!p.clicks && p.events == i + 1 && p.enters == p.events);
         assert(tidal_test_send(s, tidal_mouse_event(TIDAL_MOUSE_LEFT, TIDAL_MOUSE_PRESS, 1, 0, 0)));
         assert(!p.clicks && p.events == p.enters);

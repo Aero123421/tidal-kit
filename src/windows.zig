@@ -1108,7 +1108,10 @@ test "Windows resize retires buffered presses and stale forwarded pastes" {
     const release: Event = .{ .mouse = .{ .kind = .release, .button = .left, .x = 0, .y = 0 } };
     try t.expect(try d.deliver(release));
     try t.expect(!try d.deliver(press));
+    const return_key = d.key(keyRecord(13, 13, 0)).?;
+    try t.expect(!try d.deliver(return_key));
     try t.expect(!try d.deliver(release));
+    try t.expect(!try d.deliver(return_key));
     for ("\x1b[200~NO\x03\x1b[201~\r\n") |b| {
         var ev = d.key(keyRecord(0xe7, b, 0));
         while (ev) |event| : (ev = d.drain()) try t.expect(!try d.deliver(event));

@@ -267,6 +267,10 @@ static inline int tidal_test_init(tidal_test_screen *s, const tidal_program *pro
         s->error = "Cannot create input decoder";
         return 0;
     }
+    if (program->inline_rows) {
+        uint32_t ignored[6];
+        tidal_parser_step(s->parser, TIDAL_INLINE_INPUT, ignored);
+    }
     s->program = *program;
     s->program.waker = NULL;
     s->model = model;

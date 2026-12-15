@@ -270,6 +270,7 @@ const ReadAhead = struct {
     const Entry = struct { event: input.Event, first: bool };
     entries: [capacity]Entry = undefined,
     first: bool = true,
+    after_press: bool = false,
     head: usize = 0,
     len: usize = 0,
 
@@ -315,14 +316,23 @@ const ReadAhead = struct {
     // On resize retire entire unstarted pastes. For a started paste keep
     // the matching end event even when suppressing adjacent Enter keys.
     pub fn retire(self: *ReadAhead, boundary: *@import("input_boundary.zig").Boundary, comptime kind: enum { mouse, paste, tail }) void {
+        if (self.len == 0) return;
+        // Each pass runs in FIFO order. A trailing guard belongs to the
+        // unread bytes, never to the first key of an earlier queued read.
+        const tail = boundary.skip_enter;
+        boundary.skip_enter = self.after_press;
+        self.after_press = false;
         var kept: usize = 0;
+        var separated = false;
         for (0..self.len) |i| {
-            const entry = self.entries[(self.head + i) % capacity];
+            var entry = self.entries[(self.head + i) % capacity];
             const ev = entry.event;
-            if (kind != .mouse and boundary.skip_enter) {
-                if (!entry.first and ev == .key and ev.key.code == .enter and ev.key.activates()) continue;
-                boundary.skip_enter = false;
-            }
+            if (entry.first) boundary.skip_enter = false;
+            // Filtering a mouse report must not make a later key appear
+            // adjacent to an earlier paste in the next retirement pass.
+            entry.first = entry.first or separated;
+            separated = true;
+            if (boundary.adjacentSubmit(ev)) continue;
             switch (ev) {
                 .mouse => |m| if (kind == .mouse and !boundary.pointer(m, m.kind == .press)) continue,
                 .paste_begin => if (kind == .paste) {
@@ -335,9 +345,11 @@ const ReadAhead = struct {
             }
             self.entries[(self.head + kept) % capacity] = entry;
             kept += 1;
+            separated = false;
         }
         self.len = kept;
-        if (self.first) boundary.skip_enter = false;
+        boundary.skip_enter = tail or (!self.first and boundary.skip_enter);
+        self.first = self.first or separated;
     }
 
     fn pop(self: *ReadAhead) ?input.Event {
@@ -1321,4 +1333,66 @@ test "output stalls retain the latest compatible move and all input boundaries" 
     for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.mouse.x);
     for (0..ReadAhead.capacity) |_| queue.push(.paste_end, true);
     try t.expect(queue.full());
+}
+
+test "read-ahead keeps click and paste submit guards on the correct side of each read" {
+    const t = std.testing;
+    const wire = @import("input_boundary.zig");
+    const press: input.Event = .{ .mouse = .{ .kind = .press, .button = .left, .x = 0, .y = 0 } };
+    const release: input.Event = .{ .mouse = .{ .kind = .release, .button = .left, .x = 0, .y = 0 } };
+    const enter: input.Event = .{ .key = .{ .code = .enter } };
+    const key: input.Event = .{ .key = .{ .code = .char, .cp = 'k' } };
+    for ([_]bool{ false, true }) |popped| {
+        var tty = struct {
+            parser: input.Parser = .{},
+            boundary: wire.Boundary = .{},
+            pending: ReadAhead = .{ .head = ReadAhead.capacity - 3 },
+        }{};
+        const q = &tty.pending;
+        q.push(press, false);
+        q.push(enter, false);
+        q.push(enter, false);
+        q.first = true;
+        q.push(enter, false); // deliberate key in another read
+        q.push(release, false);
+        q.push(enter, false);
+        q.push(key, false);
+        q.push(enter, false); // text separates this from the release
+        q.push(press, false);
+        if (popped) try t.expect(!wire.hold(&tty, q.pop().?));
+        wire.resized(&tty);
+        wire.retire(&tty, true, true); // a second pass must not eat the first key
+        try t.expectEqualDeep(enter, q.pop().?);
+        try t.expectEqualDeep(key, q.pop().?);
+        try t.expectEqualDeep(enter, q.pop().?);
+        try t.expect(q.pop() == null);
+        try t.expect(!tty.boundary.deliver(enter)); // undecoded tail
+        tty.boundary.beginRead();
+        try t.expect(tty.boundary.deliver(enter));
+        try t.expect(!tty.boundary.deliver(release));
+        try t.expect(!tty.boundary.deliver(enter));
+    }
+}
+
+test "discarded right press still separates an orphaned paste from intentional keys" {
+    const t = std.testing;
+    const enter: input.Event = .{ .key = .{ .code = .enter } };
+    const other: input.Event = .{ .mouse = .{ .kind = .press, .button = .right, .x = 0, .y = 0 } };
+    for ([_]bool{ true, false }) |queued_enter| {
+        var boundary: @import("input_boundary.zig").Boundary = .{};
+        var q: ReadAhead = .{};
+        q.push(.paste_begin, false);
+        q.push(.paste_end, false);
+        q.first = true;
+        q.push(other, false);
+        if (queued_enter) q.push(enter, false);
+        q.retire(&boundary, .mouse);
+        q.retire(&boundary, .paste);
+        if (queued_enter) {
+            try t.expect(q.pop() != null);
+        } else {
+            try t.expect(boundary.deliver(enter));
+        }
+        try t.expect(q.pop() == null);
+    }
 }

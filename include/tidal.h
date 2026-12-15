@@ -205,7 +205,8 @@ uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
  * feeding more bytes. It returns 0. A mouse press or move that started
  * before that boundary is ignored, including the rest of a discarded
  * press (drag and release). An earlier valid press still gets its release.
- * Keys, text and bracketed paste continue across the boundary. Older
+ * The bare decoder preserves keyboard input and bracketed paste. For
+ * native input with read boundaries, see tidal_parser_begin_read. Older
  * ABI 1 libraries ignore RETIRE_POINTER. Use a matching build for this.
  * Returns 1 for an event, 0 otherwise (out unmodified). Use separate
  * storage for out, six little-endian uint32_t words, in this order:
@@ -215,7 +216,12 @@ uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
  * PASTE_BYTE: cp = untrusted raw byte. Do not interpret as a shortcut or
  * write it directly to a terminal. Paste ends on the first end delimiter.
  * Unused fields are zero. */
-enum tidal_parser_action { TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257, TIDAL_RETIRE_POINTER = 258 };
+/* For an inline prompt, send INLINE_INPUT once after reset, before
+ * the first byte. Until the next reset mouse reports have no effect.
+ * Older ABI 1 libraries ignore this action. */
+enum tidal_parser_action {
+    TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257, TIDAL_RETIRE_POINTER = 258, TIDAL_INLINE_INPUT = 259
+};
 enum tidal_event_kind {
     TIDAL_KEY = 1, TIDAL_MOUSE, TIDAL_FOCUS, TIDAL_PASTE_BEGIN,
     TIDAL_PASTE_BYTE, TIDAL_PASTE_END
@@ -1324,7 +1330,9 @@ uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_dif
  * the first byte. Dispatch each event as it arrives and drain to zero.
  * Call end_read after the last callback, before the next wake or draw.
  * This preserves a Tab followed by a partial paste in the same read.
- * A changed hit map retires an unfinished mouse press or move. A change of
+ * A changed hit map retires an unfinished mouse press or move. Plain
+ * Enter keys immediately after a discarded left press or its release
+ * are ignored for the rest of that read, until another event. A change of
  * keyboard owner also discards a partial paste opener, its contents and an
  * immediately following Enter in that read. If paste_begin already reached
  * the host, the decoder still emits the remaining paste events, including
