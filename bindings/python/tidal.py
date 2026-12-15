@@ -3693,6 +3693,8 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     With interrupt_paste=True an isolated Ctrl+C after 500 ms of silence
     exits an unfinished paste and the UI without touching signal handlers.
     factory(resources) returns AsyncUI. Use resources.enter_context for widgets.
+    The UI and update task start with separate shallow copies of the caller's
+    context variables. Rebinding a variable stays local to that side.
     An optional async iterable runs on the caller loop after terminal startup.
     Each item waits for on_update to return before requesting the next one.
     Exhaustion leaves the UI interactive. Exit closes the iterator if possible.
@@ -3704,6 +3706,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     import asyncio
     from collections import deque
     from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
 
     _sync_callback("factory", factory)
     app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
@@ -3776,7 +3779,9 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     # A dedicated worker leaves the default executor available for async I/O.
     # Never cancel its future. Only App.stop can wake the native terminal.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tidal") as pool:
-        owner = loop.run_in_executor(pool, terminal)
+        # create_task copies the current context for the producer. Enter a fresh
+        # copy for the entire UI session, regardless of thread inheritance.
+        owner = loop.run_in_executor(pool, copy_context().run, terminal)
         producer = cancelled = None
         tasks: tuple[asyncio.Future[None], ...] = (owner,)
         try:

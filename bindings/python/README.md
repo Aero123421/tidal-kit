@@ -34,7 +34,7 @@ The **v2.0.0 release** includes the counter and snippets examples. Links marked 
 | Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) **source** |
 | Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) **source** |
 | Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** |
-| Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Discard stale results](#ignore-stale-field-validation) |
+| Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Test updates in CI](#test-an-asyncio-dashboard-in-ci) · [Discard stale results](#ignore-stale-field-validation) |
 | Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) **source** · [Ignore background input](#ignore-input-while-another-window-is-active) **source** |
 | Test resizing | [Responsive panes](#keep-the-main-pane-visible-on-resize) · [Simulate a resize](#resize-a-pair-of-panes) · [Test events and snapshots](#test-the-same-callbacks-without-a-terminal) |
 | Work with images | [Display images](#draw-images-alongside-text) · [Pick a PNG color](../../docs/VIEWPORT.md) · [Check localized labels](../../docs/LABELS.md) · [Export PNG](#save-a-png) or [SVG](#export-a-frame-as-svg) |
@@ -675,10 +675,22 @@ Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or *
 Use `interrupt_paste=True` on `App` or `run_async` to enable the stalled paste gesture without installing signal handlers. After at least 500 ms of silence during an unfinished paste, Ctrl+C alone exits even with `quit_on_ctrl_c=False`. Keep the default for lossless slow pastes. This option requires the matching native library and is implicit in `handle_signals="cli"`.
 
 - `build(resources)` runs on a dedicated UI thread before terminal entry. Create widgets there with `field = resources.enter_context(Field())`. The supplied `ExitStack` closes them on that thread even if startup fails. Return `AsyncUI(draw, on_event, on_update=receive)`. All callbacks are synchronous. Pass `App` options to `run_async`, pairing `tick_ms` with `AsyncUI(..., on_tick=tick)`. Leave `handle_signals` off.
+- In this checkout, the UI and producer start with independent copies of the caller’s `contextvars` bindings. A job ID set before awaiting `run_async` is available to both. Calling `ContextVar.set()` affects only that side, including its cleanup. Copies are shallow. Use immutable values and keep widgets on the UI thread.
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
 - Exit may discard a pending update. Closing the UI or cancelling `run_async` interrupts the producer and waits for the iterator’s `aclose()` if available. If `aclose()` has already started, it runs to completion. Keep reads cancellation-friendly and give cleanup I/O a timeout.
 - Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback, source and iterator cleanup errors propagate after shutdown and take precedence over cancellation. A blocked output stream can delay exit.
 - In this checkout, if both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
+
+### Test an asyncio dashboard in CI
+
+From a [built checkout](#build-from-a-source-checkout), run the first command in CI. Run the second in a terminal to see live disk readings.
+
+```sh
+python3 bindings/python/test_tidal.py TestAsyncDashboard
+python3 bindings/python/async_dashboard.py
+```
+
+Both use the same [`build(resources)`](async_dashboard.py) factory. The [screen test](tidal_tests/dashboard.py) calls it inside an `ExitStack`, passes the returned callbacks to `TestScreen` and uses `on_wake` to deliver one sample to `on_update` per `screen.wake()`. It checks that a reading received at five columns appears in full after widening the screen. No timer, disk usage query or terminal is needed. This tests the dashboard’s responses. Use a real session to check worker cancellation and terminal restoration.
 
 ### Track hover and subcell positions
 

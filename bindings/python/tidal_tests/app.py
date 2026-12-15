@@ -317,6 +317,95 @@ assert events == expected + [FocusEvent(True), MouseEvent("left", "press", 2, 0)
             with App() as app, self.assertRaisesRegex(TypeError, "draw must be synchronous"):
                 app.run(accidental, ignore)
 
+    def test_async_sessions_isolate_context_through_shutdown(self):
+        import asyncio
+        import threading
+        from contextvars import ContextVar
+
+        job = ContextVar("job", default="outside")
+
+        def session(**options):
+            # No terminal ownership in this test. Use the real worker and producer.
+            notified = threading.Event()
+
+            def run(draw, event, *, on_tick, on_wake):
+                self.assertTrue(notified.wait(5))
+                on_wake()
+
+            app = MagicMock(_stopped=False)
+            app.run.side_effect = run
+            app.notify.side_effect = lambda: notified.set() or True
+            return app
+
+        async def check(name, fail):
+            job.set(name)
+            seen = {}
+
+            def build(stack):
+                seen["factory"] = job.get()
+                job.set(name + "/ui")
+                stack.callback(lambda: seen.update(ui_close=job.get()))
+
+                def update(value):
+                    seen["update"] = job.get()
+                    if fail:
+                        raise LookupError("bad update")
+                    return Action.QUIT
+
+                return tidal.AsyncUI(lambda ui: None, lambda event: None, update)
+
+            async def readings():
+                seen["source"] = job.get()
+                job.set(name + "/source")
+                try:
+                    yield 1
+                finally:
+                    await asyncio.sleep(0)
+                    seen["source_close"] = job.get()
+
+            if fail:
+                with self.assertRaisesRegex(LookupError, "bad update"):
+                    await tidal.run_async(build, readings())
+            else:
+                await tidal.run_async(build, readings())
+            self.assertEqual(job.get(), name)
+            self.assertEqual(seen, {"factory": name, "source": name, "update": name + "/ui",
+                                    "ui_close": name + "/ui", "source_close": name + "/source"})
+
+        async def both():
+            await asyncio.gather(check("first", False), check("second", True))
+            self.assertEqual(job.get(), "outside")
+
+        with patch("tidal.App", side_effect=session):
+            asyncio.run(both())
+
+    def test_async_nested_factory_context_on_startup_error(self):
+        import asyncio
+        from contextvars import ContextVar
+
+        job = ContextVar("job", default="outside")
+
+        def inner(stack):
+            self.assertEqual(job.get(), "outer")
+            job.set("inner")
+            raise LookupError("inner startup")
+
+        def outer(stack):
+            self.assertEqual(job.get(), "caller")
+            job.set("outer")
+            with self.assertRaisesRegex(LookupError, "inner startup"):
+                asyncio.run(tidal.run_async(inner))
+            self.assertEqual(job.get(), "outer")
+            raise LookupError("outer startup")
+
+        async def check():
+            job.set("caller")
+            with self.assertRaisesRegex(LookupError, "outer startup"):
+                await tidal.run_async(outer)
+            self.assertEqual(job.get(), "caller")
+
+        asyncio.run(check())
+
     def test_async_startup_cancel_and_failure(self):
         import asyncio
         import threading

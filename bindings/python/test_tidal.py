@@ -12,6 +12,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 # Expose each case exactly once to both unittest discovery and direct selectors.
 from tidal_tests.app import TestApp, TestMotion
 from tidal_tests.charts import TestScale, TestTrace, TestPixelTrace, TestPaneMap, TestGesture
+from tidal_tests.dashboard import TestAsyncDashboard
 from tidal_tests.documents import TestDocument, TestReview, TestSearch, TestDataGrid
 from tidal_tests.editing import TestGraphemes, TestField, TestTextAreaSubmission, TestTextAreaWrap
 from tidal_tests.focus import TestFocus
