@@ -76,3 +76,28 @@ python3 -I bench/interactive.py --prefix zig-out --seconds 60 --rate 25 > intera
 This exercises multilingual paste, undo, a background save and selection from a virtual list as the terminal changes size. Compare completed cycles with the requested rate. Read the resident-memory and open-descriptor samples over time, including after repeated resizes. The driver also checks terminal settings after exit.
 
 For the renderer alone, `zig build soak -Doptimize=ReleaseSafe -- 60` exercises resize and repeated drawing against a fixed arena. Its frame count measures work done in memory. Use a real terminal for scrolling, clipboard handling, input methods and perceived latency.
+
+## Three hours of rendering, editing and image traffic
+
+These were separate source builds on Linux x86-64. Each driver ran for three hours while other builds and tests shared the machine. The first two used Zig 0.14.1 at `56c0fcc`. The image runs used `d24222f`.
+
+| Workload | What the driver checked | Result |
+| --- | --- | --- |
+| [Renderer](../reports/soak-56c0fcc.txt) | Draw text and Braille lines at different sizes. Present each frame twice. | 193,962,752 frames. The second present always wrote zero bytes. Peak use of the fixed buffer was 695,040 bytes. |
+| [Interactive editing](../reports/interactive-56c0fcc.json) | Send input to a Python process through a pseudo-terminal. Wait for each edit and selection. | 493,140 cycles and 24,656 resizes. The driver requested 50 cycles/s and completed 45.66/s. Two round trips took 8.8 ms at p95. |
+| [Studio](../reports/images-pty-d24222f.txt) | Decode Kitty image packets from a pseudo-terminal, including compressed tiles and removals. | 21,699 frames, 152,949 image tiles and 359 resizes. |
+| [Session replay](../reports/session-d24222f.json) | Count output bytes from a Node 24 transcript with new PNGs, searches, folds and zooms. | 303,178 frames at 28.072 fps. The driver skipped 20,822 scheduled frames at a target of 30 fps. All 274,755 stable frames sent zero additional image bytes. |
+
+The same two round trips took 28.2 ms at p99 and 536.1 ms in the slowest cycle. The editor process used 17.86 MiB of resident memory at the first sample and 17.83 MiB at the last. The highest of 37 samples was 18.07 MiB. Every sample showed six open file descriptors. Terminal settings were restored on exit.
+
+The renderer discards output and pauses between batches. Its frame count cannot predict display speed. The session replay uses an in-memory sink. Its stable frames include frames with a hidden preview. See [image traffic](SESSION-PERFORMANCE.md) for the difference between the two image tests.
+
+To try each driver for ten seconds in a checkout, run the commands below. A full run uses `10800` in place of `10`.
+
+```sh
+zig build native apps -Dapp=studio -Doptimize=ReleaseSafe
+zig build soak -Doptimize=ReleaseSafe -- 10
+python3 -I bench/interactive.py --prefix zig-out --seconds 10 --rate 50
+python3 -I tests/platform_images.py --prefix zig-out --seconds 10
+node bench/session.mjs --seconds 10
+```
