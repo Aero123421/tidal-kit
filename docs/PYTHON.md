@@ -202,6 +202,28 @@ for width in (80, 36):
 
 キー入力とクリックはアプリで処理します。最下行のクリックを `bar.hit(event.x, 0)` に渡すと、元の項目の添字または `None` が返ります。画面サイズが変わったら描き直し、最新の座標を使います。[操作案内の設定と描画](../bindings/python/README.md#style-and-wrap-shortcuts)も参照してください。
 
+### ショートカットの説明をページごとに表示する
+
+開発版では、最下行の操作案内と同じ `Hint` の一覧から、幅が足りずに隠れた項目も含めて説明を元の順序で表示できます。次の例は操作案内の上に 2 ページ目を描きます。キー入力はアプリで処理します。古い共有ライブラリでガイドを呼ぶと `NotImplementedError` になります。
+
+```python
+from tidal import GuidePosition, Hint, HintBarOptions, Tidal, measure_hint_guide
+
+items = [Hint("o", "Open selected file", "Open"), Hint("s", "Save changes", "Save"),
+         Hint("?", "Show all shortcuts", "Help"), Hint("q", "Quit editor", "Quit")]
+bar = HintBarOptions(disabled=(1,))
+with Tidal(28, 3) as ui:
+    ui.hint_bar(0, 2, 28, 1, items, bar)
+    page = measure_hint_guide(items, 28, 2, first=GuidePosition(), disabled=bar.disabled)
+    page = ui.hint_guide(0, 0, 28, 2, items, first=page.page_down, disabled=bar.disabled)
+    assert (page.first.item, page.end) == (2, 4)
+    print(ui.snapshot())
+```
+
+次の描画時に `first` に渡す値は、上下キーなら `page.previous` と `page.next`、ページ移動なら `page.page_up` と `page.page_down`、先頭と末尾なら `GuidePosition()` と `page.last` です。画面が一時的に隠れたときの表示位置は 0 になるため、リサイズ時は指定した位置をそのまま保持します。各位置は 0 始まりの `(項目番号, 行番号)` で、1 項目が表示領域より高い場合だけ行単位で移動します。高さ 0 で計測すると、必要な行数を `total_rows` で確認できます。
+
+画面やキャンバスでは指定範囲の表示可能な部分を消去して描きます。`label_x` は範囲内での説明の開始列で、キーと説明を縦に並べる場合は 0 です。間隔 `gap` と説明の最小幅 `min_label` の既定値は 2 桁と 12 桁です。`system=DesignSystem(...)` でキーには `title`、説明には `body` のスタイルを適用できます。上限は 64 項目、短縮表示を含めて UTF-8 で合計 1 MiB です。
+
 ## 標準エラー出力に進捗を表示する
 
 `render_live()` は独立したバイト列を返します。次の例を `progress.py` に保存して VT 対応端末で `.venv/bin/python progress.py` を実行すると、1 行の進捗を更新します。標準入力と標準出力はパイプに使えます。`.venv/bin/python progress.py 2> progress.txt` で標準エラー出力を保存すると、`Saved a.txt` と `Copy 2/2` だけが 1 行ずつ書き込まれます。端末の幅が 13 列未満の場合も同じです。

@@ -269,6 +269,27 @@ func main() {
 
 80 列では、ビルド 42 が失敗した理由が右側に表示されます。23 列では詳細が消え、一覧に `Failed` が残ります。3 つの操作名とキーで 20 セルを使います。`KeepGap: true` を指定すると操作の間に最低 2 セルずつ必要になるため、優先度の低い Help が消えます。23 を 24 に変えると、一覧のまま Help が戻ります。この例では表示だけを確認し、キー入力は処理しません。
 
+## 操作欄に収まらないキーもヘルプで確認する
+
+上の `preview` の `return nil` の直前に次のコードを追加します。23 列では、同じ `keys` を使って F1 を含むヘルプを最後のページまで出力します。`HintGuide` は指定範囲を消去し、操作名を省略せずに定義順で表示します。
+
+```go
+if bar.Shown < len(keys) {
+    opts := tidal.HintGuideOptions{System: sys}
+    for {
+        page, err := s.HintGuide(s.Area(), keys, opts)
+        if err != nil { return err }
+        text, err := s.Snapshot()
+        if err != nil { return err }
+        fmt.Printf("Help %d–%d/%d\n%s\n", page.First.Item+1, page.End, page.Count, text)
+        if page.PageDown == page.First { break }
+        opts.First = page.PageDown
+    }
+}
+```
+
+最終ページも 2 行を使うため、F1 が両方のページに表示されます。対話画面では 1 フレームに 1 ページを描画します。矢印キーで `opts.First` に `page.Previous` または `page.Next` を設定します。画面が一時的に隠れたときの表示位置は 0 になるため、リサイズ時は指定した位置をそのまま保持します。小さな `Canvas` に描画する前に、`tidal.MeasureHintGuide(width, 0, keys, opts)` の戻り値の `TotalRows` で必要な行数を確認できます。
+
 ## 画像とメニューを重ねる
 
 [`ImageProtocol()` で `tidal.ImagesAuto` を返す](../bindings/go/README.md#mix-high-resolution-images-and-cell-widgets)と、対応端末で 8 枚まで高解像度の画像を表示できます。毎回 `Draw` で画像を描き、表示はアプリのループに任せます。`Snapshot()` や [`SnapshotSVG(tidal.SVGOptions{})`](SNAPSHOTS.ja.md) では転送待ちの画像をセルで記録し、端末への画像転送は保たれます。`Render()` ではそのフレームのセル表示が確定します。
@@ -308,6 +329,8 @@ func inspectAndPresent(ui *tidal.Surface, out io.Writer) (string, error) {
 [実行例](../bindings/go/cmd/demo/main.go) と [テスト](../bindings/go/tidal_test.go) を同梱しています。
 
 ## 共有ライブラリでのビルドと確認
+
+`undefined symbol: tidal_hint_guide` と表示された場合は、実行時に OS が選んだライブラリを確認し、リンク時と同じビルドを読み込むようにします。古いライブラリも ABI 1 と表示されますが、この関数を含まない場合があります。
 
 共有リンクにはフル SDK の `bindings/go` を使い、`-tags tidal_static` を外します。フル SDK の Linux x86-64 版では、ルートから次のように実行します。Linux ARM64 では `linux-arm64` に、macOS ARM64 では `DYLD_LIBRARY_PATH` と `macos-arm64` に置き換えます。
 

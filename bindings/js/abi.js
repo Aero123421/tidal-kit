@@ -131,6 +131,17 @@ export function hintStyle(style = {}, fg, attrs, background = BG) {
 // Share the method key only. Each Tidal class owns its own implementation.
 export const hintBarBridge = Symbol("presentHintBar");
 
+function disabledMask(disabled, count) {
+  if (!Array.isArray(disabled) && !(disabled instanceof Set))
+    throw new TypeError("Expected an array or Set of disabled indices");
+  const mask = [0, 0];
+  for (const i of disabled) {
+    uint(i, "disabled index", count - 1);
+    mask[i >>> 5] |= 1 << (i & 31);
+  }
+  return mask;
+}
+
 // Snapshot all caller-owned data before resolving bounds or reserving scratch.
 export function prepareHintBar(items, options) {
   if (!Array.isArray(items)) throw new TypeError("Expected a hint array");
@@ -146,13 +157,7 @@ export function prepareHintBar(items, options) {
   const widths = Array.from({ length }, (_, i) => uint(reserve[i], "reserved width", 8192));
   const colors = designTheme(theme);
   const index = (i, name) => i == null ? 0 : uint(i, name, count - 1) + 1;
-  if (!Array.isArray(disabled) && !(disabled instanceof Set))
-    throw new TypeError("Expected an array or Set of disabled indices");
-  const mask = [0, 0];
-  for (const i of disabled) {
-    uint(i, "disabled index", count - 1);
-    mask[i >>> 5] |= 1 << (i & 31);
-  }
+  const mask = disabledMask(disabled, count);
   const overrides = [key, label, surface, divider];
   const styleMask = overrides.reduce((bits, style, i) => style === undefined ? bits : bits | (1 << i), 0);
   const config = [popupEnum(variant, hintVariants), popupEnum(align, ["left", "center", "right"]),
@@ -270,6 +275,12 @@ export function workspaceRow(row) {
     uint(minimum, "minimum", axis), uint(start, "match.start", MAX), uint(end, "match.end", MAX)] };
 }
 
+function packSystem(data, system, table, header, patches) {
+  writeWords(data, system, header);
+  writeWords(data, system + 40, [patches.length ? table : 0, patches.length / 6]);
+  writeWords(data, table, patches);
+}
+
 // One aligned frame: system (48 bytes), rect (16), arguments (up to 36),
 // output (up to 40), patches, then the UTF-8 string pool.
 export function packWorkspace({ header, patches }, memory, reserve, area, { strings = [], words = [] } = {}) {
@@ -284,9 +295,7 @@ export function packWorkspace({ header, patches }, memory, reserve, area, { stri
   const system = reserve(Math.ceil((poolStart + capacity) / 4));
   const box = system + 48, options = box + 16, out = options + 36, table = out + 40;
   const data = new DataView(memory.buffer);
-  writeWords(data, system, header);
-  writeWords(data, system + 40, [patches.length ? table : 0, patches.length / 6]);
-  writeWords(data, table, patches);
+  packSystem(data, system, table, header, patches);
   if (area) writeWords(data, box, [area.x, area.y, area.width, area.height]);
   let offset = options;
   if (strings.length) {
@@ -302,4 +311,38 @@ export function packWorkspace({ header, patches }, memory, reserve, area, { stri
   }
   writeWords(data, offset, words);
   return { system, data, box, options, out };
+}
+
+// Full captions share the bar's UTF-8 records, including unused compact text.
+export function prepareHintGuide(items, options) {
+  if (!Array.isArray(items)) throw new TypeError("Expected a hint array");
+  const count = uint(items.length, "hint count", 64);
+  const { first = { item: 0, line: 0 }, gap = 0, minLabel = 0, disabled = [], system } = record(options, "hint guide options");
+  const { item, line } = record(first, "guide position");
+  const config = [uint(item, "first.item", 0xffffffff), uint(line, "first.line", 0xffffffff),
+    uint(gap, "gap", axis), uint(minLabel, "minLabel", axis), ...disabledMask(disabled, count)];
+  return { ...hintRows(items, count), config, system };
+}
+
+export function packHintGuide(memory, reserve, area, { rows, capacity, config }, design) {
+  // Rect, options, 6 position pairs + 5 metrics, hints, optional system and patches, UTF-8.
+  const bytes = 16 + 24 + 68 + rows.length * 28 + (design ? 48 + design.patches.length * 4 : 0);
+  const box = reserve(Math.ceil((bytes + capacity) / 4));
+  const options = box + 16, out = options + 24, items = out + 68;
+  const system = design ? items + rows.length * 28 : 0;
+  const data = new DataView(memory.buffer);
+  writeWords(data, box, [area.x, area.y, area.width, area.height]);
+  writeWords(data, options, config);
+  if (design) packSystem(data, system, system + 48, design.header, design.patches);
+  packHints(data, new Uint8Array(memory.buffer, box + bytes, capacity), items, rows);
+  return { box, system, items, options, out };
+}
+
+export function readHintGuide(memory, out) {
+  const data = new DataView(memory.buffer, out, 68);
+  const word = i => data.getUint32(i * 4, true);
+  const position = i => ({ item: word(i), line: word(i + 1) });
+  return { first: position(0), previous: position(2), next: position(4),
+    pageUp: position(6), pageDown: position(8), last: position(10),
+    end: word(12), count: word(13), rows: word(14), totalRows: word(15), labelX: word(16) };
 }

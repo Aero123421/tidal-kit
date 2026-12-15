@@ -1,4 +1,4 @@
-"""Compare workspace geometry, match clipping and styled cells across the SDKs."""
+"""Compare workspace geometry, Unicode labels and shortcut pages across the SDKs."""
 from pathlib import Path
 import sys
 
@@ -6,11 +6,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from control_clients import ROOT, compare
 
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from tidal import Attr, DesignSystem, PartPatch, Theme, Tidal
+from tidal import Attr, DesignSystem, Hint, PartPatch, Theme, Tidal, measure_hint_guide
 
 RECORDS = ("tiny spacing", "normal spacing", "79 columns", "80 columns", "96 columns",
            "panel interior", "measure full", "draw full", "measure clipped", "draw clipped",
-           "measure short match", "draw short match", "styled workspace SVG")
+           "measure short match", "draw short match", "styled workspace SVG",
+           "stacked keys", "wrapped captions", "next action", "styled guide SVG")
 
 
 def fields(*values):
@@ -68,8 +69,23 @@ def python_client(library):
             assert bool(style.attrs & Attr.REVERSE) != disabled
             ui.text(x, 4, "B", **style._asdict())
         yield ui.snapshot_svg().encode()
+        items = [Hint("Ctrl+S", "Review the change"), Hint("↑↓", "次の区間を見る"),
+                 Hint("Space", "Resume the current job"), Hint("?", "Show controls")]
+        options = dict(system=system, disabled=(2,))
+        tiny = measure_hint_guide(items, 8, 2, library=library, **options)
+        assert tiny.label_x == 0 and tiny.next == (0, 1) and tiny.page_down == (0, 2)
+        normal = measure_hint_guide(items, 24, 4, library=library, **options)
+        assert (normal.label_x, normal.rows, normal.total_rows) == (8, 3, 6)
+        shown = ui.hint_guide(2, 1, 24, 4, items, first=normal.next, **options)
+        assert shown.first == shown.last == (1, 0) and shown.end == 4
+        assert ui.cell_at(2, 1).attrs & Attr.ITALIC
+        assert "次の区間を見る" in ui.snapshot() and "current job" in ui.snapshot()
+        for g in (tiny, normal, shown):
+            yield fields(*g.first, *g.previous, *g.next, *g.page_up, *g.page_down, *g.last,
+                         g.end, g.count, g.rows, g.total_rows, g.label_x)
+        yield ui.snapshot_svg().encode()
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/workspace_parity", python_client, RECORDS, cpp=True)
-    print("PASS workspace geometry, Unicode rows and styled SVG across Zig, C, C++, Go, Rust, Python, JS and TS")
+    print("PASS workspace geometry, Unicode rows, shortcut pages and styled SVG across Zig, C, C++, Go, Rust, Python, JS and TS")

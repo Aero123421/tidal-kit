@@ -32,6 +32,21 @@ export async function run(wasm = new Uint8Array()) {
       ui.text(x, 4, "B", system.style("button", { pressed: true, focused: true, disabled: x === 22 }));
     }
     records.push(ui.snapshotSvg());
+    const keys = [
+      { key: "Ctrl+S", label: "Review the change" },
+      { key: "↑↓", label: "次の区間を見る" },
+      { key: "Space", label: "Resume the current job" },
+      { key: "?", label: "Show controls" },
+    ];
+    const options = { system, disabled: [2] };
+    const tiny = ui.measureHintGuide(8, 2, keys, options);
+    const normal = ui.measureHintGuide(24, 4, keys, options);
+    const shown = ui.hintGuide(keys, { x: 2, y: 1, width: 24, height: 4, ...options, first: normal.next });
+    for (const g of [tiny, normal, shown]) {
+      const points = [g.first, g.previous, g.next, g.pageUp, g.pageDown, g.last];
+      records.push([...points.flatMap(p => [p.item, p.line]), g.end, g.count, g.rows, g.totalRows, g.labelX].join(","));
+    }
+    records.push(ui.snapshotSvg());
     return records;
   } finally {
     ui.destroy();

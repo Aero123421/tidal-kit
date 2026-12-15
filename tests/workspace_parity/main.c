@@ -10,6 +10,23 @@ static void rect(tidal_rect r) {
     printf("%u,%u,%u,%u", r.x, r.y, r.w, r.h);
 }
 
+static void page(tidal_hint_guide_layout g) {
+    const tidal_guide_position p[] = {g.first, g.previous, g.next, g.page_up, g.page_down, g.last};
+    for (unsigned i = 0; i < 6; ++i) printf("%u,%u,", p[i].item, p[i].line);
+    printf("%u,%u,%u,%u,%u", g.end, g.count, g.rows, g.total_rows, g.label_x);
+    putchar(0);
+}
+
+static void snapshot(tidal_ctx *ui) {
+    uint32_t n = tidal_snapshot_svg(ui, 0, NULL, 0);
+    if (!n || n == TIDAL_RENDER_ERROR) exit(EXIT_FAILURE);
+    uint8_t *svg = (uint8_t *)malloc(n);
+    if (!svg || tidal_snapshot_svg(ui, 0, svg, n) != n || fwrite(svg, 1, n, stdout) != n)
+        exit(EXIT_FAILURE);
+    putchar(0);
+    free(svg);
+}
+
 static void row_layout(tidal_row_layout layout) {
     rect(layout.label);
     putchar(',');
@@ -65,12 +82,21 @@ int main(void) {
         check(tidal_system_style(&sys, TIDAL_PART_BUTTON, state, &s));
         check(tidal_text(ui, x, 4, 1, "B", 1, s.fg, s.bg, s.attrs));
     }
-    uint32_t n = tidal_snapshot_svg(ui, 0, NULL, 0);
-    if (!n || n == TIDAL_RENDER_ERROR) return 1;
-    uint8_t *svg = (uint8_t *)malloc(n);
-    if (!svg || tidal_snapshot_svg(ui, 0, svg, n) != n || fwrite(svg, 1, n, stdout) != n) return 1;
-    putchar(0);
-    free(svg);
+    snapshot(ui);
+#define HINT(k, s) {k, sizeof(k)-1, s, sizeof(s)-1, NULL, 0, 0}
+    const tidal_hint keys[] = {HINT("Ctrl+S", "Review the change"), HINT("↑↓", "次の区間を見る"),
+                               HINT("Space", "Resume the current job"), HINT("?", "Show controls")};
+    tidal_hint_guide_options opts = {{0, 0}, 0, 0, 1u << 2, 0};
+    const tidal_rect tiny = {0, 0, 8, 2}, normal = {2, 1, 24, 4};
+    tidal_hint_guide_layout g;
+    check(tidal_hint_guide(NULL, &tiny, &sys, keys, 4, &opts, &g));
+    page(g);
+    check(tidal_hint_guide(NULL, &normal, &sys, keys, 4, &opts, &g));
+    page(g);
+    opts.first = g.next;
+    check(tidal_hint_guide(ui, &normal, &sys, keys, 4, &opts, &g));
+    page(g);
+    snapshot(ui);
     tidal_destroy(ui);
     return fflush(stdout) != 0;
 }

@@ -108,6 +108,23 @@ footer.hintBar(shortcuts, { reserve: 11 });
 // @ts-expect-error Unknown variant.
 ui.measureHintBar(10, 1, shortcuts, { variant: "popup" });
 
+import type { GuidePosition, HintGuideOptions, HintGuideLayout } from "tidal-kit";
+const guideOptions = {
+  disabled: bar.disabled, gap: 1, minLabel: 10, system: { styles: { title: { fg: 0xfedcba } } },
+} satisfies HintGuideOptions;
+const guide: HintGuideLayout = footer.measureHintGuide(30, 5, shortcuts, guideOptions);
+const firstHint: GuidePosition = guide.pageDown;
+if (ui.supportsHintGuide && footer.supportsHintGuide) {
+  footer.hintGuide(shortcuts, { ...guideOptions, first: firstHint, height: 5 });
+  ui.hintGuide(shortcuts, { first: guide.next, system: ui.designSystem() });
+}
+// @ts-expect-error A wrapped line is part of the position.
+ui.measureHintGuide(30, 5, shortcuts, { first: { item: 1 } });
+// @ts-expect-error Disabled indices must survive redraws.
+footer.hintGuide(shortcuts, { disabled: [0].values() });
+// @ts-expect-error Full captions do not have bar variants.
+ui.hintGuide(shortcuts, { variant: "floating" });
+
 import type { PixelHintBarLayout, PixelHintBarOptions, PixelSurface } from "tidal-kit/pixels";
 declare const surface: PixelSurface;
 const pixelOptions: PixelHintBarOptions = { ...bar, x: 5, width: 400, cellWidth: 10, cellHeight: 24 };

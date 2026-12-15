@@ -233,6 +233,36 @@ export interface HintBarLayout {
   /** Original index at a local cell, or null for disabled items, gaps and borders. */
   hit(x: number, y: number): number | null;
 }
+/** Zero-based action and wrapped line within that action. */
+export interface GuidePosition {
+  readonly item: number;
+  readonly line: number;
+}
+export interface HintGuideOptions extends Pick<HintBarOptions, "disabled"> {
+  /** Keep the returned first position when resizing. Home is { item: 0, line: 0 }. */
+  first?: GuidePosition;
+  /** Cells between the key and caption. Zero selects the default of 2. */
+  gap?: number;
+  /** Stack captions below keys when fewer cells remain. Zero selects 12. */
+  minLabel?: number;
+  /** Title styles apply to keys, body styles to full captions. */
+  system?: DesignSystem | DesignSystemOptions;
+}
+export interface HintGuideLayout {
+  readonly first: GuidePosition;
+  readonly previous: GuidePosition;
+  readonly next: GuidePosition;
+  readonly pageUp: GuidePosition;
+  readonly pageDown: GuidePosition;
+  readonly last: GuidePosition;
+  /** Exclusive end of the visible action range starting at first.item. */
+  readonly end: number;
+  readonly count: number;
+  readonly rows: number;
+  readonly totalRows: number;
+  /** Local caption column, or zero when stacked. */
+  readonly labelX: number;
+}
 export interface LayerOptions extends Bounds {
   /** Crop origin in the saved layer, in cells. Defaults to (0, 0). */
   sourceX?: number;
@@ -692,6 +722,11 @@ export declare class Tidal {
   hintBar(items: readonly HintItem[], options?: HintBarOptions & Bounds): HintBarLayout;
   /** Plan without drawing. Width and height are in 0..8192. */
   measureHintBar(width: number, height: number, items: readonly HintItem[], options?: HintBarOptions): HintBarLayout;
+  readonly supportsHintGuide: boolean;
+  /** Clear the clipped area and draw full captions for up to 64 hints (1 MiB total UTF-8). */
+  hintGuide(items: readonly HintItem[], options?: HintGuideOptions & Bounds): HintGuideLayout;
+  /** Measure the same guide without painting. Width and height are in 0..8192. */
+  measureHintGuide(width: number, height: number, items: readonly HintItem[], options?: HintGuideOptions): HintGuideLayout;
   /** False on older Wasm builds without layer support. */
   readonly supportsLayers: boolean;
   /** Copy a clipped local rectangle. Pending high-resolution images cannot be captured. */
@@ -859,6 +894,7 @@ export declare class Region {
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
+  "supportsHintGuide" | "hintGuide" | "measureHintGuide" |
   "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |
   "supportsWorkspace" | "designSystem" | "workspacePanel" | "workspaceHeading" | "workspaceRow" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |

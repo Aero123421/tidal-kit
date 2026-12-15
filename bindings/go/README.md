@@ -210,6 +210,8 @@ go build -tags tidal_static ./...
 
 Use `linux-arm64` or `macos-arm64` for the corresponding target, or set `prefix` to the absolute path of a local `zig-out` build. After swapping an archive, use `go build -a -tags tidal_static ./...` once to bypass cached objects. For shared linking, omit the tag and provide the matching shared library at runtime. In a development shell set `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS to `$prefix/lib`.
 
+If you see `undefined symbol: tidal_hint_guide`, check which library the operating system loads at runtime. Point it to the same build you linked. An older library can report ABI 1 and still lack this function.
+
 ## Explore the full SDK
 
 From the full SDK root, try the examples directly without generating an app.
@@ -825,7 +827,7 @@ the layout or actions change.
 
 ### Keep Retry and Quit visible on a small screen
 
-**Checkout only.** The v2.0.0 downloads lack the workspace and responsive shortcut bar APIs in this section and the next. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+**Checkout only.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
@@ -885,6 +887,27 @@ func main() {
 ```
 
 At 80 columns the detail pane explains why Build 42 failed. At 23 columns the list keeps the status and the detail pane disappears. The three captions need 20 cells plus two gaps. With `KeepGap: true`, each gap needs at least two cells, so the lower-priority Help command drops out. Change 23 to 24 to bring Help back while keeping the single pane. This example only draws the commands.
+
+### Show the shortcuts that did not fit
+
+**Checkout only.** Insert this block before `return nil` in `preview` above. At 23 columns it reuses `keys` to print every page of help, including the hidden F1 command. The guide clears its rectangle and shows full labels in declaration order.
+
+```go
+if bar.Shown < len(keys) {
+    opts := tidal.HintGuideOptions{System: sys}
+    for {
+        page, err := s.HintGuide(s.Area(), keys, opts)
+        if err != nil { return err }
+        text, err := s.Snapshot()
+        if err != nil { return err }
+        fmt.Printf("Help %d–%d/%d\n%s\n", page.First.Item+1, page.End, page.Count, text)
+        if page.PageDown == page.First { break }
+        opts.First = page.PageDown
+    }
+}
+```
+
+F1 appears on both pages because the last page fills both rows. In an interactive view, draw one page per frame. Set `opts.First` to `page.Previous` or `page.Next` on arrow keys. Keep the requested position while resizing. A hidden pane has no visible rows and reports a zero position. Use `tidal.MeasureHintGuide(width, 0, keys, opts)` to get `TotalRows` before drawing in a smaller `Canvas`.
 
 ### Wrap shortcuts across rows
 

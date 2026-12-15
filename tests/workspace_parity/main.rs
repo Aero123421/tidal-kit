@@ -1,6 +1,6 @@
 use tidal_kit::{
-    Attrs, Density, DesignPart, DesignState, DesignSystem, Rect, StylePatch, Theme, ThemePreset,
-    Tidal, WorkspaceHeading, WorkspaceRow,
+    measure_hint_guide, Attrs, Density, DesignPart, DesignState, DesignSystem, Hint,
+    HintGuideOptions, Rect, StylePatch, Theme, ThemePreset, Tidal, WorkspaceHeading, WorkspaceRow,
 };
 
 fn rect(r: Rect) -> String {
@@ -77,6 +77,30 @@ fn main() -> tidal_kit::Result<()> {
             state |= DesignState::DISABLED;
         }
         ui.text(x, 4, "B", system.style(DesignPart::Button, state)?)?;
+    }
+    print!("{}\0", ui.snapshot_svg(Default::default())?);
+    let keys = [
+        Hint::new("Ctrl+S", "Review the change"),
+        Hint::new("↑↓", "次の区間を見る"),
+        Hint::new("Space", "Resume the current job"),
+        Hint::new("?", "Show controls"),
+    ];
+    let mut options = HintGuideOptions {
+        disabled: &[2],
+        ..Default::default()
+    };
+    let tiny = measure_hint_guide(8, 2, &keys, options, &system)?;
+    let normal = measure_hint_guide(24, 4, &keys, options, &system)?;
+    options.first = normal.next;
+    let shown = ui.hint_guide(Rect::new(2, 1, 24, 4), &keys, options, &system)?;
+    for g in [tiny, normal, shown] {
+        for p in [g.first, g.previous, g.next, g.page_up, g.page_down, g.last] {
+            print!("{},{},", p.item, p.line);
+        }
+        print!(
+            "{},{},{},{},{}\0",
+            g.end, g.count, g.rows, g.total_rows, g.label_x
+        );
     }
     print!("{}\0", ui.snapshot_svg(Default::default())?);
     Ok(())

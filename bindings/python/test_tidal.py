@@ -17,7 +17,8 @@ from tidal_tests.documents import TestDocument, TestReview, TestSearch, TestData
 from tidal_tests.editing import TestGraphemes, TestField, TestTextAreaSubmission, TestTextAreaWrap
 from tidal_tests.focus import TestFocus
 from tidal_tests.layout import (
-    TestArrange, TestDesignSystem, TestSplit, TestTiles, TestPopup, TestFormRow, TestHints, TestHintBar, TestSlider,
+    TestArrange, TestDesignSystem, TestSplit, TestTiles, TestPopup, TestFormRow,
+    TestHints, TestHintBar, TestHintGuide, TestSlider,
 )
 from tidal_tests.pickers import TestPick, TestPickTerminal, TestMultiPicker
 from tidal_tests.pixels import (

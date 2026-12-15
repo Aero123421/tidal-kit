@@ -7,6 +7,13 @@ fn rect(r: t.Rect) !void {
     try out.print("{d},{d},{d},{d}", .{ r.x, r.y, r.w, r.h });
 }
 
+fn page(g: t.hints.GuideLayout) !void {
+    for ([_]t.hints.GuidePosition{ g.first, g.previous, g.next, g.page_up, g.page_down, g.last }) |p| {
+        try out.print("{d},{d},", .{ p.item, p.line });
+    }
+    try out.print("{d},{d},{d},{d},{d}\x00", .{ g.end, g.count, g.rows, g.total_rows, g.label_x });
+}
+
 pub fn main() !void {
     const system = t.design.System{
         .theme = t.design.preset(.paper),
@@ -50,6 +57,20 @@ pub fn main() !void {
         const style = system.style(.button, .{ .pressed = true, .focused = true, .disabled = x == 22 });
         _ = c.text(x, 4, "B", style);
     }
+    try t.snapshot.writeSvgWithOptions(&ui.grid, out, .{ .mode = ui.mode });
+    try out.writeByte(0);
+    const keys = [_]t.hints.Item{
+        .{ .key = "Ctrl+S", .label = "Review the change" },
+        .{ .key = "↑↓", .label = "次の区間を見る" },
+        .{ .key = "Space", .label = "Resume the current job" },
+        .{ .key = "?", .label = "Show controls" },
+    };
+    var opts = t.hints.GuideOptions{ .system = &system, .disabled = 1 << 2 };
+    try page(try t.hints.measureGuide(8, 2, &keys, opts));
+    const normal = try t.hints.measureGuide(24, 4, &keys, opts);
+    try page(normal);
+    opts.first = normal.next;
+    try page(try t.hints.guide(c.view(.{ .x = 2, .y = 1, .w = 24, .h = 4 }), &keys, opts));
     try t.snapshot.writeSvgWithOptions(&ui.grid, out, .{ .mode = ui.mode });
     try out.writeByte(0);
 }

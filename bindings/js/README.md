@@ -48,7 +48,7 @@ await runApp({
 - **Test a layout** with [headless input and resize checks](#test-input-and-resizing-without-a-terminal), [narrow panes](#keep-the-editor-visible-on-narrow-screens) or an [SVG snapshot](#save-a-frame-as-svg).
 - **Draw a screen** with [themes](#switch-themes), [charts](#plot-irregular-measurements) or [RGB images](#draw-rgb-images-in-a-layout).
 
-The counter and generated picker work with v2.0.0. Examples using `focusedInput`, `TextArea.submission()` or `hintBar` need the current checkout. From your app directory, run `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` to use its JavaScript, types and Wasm together.
+The counter and generated picker work with v2.0.0. Examples using `focusedInput`, `TextArea.submission()`, `hintBar` or `hintGuide` need the current checkout. From your app directory, run `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` to use its JavaScript, types and Wasm together.
 
 ## Build a TypeScript color picker
 
@@ -858,6 +858,25 @@ if (pixels === null) pane.hintBar(items, options);
 ```
 
 Missing glyphs or type too small to draw return `null` without changing the surface. A successful result with `pixels.cells.shown === 0` means nothing fit. Pixel bounds use absolute coordinates. `pixels.rect(pixels.cells.frame)` converts local cell geometry to pixels, and `pixels.hit(x, y)` checks the clip in effect when the bar was drawn.
+
+### Show all shortcuts in a help pane
+
+Reuse the bar’s `items` and `theme` above. The guide clears the pane and wraps full captions in declaration order, including shortcuts hidden by a narrow bar. Keep `first` between frames. Call `scrollHelp` with `event.code` for each navigation key and request a redraw. Measuring on each key lets several presses move through the guide before the next draw.
+
+```js
+let first = { item: 0, line: 0 };
+function drawHelp(pane) {
+  return pane.hintGuide(items, { first, system: { theme } });
+}
+function scrollHelp(pane, code) {
+  const page = pane.measureHintGuide(pane.width, pane.height, items, { first });
+  if (!page.rows) return;
+  first = { up: page.previous, down: page.next, page_up: page.pageUp,
+    page_down: page.pageDown, home: { item: 0, line: 0 }, end: page.last }[code] ?? first;
+}
+```
+
+Positions count from zero. A nonzero `line` scrolls within a single tall action. Measure with height zero to get `totalRows` for sizing. Pass the same `disabled` array or Set to the bar and guide. The guide uses the system’s `title` style for keys and `body` for captions. Check `ui.supportsHintGuide` when loading older Wasm.
 
 ### Display an ANSI log line
 

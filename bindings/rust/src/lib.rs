@@ -81,8 +81,9 @@ pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
 pub use hints::{
-    layout_hints, measure_hint_bar, Hint, HintBarLayout, HintBarOptions, HintLayout, HintPlacement,
-    HintSpan, HintStyle, HintVariant,
+    layout_hints, measure_hint_bar, measure_hint_guide, GuidePosition, Hint, HintBarLayout,
+    HintBarOptions, HintGuideLayout, HintGuideOptions, HintLayout, HintPlacement, HintSpan,
+    HintStyle, HintVariant,
 };
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{Gesture, GestureResult, MapMode, PaneMap, Slider, SliderResult};

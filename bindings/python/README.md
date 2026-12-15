@@ -33,7 +33,7 @@ The **v2.0.0 release** includes the counter and snippets examples. Links marked 
 | Search and select | [Pick rows in a script](#pick-one-or-more-rows-in-a-script) · [Search a changing list](#search-a-changing-list-with-a-single-line-field) · [Check Enter eligibility](#show-what-enter-will-accept) **source** |
 | Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) **source** |
 | Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) **source** |
-| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** |
+| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** · [Full shortcut guide](#page-through-full-shortcut-labels) **source** |
 | Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Test updates in CI](#test-an-asyncio-dashboard-in-ci) · [Discard stale results](#ignore-stale-field-validation) |
 | Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) **source** · [Ignore background input](#ignore-input-while-another-window-is-active) **source** |
 | Test resizing | [Responsive panes](#keep-the-main-pane-visible-on-resize) · [Simulate a resize](#resize-a-pair-of-panes) · [Test events and snapshots](#test-the-same-callbacks-without-a-terminal) |
@@ -392,6 +392,28 @@ Choose `minimal`, `keycaps`, `segmented`, `floating` or `toolbar`. The last two 
 Use `bar.hit(event.x - origin_x, event.y - origin_y)` with the absolute origin of the area passed to `hint_bar`. It skips gaps, hidden items and disabled items. Each slot has local `bounds` for clicks, a `cap` including any key padding, text rectangles `key` and `label`, and a preceding `separator`. Add the origin to visible bounds when building absolute `Region` values. Pass original zero-based indices for `hovered`, `selected`, `focused` and `pressed`. Update options with `dataclasses.replace` to change feedback without moving targets.
 
 `Theme.preset` accepts `default`, `dusk`, `high_contrast_dark`, `high_contrast_light`, `paper` or `harbor`. Use `theme.style("control", focused=True)` for custom controls. Override a bar's `key`, `label`, `surface` or `divider` with a role style or a complete `Style(fg, bg, attrs)`. These helpers and bars require a matching native library. Older builds still support the original one-row API.
+
+### Page through full shortcut labels
+
+Reuse the footer’s hints to show every full label in input order, including hidden shortcuts. This example shows the second page above the bar. The app handles the keys. With an older native library, guide calls raise `NotImplementedError`.
+
+```python
+from tidal import GuidePosition, Hint, HintBarOptions, Tidal, measure_hint_guide
+
+items = [Hint("o", "Open selected file", "Open"), Hint("s", "Save changes", "Save"),
+         Hint("?", "Show all shortcuts", "Help"), Hint("q", "Quit editor", "Quit")]
+bar = HintBarOptions(disabled=(1,))
+with Tidal(28, 3) as ui:
+    ui.hint_bar(0, 2, 28, 1, items, bar)
+    page = measure_hint_guide(items, 28, 2, first=GuidePosition(), disabled=bar.disabled)
+    page = ui.hint_guide(0, 0, 28, 2, items, first=page.page_down, disabled=bar.disabled)
+    assert (page.first.item, page.end) == (2, 4)
+    print(ui.snapshot())
+```
+
+Pass `page.previous`, `page.next`, `page.page_up`, `page.page_down`, `GuidePosition()` or `page.last` as `first` on the next draw. Keep the requested position while resizing. A hidden pane has no visible rows and reports a zero position. Each position is a zero-based `(item, line)` pair. Only a shortcut taller than the viewport scrolls by line. Measure at height zero for `total_rows`.
+
+On a screen or canvas, the guide clears its clipped area. `label_x` is the local label column, or zero for stacked keys and labels. Set `gap` and `min_label` in cells (defaults 2 and 12). Pass `system=DesignSystem(...)` to style keys with `title` and labels with `body`. The limit is 64 hints and 1 MiB of UTF-8 including compact text.
 
 ### Present live shortcuts
 

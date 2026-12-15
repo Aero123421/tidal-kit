@@ -111,6 +111,8 @@ tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
 
 ## 共有ライブラリでのビルドとテスト
 
+`undefined symbol: tidal_hint_guide` と表示された場合は、実行時に OS が選んだライブラリを確認し、リンク時と同じビルドを読み込むようにします。古いライブラリも ABI 1 と表示されますが、この関数を含まない場合があります。
+
 Linux x86-64 用の配布バイナリを使う場合は SDK のルートで実行します。
 
 ```sh
@@ -320,6 +322,35 @@ fn main() -> Result<()> {
 ```
 
 80 列では、ビルド 42 が失敗した理由が右側に表示されます。23 列では詳細が消え、一覧に `Failed` が残ります。3 つの操作名とキーで 20 セルを使います。`keep_gap: true` を指定すると操作の間に最低 2 セルずつ必要になるため、優先度の低い Help が消えます。23 を 24 に変えると、一覧のまま Help が戻ります。この例では表示だけを確認し、キー入力は処理しません。
+
+## フッターに収まらない操作もヘルプに表示する
+
+**開発版限定。** [直前の手順](#画面が狭くても再試行と終了を残す)で作成したプロジェクトに `examples/help.rs` として保存し、`cargo run --offline --example help` を実行します。同じ `Hint` の配列から、フッターには Help と Quit を、ヘルプには Retry failed jobs を含む全項目を表示します。
+
+```rust
+use tidal_kit::{DesignSystem, Hint, HintBarOptions, HintGuideOptions, Rect, Result, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(24, 3)?;
+    let mut keys = [Hint::new("F1", "Help"), Hint::new("R", "Retry failed jobs"), Hint::new("Esc", "Quit")];
+    keys[0].priority = 2;
+    keys[2].priority = 1;
+    let footer = ui.hint_bar(Rect::new(0, 2, 24, 1), &keys, HintBarOptions::default())?;
+    assert_eq!(footer.shown, 2);
+
+    let system = DesignSystem::default();
+    let area = Rect::new(0, 0, 24, 2);
+    let mut options = HintGuideOptions::default();
+    let page = ui.hint_guide(area, &keys, options, &system)?;
+    println!("{}", ui.snapshot()?);
+    options.first = page.page_down;
+    ui.hint_guide(area, &keys, options, &system)?;
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+キー入力はアプリ側で処理します。↑ と ↓ では `previous` と `next`、Page Up と Page Down では `page_up` と `page_down` を `options.first` に設定します。画面が一時的に隠れたときの表示位置は 0 になるため、リサイズ時は指定した位置をそのまま保持します。描画前に必要な行数を求めるには `measure_hint_guide(area.w, 0, &keys, options, &system)?.total_rows` を使います。
 
 ## 表示内容を文字列で確認する
 

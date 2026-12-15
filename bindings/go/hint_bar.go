@@ -134,12 +134,9 @@ func (o HintBarOptions) native(count int) (C.tidal_hint_bar_options, error) {
 		}
 		*field.dst = C.uint32_t(i + 1)
 	}
-	var mask uint64
-	for _, i := range o.Disabled {
-		if i < 0 || i >= count {
-			return opts, ErrRange
-		}
-		mask |= 1 << i
+	mask, err := hintDisabledMask(o.Disabled, count)
+	if err != nil {
+		return opts, err
 	}
 	opts.disabled_lo, opts.disabled_hi = C.uint32_t(mask), C.uint32_t(mask>>32)
 	for _, field := range [...]struct {
@@ -163,4 +160,15 @@ func (o HintBarOptions) native(count int) (C.tidal_hint_bar_options, error) {
 		*field.dst = C.tidal_style{fg: C.uint32_t(s.FG), bg: C.uint32_t(s.BG), attrs: C.uint32_t(s.Attrs)}
 	}
 	return opts, nil
+}
+
+func hintDisabledMask(disabled []int, count int) (uint64, error) {
+	var mask uint64
+	for _, i := range disabled {
+		if i < 0 || i >= count {
+			return 0, ErrRange
+		}
+		mask |= 1 << i
+	}
+	return mask, nil
 }

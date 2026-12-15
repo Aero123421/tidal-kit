@@ -53,7 +53,7 @@ $choice
 | Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
 | Run a CLI | [Wake the UI from a worker thread](#wake-an-idle-screen-from-a-worker) and [restore the terminal on exit](#recover-the-terminal-in-a-foreground-cli). |
 
-**Checkout only.** Build the crate and native library together for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#submit-a-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
+**Checkout only.** Build the crate and native library together for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [shortcut guide](#show-shortcuts-omitted-from-the-footer), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#submit-a-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Start a new app
 
@@ -322,7 +322,7 @@ Keep the returned layout for pointer events. Check the row and use `x.checked_su
 
 ### Keep Retry and Quit visible on a small screen
 
-**Checkout only.** The v2.0.0 downloads lack the workspace and responsive shortcut bar APIs in this section and the next. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+**Checkout only.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
@@ -369,6 +369,35 @@ fn main() -> Result<()> {
 ```
 
 At 80 columns the detail pane explains why Build 42 failed. At 23 columns the list keeps the status and the detail pane disappears. The three captions need 20 cells plus two gaps. With `keep_gap: true`, each gap needs at least two cells, so the lower-priority Help command drops out. Change 23 to 24 to bring Help back while keeping the single pane. This example only draws the commands.
+
+### Show shortcuts omitted from the footer
+
+**Checkout only.** In the [queue project](#keep-retry-and-quit-visible-on-a-small-screen), save this as `examples/help.rs` and run `cargo run --offline --example help`. The same hints give the footer Help and Quit while the guide also shows Retry failed jobs.
+
+```rust
+use tidal_kit::{DesignSystem, Hint, HintBarOptions, HintGuideOptions, Rect, Result, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(24, 3)?;
+    let mut keys = [Hint::new("F1", "Help"), Hint::new("R", "Retry failed jobs"), Hint::new("Esc", "Quit")];
+    keys[0].priority = 2;
+    keys[2].priority = 1;
+    let footer = ui.hint_bar(Rect::new(0, 2, 24, 1), &keys, HintBarOptions::default())?;
+    assert_eq!(footer.shown, 2);
+
+    let system = DesignSystem::default();
+    let area = Rect::new(0, 0, 24, 2);
+    let mut options = HintGuideOptions::default();
+    let page = ui.hint_guide(area, &keys, options, &system)?;
+    println!("{}", ui.snapshot()?);
+    options.first = page.page_down;
+    ui.hint_guide(area, &keys, options, &system)?;
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+Handle keys in your app. Set `options.first` to `previous` or `next` for the arrows, `page_up` or `page_down` for paging. Keep the requested position while resizing. A hidden pane has no visible rows and reports a zero position. To size a dialog before drawing, use `measure_hint_guide(area.w, 0, &keys, options, &system)?.total_rows`.
 
 ### Wrap shortcuts across rows
 
@@ -1040,6 +1069,8 @@ tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
 For input from a pipe, see [Choose](examples/choose.rs). It keeps stdout free for the result and draws on the controlling terminal on Linux and macOS or the attached console on Windows. The full SDK includes an end-to-end selection test in `docs/RUST-COMPONENTS.md` and manual-clock examples in `docs/TEST-SCREEN.md`.
 
 ## Choose the target library
+
+If you see `undefined symbol: tidal_hint_guide`, check which library the operating system loads at runtime. Point it to the same build you linked. An older library can report ABI 1 and still lack this function.
 
 `TIDAL_LIB_DIR` overrides automatic lookup. Set it to the absolute directory containing the target library, or unset it before switching targets. When linking directly to this SDK, Cargo checks `zig-out/lib` first for native builds. Cross builds skip that directory and use `dist/<platform>/lib`. For example, with an ARM64 Rust standard library and cross linker configured, run this from `bindings/rust` in the full SDK to use `dist/linux-arm64/lib`.
 

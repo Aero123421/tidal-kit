@@ -25,7 +25,7 @@ npx --no-install tidal doctor
 - **画面を検証する**　[端末なしで入力とリサイズを試す](#端末なしで入力とリサイズを試す)・[狭い画面に対応する](#画面が狭くても編集欄を残す)・[SVG に保存する](#画面を-svg-に保存する)
 - **画面を描く**　[配色](#配色を切り替える)・[グラフ](#不規則な間隔の測定値を描く)・[RGB 画像](#rgb-画像を文字画面に描く)
 
-カウンターの例と自動生成したカラーピッカーは v2.0.0 でも動きます。`focusedInput`、`TextArea.submission()`、`hintBar` を使う例には現在のソースが必要です。アプリのフォルダで `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` を実行すると、同じチェックアウトの JavaScript、型定義、Wasm をまとめて使えます。
+カウンターの例と自動生成したカラーピッカーは v2.0.0 でも動きます。`focusedInput`、`TextArea.submission()`、`hintBar`、`hintGuide` を使う例には現在のソースが必要です。アプリのフォルダで `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` を実行すると、同じチェックアウトの JavaScript、型定義、Wasm をまとめて使えます。
 
 ## TypeScript でカラーピッカーを作る
 
@@ -855,6 +855,25 @@ if (pixels === null) pane.hintBar(items, options);
 ```
 
 字形が見つからない場合や文字が小さすぎる場合は、画像を変更せずに `null` を返します。`pixels.cells.shown === 0` は処理が成功しても表示できる項目がなかったことを示します。`pixels.rect(pixels.cells.frame)` はローカルのセル座標をピクセル単位の絶対座標に変換します。`pixels.hit(x, y)` は描画時のクリップ範囲内で判定します。
+
+### ヘルプ欄にすべてのショートカットを表示する
+
+上のバーと同じ `items` と `theme` を使います。ガイドは領域を消去し、バーに収まらなかった項目も含め、宣言順に説明の全文を折り返して描きます。`first` は描画をまたいで保持します。移動キーを押すたびに `event.code` を `scrollHelp` に渡して再描画を依頼します。入力ごとに計測するため、次の描画までに何度キーを押してもその分だけ移動できます。
+
+```js
+let first = { item: 0, line: 0 };
+function drawHelp(pane) {
+  return pane.hintGuide(items, { first, system: { theme } });
+}
+function scrollHelp(pane, code) {
+  const page = pane.measureHintGuide(pane.width, pane.height, items, { first });
+  if (!page.rows) return;
+  first = { up: page.previous, down: page.next, page_up: page.pageUp,
+    page_down: page.pageDown, home: { item: 0, line: 0 }, end: page.last }[code] ?? first;
+}
+```
+
+位置は 0 始まりです。1 項目が領域の高さを超えるときは `line` でその中を移動します。高さを 0 にして計測すると、必要な行数が `totalRows` で分かります。`disabled` にはバーと同じ配列や Set を渡せます。キーにはシステムの `title`、説明には `body` のスタイルを使います。古い Wasm を読み込む場合は `ui.supportsHintGuide` で対応を確認します。
 
 ### ANSI 付きログを 1 行表示する
 

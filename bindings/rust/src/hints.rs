@@ -1,5 +1,5 @@
 //! Responsive shortcut rows with hit testing in terminal columns.
-use crate::{check_abi, ffi, Align, Attrs, Error, Rect, Result, Style, Theme, Tidal};
+use crate::{check_abi, ffi, Align, Attrs, DesignSystem, Error, Rect, Result, Style, Theme, Tidal};
 use std::ptr;
 
 /// One shortcut. Text is borrowed only until layout or drawing returns.
@@ -323,18 +323,23 @@ impl Default for HintBarOptions<'_> {
     }
 }
 
+fn disabled_bits(indices: &[usize], count: usize) -> Result<(u32, u32)> {
+    let mut bits = 0u64;
+    for &i in indices {
+        if i >= count || i >= HintLayout::MAX_ITEMS {
+            return Err(Error::InvalidHints);
+        }
+        bits |= 1u64 << i;
+    }
+    Ok((bits as u32, (bits >> 32) as u32))
+}
+
 impl HintBarOptions<'_> {
     fn raw(&self, count: usize) -> Result<ffi::HintBarOptions> {
         if self.reserve.len() > count || self.reserve.iter().any(|&width| width > 8192) {
             return Err(Error::InvalidHints);
         }
-        let mut disabled = 0u64;
-        for &i in self.disabled {
-            if i >= count {
-                return Err(Error::InvalidHints);
-            }
-            disabled |= 1u64 << i;
-        }
+        let (disabled_lo, disabled_hi) = disabled_bits(self.disabled, count)?;
         let overrides = u32::from(self.key.is_some())
             | (u32::from(self.label.is_some()) << 1)
             | (u32::from(self.surface.is_some()) << 2)
@@ -350,8 +355,8 @@ impl HintBarOptions<'_> {
             selected: raw_index(self.selected, count)?,
             focused: raw_index(self.focused, count)?,
             pressed: raw_index(self.pressed, count)?,
-            disabled_lo: disabled as u32,
-            disabled_hi: (disabled >> 32) as u32,
+            disabled_lo,
+            disabled_hi,
             overrides,
             key: self.key.unwrap_or_default(),
             label: self.label.unwrap_or_default(),
@@ -643,4 +648,119 @@ impl Tidal {
         }
         Ok(cells)
     }
+}
+
+/// A position in a shortcut guide. The default is the first shortcut.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GuidePosition {
+    /// Zero-based index in the original hint slice.
+    pub item: u32,
+    /// Wrapped line within a shortcut taller than the viewport.
+    pub line: u32,
+}
+
+/// Layout and state for [Tidal::hint_guide].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HintGuideOptions<'a> {
+    /// Keep the returned position across resizes to follow the same shortcut.
+    pub first: GuidePosition,
+    /// Columns between key and caption. Zero selects two.
+    pub gap: u32,
+    /// Stack the caption below the key if fewer columns remain. Zero selects twelve.
+    pub min_label: u32,
+    /// Original indices, as in [HintBarOptions::disabled]. Disabled items stay visible.
+    pub disabled: &'a [usize],
+}
+
+/// Owned navigation targets and geometry for a clipped guide.
+/// At a boundary, movement in that direction returns the current position.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HintGuideLayout {
+    /// Actual first position after fitting the available space.
+    pub first: GuidePosition,
+    pub previous: GuidePosition,
+    pub next: GuidePosition,
+    pub page_up: GuidePosition,
+    pub page_down: GuidePosition,
+    pub last: GuidePosition,
+    /// Exclusive end of the visible range, starting at `first.item`.
+    pub end: u32,
+    /// Total number of hints.
+    pub count: u32,
+    /// Visible rows.
+    pub rows: u32,
+    /// Rows needed to show every item at this width.
+    pub total_rows: u32,
+    /// Local caption column, or zero for captions stacked below their keys.
+    pub label_x: u32,
+}
+
+/// Measure a shortcut guide without a terminal. Set height to zero to get
+/// [HintGuideLayout::total_rows] before sizing a dialog, or use the clipped
+/// dimensions to match [Tidal::hint_guide]. Width, height, gap and minimum
+/// caption width must each be at most 8192 cells.
+pub fn measure_hint_guide(
+    width: u32,
+    height: u32,
+    items: &[Hint<'_>],
+    options: HintGuideOptions<'_>,
+    system: &DesignSystem<'_>,
+) -> Result<HintGuideLayout> {
+    hint_guide(None, Rect::new(0, 0, width, height), items, options, system)
+}
+
+impl Tidal {
+    /// Clear the clipped area and show full captions in declaration order,
+    /// including shortcuts omitted by [Self::hint_bar]. The design system's
+    /// title and body styles apply to keys and captions. Keys are display text.
+    ///
+    /// Set `options.first` to a returned position such as `layout.page_down`
+    /// and redraw to scroll. For Home, use [GuidePosition::default].
+    /// Up to 64 hints and 1 MiB of UTF-8 including compact captions.
+    pub fn hint_guide(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintGuideOptions<'_>,
+        system: &DesignSystem<'_>,
+    ) -> Result<HintGuideLayout> {
+        hint_guide(Some(self), area, items, options, system)
+    }
+}
+
+fn hint_guide(
+    ui: Option<&mut Tidal>,
+    area: Rect,
+    items: &[Hint<'_>],
+    options: HintGuideOptions<'_>,
+    system: &DesignSystem<'_>,
+) -> Result<HintGuideLayout> {
+    let raw = raw_hints(items)?;
+    let (disabled_lo, disabled_hi) = disabled_bits(options.disabled, items.len())?;
+    let opts = ffi::HintGuideOptions {
+        first: options.first,
+        gap: options.gap,
+        min_label: options.min_label,
+        disabled_lo,
+        disabled_hi,
+    };
+    system.with_system(|sys| {
+        let mut out = HintGuideLayout::default();
+        // SAFETY: the optional screen is exclusive, the C-layout output is
+        // disjoint, and all strings and style patches live through this call.
+        let ok = unsafe {
+            ffi::tidal_hint_guide(
+                ui.map_or(ptr::null_mut(), |ui| ui.ctx.as_ptr()),
+                &area,
+                sys,
+                raw.as_ptr(),
+                items.len() as u32,
+                &opts,
+                &mut out,
+            )
+        };
+        (ok == 1).then_some(out).ok_or(Error::InvalidHints)
+    })
 }

@@ -42,6 +42,15 @@ static go_hint_output go_hints(void *ctx, tidal_rect area, go_hint_input input,
     return out;
 }
 
+static uint32_t go_hint_guide(tidal_ctx *ctx, tidal_rect area, go_hint_input input,
+        const uint8_t *large, uint32_t count, tidal_hint_guide_options opts,
+        tidal_system system, const tidal_part_patch *styles, tidal_hint_guide_layout *out) {
+    tidal_hint items[TIDAL_MAX_HINTS];
+    go_unpack_hints(items, &input, large, count);
+    system.styles = styles;
+    return tidal_hint_guide(ctx, &area, &system, items, count, &opts, out);
+}
+
 typedef struct {
     tidal_hint_bar_layout layout;
     tidal_hint_placement slots[TIDAL_MAX_HINTS];
@@ -241,7 +250,7 @@ func hints(ctx *C.tidal_ctx, area Rect, items []Hint, style HintStyle) (HintSpan
 	return spans, nil
 }
 
-// Both callers check the item count before indexing the fixed arrays.
+// Callers check the item count before indexing the fixed arrays.
 func packHints(in *C.go_hint_input, items []Hint, separator string) ([]byte, error) {
 	if len(separator) > MaxText {
 		return nil, ErrRange
@@ -355,5 +364,43 @@ func renderHintBar(ctx, overlay unsafe.Pointer, area Rect, cellWidth, cellHeight
 	return hintBarResult{
 		cells: cells, clip: rectFrom(out.clip),
 		pixelWidth: int(out.pixel_w), pixelHeight: int(out.pixel_h),
+	}, nil
+}
+
+func hintGuide(ctx *C.tidal_ctx, area Rect, items []Hint, options HintGuideOptions) (HintGuideLayout, error) {
+	if len(items) > MaxHints || uint64(options.First.Item) > math.MaxUint32 || uint64(options.First.Line) > math.MaxUint32 ||
+		options.Gap < 0 || options.Gap > MaxAxis || options.MinLabel < 0 || options.MinLabel > MaxAxis {
+		return HintGuideLayout{}, ErrRange
+	}
+	mask, err := hintDisabledMask(options.Disabled, len(items))
+	if err != nil {
+		return HintGuideLayout{}, err
+	}
+	opts := C.tidal_hint_guide_options{
+		first: C.tidal_guide_position{item: C.uint32_t(options.First.Item), line: C.uint32_t(options.First.Line)},
+		gap:   C.uint32_t(options.Gap), min_label: C.uint32_t(options.MinLabel),
+		disabled_lo: C.uint32_t(mask), disabled_hi: C.uint32_t(mask >> 32),
+	}
+	sys, patches, err := options.System.native()
+	if err != nil {
+		return HintGuideLayout{}, err
+	}
+	var in C.go_hint_input
+	large, err := packHints(&in, items, "")
+	if err != nil {
+		return HintGuideLayout{}, err
+	}
+	var l C.tidal_hint_guide_layout
+	if C.go_hint_guide(ctx, area.native(), in, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(large))),
+		C.uint32_t(len(items)), opts, sys, patches, &l) != 1 {
+		return HintGuideLayout{}, ErrRange
+	}
+	pos := func(p C.tidal_guide_position) GuidePosition {
+		return GuidePosition{Item: int(p.item), Line: int(p.line)}
+	}
+	return HintGuideLayout{
+		First: pos(l.first), Previous: pos(l.previous), Next: pos(l.next),
+		PageUp: pos(l.page_up), PageDown: pos(l.page_down), Last: pos(l.last),
+		End: int(l.end), Count: int(l.count), Rows: int(l.rows), TotalRows: int(l.total_rows), LabelX: int(l.label_x),
 	}, nil
 }

@@ -30,6 +30,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
+           "GuidePosition", "HintGuideLayout", "measure_hint_guide",
            "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
            "DesignPart", "PartPatch", "DesignSystem", "Workspace", "RowLayout",
            "FormLayout", "measure_form_row",
@@ -154,6 +155,8 @@ def _load(path: Path) -> C.CDLL:
         bind("markdown", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_hints"):
         bind("hints", u, p, p, p, u, p, p)
+    if hasattr(lib, "tidal_hint_guide"):
+        bind("hint_guide", u, p, p, p, p, u, p, p)
     if hasattr(lib, "tidal_hint_bar"):
         bind("hint_bar", u, p, p, p, u, p, p, p, p)
     if hasattr(lib, "tidal_overlay_size") and hasattr(lib, "tidal_overlay_rgb"):
@@ -798,6 +801,22 @@ HintVariant = Literal["minimal", "keycaps", "segmented", "floating", "toolbar"]
 _HINT_VARIANTS: tuple[HintVariant, ...] = ("minimal", "keycaps", "segmented", "floating", "toolbar")
 
 
+def _disabled_indices(disabled: Iterable[int]) -> tuple[int, ...]:
+    if isinstance(disabled, (str, bytes)):
+        raise TypeError("Expected an iterable of disabled indices")
+    indices = tuple(islice(disabled, 65))
+    if len(indices) > 64:
+        raise ValueError("Expected at most 64 disabled indices")
+    return indices
+
+
+def _disabled_mask(indices: Iterable[int], count: int) -> tuple[int, int]:
+    mask = 0
+    for index in indices:
+        mask |= 1 << _uint(index, count - 1)
+    return mask & 0xFFFFFFFF, mask >> 32
+
+
 @dataclass(frozen=True)
 class HintBarOptions:
     """Reusable options for measuring and drawing. State indices are zero-based.
@@ -833,12 +852,7 @@ class HintBarOptions:
 
     def __post_init__(self) -> None:
         # Snapshot generators so measurement and drawing see the same state.
-        if isinstance(self.disabled, (str, bytes)):
-            raise TypeError("Expected an iterable of disabled indices")
-        indices = tuple(islice(self.disabled, 65))
-        if len(indices) > 64:
-            raise ValueError("Expected at most 64 disabled indices")
-        object.__setattr__(self, "disabled", indices)
+        object.__setattr__(self, "disabled", _disabled_indices(self.disabled))
         if isinstance(self.reserve, (str, bytes)):
             raise TypeError("Expected a sequence of reserved widths")
         widths = tuple(islice(self.reserve, 65))
@@ -957,10 +971,7 @@ def _bar_call(items: Iterable[Hint], options: HintBarOptions) -> _BarCall:
     data.primary, data.trailing = state(options.primary), state(options.trailing)
     data.hovered, data.selected = state(options.hovered), state(options.selected)
     data.focused, data.pressed = state(options.focused), state(options.pressed)
-    disabled = 0
-    for index in options.disabled:
-        disabled |= 1 << _uint(index, len(rows) - 1)
-    data.disabled_lo, data.disabled_hi = disabled & 0xFFFFFFFF, disabled >> 32
+    data.disabled_lo, data.disabled_hi = _disabled_mask(options.disabled, len(rows))
     for bit, style in enumerate((options.key, options.label, options.surface, options.divider)):
         if style is not None:
             if not isinstance(style, Style):
@@ -995,6 +1006,60 @@ def measure_hint_bar(items: Iterable[Hint], width: int, height: int,
                      options: HintBarOptions = HintBarOptions(), *, library: _Library = None) -> HintBarLayout:
     """Fit up to 64 shortcuts without drawing. Each dimension is at most 8192 cells."""
     return _hint_bar(_library(library), None, 0, 0, width, height, items, options)
+
+
+class GuidePosition(NamedTuple):
+    """Zero-based hint index and line within a hint taller than the viewport."""
+    item: int = 0
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class HintGuideLayout:
+    """Visible hints span [first.item, end). Navigation positions stop at the edges."""
+    first: GuidePosition
+    previous: GuidePosition
+    next: GuidePosition
+    page_up: GuidePosition
+    page_down: GuidePosition
+    last: GuidePosition
+    end: int
+    count: int
+    rows: int
+    total_rows: int
+    label_x: int
+
+
+def _hint_guide(lib: C.CDLL, ui: Optional["_Controls"], x: int, y: int, width: int, height: int,
+                items: Iterable[Hint], first: tuple[int, int], gap: int, min_label: int,
+                disabled: Iterable[int], system: Optional["DesignSystem"]) -> HintGuideLayout:
+    fn = _design_fn(lib, "hint_guide")
+    if not isinstance(first, tuple) or len(first) != 2:
+        raise TypeError("Expected a GuidePosition or (item, line) tuple")
+    hints = _hint_items(items)
+    options = (C.c_uint32 * 6)(_uint(first[0], 0xFFFFFFFF), _uint(first[1], 0xFFFFFFFF),
+                               _uint(gap, 8192), _uint(min_label, 8192),
+                               *_disabled_mask(_disabled_indices(disabled), len(hints)))
+    design = _system_arg(system)
+    # Resolve clipped geometry after consuming user iterators, as for hint_bar.
+    if ui is None:
+        rect = (C.c_uint32 * 4)(0, 0, _uint(width, 8192), _uint(height, 8192))
+    else:
+        rect = ui._rect(x, y, width, height)
+    out = (C.c_uint32 * 17)()
+    if not fn(None if ui is None else ui._ctx, rect, design, hints, len(hints), options, out):
+        raise ValueError("Tidal rejected shortcut guide")
+    return HintGuideLayout(GuidePosition(*out[0:2]), GuidePosition(*out[2:4]), GuidePosition(*out[4:6]),
+                           GuidePosition(*out[6:8]), GuidePosition(*out[8:10]), GuidePosition(*out[10:12]),
+                           *out[12:])
+
+
+def measure_hint_guide(items: Iterable[Hint], width: int, height: int, *,
+                       first: tuple[int, int] = GuidePosition(), gap: int = 2, min_label: int = 12,
+                       disabled: Iterable[int] = (), system: Optional["DesignSystem"] = None,
+                       library: _Library = None) -> HintGuideLayout:
+    """Measure full shortcut captions and navigation positions without drawing."""
+    return _hint_guide(_library(library), None, 0, 0, width, height, items, first, gap, min_label, disabled, system)
 
 
 _FormStatus = Literal["normal", "pending", "valid", "invalid"]
@@ -1250,6 +1315,13 @@ class _Controls:
         """Paint a responsive bar and return cell geometry local to its clipped area."""
         self._ctx
         return _hint_bar(self._lib, self, x, y, width, height, items, options)
+
+    def hint_guide(self, x: int, y: int, width: int, height: int, items: Iterable[Hint], *,
+                   first: tuple[int, int] = GuidePosition(), gap: int = 2, min_label: int = 12,
+                   disabled: Iterable[int] = (), system: Optional["DesignSystem"] = None) -> HintGuideLayout:
+        """Clear the clipped area and draw full captions. Pass a returned position as first to scroll."""
+        self._ctx
+        return _hint_guide(self._lib, self, x, y, width, height, items, first, gap, min_label, disabled, system)
 
     def markdown(self, x: int, y: int, width: int, height: int, text: _Text, *,
                  offset: int = 0, theme: Optional["Theme"] = None) -> int:

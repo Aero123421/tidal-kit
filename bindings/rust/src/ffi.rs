@@ -2,8 +2,8 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, SeriesPoint, Split, Style,
-    Theme, TracePlot, TrackSpec, Transition,
+    FocusRegion, GridSpan, GuidePosition, HintGuideLayout, PaneMap, Plot, PopupOptions, Rect,
+    Scale, SeriesPoint, Split, Style, Theme, TracePlot, TrackSpec, Transition,
 };
 use std::ffi::c_void;
 
@@ -196,6 +196,15 @@ pub struct Hint {
     pub compact: *const u8,
     pub compact_len: u32,
     pub priority: u32,
+}
+
+#[repr(C)]
+pub struct HintGuideOptions {
+    pub first: GuidePosition,
+    pub gap: u32,
+    pub min_label: u32,
+    pub disabled_lo: u32,
+    pub disabled_hi: u32,
 }
 
 #[repr(C)]
@@ -428,6 +437,15 @@ extern "C" {
         system: *const System,
         row: *const Row,
         out: *mut RowLayout,
+    ) -> u32;
+    pub fn tidal_hint_guide(
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        items: *const Hint,
+        count: u32,
+        options: *const HintGuideOptions,
+        out: *mut HintGuideLayout,
     ) -> u32;
     pub fn tidal_hint_bar(
         ctx: Context,

@@ -1,8 +1,9 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
-    ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, Document, DocumentSpan,
-    Error, FormLayout, FormRow, Hint, HintBarLayout, HintBarOptions, HintLayout, HintStyle,
-    ImageMetrics, ImageOptions, Layer, LayerOptions, Rect, Result, Style, Theme, Tidal, Wrap,
+    ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, DesignSystem, Document,
+    DocumentSpan, Error, FormLayout, FormRow, Hint, HintBarLayout, HintBarOptions, HintGuideLayout,
+    HintGuideOptions, HintLayout, HintStyle, ImageMetrics, ImageOptions, Layer, LayerOptions, Rect,
+    Result, Style, Theme, Tidal, Wrap,
 };
 
 impl Rect {
@@ -379,6 +380,19 @@ impl Canvas<'_> {
     ) -> Result<HintBarLayout> {
         self.ui
             .present_hint_bar(self.absolute(area), items, options, scratch)
+    }
+
+    /// Like [Tidal::hint_guide], clipped to this canvas. The caption column
+    /// is relative to the clipped guide.
+    pub fn hint_guide(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintGuideOptions<'_>,
+        system: &DesignSystem<'_>,
+    ) -> Result<HintGuideLayout> {
+        self.ui
+            .hint_guide(self.absolute(area), items, options, system)
     }
 
     /// Like [Tidal::hint_bar]. Placements are local to the clipped bar.

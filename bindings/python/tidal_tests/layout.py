@@ -8,9 +8,9 @@ from unittest.mock import patch
 from tidal import (
     Action, Arrangement, Attr, Cell, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
     DesignSystem, PartPatch, RowLayout, Workspace,
-    HintBarOptions, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent, Picker, Popup, Region, Slider,
-    SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
-    arrange, measure_form_row, measure_hint_bar, measure_hints, place_popup,
+    GuidePosition, HintBarOptions, HintGuideLayout, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent,
+    Picker, Popup, Region, Slider, SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
+    arrange, measure_form_row, measure_hint_bar, measure_hint_guide, measure_hints, place_popup,
 )
 
 
@@ -698,6 +698,94 @@ class TestHintBar(unittest.TestCase):
             measure_hint_bar([], 1, 8193)
         with self.assertRaises(ValueError):
             measure_hint_bar([Hint("q")] * 65, 10, 1)
+
+
+class TestHintGuide(unittest.TestCase):
+    def test_clipped_canvas_and_full_captions(self):
+        items = [Hint("👩‍💻", "日本語", "短", 1), Hint("q", "Exit", "", 10)]
+        with Tidal(26, 6) as ui:
+            ui.fill(0, 0, 26, 6, ".")
+            pane = ui.view(1, 1, 23, 4)
+            layout = pane.hint_guide(1, 0, 99, 99, iter(items), gap=3)
+            self.assertIsInstance(layout, HintGuideLayout)
+            self.assertEqual(layout, measure_hint_guide(items, 22, 4, gap=3))
+            self.assertEqual((layout.first, layout.end, layout.count), (GuidePosition(), 2, 2))
+            self.assertEqual((layout.rows, layout.total_rows, layout.label_x), (2, 2, 5))
+            self.assertEqual(ui.cell_at(2, 1).text, "👩‍💻")
+            self.assertEqual(ui.cell_at(2 + layout.label_x, 1).text, "日")
+            self.assertIn("日本語", ui.snapshot())
+            self.assertNotIn("短", ui.snapshot())
+            self.assertEqual(ui.cell_at(2, 4).text, " ")
+            for x, y in ((1, 1), (24, 1), (2, 0), (2, 5)):
+                self.assertEqual(ui.cell_at(x, y).text, ".")
+            for width, height in ((0, 0), (1, 2), (6, 0), (7, 3)):
+                self.assertEqual(ui.hint_guide(0, 0, width, height, items),
+                                 measure_hint_guide(items, width, height))
+
+    def test_positions_follow_resize_and_tall_actions(self):
+        items = [Hint(str(i), "Open") for i in range(7)]
+        top = measure_hint_guide(items, 20, 2)
+        self.assertEqual(measure_hint_guide(items, 20, 0).total_rows, top.total_rows)
+        self.assertEqual(measure_hint_guide(items, 20, 2, gap=0, min_label=0), top)
+        self.assertEqual(measure_hint_guide([], 20, 2).count, 0)
+        self.assertEqual((top.first, top.previous, top.page_up), (GuidePosition(),) * 3)
+        self.assertEqual((top.next, top.page_down), ((1, 0), (2, 0)))
+        second = measure_hint_guide(items, 20, 2, first=top.page_down)
+        self.assertEqual((second.first.item, second.previous.item, second.page_up.item), (2, 1, 0))
+        bottom = measure_hint_guide(items, 20, 2, first=top.last)
+        self.assertEqual((bottom.first, bottom.next, bottom.page_down), (top.last,) * 3)
+        self.assertEqual(bottom.end, len(items))
+        self.assertEqual(measure_hint_guide(items, 20, 2, first=(0xFFFFFFFF, 0xFFFFFFFF)), bottom)
+        items[2] = Hint("g", "海 " * 40)
+        narrow = measure_hint_guide(items, 6, 2, first=second.first)
+        self.assertEqual(narrow.label_x, 0)
+        self.assertEqual(narrow.next, GuidePosition(2, 1))
+        self.assertGreater(narrow.page_down.line, narrow.next.line)
+        wider = measure_hint_guide(items, 32, 2, first=narrow.next)
+        self.assertEqual(wider.first.item, 2)
+
+    def test_design_and_high_disabled_indices(self):
+        items = [Hint("k", "body")] * 64
+        opts = HintBarOptions(disabled=iter([0, 31, 32, 63]))
+        system = DesignSystem(styles=(PartPatch("title", add=Attr.ITALIC),
+                                      PartPatch("body", add=Attr.UNDERLINE)))
+        with Tidal(20, 64) as ui:
+            layout = ui.hint_guide(0, 0, 20, 64, items, system=system, disabled=opts.disabled)
+            self.assertEqual(layout, measure_hint_guide(items, 20, 64, disabled=iter(opts.disabled), system=system))
+            for i in range(64):
+                for x, part in ((0, "title"), (layout.label_x, "body")):
+                    style = system.style(part, disabled=i in opts.disabled)
+                    cell = ui.cell_at(x, i)
+                    self.assertEqual((cell.fg, cell.bg, cell.attrs), (style.fg, style.bg, style.attrs), (i, part))
+
+    def test_invalid_guide_is_atomic(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for items in ([Hint("x")] * 65, [Hint(b"x")], [Hint("x", "\ud800")],
+                          [Hint("x", compact="\udfff")], [Hint("x", compact="é" * (1 << 19))]):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hint_guide(0, 0, 8, 1, items)
+            for options in (dict(gap=8193), dict(min_label=-1), dict(first=(1,)), dict(first=None),
+                            dict(first=(True, 0)), dict(first=(0, 1 << 32)), dict(first=(-1, 0)),
+                            dict(disabled=[0] * 65), dict(disabled=[True]), dict(disabled=[1]),
+                            dict(disabled=b""), dict(system=Theme()), dict(system=DesignSystem(density="bad"))):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.hint_guide(0, 0, 8, 1, [Hint("x")], **options)
+            self.assertEqual(ui.snapshot(), "original")
+
+            def resize():
+                yield 0
+                ui.resize(9, 1)
+
+            with self.assertRaises(RuntimeError):
+                ui.view(0, 0, 8, 1).hint_guide(0, 0, 8, 1, [Hint("x")], disabled=resize())
+        with self.assertRaises(ValueError):
+            measure_hint_guide([], 8193, 1)
+
+    def test_optional_export(self):
+        with patch("tidal._library", return_value=object()):
+            with self.assertRaisesRegex(NotImplementedError, "Rebuild Tidal.*hint_guide"):
+                measure_hint_guide([], 8, 2)
 
 
 class TestSlider(unittest.TestCase):

@@ -25,6 +25,14 @@ func layout(r t.RowLayout, err error) {
 	fmt.Printf("%s,%s,%d,%d\x00", rect(r.Label), rect(r.Meta), r.LabelCells, clipped)
 }
 
+func page(g t.HintGuideLayout, err error) {
+	check(err)
+	for _, p := range []t.GuidePosition{g.First, g.Previous, g.Next, g.PageUp, g.PageDown, g.Last} {
+		fmt.Printf("%d,%d,", p.Item, p.Line)
+	}
+	fmt.Printf("%d,%d,%d,%d,%d\x00", g.End, g.Count, g.Rows, g.TotalRows, g.LabelX)
+}
+
 func main() {
 	paper, err := t.ThemePreset(t.PresetPaper)
 	check(err)
@@ -77,6 +85,21 @@ func main() {
 		check(err)
 	}
 	svg, err := ui.SnapshotSVG(t.SVGOptions{})
+	check(err)
+	fmt.Printf("%s\x00", svg)
+	keys := []t.Hint{
+		{Key: "Ctrl+S", Label: "Review the change"},
+		{Key: "↑↓", Label: "次の区間を見る"},
+		{Key: "Space", Label: "Resume the current job"},
+		{Key: "?", Label: "Show controls"},
+	}
+	opts := t.HintGuideOptions{System: system, Disabled: []int{2}}
+	page(t.MeasureHintGuide(8, 2, keys, opts))
+	normal, err := t.MeasureHintGuide(24, 4, keys, opts)
+	page(normal, err)
+	opts.First = normal.Next
+	page(ui.HintGuide(t.Rect{X: 2, Y: 1, Width: 24, Height: 4}, keys, opts))
+	svg, err = ui.SnapshotSVG(t.SVGOptions{})
 	check(err)
 	fmt.Printf("%s\x00", svg)
 }

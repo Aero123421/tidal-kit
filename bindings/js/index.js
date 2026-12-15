@@ -1,7 +1,7 @@
 import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect,
   defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge,
   prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
-  workspaceOptions, workspaceHeading, workspaceRow } from "./abi.js";
+  workspaceOptions, workspaceHeading, workspaceRow, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts,
   blurredFrames, retainCaretSpace, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
@@ -68,13 +68,14 @@ async function instantiateCore(wasm) {
 }
 
 let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints, regionHintBar, regionForm;
-let paintWorkspace;
+let paintWorkspace, regionHintGuide;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
     paintWorkspace = (ui, ...args) => ui.#paintWorkspace(...args);
     regionForm = (ui, area, label, options) => ui.#formRow(area, label, options);
     regionHintBar = (ui, area, items, options = {}) => ui.#hintBar(area, prepareHintBar(items, options), options);
+    regionHintGuide = (ui, area, items, options) => ui.#hintGuide(area, items, options);
     regionHints = (ui, area, items, options) => ui.#hints(area, items, options);
     screenMode = ui => ui.#mode;
     inputContext = ui => ui.#ptr;
@@ -118,6 +119,7 @@ export class Tidal {
   get supportsLive() { return typeof this.#wasm?.tidal_render_live === "function"; }
   get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
   get supportsHintBar() { return typeof this.#wasm?.tidal_hint_bar === "function"; }
+  get supportsHintGuide() { return typeof this.#wasm?.tidal_hint_guide === "function"; }
   get supportsDesign() {
     return typeof this.#wasm?.tidal_theme_preset === "function" && typeof this.#wasm?.tidal_design_style === "function";
   }
@@ -618,6 +620,28 @@ export class Tidal {
       // The painter clears full rows, including space outside the aligned frame.
       this.#overlayBar({ ...r, height: result.frame.height }, result, paint);
     }
+    return result;
+  }
+
+  hintGuide(items, options) { return this.#hintGuide(this, items, options); }
+  measureHintGuide(width, height, items, options) {
+    return this.#hintGuide(null, items, options, {
+      x: 0, y: 0, width: uint(width, "width", 8192), height: uint(height, "height", 8192),
+    });
+  }
+  #hintGuide(area, items, options = {}, measured) {
+    this.#open();
+    if (!this.supportsHintGuide) throw new Error("hintGuide requires a matching tidal.wasm");
+    const guide = prepareHintGuide(items, options);
+    const design = guide.system === undefined ? undefined : systemConfig.get(this.designSystem(guide.system));
+    const r = measured ?? cellRect(area, options);
+    this.#open();
+    const wasm = this.#wasm;
+    const frame = packHintGuide(wasm.memory, n => this.#words(n), r, guide, design);
+    if (!wasm.tidal_hint_guide(area ? this.#ptr : 0, frame.box, frame.system, frame.items,
+        guide.rows.length, frame.options, frame.out)) throw new RangeError("Invalid hint guide");
+    const result = readHintGuide(wasm.memory, frame.out);
+    if (area) this.#coverEditor(r.x, r.y, r.width, r.height);
     return result;
   }
 
@@ -1276,6 +1300,7 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   get supportsRestyle() { return this.#ui.supportsRestyle; }
   get supportsHintBar() { return this.#ui.supportsHintBar; }
+  get supportsHintGuide() { return this.#ui.supportsHintGuide; }
   get supportsDesign() { return this.#ui.supportsDesign; }
   get supportsWorkspace() { return this.#ui.supportsWorkspace; }
   designSystem(options) { return this.#ui.designSystem(options); }
@@ -1295,6 +1320,8 @@ export class Region {
   measureFormRow(width, height, label, options) { return this.#ui.measureFormRow(width, height, label, options); }
   hintBar(items, options) { return regionHintBar(this.#ui, this, items, options); }
   measureHintBar(width, height, items, options) { return this.#ui.measureHintBar(width, height, items, options); }
+  hintGuide(items, options) { return regionHintGuide(this.#ui, this, items, options); }
+  measureHintGuide(width, height, items, options) { return this.#ui.measureHintGuide(width, height, items, options); }
   themePreset(name) { return this.#ui.themePreset(name); }
   designStyle(role, options) { return this.#ui.designStyle(role, options); }
   hints(items, options) { return regionHints(this.#ui, this, items, options); }
