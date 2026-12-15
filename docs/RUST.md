@@ -242,6 +242,12 @@ Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&se
 - [差分表示](DIFF.md) の `DiffView::handle` は `Result<bool>` を返します。`Ok(true)` で再描画し、描画後に `info()?` で実際のレイアウトと選択位置を確認します。
 - [TestScreen](TEST-SCREEN.md) の `step` は `Result<Option<usize>>` を返します。`Ok(None)` は待機中または終了、`Ok(Some(0))` は描画した結果の差分が 0 バイトだったことを示します。
 
+### 選択した差分行にコメントを付ける
+
+このチェックアウトのクレートとネイティブライブラリが必要です。配布版 v2.0.0 にはありません。左右分割でも `view.info()?.selected.and_then(|i| view.row(i))` で[選択行を取得](../bindings/rust/README.md#attach-a-comment-to-a-diff-row)できます。選択なし・範囲外なら `None` です。コメントと一緒に対象パッチと 0 始まりの `row.index` を記録すると、後で `view.select_row(index)` でその行に戻れます。
+
+追加行・共通行には `row.new_line`、削除行には `row.old_line` を使います。行番号は 1 始まりで、見出しと注記は両方とも `None` です。`row.path` はパッチ上の表示名です。`row.text` とともに借用しているため、ビューの変更後も使う場合は `to_owned()` でコピーします。どちらも NUL や制御文字を含められるので、端末へ直接出力する前にエスケープしてください。
+
 ## 画像を表示領域に合わせる
 
 `App::draw` 内で描画直前に `ui.measure_image(area)` を呼ぶと、画面に収まる部分の寸法が返ります。表示領域が空なら `None` です。計測には `pixels` 機能は不要です。

@@ -78,6 +78,18 @@ pub struct Slider {
 }
 
 #[repr(C)]
+pub struct DiffRow {
+    pub text: *const u8,
+    pub path: *const u8,
+    pub text_len: u32,
+    pub path_len: u32,
+    pub kind: u32,
+    pub hunk: u32,
+    pub old_line: u32,
+    pub new_line: u32,
+}
+
+#[repr(C)]
 #[derive(Default)]
 pub struct DiffInfo {
     pub files: u32,
@@ -931,6 +943,7 @@ extern "C" {
         theme: *const Theme,
     ) -> u32;
     pub fn tidal_diff_draw_dusk(diff: Context, ctx: Context, area: *const Rect) -> u32;
+    pub fn tidal_diff_get_row(diff: Context, selected: u32, out: *mut DiffRow) -> u32;
     pub fn tidal_diff_get_info(diff: Context, out: *mut DiffInfo) -> u32;
     pub fn tidal_textarea_create(text: *const u8, len: u32, max_bytes: u32) -> Context;
     pub fn tidal_textarea_destroy(editor: Context);

@@ -1469,6 +1469,22 @@ Use `let found = view.find("CAFÉ", false)?;` to highlight the next matching con
 
 For a modal [`CommandPalette`](src/palette.rs), start with `CommandPalette::new(&[Command::new("Toggle split"), Command::new("Close")])?`. Both widgets copy their input. Keep the requested split setting in your app so a narrow window can remember it. While the palette is open, route all input to it and draw it last. Only `CommandResult::Chosen(0)` should toggle the layout in this example. `Disabled(i)` identifies the original command for feedback. Show its reason, keep the palette open and never dispatch its action. See the [component tests](tests/components.rs) for aliases, disabled commands, paste handling and layout changes.
 
+### Attach a comment to a diff row
+
+**Checkout only.** Use this crate and its matching native library. The v2.0.0 download lacks `row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
+
+```rust
+use tidal_kit::{DiffRow, DiffView, Result};
+
+fn comment_target(view: &DiffView) -> Result<Option<DiffRow<'_>>> {
+    Ok(view.info()?.selected
+        .and_then(|index| view.row(index))
+        .filter(|row| row.old_line.is_some() || row.new_line.is_some()))
+}
+```
+
+Store `row.index` with the patch to reopen the comment via `select_row`. Both `index` and `hunk` are zero-based. Use `new_line` for additions or context and `old_line` for deletions. These are one-based. `row` returns `None` out of range. Copy `path` and `text` with `to_owned()` before changing or dropping the view if you need them later. Treat the path as a patch label only. Both strings can contain NUL or control characters, so escape them before writing directly to a terminal.
+
 ## Animate only while a value changes
 
 Press Space to move the meter, then press it again mid-transition to reverse direction. Press q to quit. The meter requests another draw only while moving, so it needs no periodic tick.

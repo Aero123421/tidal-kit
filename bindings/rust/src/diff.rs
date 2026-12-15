@@ -21,6 +21,35 @@ pub struct DiffInfo {
     pub offset: usize,
 }
 
+/// The role of a unified patch row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffRowKind {
+    Header,
+    Context,
+    Added,
+    Removed,
+    Note,
+}
+
+/// Original patch data borrowed from a [DiffView]. Text and path may contain
+/// NUL or terminal controls. Escape both before writing to a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffRow<'a> {
+    /// Zero-based unified row, independent of split layout.
+    pub index: usize,
+    pub kind: DiffRowKind,
+    /// Without the line ending or source marker. Headers and notes keep their prefixes.
+    pub text: &'a str,
+    /// Patch label for display, not a trusted filesystem path.
+    pub path: &'a str,
+    /// Zero-based hunk.
+    pub hunk: usize,
+    /// One-based line before the change, if present.
+    pub old_line: Option<u32>,
+    /// One-based line after the change, if present.
+    pub new_line: Option<u32>,
+}
+
 /// A read-only unified patch with keyboard navigation and optional paired rows.
 ///
 /// ```
@@ -78,6 +107,57 @@ impl DiffView {
             1 => Ok(()),
             _ => Err(Error::Diff),
         }
+    }
+
+    /// Read a zero-based unified row without moving the selection or drawing.
+    /// Returns None outside the patch. Copy the fields you need to keep before
+    /// mutating or dropping the view.
+    ///
+    /// ```compile_fail
+    /// let view = tidal_kit::DiffView::new("@@ -1 +1 @@\n same\n").unwrap();
+    /// let row = view.row(1).unwrap();
+    /// drop(view);
+    /// assert_eq!(row.text, "same");
+    /// ```
+    pub fn row(&self, index: usize) -> Option<DiffRow<'_>> {
+        let selected = u32::try_from(index).ok()?.checked_add(1)?;
+        let mut out = std::mem::MaybeUninit::uninit();
+        // SAFETY: a live view and a separate writable C record. The native
+        // function initializes all fields on success only.
+        let raw = unsafe {
+            if ffi::tidal_diff_get_row(self.handle.as_ptr(), selected, out.as_mut_ptr()) != 1 {
+                return None;
+            }
+            out.assume_init()
+        };
+        let kind = match raw.kind {
+            1 => DiffRowKind::Header,
+            2 => DiffRowKind::Context,
+            3 => DiffRowKind::Added,
+            4 => DiffRowKind::Removed,
+            5 => DiffRowKind::Note,
+            _ => return None,
+        };
+        let field = |ptr: *const u8, len: u32| {
+            if len == 0 {
+                return Some("");
+            }
+            if ptr.is_null() || len > 8 << 20 {
+                return None;
+            }
+            // SAFETY: both fields are immutable native slices valid until
+            // destruction. The returned row borrows this view for that lifetime.
+            std::str::from_utf8(unsafe { std::slice::from_raw_parts(ptr, len as usize) }).ok()
+        };
+        Some(DiffRow {
+            index,
+            kind,
+            text: field(raw.text, raw.text_len)?,
+            path: field(raw.path, raw.path_len)?,
+            hunk: raw.hunk.checked_sub(1)? as usize,
+            old_line: (raw.old_line != 0).then_some(raw.old_line),
+            new_line: (raw.new_line != 0).then_some(raw.new_line),
+        })
     }
 
     /// Select a zero-based unified row, clearing the highlight and horizontal

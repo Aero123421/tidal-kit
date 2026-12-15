@@ -562,6 +562,29 @@ with DiffView(patch, split=True) as review, Tidal(80, 6) as ui:
 - `review.draw(ui, x, y, width, height)` accepts a screen or a local canvas. Choose `theme=...` for your own palette or `dusk=True` for syntax highlighting, inline changes and a hunk overview. Patches are copied and limited to 8 MiB, 100,000 rows and 10,000 hunks.
 - `ui.markdown(x, y, width, height, text, offset=0, theme=None)` clears its area and paints a Markdown subset including headings, lists, quotes and fenced code blocks. It returns visible rows painted. The offset counts wrapped rows at the current width. Input is limited to 1 MiB.
 
+### Attach a comment to a patch row
+
+With a matching build from this checkout, `review.row(index)` returns a frozen `DiffRow` without changing the selection or search highlight. Even in split view, the old and new sides have distinct unified indices. Keep comments keyed by index for the lifetime of this patch.
+
+```python
+from tidal import DiffView
+
+patch = "--- a/retry.py\n+++ b/retry.py\n@@ -8 +8 @@\n-limit = 3\n+limit = 5\n"
+comments = {}
+with DiffView(patch, split=True) as review:
+    review.find("limit = 5")
+    index = review.info.selected
+    row = review.row(index) if index is not None else None
+    if row is not None and row.kind == "added":
+        comments[row.index] = (row.path, row.new_line, "Why five attempts?")
+
+assert comments[2] == ("b/retry.py", 8, "Why five attempts?")
+```
+
+`index` and `hunk` start at zero. `old_line` and `new_line` start at one and are `None` on a missing side. For `context`, `added` and `removed`, `text` omits the leading marker. A `header` or `note` keeps its prefix. Line endings are stripped. The copied strings survive closing the view. Treat `path` as a patch label, such as `a/retry.py` for a deletion or `(patch)` without file headers. Do not open it as a file or write either string directly to a terminal. Both may contain NUL or control characters.
+
+The method returns `None` past the end. Older libraries raise `NotImplementedError` for this method.
+
 ## Run an interactive app
 
 Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.

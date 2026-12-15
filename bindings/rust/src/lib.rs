@@ -66,7 +66,7 @@ pub use design::{
     Density, DesignPart, DesignRole, DesignState, DesignSystem, RowLayout, ThemePreset, Workspace,
     WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
 };
-pub use diff::{DiffInfo, DiffView};
+pub use diff::{DiffInfo, DiffRow, DiffRowKind, DiffView};
 pub use document::{
     Document, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
 };

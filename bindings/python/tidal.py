@@ -41,7 +41,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Gradient", "GradientStop",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
-           "DiffView", "DiffInfo",
+           "DiffView", "DiffInfo", "DiffRow",
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
@@ -4163,6 +4163,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("event", u, p, p)
         bind("draw", u, p, p, p, p)
         bind("draw_dusk", u, p, p, p, optional=True)
+        bind("get_row", u, p, u, p, optional=True)
         bind("get_info", u, p, p)
         return api
     if kind == "document":
@@ -5669,6 +5670,41 @@ class DiffInfo:
     offset: int
 
 
+_DiffKind = Literal["header", "context", "added", "removed", "note"]
+_DIFF_KINDS: tuple[_DiffKind, ...] = ("header", "context", "added", "removed", "note")
+
+
+@dataclass(frozen=True)
+class DiffRow:
+    """A copied unified row. Index and hunk start at zero, source lines at one.
+
+    Path is a patch label. Both strings can contain NUL or terminal controls.
+    """
+    index: int
+    kind: _DiffKind
+    text: str
+    path: str
+    hunk: int
+    old_line: Optional[int]
+    new_line: Optional[int]
+
+
+class _DiffRowData(C.Structure):
+    # Raw addresses keep embedded NULs intact until we copy by byte count.
+    _fields_ = [("text", C.c_void_p), ("path", C.c_void_p),
+                ("text_len", C.c_uint32), ("path_len", C.c_uint32),
+                ("kind", C.c_uint32), ("hunk", C.c_uint32),
+                ("old_line", C.c_uint32), ("new_line", C.c_uint32)]
+
+
+def _diff_string(address: Optional[int], length: int) -> str:
+    if not length:
+        return ""
+    if not address or length > 8 * _MAX:
+        raise RuntimeError("Invalid diff row string")
+    return C.string_at(address, length).decode("utf-8")
+
+
 class DiffView(_Widget):
     """Read-only copy of a UTF-8 unified patch. Keep it between draws on the owner thread."""
 
@@ -5693,6 +5729,20 @@ class DiffView(_Widget):
         files, hunks, added, deleted, rows, selected, hunk, split, offset = out
         return DiffInfo(files, hunks, added, deleted, rows, selected - 1 if selected else None,
                         hunk - 1 if hunk else None, bool(split), offset)
+
+    def row(self, index: int) -> Optional[DiffRow]:
+        """Copy a zero-based unified row without moving, even in split mode.
+
+        Return None past the last row. Older libraries raise NotImplementedError.
+        """
+        out = _DiffRowData()
+        if not self._api.get_row(self._ctx, _uint(index, 0xFFFFFFFE) + 1, C.byref(out)):
+            return None
+        if not 1 <= out.kind <= len(_DIFF_KINDS) or not out.hunk:
+            raise RuntimeError("Invalid diff row metadata")
+        return DiffRow(index, _DIFF_KINDS[out.kind - 1],
+                       _diff_string(out.text, out.text_len), _diff_string(out.path, out.path_len),
+                       out.hunk - 1, out.old_line or None, out.new_line or None)
 
     def set_split(self, enabled: bool) -> None:
         """Request paired rows. Widths below 72 cells fall back to unified rows."""

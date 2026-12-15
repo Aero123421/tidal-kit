@@ -273,11 +273,63 @@ fn patch_dusk_and_pointer_selection() -> Result<()> {
     assert!(diff.select_at(7, 3));
     assert_eq!(diff.info()?.selected, Some(1));
     assert!(diff.select_at(70, 3));
+    let row = diff.row(diff.info()?.selected.unwrap()).unwrap();
+    assert_eq!(row.kind, tidal_kit::DiffRowKind::Added);
+    assert_eq!(
+        (row.index, row.path, row.new_line, row.text),
+        (2, "b/n.rs", Some(1), "let n = 2;")
+    );
     assert!(!diff.select_at(83, 3));
     assert!(!diff.select_at(7, 4));
     assert_eq!(diff.info()?.selected, Some(2));
     diff.draw(&mut ui, area, Theme::default())?;
     assert!(diff.select_at(7, 3));
     assert_eq!(diff.info()?.selected, Some(1));
+    Ok(())
+}
+
+#[test]
+fn patch_rows_preserve_source_coordinates_and_borrow_original_text() -> Result<()> {
+    use tidal_kit::{DiffRow, DiffRowKind::*};
+    let patch = concat!(
+        "@@ -7,2 +9,2 @@ section\r\n",
+        " \r\n--old\r\n++海\0\x1b\r\n",
+        "\\ No newline at end of file\r\n",
+        "--- a/旧\0name\ttime\r\n+++ /dev/null\r\n",
+        "@@ -4294967295 +0,0 @@\r\n-deleted",
+    );
+    let view = DiffView::new(&patch.to_owned())?;
+    let before = view.info()?;
+    let rows = [
+        (Header, "@@ -7,2 +9,2 @@ section", None, None),
+        (Context, "", Some(7), Some(9)),
+        (Removed, "-old", Some(8), None),
+        (Added, "+海\0\x1b", None, Some(10)),
+        (Note, "\\ No newline at end of file", None, None),
+        (Header, "@@ -4294967295 +0,0 @@", None, None),
+        (Removed, "deleted", Some(u32::MAX), None),
+    ];
+    assert_eq!(before.rows, rows.len());
+    for (index, (kind, text, old_line, new_line)) in rows.into_iter().enumerate() {
+        let hunk = usize::from(index >= 5);
+        let path = if hunk == 0 { "(patch)" } else { "a/旧\0name" };
+        assert_eq!(
+            view.row(index),
+            Some(DiffRow {
+                index,
+                kind,
+                text,
+                path,
+                hunk,
+                old_line,
+                new_line
+            })
+        );
+    }
+    for index in [before.rows, u32::MAX as usize, usize::MAX] {
+        assert!(view.row(index).is_none());
+    }
+    assert_eq!(view.info()?, before);
+    assert!(DiffView::new("")?.row(0).is_none());
     Ok(())
 }

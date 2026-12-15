@@ -2242,6 +2242,23 @@ Call `found, err := view.Find("CAFÉ", false)` to highlight the next matching co
 
 A palette accepts up to 8,192 commands and 65,536 aliases in 1 MiB including separators. Use UTF-8 without control characters and nonempty titles and aliases. Queries fit 1,024 bytes. The read-only viewer accepts UTF-8 unified patches up to 8 MiB, 100,000 indexed rows and 10,000 hunks. `NewDiffView` returns `tidal.ErrRange` if the native parser rejects the patch or cannot allocate it.
 
+### Attach a comment to a diff row
+
+**Checkout only.** Use this package and its matching header and library. The v2.0.0 download lacks `Row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
+
+```go
+func commentTarget(view *tidal.DiffView) (tidal.DiffRow, bool, error) {
+    info, err := view.Info()
+    if err != nil || !info.HasSelection {
+        return tidal.DiffRow{}, false, err
+    }
+    row, ok, err := view.Row(info.Selected)
+    return row, ok && (row.OldLine != 0 || row.NewLine != 0), err
+}
+```
+
+Store `row.Index` with the patch to reopen the comment via `SelectRow`. Both `Index` and `Hunk` are zero-based. Use `NewLine` for additions or context and `OldLine` for deletions. Line numbers start at one, with zero for an absent side. Outside the patch, `Row` returns `ok=false` and a nil error. The strings survive `Close`. Treat `Path` as a patch label only. Both `Path` and `Text` can contain NUL or control characters, so escape them before writing directly to a terminal.
+
 ## Run a worker without polling
 
 The full SDK’s `bindings/go/cmd/worker` example reads a regular file on a worker

@@ -310,6 +310,29 @@ with Tidal(12, 1) as ui:
 
 `Tidal` と `TestScreen` の `cell_at(x, y)` と `text_cursor` は次の差分に影響を与えません。`Cell` は変更できないコピーで、`text`、`width`、端末向けに変換する前の RGB 値 `fg` と `bg`、属性 `attrs` を持ちます。幅 2 の文字の後半は空文字で幅 0 です。座標には非負整数を指定します。画面外や高解像度画像の表示を予約した位置では `None` が返ります。カーソルの指定位置は画面内の `(x, y)`、非表示なら `None` です。`ui.clear()` と `ui.clear_text_cursor()` はどちらもカーソルを隠します。
 
+## 差分の選択行にコメントを付ける
+
+このチェックアウトの Python モジュールとライブラリでは、`DiffView.row(index)` で統一差分の 1 行を変更不可の `DiffRow` として取得できます。選択や検索の強調表示は変わりません。左右に分割して表示しても削除行と追加行には別々の番号があるので、同じパッチ内のコメントを行番号で管理できます。
+
+```python
+from tidal import DiffView
+
+patch = "--- a/retry.py\n+++ b/retry.py\n@@ -8 +8 @@\n-limit = 3\n+limit = 5\n"
+comments = {}
+with DiffView(patch, split=True) as review:
+    review.find("limit = 5")
+    index = review.info.selected
+    row = review.row(index) if index is not None else None
+    if row is not None and row.kind == "added":
+        comments[row.index] = (row.path, row.new_line, "5 回にした理由は？")
+
+assert comments[2] == ("b/retry.py", 8, "5 回にした理由は？")
+```
+
+`index` と `hunk` は 0 始まり、変更前後の行番号 `old_line` と `new_line` は 1 始まりで、対応する行がない側は `None` です。`kind` が `context`、`added`、`removed` なら `text` は先頭の差分記号を除いた本文です。`header` と `note` は接頭辞を含みます。いずれも改行は除かれます。
+
+文字列はビューを閉じた後も使えます。`path` はパッチ中のラベルで、削除ファイルでは変更前の名前、ファイル見出しがない場合は `(patch)` です。ファイルを開くためのパスとして使わないでください。`text` と `path` には NUL や制御文字が含まれ得るため、端末に直接出力しないでください。末尾を超えると `row` は `None` を返します。旧ライブラリではこのメソッドは `NotImplementedError` を送出します。
+
 ## 対話型アプリを実行する
 
 端末で `python3 bindings/python/preview.py -i` を実行します。PNG のパスも指定できます。**f** キーかクリックで画像の収め方を切り替え、カラー表示では **m** で最下行に示された次の表示方式に切り替えます。**q** で終了します。以下を `counter.py` として保存すると、端末では対話操作、リダイレクト時にはプレーンテキスト出力を試せます。

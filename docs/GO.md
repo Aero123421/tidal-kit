@@ -181,6 +181,12 @@ func main() {
 - [コマンドパレットと差分表示](../bindings/go/README.md#choose-a-command-and-review-a-patch) では `CommandChosen` のときだけコマンドを実行します。`CommandDisabled` でも元の添字が返ります。`DiffView.SetSplit(true)` で左右分割を指定しても、表示幅が 72 列未満になると 1 列に戻ります。描画後の `Info()` で現在の表示方式を確認できます。
 - [画面部品のガイド](GO-COMPONENTS.md) では複数行の編集、仮想リスト、TSV の入力形式も扱います。
 
+### 選択した差分行にコメントを付ける
+
+このチェックアウトの Go パッケージ、ヘッダー、ライブラリが必要です。配布版 v2.0.0 にはありません。左右分割でも `info, err := view.Info()` でエラーがなく `info.HasSelection` が真なら、`row, ok, err := view.Row(info.Selected)` で[選択行を取得](../bindings/go/README.md#attach-a-comment-to-a-diff-row)できます。範囲外では `ok=false`、`err=nil` です。コメントと一緒に対象パッチと 0 始まりの `row.Index` を記録すると、後で `view.SelectRow(index)` でその行に戻れます。
+
+追加行・共通行には `row.NewLine`、削除行には `row.OldLine` を使います。行番号は 1 始まりで、見出しと注記は両方とも 0 です。`row.Path` はパッチ上の表示名です。`row.Text` とともに Go にコピーされ、`Close` 後も参照できます。どちらも NUL や制御文字を含められるので、端末へ直接出力する前にエスケープしてください。
+
 ### 表で表示中のセルだけを確定する
 
 このチェックアウトの [ジョブ選択の例](../bindings/go/README.md#select-cells-in-a-data-grid) で、`GridActivate` の `q.chosen = q.rows[result.Row][0]` の直前に次のコードを追加します。カーソルが表示範囲を外れているときは、最初の Enter で再描画を求めます。表示された行を確認してから、もう一度 Enter で確定します。

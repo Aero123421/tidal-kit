@@ -30,6 +30,30 @@ type DiffInfo struct {
 	Offset                                   int
 }
 
+// DiffRowKind describes the role of a unified patch row.
+type DiffRowKind uint32
+
+const (
+	DiffHeader  DiffRowKind = C.TIDAL_DIFF_HEADER
+	DiffContext DiffRowKind = C.TIDAL_DIFF_CONTEXT
+	DiffAdded   DiffRowKind = C.TIDAL_DIFF_ADDED
+	DiffRemoved DiffRowKind = C.TIDAL_DIFF_REMOVED
+	DiffNote    DiffRowKind = C.TIDAL_DIFF_NOTE
+)
+
+// DiffRow is a Go-owned copy. Index and Hunk are zero-based. OldLine and
+// NewLine are one-based, with zero for an absent side. Text omits the line
+// ending and source marker but keeps header and note prefixes. Path is a
+// display label, not a trusted filesystem path. Both strings can contain
+// NUL or terminal controls. Escape them before writing to a terminal.
+type DiffRow struct {
+	Index            int
+	Kind             DiffRowKind
+	Text, Path       string
+	Hunk             int
+	OldLine, NewLine uint32
+}
+
 // DiffView owns a read-only native patch and navigation state. Copies share a
 // lock and lifetime. Call Close after use and coordinate frames on one goroutine.
 type DiffView struct{ state *diffState }
@@ -93,6 +117,44 @@ func (v *DiffView) SetSplit(enabled bool) error {
 		return ErrMemory
 	}
 	return nil
+}
+
+// Row reads a zero-based unified row without changing the view. An index
+// outside the patch returns ok=false and a nil error. Both strings remain
+// valid after Close.
+func (v *DiffView) Row(index int) (row DiffRow, ok bool, err error) {
+	st, err := v.acquire()
+	if err != nil {
+		return DiffRow{}, false, err
+	}
+	defer st.mu.Unlock()
+	if index < 0 || uint64(index) >= math.MaxUint32 {
+		return DiffRow{}, false, nil
+	}
+	var raw C.tidal_diff_row
+	switch C.tidal_diff_get_row(st.ptr, C.uint32_t(index)+1, &raw) {
+	case 0:
+		return DiffRow{}, false, nil
+	case 1:
+	default:
+		return DiffRow{}, false, ErrABI
+	}
+	kind := DiffRowKind(raw.kind)
+	if kind < DiffHeader || kind > DiffNote || raw.hunk == 0 || raw.hunk > 10000 ||
+		raw.text_len > 8<<20 || raw.path_len > 8<<20 ||
+		(raw.text_len != 0 && raw.text == nil) || (raw.path_len != 0 && raw.path == nil) {
+		return DiffRow{}, false, ErrABI
+	}
+	// Copy both borrowed fields before another alias can close the view.
+	text := C.GoStringN((*C.char)(unsafe.Pointer(raw.text)), C.int(raw.text_len))
+	path := C.GoStringN((*C.char)(unsafe.Pointer(raw.path)), C.int(raw.path_len))
+	if !utf8.ValidString(text) || !utf8.ValidString(path) {
+		return DiffRow{}, false, ErrABI
+	}
+	return DiffRow{
+		Index: index, Kind: kind, Text: text, Path: path, Hunk: int(raw.hunk) - 1,
+		OldLine: uint32(raw.old_line), NewLine: uint32(raw.new_line),
+	}, true, nil
 }
 
 // SelectRow selects a zero-based unified row and resets the highlight and

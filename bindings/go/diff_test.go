@@ -139,6 +139,9 @@ func TestDiffViewInput(t *testing.T) {
 	defer v.Close()
 	s := surface(t)
 	check(t, v.Draw(s, s.Area(), DefaultTheme()))
+	if _, ok, err := v.Row(0); ok || err != nil {
+		t.Fatal(ok, err)
+	}
 	if i, err := v.Info(); i != (DiffInfo{}) || err != nil {
 		t.Fatal(i, err)
 	}
@@ -150,7 +153,7 @@ func TestDiffViewInput(t *testing.T) {
 func TestPaletteAndDiffLifetime(t *testing.T) {
 	p, err := NewCommandPalette([]PaletteCommand{{Title: "Open"}})
 	check(t, err)
-	v, err := NewDiffView("")
+	v, err := NewDiffView("@@ -1 +1 @@\n abc\n")
 	check(t, err)
 	defer p.Close()
 	defer v.Close()
@@ -180,6 +183,9 @@ func TestPaletteAndDiffLifetime(t *testing.T) {
 			if err := pa.Draw(s, area, DefaultTheme()); err != nil && err != ErrPaletteClosed {
 				t.Error(err)
 			}
+			if r, ok, err := va.Row(1); err != ErrDiffClosed && (err != nil || !ok || r.Text != "abc") {
+				t.Error(r, ok, err)
+			}
 			if err := va.Draw(s, area, DefaultTheme()); err != nil && err != ErrDiffClosed {
 				t.Error(err)
 			}
@@ -197,6 +203,9 @@ func TestPaletteAndDiffLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, closed := range []*DiffView{nil, {}, &va} {
+		if _, ok, err := closed.Row(0); err != ErrDiffClosed || ok {
+			t.Fatal(ok, err)
+		}
 		if _, err := closed.SelectAt(0, 0); err != ErrDiffClosed {
 			t.Fatal(err)
 		}
@@ -244,9 +253,59 @@ func TestDiffViewDuskAndPointer(t *testing.T) {
 	check(t, v.DrawDusk(s, area))
 	click(7, 3, true, 1)
 	click(70, 3, true, 2)
+	info, err := v.Info()
+	check(t, err)
+	if row, ok, err := v.Row(info.Selected); !ok || err != nil || row != (DiffRow{Index: 2, Kind: DiffAdded, Path: "b/n.go", NewLine: 1, Text: "var n = 2"}) {
+		t.Fatal(row, ok, err)
+	}
 	click(-1, 3, false, 2)
 	click(83, 3, false, 2)
 	click(7, 4, false, 2)
 	check(t, v.Draw(s, area, DefaultTheme()))
 	click(7, 3, true, 1)
+}
+
+func TestDiffRows(t *testing.T) {
+	const patch = "@@ -7,2 +9,2 @@ section\r\n" +
+		" \r\n--old\r\n++海\x00\x1b\r\n" +
+		"\\ No newline at end of file\r\n" +
+		"--- a/旧\x00name\ttime\r\n+++ /dev/null\r\n" +
+		"@@ -4294967295 +0,0 @@\r\n-deleted"
+	v, err := NewDiffView(patch)
+	check(t, err)
+	defer v.Close()
+	before, err := v.Info()
+	check(t, err)
+	want := []DiffRow{
+		{0, DiffHeader, "@@ -7,2 +9,2 @@ section", "(patch)", 0, 0, 0},
+		{1, DiffContext, "", "(patch)", 0, 7, 9},
+		{2, DiffRemoved, "-old", "(patch)", 0, 8, 0},
+		{3, DiffAdded, "+海\x00\x1b", "(patch)", 0, 0, 10},
+		{4, DiffNote, "\\ No newline at end of file", "(patch)", 0, 0, 0},
+		{5, DiffHeader, "@@ -4294967295 +0,0 @@", "a/旧\x00name", 1, 0, 0},
+		{6, DiffRemoved, "deleted", "a/旧\x00name", 1, 4294967295, 0},
+	}
+	var rows []DiffRow
+	for i := range want {
+		row, ok, err := v.Row(i)
+		if err != nil || !ok {
+			t.Fatal(i, ok, err)
+		}
+		rows = append(rows, row)
+	}
+	for _, i := range []int{-1, len(want), int(^uint(0) >> 1)} {
+		if row, ok, err := v.Row(i); err != nil || ok || row != (DiffRow{}) {
+			t.Fatal(i, row, ok, err)
+		}
+	}
+	if after, err := v.Info(); err != nil || before != after || after.Rows != len(want) {
+		t.Fatal(before, after, err)
+	}
+	alias := *v
+	check(t, alias.Close())
+	for i, row := range rows {
+		if row != want[i] {
+			t.Fatalf("row %d: got %+q, want %+q", i, row, want[i])
+		}
+	}
 }

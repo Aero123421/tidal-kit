@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import tidal
 from tidal import (
-    Action, Attr, Cell, DataGrid, DiffInfo, DiffView, Document, DocumentHit, DocumentPosition,
+    Action, Attr, Cell, DataGrid, DiffInfo, DiffRow, DiffView, Document, DocumentHit, DocumentPosition,
     DocumentRange, DocumentRow, DocumentSpan, FilterIndex, Focus, FocusEvent, GridEffect,
     GridRect, GridSpan, KeyEvent, Mode, MouseEvent, PasteEvent, Region, TestScreen, Theme,
     Tidal, VirtualList, contrast_ratio, find, ink,
@@ -240,6 +240,62 @@ class TestReview(unittest.TestCase):
                     for mode in (Mode.RGB, Mode.INDEXED):
                         self.assertGreaterEqual(contrast_ratio(ink, paper, mode), 7)
 
+    def test_diff_row_copies_raw_labels_and_source_after_close(self):
+        name = "a/海\0file.py"
+        text = "−1\0\x1b[31m海"
+        patch_text = (f"--- {name}\told\r\n+++ /dev/null\r\n"
+                      f"@@ -17 +0,0 @@ deleted\r\n-{text}\r\n"
+                      "\\ No newline at end of file\r\n")
+        with DiffView(patch_text.encode()) as diff:
+            rows = [diff.row(i) for i in range(diff.info.rows)]
+        self.assertEqual(rows, [
+            DiffRow(0, "header", "@@ -17 +0,0 @@ deleted", name, 0, None, None),
+            DiffRow(1, "removed", text, name, 0, 17, None),
+            DiffRow(2, "note", "\\ No newline at end of file", name, 0, None, None),
+        ])
+        with self.assertRaises(AttributeError):
+            rows[1].text = "replacement"
+
+    def test_diff_row_without_file_headers_or_text(self):
+        with DiffView("@@ -3 +5 @@\n \n@@ -8,0 +11,2 @@\n+\n+++ a\n") as diff:
+            self.assertEqual(diff.row(1), DiffRow(1, "context", "", "(patch)", 0, 3, 5))
+            self.assertEqual(diff.row(3), DiffRow(3, "added", "", "(patch)", 1, None, 11))
+            self.assertEqual(diff.row(4), DiffRow(4, "added", "++ a", "(patch)", 1, None, 12))
+        with DiffView("--- old\n+++ \n@@ -1 +1 @@\n x\n") as diff:
+            self.assertEqual(diff.row(1).path, "")
+
+    def test_diff_row_bounds_thread_and_lifetime(self):
+        with DiffView("") as empty:
+            self.assertIsNone(empty.row(0))
+        with DiffView(self.patch) as diff, ThreadPoolExecutor(1) as worker:
+            for index in (diff.info.rows, 0xFFFFFFFE):
+                self.assertIsNone(diff.row(index))
+            for index in (-1, 0xFFFFFFFF, 1 << 64):
+                with self.assertRaises(ValueError):
+                    diff.row(index)
+            for index in (None, True, 1.5):
+                with self.assertRaises(TypeError):
+                    diff.row(index)
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                worker.submit(diff.row, 0).result()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            diff.row(0)
+
+    def test_diff_row_optional_export(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name == "tidal_diff_get_row":
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), DiffView(self.patch) as diff:
+            self.assertTrue(diff.select_row(2))
+            with self.assertRaisesRegex(NotImplementedError, "diff.get_row"):
+                diff.row(2)
+            self.assertEqual(diff.info.selected, 2)
+
     def test_split_selection_at_absolute_pointer_and_resize(self):
         with DiffView(self.patch.encode(), split=True) as diff, Tidal(84, 8) as ui:
             self.assertFalse(diff.select_at(6, 5))
@@ -249,7 +305,14 @@ class TestReview(unittest.TestCase):
             self.assertFalse(diff.select_at(1, 5))
             self.assertTrue(diff.select_at(6, 5))
             self.assertEqual(diff.info.selected, 2)
+            self.assertEqual(diff.row(diff.info.selected),
+                             DiffRow(2, "removed", "limit = 3", "b/app.py", 0, 2, None))
             self.assertTrue(diff.select_at(79, 5))
+            before = diff.info
+            self.assertEqual(diff.row(before.selected),
+                             DiffRow(3, "added", "limit = 5", "b/app.py", 0, None, 2))
+            self.assertEqual(diff.row(1), DiffRow(1, "context", "ready", "b/app.py", 0, 1, 1))
+            self.assertEqual(diff.info, before)
             self.assertEqual(diff.info.selected, 3)
             self.assertFalse(diff.select_row(4))
             ui.resize(71, 6)
