@@ -238,6 +238,20 @@ int main(void) {
         record((const uint8_t *)text + start, ends[i] - start);
         start = ends[i];
     }
+    const uint8_t title[] = "OK\n下書";
+    CHECK(tidal_textarea_set(editor, title, sizeof title - 1));
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_LEFT, 0, TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_MOVED);
+    const tidal_part_patch ink = {TIDAL_PART_FIELD, TIDAL_KEEP_COLOR, 0x335577, 128, TIDAL_UNDERLINE, 0};
+    const tidal_system sys = {TIDAL_REGULAR, 0, {0,0,0,0,0,0}, 0, 0, &ink, 1};
+    for (unsigned i = 0; i < 3; ++i) {
+        uint32_t flags = TIDAL_STATE_FOCUSED;
+        if (i == 1) flags |= TIDAL_STATE_DISABLED;
+        CHECK(tidal_textarea_draw_styled(editor, ui, &area, &sys, flags));
+        const uint32_t n = tidal_render(ui);
+        CHECK(n && n != TIDAL_RENDER_ERROR);
+        record(tidal_output(ui), n);
+        CHECK(tidal_render(ui) == 0);
+    }
     tidal_textarea_destroy(editor);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;

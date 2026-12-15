@@ -1,5 +1,5 @@
 // Run the same client as JavaScript and after strict TypeScript compilation.
-import { Tidal } from "tidal-kit";
+import { Attr, Tidal } from "tidal-kit";
 
 export async function run(wasm = new Uint8Array()) {
   const screen = await Tidal.create(16, 5, wasm);
@@ -129,6 +129,17 @@ export async function run(wasm = new Uint8Array()) {
   result.push(submission());
 
   result.push(...screen.graphemes(text));
+
+  editor.value = "OK\n下書";
+  editor.handle({ type: "key", code: "left", text: "", ctrl: false, shift: true, alt: false });
+  const system = screen.designSystem({
+    styles: { field: { bg: 0x335577, opacity: 128, add: Attr.underline } },
+  });
+  for (const disabled of [false, true, false]) {
+    editor.draw(screen, { x: 2, y: 1, width: 12, height: 3, focused: true, disabled, system });
+    result.push(screen.render().slice());
+    if (screen.render().length) throw new Error("Unchanged styled frame produced output");
+  }
   screen.destroy();
   return result;
 }

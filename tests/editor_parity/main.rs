@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, SubmissionState, TextArea, Theme,
-    Tidal, Wrap,
+    Attrs, Button, DesignPart, DesignState, DesignSystem, EditResult, Event, Key, Modifiers,
+    MouseKind, Rect, StylePatch, SubmissionState, TextArea, Theme, Tidal, Wrap,
 };
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -191,6 +191,28 @@ fn main() -> Result {
 
     for cluster in tidal_kit::graphemes(text)? {
         write!(out, "{cluster}\0")?;
+    }
+
+    draft.set("OK\n下書")?;
+    draft.handle(extend(Key::Left))?;
+    let sys = DesignSystem {
+        styles: &[(
+            DesignPart::Field,
+            StylePatch {
+                bg: Some(0x335577),
+                opacity: 128,
+                add: Attrs::UNDERLINE,
+                ..Default::default()
+            },
+        )],
+        ..Default::default()
+    };
+    let focus = DesignState::FOCUSED;
+    for state in [focus, focus | DesignState::DISABLED, focus] {
+        draft.draw_styled(&mut ui, full, state, &sys)?;
+        out.write_all(ui.render()?)?;
+        out.write_all(&[0])?;
+        assert!(ui.render()?.is_empty());
     }
     Ok(())
 }

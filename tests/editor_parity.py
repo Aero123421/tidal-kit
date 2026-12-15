@@ -9,7 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, SubmissionState, TextArea, Tidal, find, graphemes
+from tidal import (Attr, DesignSystem, Edit, KeyEvent, MouseEvent, PartPatch, PasteEvent, SubmissionState,
+                   TextArea, Tidal, find, graphemes)
 
 FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
           "previous match", "edit during save", "undo to saved", "word wrap", "visual up",
@@ -18,6 +19,7 @@ FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend b
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("submission", "state", "document", "snapshot", "ANSI")]
 RECORDS.extend(["reject", "move", "empty paste", "keep", "empty draft"])
 RECORDS.extend(["ASCII", "CRLF", "Unicode 17 emoji", "Indic conjunct"])
+RECORDS.extend(["styled selection", "disabled selection", "restored caret"])
 
 
 def python_client(library):
@@ -174,7 +176,19 @@ def python_client(library):
         for cluster in clusters:
             yield cluster.encode()
 
+        editor.text = "OK\n下書"
+        editor.handle(KeyEvent("left", shift=True))
+        system = DesignSystem(styles=(PartPatch("field", bg=0x335577, opacity=128, add=Attr.UNDERLINE),))
+        for disabled in (False, True, False):
+            editor.draw(screen, 2, 1, 12, 3, system=system, focused=True, disabled=disabled)
+            assert screen.text_cursor == (None if disabled else (4, 2))
+            assert screen.cell_at(2, 1).attrs & Attr.UNDERLINE
+            assert "下書" in screen.snapshot()
+            ansi = screen.render()
+            assert ansi and not screen.render()
+            yield ansi
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/editor_parity", python_client, RECORDS, cpp=True)
-    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, submissions, text, ANSI and graphemes")
+    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, submissions, text, ANSI, graphemes and styled selection")

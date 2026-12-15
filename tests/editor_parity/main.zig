@@ -135,4 +135,16 @@ pub fn main() !void {
         try out.print("{s}\x00", .{rest[0..len]});
         rest = rest[len..];
     }
+
+    try area.set("OK\n下書");
+    _ = try area.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = true } } });
+    const sys = t.design.System{ .styles = .{
+        .field = .{ .bg = 0x335577, .opacity = 128.0 / 255.0, .add = .{ .underline = true } },
+    } };
+    for ([_]bool{ false, true, false }) |disabled| {
+        area.drawStyled(renderer.canvas().view(full), &sys, .{ .focused = true, .disabled = disabled });
+        _ = try renderer.present(out);
+        try out.writeByte(0);
+        if ((try renderer.present(out)).bytes != 0) return error.UnexpectedRedraw;
+    }
 }

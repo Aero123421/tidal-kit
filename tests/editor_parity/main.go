@@ -188,4 +188,19 @@ func main() {
 		_, err := fmt.Printf("%s\x00", cluster)
 		check(err)
 	}
+
+	check(editor.Set("OK\n下書"))
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Left, Mods: ui.Shift}))
+	paper := ui.Color(0x335577)
+	sys := ui.DesignSystem{Styles: map[ui.DesignPart]ui.StylePatch{
+		ui.PartField: {BG: &paper, Opacity: 128, Add: ui.Underline},
+	}}
+	for _, state := range []ui.DesignState{ui.StateFocused, ui.StateFocused | ui.StateDisabled, ui.StateFocused} {
+		check(editor.DrawStyled(screen, ui.Rect{X: 2, Y: 1, Width: 12, Height: 3}, state, sys))
+		_, err := fmt.Printf("%s\x00", must(screen.Render()))
+		check(err)
+		if len(must(screen.Render())) != 0 {
+			panic("unchanged styled frame produced output")
+		}
+	}
 }
