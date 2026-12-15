@@ -326,6 +326,64 @@ export fn tidal_ansi_width(ptr: ?[*]const u8, len: u32, tab_stop: u32) u32 {
     return @intCast(ansi.width(bytes, @intCast(tab_stop)));
 }
 
+// This handle is independent of a screen. Copy only the first line. The
+// caller may immediately reuse the input buffer, including Wasm scratch.
+fn copyAnsiLine(bytes: []const u8, tab_stop: u8) !*ansi.IndexedLine {
+    const line = try allocator.create(ansi.IndexedLine);
+    errdefer allocator.destroy(line);
+    const text = try allocator.dupe(u8, bytes[0 .. std.mem.indexOfScalar(u8, bytes, '\n') orelse bytes.len]);
+    errdefer allocator.free(text);
+    line.* = try ansi.IndexedLine.init(allocator, text, tab_stop);
+    return line;
+}
+
+export fn tidal_ansi_index_create(ptr: ?[*]const u8, len: u32, tab_stop: u32) ?*ansi.IndexedLine {
+    const bytes = ansiBytes(ptr, len, tab_stop) orelse return null;
+    return copyAnsiLine(bytes, @intCast(tab_stop)) catch null;
+}
+
+export fn tidal_ansi_index_destroy(handle: ?*ansi.IndexedLine) void {
+    const line = handle orelse return;
+    const bytes = line.bytes;
+    line.deinit(allocator);
+    allocator.free(bytes);
+    allocator.destroy(line);
+}
+
+export fn tidal_ansi_index_width(handle: ?*const ansi.IndexedLine) u32 {
+    const line = handle orelse return failed;
+    return @intCast(line.columns);
+}
+
+export fn tidal_ansi_index_find(handle: ?*const ansi.IndexedLine, ptr: ?[*]const u8, len: u32, out: ?*[2]u32) u32 {
+    const line = handle orelse return failed;
+    const result = out orelse return failed;
+    if (len == 0) return 0;
+    if (len > ansi.Query.capacity) return failed;
+    const text = (ptr orelse return failed)[0..len];
+    const hit = (line.find(text) catch return failed) orelse return 0;
+    result.* = .{ @intCast(hit.start), @intCast(hit.end) };
+    return 1;
+}
+
+export fn tidal_ansi_index_draw(ctx: ?*Context, handle: ?*const ansi.IndexedLine, x: u32, y: u32, max_cells: u32, fg: u32, bg: u32, attrs: u32, scroll: u32, colors: u32, ellipsis: u32, highlight: ?*const [5]u32) u32 {
+    const surface = ctx orelse return failed;
+    const line = handle orelse return failed;
+    if (colors > 2 or ellipsis > 1) return failed;
+    const mark: ?ansi.Highlight = if (highlight) |h| blk: {
+        if (h[0] > h[1] or h[1] > line.columns) return failed;
+        break :blk .{ .start = h[0], .end = h[1], .style = style(h[2], h[3], h[4]) };
+    } else null;
+    return @intCast(line.draw(region(surface, x, y, max_cells, 1), .{
+        .style = style(fg, bg, attrs),
+        .scroll = scroll,
+        .tab_stop = line.tab_stop,
+        .colors = @enumFromInt(colors),
+        .ellipsis = ellipsis != 0,
+        .highlight = mark,
+    }));
+}
+
 export fn tidal_cell_at(handle: ?*Context, x: u32, y: u32, out: ?*[14]u32) u32 {
     const ctx = handle orelse return 0;
     const dst = out orelse return 0;
@@ -1791,6 +1849,66 @@ test "cell inspection expands all ten scalars and leaves output, cursor and imag
     try t.expect(q.active and q.used == 1);
     try t.expectEqual(1, tidal_cell_at(ctx, 1, 0, &cell));
     try t.expect(q.active and q.used == 1);
+}
+
+test "indexed ANSI owns only the first row and returns visible columns without changing the screen" {
+    const t = std.testing;
+    var bytes = "海\t\x1b]hidden\x07E\x1b[32mrr\x00or🌊\nignored".*;
+    const line = tidal_ansi_index_create(&bytes, bytes.len, 4).?;
+    defer tidal_ansi_index_destroy(line);
+    @memset(&bytes, 'X');
+    try t.expectEqual(11, tidal_ansi_index_width(line));
+    var hit: [2]u32 = .{ 999, 999 };
+    try t.expectEqual(1, tidal_ansi_index_find(line, "ERROR", 5, &hit));
+    try t.expectEqualDeep([2]u32{ 4, 9 }, hit);
+    for ([_][]const u8{ "hidden", "ignored", "" }) |q|
+        try t.expectEqual(0, tidal_ansi_index_find(line, q.ptr, @intCast(q.len), &hit));
+    try t.expectEqual(0, tidal_ansi_index_find(line, null, 0, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find(line, "\xff", 1, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find(line, "x", 513, &hit));
+    try t.expectEqual(failed, tidal_ansi_index_find(line, "E", 1, null));
+    try t.expectEqual(failed, tidal_ansi_index_find(line, null, 1, &hit));
+    try t.expectEqualDeep([2]u32{ 4, 9 }, hit);
+    const mark = hit ++ [3]u32{ 0x123456, 0x654321, 1 };
+    for ([_]u32{ 5, 8 }) |w| {
+        const ctx = tidal_create(w, 1).?;
+        defer tidal_destroy(ctx);
+        try t.expectEqual(w - 1, tidal_ansi_index_draw(ctx, line, 1, 0, 8, 1, 2, 0, 4, 0, 1, &mark));
+        const c = ctx.renderer.canvas();
+        try t.expectEqual(' ', c.get(0, 0).cp);
+        try t.expectEqual('E', c.get(1, 0).cp);
+        try t.expectEqual(0x123456, c.get(2, 0).style.fg);
+        try t.expectEqual(0x654321, c.get(2, 0).style.bg);
+        try t.expect(c.get(2, 0).style.attrs.bold);
+        if (w == 5) try t.expectEqual('…', c.get(4, 0).cp) else try t.expectEqual(0x1f30a, c.get(6, 0).cp);
+    }
+}
+
+test "indexed ANSI rejects bad arguments before writing, including empty and maximum sized input" {
+    const t = std.testing;
+    const ctx = tidal_create(4, 1).?;
+    defer tidal_destroy(ctx);
+    try t.expect(tidal_ansi_index_create(null, 1, 4) == null);
+    try t.expect(tidal_ansi_index_create("x", max_text + 1, 4) == null);
+    try t.expect(tidal_ansi_index_create("x", 1, 256) == null);
+    tidal_ansi_index_destroy(null);
+    try t.expectEqual(failed, tidal_ansi_index_width(null));
+    const blank = tidal_ansi_index_create(null, 0, 0).?;
+    defer tidal_ansi_index_destroy(blank);
+    try t.expectEqual(0, tidal_ansi_index_width(blank));
+    const msg = try t.allocator.alloc(u8, max_text);
+    defer t.allocator.free(msg);
+    @memset(msg, 'a');
+    const line = tidal_ansi_index_create(msg.ptr, max_text, 255).?;
+    defer tidal_ansi_index_destroy(line);
+    try t.expectEqual(max_text, tidal_ansi_index_width(line));
+    try t.expectEqual(failed, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, 0, 3, 0, null));
+    try t.expectEqual(failed, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, 0, 0, 2, null));
+    try t.expectEqual(failed, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, 0, 0, 0, &.{ 1, 0, 3, 4, 0 }));
+    try t.expectEqual(failed, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, 0, 0, 0, &.{ 0, max_text + 1, 3, 4, 0 }));
+    try t.expectEqual(0, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, failed, 0, 0, null));
+    try t.expectEqual(' ', ctx.renderer.canvas().get(0, 0).cp);
+    try t.expectEqual(2, tidal_ansi_index_draw(ctx, line, 0, 0, 4, 1, 2, 0, max_text - 2, 2, 0, null));
 }
 
 test "ANSI C and Wasm entry points validate bounds before writing" {

@@ -73,6 +73,29 @@ uint32_t tidal_ansi_line(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_ce
                          const char *bytes, uint32_t len, uint32_t fg, uint32_t bg,
                          uint32_t attrs, uint32_t scroll, uint32_t tab_stop, uint32_t colors);
 uint32_t tidal_ansi_width(const char *bytes, uint32_t len, uint32_t tab_stop);
+
+/* Repeated horizontal pans over the same immutable line. The index owns a
+ * copy through the first LF (excluded). No ctx is needed to create, measure
+ * or search it. Input limits and color policies match tidal_ansi_line.
+ * Creation returns NULL on invalid arguments or allocation failure. */
+typedef struct tidal_ansi_index tidal_ansi_index;
+tidal_ansi_index *tidal_ansi_index_create(const char *bytes, uint32_t len, uint32_t tab_stop);
+void tidal_ansi_index_destroy(tidal_ansi_index *line);
+uint32_t tidal_ansi_index_width(const tidal_ansi_index *line);
+/* First visible literal match, using Unicode simple case folding. A valid
+ * UTF-8 query is at most 512 bytes. Return 1 and fill [start, end) in
+ * display columns on a hit. Return 0 for a miss or empty query. Keep out
+ * untouched on a miss or error. out must address two uint32_t values. */
+uint32_t tidal_ansi_index_find(const tidal_ansi_index *line, const char *query,
+                              uint32_t len, uint32_t out[2]);
+/* Pass NULL or [start, end, fg, bg, attrs] to highlight source columns
+ * before scrolling. Require start <= end <= width. ellipsis is 0 or 1.
+ * Returns the number of cells drawn. As with width and find, invalid
+ * arguments return TIDAL_RENDER_ERROR. */
+uint32_t tidal_ansi_index_draw(tidal_ctx *ctx, const tidal_ansi_index *line,
+                              uint32_t x, uint32_t y, uint32_t max_cells,
+                              uint32_t fg, uint32_t bg, uint32_t attrs, uint32_t scroll,
+                              uint32_t colors, uint32_t ellipsis, const uint32_t highlight[5]);
 /* Literal search in host-owned bytes. The query must be valid UTF-8 and at
  * most 512 bytes. Unicode 17.0.0 simple folding, no normalization or expansion.
  * Malformed label bytes interrupt a match. Empty query matches every label.

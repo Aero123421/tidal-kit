@@ -1,6 +1,6 @@
 # C11 で端末アプリを作る
 
-[English](C.md) · [一覧とプレビュー](#一覧とプレビューを画面幅に合わせる) · [デザインシステム](DESIGN.ja.md#画面幅に合わせる)
+[English](C.md) · [一覧とプレビュー](#一覧とプレビューを画面幅に合わせる) · [デザインシステム](DESIGN.ja.md#画面幅に合わせる) · [ANSI ログ](#ansi-ログの検索結果を表示する)
 
 C コンパイラと対象環境に合う Tidal Kit SDK で[印刷キュー](../examples/queue.c)を試します。使うライブラリは `libtidal` だけです。任意で使えるヘッダー [tidal_app.h](../include/tidal_app.h) がイベントループ、端末の復元、リサイズを処理します。共有ライブラリにシンボルは追加しません。[tidal.h](../include/tidal.h) とライブラリは同じリリースのものを使います。古い ABI 1 のビルドにはフォーカス、ポーリング、画像、ピクセル単位のマウス入力に関する関数がない場合があります。
 
@@ -348,6 +348,42 @@ F1 Help  Esc Quit
 実際のアプリでは `options` をモデルに保持します。描画の合間に複数のキーが届くため、移動キーを受け取るたびに現在の大きさで計測し、`previous`、`next`、`page_up`、`page_down` のいずれかを `options.first` に代入します。領域がなくなったら位置を保持します。キー名は表示用の文字列なので、F1 や Esc の処理はアプリ側で行います。
 
 ここでは半角英数字と空白だけの 24 列 3 行が収まる固定長バッファーを使いました。任意の文字列では `preview.c` と同じように必要なバイト数を先に調べてください。`tidal_hint` の長さは UTF-8 のバイト数です。
+
+## ANSI ログの検索結果を表示する
+
+一度だけ描く場合は v2.0.0 でも使える `tidal_ansi_line` を呼びます。同じ行を何度も横スクロールする場合は、**現在のソースツリー**で索引を一度作ります。次のコードを UTF-8 で `log.c` に保存し、[プレビューの手順](#一覧とプレビューを画面幅に合わせる)の `preview` を `log` に置き換えて実行します。
+
+色の切り替えをまたいで検索できます。タブで 8 列目（0 始まり）まで進み、`海` は 2 セル使うため、一致範囲は表示列で `[8, 15)` です。開始列をスクロール量に指定し、強調表示には元の範囲を渡します。9 セルのスナップショットは `ERROR海 …` になります。
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+
+int main(void) {
+    const char raw[] = "build\t\x1b[31mER\x1b[0mROR海 queue stalled";
+    const char query[] = "error海";
+    tidal_ansi_index *line = tidal_ansi_index_create(raw, sizeof raw - 1, 4);
+    if (!line) return 1;
+    uint32_t hit[2];
+    if (tidal_ansi_index_find(line, query, sizeof query - 1, hit) != 1) {
+        tidal_ansi_index_destroy(line);
+        return 1;
+    }
+    const uint32_t mark[] = {hit[0], hit[1], 0x101820, 0xffd166, TIDAL_BOLD};
+    tidal_ctx *ui = tidal_create(9, 1);
+    int ok = ui && tidal_ansi_index_draw(ui, line, 0, 0, 9, 0xffffff, 0, 0,
+                                         hit[0], TIDAL_ANSI_FOREGROUND, 1, mark) == 9;
+    uint8_t screen[32];
+    uint32_t n = ok ? tidal_snapshot(ui, screen, sizeof screen) : 0;
+    if (ui) tidal_destroy(ui);
+    tidal_ansi_index_destroy(line);
+    return n && n <= sizeof screen && fwrite(screen, 1, n, stdout) == n ? 0 : 1;
+}
+```
+
+索引は最初の LF の直前までをコピーします。入力全体の上限は 1 MiB です。画面に表示される文字を対象に、UTF-8 で 512 バイト以内の文字列を検索します。一致しない場合や検索語が空の場合は 0 を返し、`hit` を変更しません。検索・幅の取得・描画の引数が無効な場合は `TIDAL_RENDER_ERROR` を返します。
+
+ビューアでは行が変わるまで索引を保持し、検索語が変わったら再検索します。横移動時はスクロール量だけを変更します。強調表示を外すときは `NULL` を渡します。[C の実行例](../tests/ansi_parity/main.c)ではセルの色を確かめ、長い行の末尾まで移動します。
 
 ## Ctrl+C をアプリで処理する
 

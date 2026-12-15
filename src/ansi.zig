@@ -6,6 +6,7 @@
 //! unterminated control string consumes the rest of the line. Invalid UTF-8
 //! follows Canvas.text's replacement policy, except for standalone C1 bytes.
 const std = @import("std");
+const ansi = @This();
 const core = @import("core.zig");
 const uni = @import("unicode.zig");
 
@@ -184,8 +185,14 @@ pub const IndexedLine = struct {
         var buf: [uni.max_glyph_bytes]u8 = undefined;
         var col: usize = 0;
         var last: usize = 0;
-        while (reader.next(&buf, .{ .style = initial, .tab_stop = tab_stop }, col, spacing)) |run| {
-            col +|= run.size;
+        const options = Options{ .style = initial, .tab_stop = tab_stop };
+        while (reader.rest.len != 0) {
+            // A control string can span megabytes before the next visible
+            // column. Save its end even when the column is still zero.
+            if (reader.rest[0] == '\t' or !reader.control(options)) {
+                const run = reader.next(&buf, options, col, spacing) orelse break;
+                col +|= run.size;
+            }
             const byte = text.len - reader.rest.len;
             if (byte - last >= spacing) {
                 points[used] = .{ .byte = byte, .column = col, .sgr = reader.style };
@@ -205,6 +212,14 @@ pub const IndexedLine = struct {
     pub fn deinit(self: *IndexedLine, allocator: std.mem.Allocator) void {
         allocator.free(self.points);
         self.* = undefined;
+    }
+
+    /// First nonempty highlight in display columns. A missing or empty
+    /// query has no highlight. Search scans visible text from the start.
+    pub fn find(self: *const IndexedLine, text: []const u8) error{ InvalidUtf8, QueryTooLong }!?Match {
+        if (text.len == 0) return null;
+        const query = try Query.init(text);
+        return ansi.find(self.bytes, &query, self.tab_stop);
     }
 
     fn seek(self: *const IndexedLine, column: usize) Point {
@@ -681,6 +696,15 @@ test "indexed ANSI handles controls, short storage, empty and arbitrary input" {
         try t.expectEqual(width(short, 4), index.columns);
         try expectIndexed(&index, .{}, 4);
     }
+    const prefix = "\x1b[32m\x1b]0;" ++ "a" ** 12500 ++ "\x07";
+    var tagged = try IndexedLine.init(t.allocator, prefix ++ "Sea東京", 4);
+    defer tagged.deinit(t.allocator);
+    try t.expectEqual(prefix.len, tagged.seek(0).byte);
+    try expectIndexed(&tagged, .{ .colors = .foreground }, 5);
+    try t.expectEqualDeep(@as(?Match, .{ .start = 2, .end = 7 }), try tagged.find("A東京"));
+    try t.expect(try tagged.find("") == null);
+    try t.expectError(error.InvalidUtf8, tagged.find("\xff"));
+    try t.expectError(error.QueryTooLong, tagged.find("a" ** (Query.capacity + 1)));
     var prng = std.Random.DefaultPrng.init(0x782719);
     const r = prng.random();
     var buf: [12000]u8 = undefined;

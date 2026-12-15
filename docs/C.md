@@ -1,6 +1,6 @@
 # Write a terminal app in C11
 
-[日本語](C.ja.md) · [List and preview](#fit-a-list-and-preview-to-the-screen) · [Design system](DESIGN.md#fit-the-available-columns)
+[日本語](C.ja.md) · [List and preview](#fit-a-list-and-preview-to-the-screen) · [Design system](DESIGN.md#fit-the-available-columns) · [ANSI logs](#find-and-reveal-a-match-in-an-ansi-log)
 
 Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling, image or pixel mouse functions.
 
@@ -357,6 +357,42 @@ F1 Help  Esc Quit
 In a live app, keep `options` in the model. On each navigation key, measure again at the current size before assigning `previous`, `next`, `page_up` or `page_down` to `options.first`. Two keys may arrive between draws. Preserve the position when the pane has no space. The key labels are display text. Route F1 and Esc in your own handler.
 
 The fixed snapshot buffer here fits three rows of 24 ASCII cells. For arbitrary labels, query the byte count first as in `preview.c`. Lengths in `tidal_hint` count UTF-8 bytes.
+
+## Find and reveal a match in an ANSI log
+
+For a single draw, use `tidal_ansi_line` (also in v2.0.0). For repeated horizontal scrolling, build an index once with the **current checkout**. Save this as UTF-8 in `log.c` and use the [preview commands](#fit-a-list-and-preview-to-the-screen) with `log` in place of `preview`.
+
+The query matches across color changes. The tab advances to column 8, and `海` spans two cells, so the match covers display columns `[8, 15)`. Pass the start as the scroll offset and the original range as the highlight. The nine-cell snapshot reads `ERROR海 …`.
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+
+int main(void) {
+    const char raw[] = "build\t\x1b[31mER\x1b[0mROR海 queue stalled";
+    const char query[] = "error海";
+    tidal_ansi_index *line = tidal_ansi_index_create(raw, sizeof raw - 1, 4);
+    if (!line) return 1;
+    uint32_t hit[2];
+    if (tidal_ansi_index_find(line, query, sizeof query - 1, hit) != 1) {
+        tidal_ansi_index_destroy(line);
+        return 1;
+    }
+    const uint32_t mark[] = {hit[0], hit[1], 0x101820, 0xffd166, TIDAL_BOLD};
+    tidal_ctx *ui = tidal_create(9, 1);
+    int ok = ui && tidal_ansi_index_draw(ui, line, 0, 0, 9, 0xffffff, 0, 0,
+                                         hit[0], TIDAL_ANSI_FOREGROUND, 1, mark) == 9;
+    uint8_t screen[32];
+    uint32_t n = ok ? tidal_snapshot(ui, screen, sizeof screen) : 0;
+    if (ui) tidal_destroy(ui);
+    tidal_ansi_index_destroy(line);
+    return n && n <= sizeof screen && fwrite(screen, 1, n, stdout) == n ? 0 : 1;
+}
+```
+
+The index copies bytes up to the first LF. The entire input must fit in 1 MiB. Search visible text with a UTF-8 query of at most 512 bytes. A miss or empty query returns 0 and leaves `hit` unchanged. Invalid arguments to find, width or draw return `TIDAL_RENDER_ERROR`.
+
+In a viewer, keep the index until the line changes. Search again when the query changes. To pan, change just the scroll offset. Pass `NULL` for no highlight. The [C client](../tests/ansi_parity/main.c) checks cell styles and pans to the end of a long line.
 
 ## Let the app handle Ctrl+C
 
