@@ -67,7 +67,9 @@ At 64 columns the ticket sits beside the list. Try `./queue --snapshot 32 12` to
 
 For a shared library on Linux, replace the archive with `-L"$sdk/lib" -ltidal` and run `LD_LIBRARY_PATH="$sdk/lib" ./queue`. On macOS use `DYLD_LIBRARY_PATH`. The header accepts both C11 and C++11 callers. The example source uses C11 syntax.
 
-If your Linux application calls math functions, put `-lm` before `-ltidal` and `-ltidal_pixels`. This selects the system math library, including its `errno` behavior. The source build keeps weak runtime symbols that some v2.0.0 binaries already import. Only the `tidal_*` functions in the installed headers are part of the C API.
+**Linux and libm.** With the shared libraries built from this checkout, put `-lm` before `-ltidal` and `-ltidal_pixels` if you need the system math library’s behavior, including `errno`. The build still provides weak runtime symbols used by older binaries. The public C API consists of the `tidal_*` functions in the installed headers.
+
+If you use the **published v2.0.0 SDK** with libm, choose the SDK’s static archives. On x86-64 with glibc 2.41 we reproduced a crash before `main` when the loader brought in libm before either v2.0.0 shared library. The current checkout [tests both link orders](../tests/compat_math.c).
 
 ## Start with two callbacks
 
