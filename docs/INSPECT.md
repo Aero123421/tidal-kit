@@ -23,12 +23,13 @@ With the full SDK, use `sh demo.sh inspect before.png after.png` or call the bin
 | Highlight changes | **D** | Select Changes in the toolbar. |
 | Compare one spot | **A** for Before, **B** for After. **Space** toggles. | Select either tab, then click a pixel. |
 | Inspect a source coordinate | **Arrows** outside Wipe. **Shift** moves ten pixels. | Drag to pan outside Wipe. |
+| Adjust the threshold in a source build | `,` and `.` change it by 1. `<` and `>` change it by 10. | |
 | Find the next or previous changed block | **]** or **[** | |
 | Zoom, then return to fit | **+**, **−**, **0** or **Home** | Scroll at the point of interest. Double-click to zoom to 2× or return to fit. |
 | Show shortcuts | **?**, then **Esc** to dismiss | Click **? Help**, then **Esc Close**. |
 | Quit | **q**, or **Esc** outside help | Click **q Quit**. |
 
-The [bottom row](HINT_BARS.md) in the source build accepts clicks on **d Changes** or **w Wipe**, **Space A/B**, Help and Quit when visible. Press and release on the same command to run it. Drag off to cancel. Arrows, brackets and zoom pairs show key bindings only.
+The [bottom row](HINT_BARS.md) in the source build accepts clicks on **d Changes** or **w Wipe**, **Space A/B**, Help and Quit when visible. Press and release on the same command to run it. Drag off to cancel. The arrow, jump, zoom and threshold pairs are keyboard hints.
 
 Try the [57-column view](inspect-narrow.png) in Kitty. Point at **Pine Hill** and scroll up one step to read its elevation (386 m). Press **0** to fit the map again. Zoom still works when its hint is hidden. **?** lists every shortcut.
 
@@ -39,6 +40,18 @@ The readout shows zero-based source coordinates, the two RGB values and the larg
 The jump keys take you to one changed pixel per 32 × 32 block in reading order, then wrap. A moved line can cross several blocks. Use **D** to see its full shape. The mask uses yellow for changed colors, coral for a pixel only in A and turquoise for a pixel only in B.
 
 Press **H** or **?** for [keyboard help](inspect-help.png). Letter shortcuts accept either case. On a small screen, scroll the list with **↑** and **↓**, Page Up and Page Down, or the wheel. Press **Esc** to return to the same view. The panel uses text cells over the map. [Image panes](PANES.md#text-over-an-image) keep the visible parts sharp on compatible terminals.
+
+### Choose a threshold at a fixed point
+
+In a source build, open the map at the boundary between two results.
+
+```sh
+zig build inspect -Doptimize=ReleaseSafe -- --threshold 121
+```
+
+At **640, 161**, the largest channel difference is **122**. Press `.` once. The changed count falls from **5,362** to **4,989**. The two colors at the cursor stay the same. A pixel counts only when its difference is *greater than* the threshold, or when only one image has a pixel there. Press `,` to reverse the change. The cursor, zoom, divider and mode stay put. Use `[` or `]` to jump when you are ready.
+
+The title shows the current threshold, abbreviated **T** in a narrow pane. Open **?** for the exact `--check --threshold N` options to use in CI. When the inputs have the same name, such as `before/home.png` and `after/home.png`, the title uses the nearest differing parent names. If the two labels cannot be distinguished in the available space, open the guide to read both in full.
 
 ## Use the result in CI
 
@@ -83,11 +96,20 @@ test "tolerate a two-level blue difference" {
     const stats = pair.measure(2);
     try std.testing.expectEqual(1, stats.changed);
     try std.testing.expectEqual(3, stats.max_delta);
-    try std.testing.expect(pair.measure(3).bounds == null);
+    // A slider or keyboard shortcut can reuse the same scan.
+    var thresholds = try ui.compare.Thresholds.init(std.testing.allocator, pair);
+    defer thresholds.deinit();
+    const first = thresholds.index(2);
+    const second = thresholds.index(3);
+    try std.testing.expectEqualDeep(stats, first.stats);
+    try std.testing.expect(second.stats.bounds == null);
+    try std.testing.expect(second.next(null, false) == null);
 }
 ```
 
-`Pair.measure` borrows the RGB bytes and allocates nothing. For an interactive viewer, keep the inputs unchanged and build `ui.compare.Index.init(pair, threshold)` once. It uses 8 KiB of change flags. Pass a `ui.image.Viewport` and a separate RGB surface to `ui.compare.paint`. A reduced difference view projects isolated changes back onto the preview so that a single changed pixel still has a mark. Color reduction and the final terminal output can make that mark subtle. The JSON and original-size mask remain authoritative.
+`Pair.measure` borrows the RGB bytes and allocates nothing. If the threshold is fixed, `ui.compare.Index.init(pair, threshold)` builds an index with 8 KiB of change flags. For interactive adjustments, `ui.compare.Thresholds` makes a single pass over the inputs. It allocates 3 KiB plus two bytes per 32 × 32 block in the bounding image, up to 131 KiB. Each `index` call visits the blocks without allocating or reading source pixels. Keep both RGB buffers unchanged while using the cache or a returned index. An index may outlive the cache.
+
+Pass a `ui.image.Viewport` and a separate RGB surface to `ui.compare.paint`. A reduced difference view projects isolated changes back onto the preview so that a single changed pixel still has a mark. Color reduction and the final terminal output can make that mark subtle. The JSON and original-size mask remain authoritative.
 
 ## Limits
 

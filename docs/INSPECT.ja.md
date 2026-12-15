@@ -23,12 +23,13 @@ zig build inspect -Doptimize=ReleaseSafe -- before.png after.png
 | 差分を強調する | **D** | 上部の Changes を選択 |
 | 片方を表示する | **A** で変更前、**B** で変更後。**Space** で切り替え | Before または After を選択 |
 | 座標と色を調べる | Wipe 以外で矢印キー。**Shift** 併用で 10 ピクセルずつ移動 | 画像内をクリック。ドラッグで表示範囲を移動 |
+| 閾値を変える（ソース版） | `,` と `.` で 1 ずつ、`<` と `>` で 10 ずつ下げる・上げる | |
 | 次または前の変更箇所へ移る | **]** または **[** | |
 | 拡大・縮小して全体に戻る | **+**、**-**。**0** または **Home** で全体表示 | ホイールで拡大・縮小。ダブルクリックで 2 倍に拡大し、もう一度ダブルクリックすると全体表示に戻る |
 | キー操作を見る | **?** で開き **Esc** で閉じる | **? Help** で開き **Esc Close** で閉じる |
 | 終了する | **q**、ヘルプを閉じているときは **Esc** も可 | **q Quit** をクリック |
 
-ソース版の[最下段](HINT_BARS.ja.md)でクリックできるのは、表示中の **d Changes** または **w Wipe**、**Space A/B**、Help、Quit です。同じ項目の上で押して離すと実行し、外にずらして離すと取り消せます。矢印、角括弧、拡大縮小の組は操作の案内です。
+ソース版の[最下段](HINT_BARS.ja.md)でクリックできるのは、表示中の **d Changes** または **w Wipe**、**Space A/B**、Help、Quit です。同じ項目の上で押して離すと実行し、外にずらして離すと取り消せます。矢印、角括弧、拡大縮小、閾値のキーの組は操作の案内です。
 
 Kitty で[幅を 57 列に縮めて](inspect-narrow.png)、**Pine Hill** にポインターを合わせ、ホイールを上に 1 目盛り回してみてください。標高の 386 m が拡大されます。**0** で全体表示に戻ります。下段にズームの案内が収まらなくても操作は有効です。**?** でキーの一覧を開けます。
 
@@ -39,6 +40,18 @@ Kitty で[幅を 57 列に縮めて](inspect-narrow.png)、**Pine Hill** にポ�
 ジャンプキーは 32 × 32 ピクセルごとに代表の変更点を 1 つ選び、左上から行順に巡回します。1 本の線が複数の区画をまたぐ場合は **D** で全体を確認できます。色が変わった点は黄色、変更前だけに存在する点は赤みのあるオレンジ、変更後だけに存在する点は青緑で示します。
 
 **H** または **?** で[操作一覧](inspect-help.png)を開きます。英字のショートカットは大文字でも小文字でも使えます。小さな端末では **↑** と **↓**、Page Up / Page Down、ホイールで一覧をスクロールし、**Esc** で元の表示に戻ります。操作一覧は文字セルで描き、対応端末では[画像の見えている部分](PANES.ja.md#画像に文字を重ねる)を元の解像度で残します。
+
+### 同じ地点を見ながら閾値を決める
+
+ソース版で、判定が切り替わる直前の状態から地図を開いてみます。
+
+```sh
+zig build inspect -Doptimize=ReleaseSafe -- --threshold 121
+```
+
+座標 **640, 161** の色差は **122** です。`.` を一度押すと、変更件数が **5,362** から **4,989** に減ります。カーソル位置の 2 色は変わりません。色差が閾値を**超える**とき、または片方にしか画素がないときに変更として数えるためです。`,` で元の基準に戻せます。閾値を変えても座標、倍率、境界、表示モードはそのままです。次の変更点を探すときに `[` または `]` を押します。
+
+現在の閾値は最上段に表示され、幅が狭いときは **T** に省略されます。**?** で CI 用の `--check --threshold N` を現在値入りで確認できます。`before/home.png` と `after/home.png` のようにファイル名が同じ場合は、一番近い、名前の異なる親フォルダーを使って A と B を区別します。見出しに両方の名前が収まらないときは、ヘルプで省略前の名前を確認できます。
 
 ## CI で判定する
 
@@ -71,7 +84,34 @@ zig-out/bin/inspect --snapshot --mono --width 60 --height 14 before.png after.pn
 
 ## アプリに組み込む
 
-[Zig の最小テスト](INSPECT.md#embed-the-comparison)で使っている `ui.compare.Pair.measure` は 2 枚の RGB データを参照します。追加のメモリ確保はありません。対話アプリでは画像データを保持して `ui.compare.Index.init(pair, threshold)` を一度呼びます。変更箇所の記録には 8 KiB を使います。`ui.image.Viewport` と出力先の RGB バッファを用意して `ui.compare.paint` に渡します。
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+test "tolerate a two-level blue difference" {
+    const pair = ui.compare.Pair{
+        .before = try ui.image.Image.init(1, 1, &.{ 0, 0, 0 }),
+        .after = try ui.image.Image.init(1, 1, &.{ 0, 0, 3 }),
+    };
+    const stats = pair.measure(2);
+    try std.testing.expectEqual(1, stats.changed);
+    try std.testing.expectEqual(3, stats.max_delta);
+    // A slider or keyboard shortcut can reuse the same scan.
+    var thresholds = try ui.compare.Thresholds.init(std.testing.allocator, pair);
+    defer thresholds.deinit();
+    const first = thresholds.index(2);
+    const second = thresholds.index(3);
+    try std.testing.expectEqualDeep(stats, first.stats);
+    try std.testing.expect(second.stats.bounds == null);
+    try std.testing.expect(second.next(null, false) == null);
+}
+```
+
+`ui.compare.Pair.measure` は 2 枚の RGB データを参照し、追加メモリを確保しません。閾値を固定して使う場合は `ui.compare.Index.init(pair, threshold)` が 8 KiB のフラグで変更箇所を記録します。
+
+閾値を対話的に変える場合は `ui.compare.Thresholds` で元画像を一度だけ読み取ります。確保するメモリは 3 KiB と、2 枚を囲む領域の 32 × 32 ブロックあたり 2 バイトで、最大 131 KiB です。`index` はこのブロックを調べるだけで、追加のメモリ確保や元の画素の読み直しはありません。返されたインデックスはキャッシュを解放した後も使えます。両方を使い終わるまで元の RGB データを変更・解放しないでください。
+
+描画には `ui.image.Viewport` と出力先の RGB バッファを用意して `ui.compare.paint` に渡します。
 
 差分モードでは縮小時に 1 ピクセルだけの変更も表示範囲に投影します。減色やフォントによっては見えにくいので、判定には JSON か元の解像度の差分画像を使います。
 
