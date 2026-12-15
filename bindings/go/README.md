@@ -1729,6 +1729,41 @@ for selected rows. A reset restores the base style.
   half of a wide glyph becomes a styled space. Clear stale rows before
   drawing shorter lines. Each call starts with the supplied style.
 
+### Pan to a match in a long log line
+
+With the matching native build from this checkout, prepare an immutable
+line once. Keep it across frames and reuse the match until the query changes.
+This example draws the start and the match on two rows of a 5 × 2 surface.
+The tab puts 東京 at columns 4 through 7. The two rows read `ok  …` and `東京…`.
+
+```go
+func showLogMatch(s *tidal.Surface) error {
+    line, err := tidal.NewIndexedANSILine("ok\t東\x1b[31m京\x1b[0mOK", 4)
+    if err != nil { return err }
+    defer line.Close()
+
+    opts := tidal.IndexedANSIOptions{
+        Style: tidal.Style{FG: 0xe6edf3, BG: 0x101820},
+        Colors: tidal.ANSIPlain, Ellipsis: true,
+    }
+    if _, err := s.IndexedANSILine(0, 0, 5, line, opts); err != nil { return err }
+    start, end, ok, err := line.Find("東京")
+    if err != nil || !ok { return err }
+    opts.Scroll = start
+    opts.Highlight = &tidal.ANSIHighlight{Start: start, End: end}
+    _, err = s.IndexedANSILine(0, 1, 5, line, opts)
+    return err
+}
+```
+
+`Width` and `Find` work without a surface. The index copies the bytes before
+the first LF. The full input must fit 1 MiB. `Find` accepts up to 512 UTF-8
+bytes, folds case, skips hidden links and matches across style changes.
+An empty query returns no match. Keep the half-open display columns as
+returned when you change `Scroll`. Set `ANSIHighlight.Style` to override the
+default swapped base colors. A clipped `Canvas` supports the same call.
+Close the index once when discarding the line. Copies share its lifetime.
+
 ### Check a caret without taking a snapshot
 
 On a `Surface` or `TestScreen`, call `cell, ok, err := s.CellAt(x, y)`.

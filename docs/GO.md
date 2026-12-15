@@ -232,6 +232,32 @@ func main() {
 
 [ANSI 付きのログを 1 行表示する例](../bindings/go/README.md#display-a-log-line-and-inspect-cells) では、`ANSILine` で描画し、`tidal.ANSIWidth` でスクロール前の幅を測ります。リンク先や端末操作の制御列は破棄されますが、色の指定で文字を隠せます。信頼できない入力には `tidal.ANSIPlain` と読みやすい配色を指定してください。
 
+### 長いログで検索位置に横スクロールする
+
+このチェックアウトのバインディングと同じ版のネイティブライブラリを使います。行ごとに `NewIndexedANSILine` で一度だけ準備し、検索語が変わったときに `Find` を呼びます。次の例は 5 列 2 行の画面に、行頭の `ok  …` と検索位置の `東京…` を並べます。色の指定をまたぐ語も見つかります。
+
+```go
+func showLogMatch(s *tidal.Surface) error {
+    line, err := tidal.NewIndexedANSILine("ok\t東\x1b[31m京\x1b[0mOK", 4)
+    if err != nil { return err }
+    defer line.Close()
+
+    opts := tidal.IndexedANSIOptions{
+        Style: tidal.Style{FG: 0xe6edf3, BG: 0x101820},
+        Colors: tidal.ANSIPlain, Ellipsis: true,
+    }
+    if _, err := s.IndexedANSILine(0, 0, 5, line, opts); err != nil { return err }
+    start, end, ok, err := line.Find("東京")
+    if err != nil || !ok { return err }
+    opts.Scroll = start
+    opts.Highlight = &tidal.ANSIHighlight{Start: start, End: end}
+    _, err = s.IndexedANSILine(0, 1, 5, line, opts)
+    return err
+}
+```
+
+入力は改行以降を含めて 1 MiB までです。対象は最初の LF の直前までで、`Width()` は横スクロール前の表示幅を返します。検索語は UTF-8 で 512 バイトまでです。空なら一致しません。`Find` が返す範囲は 0 始まりで、末尾を含みません。この例では `[4, 8)` です。`Scroll` を変えても同じ範囲で強調できます。`ANSIHighlight.Style` を省略すると基本の前景色と背景色を入れ替えます。行を破棄するときに `Close` を呼びます。
+
 ## 画面が狭くても再試行と終了を残す
 
 **このチェックアウトで使える例です。** v2.0.0 の配布物には、この例のペイン分割とショートカットバーの API は含まれません。Zig 0.14.1 と Python 3.9 以上を使い、リポジトリのルートで実行します。
