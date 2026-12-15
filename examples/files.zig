@@ -185,12 +185,26 @@ pub const Model = struct {
         self.footer.invalidate();
     }
 
+    fn listingChanged(self: *Model, previous: ?src.Entry) void {
+        // A reload can reorder rows even if it preserves the selected path.
+        // Retire pointer targets but keep page heights for keyboard navigation.
+        self.list.w = 0;
+        self.pane.w = 0;
+        const current = self.selected() orelse return;
+        if (previous) |old| {
+            if (old.kind == current.kind and std.mem.eql(u8, old.name, current.name)) return;
+        }
+        // Never apply buffered Enter to a fallback row or a new directory.
+        self.resuming = true;
+    }
+
     // Keep both the old listing and the original name alive until the new
     // directory has opened successfully and selection has been restored.
     fn change(self: *Model, dest: Text, keep: ?Text, refresh: bool) !void {
         var next = try src.Directory.openAbsolute(self.a, dest);
         errdefer next.deinit();
         const display = try src.sanitize(self.a, next.path);
+        const selected_before = if (refresh) self.selected() else null;
         var previous = self.dir;
         defer previous.deinit();
         self.dir = next;
@@ -202,6 +216,7 @@ pub const Model = struct {
             self.query.clear();
         }
         self.rebuild(keep);
+        self.listingChanged(selected_before);
     }
 
     fn load(self: *Model, e: src.Entry) !src.Preview {
@@ -282,8 +297,10 @@ pub const Model = struct {
             },
             .refresh => try self.change(self.dir.path, current, true),
             .hidden => {
+                const selected_before = self.selected();
                 self.hidden = !self.hidden;
                 self.rebuild(current);
+                self.listingChanged(selected_before);
             },
             .filter => self.editing = true,
             .tab => if (self.count > 0) {
@@ -527,7 +544,9 @@ pub const Model = struct {
         self.height = c.h;
         self.width = c.w;
         view.draw(self, c, focused);
-        if (!self.help and focused and c.w > 0 and c.h > 0) self.resuming = false;
+        if (self.resuming and !self.help and focused and c.w > 0 and c.h > 0) {
+            self.resuming = if (self.selected()) |e| !view.canIdentify(self, e.display) else false;
+        }
     }
 };
 
@@ -618,7 +637,8 @@ test "Files keeps list and preview navigation separate through resize, refresh a
     var s = try ui.testing.init(t.allocator, &m, 96, 8, .{});
     defer s.deinit();
     _ = s.step(0);
-    s.feed("\x1b[B\r");
+    s.feed("\x1b[B\r\r");
+    try t.expect(m.chosen == null);
     _ = s.step(0);
     try t.expectEqualStrings("海辺.txt", m.selected().?.name);
     s.feed("\t\x1b[B\x1b[C");
@@ -640,6 +660,45 @@ test "Files keeps list and preview navigation separate through resize, refresh a
     _ = s.step(0);
     try t.expectEqualStrings("a", m.selected().?.name);
     try t.expectEqual(@as(usize, 1), m.count);
+}
+
+test "Files waits for the new selection after a reload or hiding the current row" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "b", .data = "" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 96, 8, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    try s.expectContains("Enter Choose");
+    try tmp.dir.writeFile(.{ .sub_path = "a", .data = "" });
+    s.feed("\x12");
+    s.click(2, 1);
+    try t.expectEqualStrings("b", m.selected().?.name);
+    _ = s.step(0);
+    s.click(2, 1);
+    _ = s.step(0);
+    try t.expectEqualStrings("a", m.selected().?.name);
+
+    try tmp.dir.deleteFile("a");
+    s.feed("\x1b[<0;3;8M\x12\x1b[<0;3;8m\r");
+    try t.expect(m.chosen == null and m.resuming);
+    _ = s.step(0);
+    try tmp.dir.writeFile(.{ .sub_path = ".hidden", .data = "" });
+    s.feed("\x12.");
+    _ = s.step(0);
+    _ = s.press(.home);
+    _ = s.step(0);
+    try t.expectEqualStrings(".hidden", m.selected().?.name);
+    s.feed(".\r");
+    try t.expect(m.chosen == null);
+    _ = s.step(0);
+    s.click(2, 7);
+    try t.expect(std.mem.endsWith(u8, m.chosen.?, "b"));
 }
 
 test "Files isolates paste, clears stale contents and paints every small layout" {
@@ -792,6 +851,10 @@ test "a one-row preview, a clipping mark or a stale entry cannot confirm a choic
     try t.expect(m.chosen == null and m.notice != null);
     try t.expectEqualStrings(base, m.dir.path);
     s.feed("\x12\r");
+    _ = s.step(0);
+    try t.expectEqualStrings(base, m.dir.path);
+    try t.expectEqual(.directory, m.selected().?.kind);
+    _ = s.press(.enter);
     _ = s.step(0);
     try t.expectEqualStrings("cat.txt", path.basename(m.dir.path));
 }

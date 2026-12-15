@@ -235,6 +235,26 @@ class Selection(Pipeline):
         self.command(b"\x12", "changed/")
         self.select_path(b"q")
 
+    def test_reload_waits_for_replacement_to_be_shown(self):
+        old = self.cwd / "old.log"
+        old.touch()
+        self.launch()
+        self.expect("old.log")
+        old.unlink()
+        replacement = self.cwd / "replacement.log"
+        replacement.touch()
+        self.command(b"\x12\r", "replacement.log")
+        self.select_path(b"\r", replacement)
+
+    def test_reload_preserves_same_path_after_reordering(self):
+        picked = self.cwd / "picked.log"
+        picked.touch()
+        self.launch()
+        self.expect("picked.log")
+        picked.write_text("new content")
+        (self.cwd / "another.log").touch()
+        self.select_path(b"\x12\r", picked)
+
     def test_exact_path_from_filter_and_ambiguous_labels(self):
         (self.cwd / "ab?cd").touch()
         picked = self.cwd / "ab\ncd"
