@@ -256,3 +256,55 @@ func TestVirtualListActivationAfterReorder(t *testing.T) {
 		t.Fatal("stale press on a blank row did not block activation")
 	}
 }
+
+func TestVirtualListSurfaceLifetime(t *testing.T) {
+	s := surface(t)
+	l := NewVirtualList(5)
+	row := func(*Surface, Rect, int, bool) error { return nil }
+	for _, change := range []func(){
+		func() { check(t, s.Resize(5, 2)); check(t, s.Resize(40, 8)) },
+		func() { check(t, s.Close()) },
+	} {
+		check(t, l.Draw(s, s.Area(), row))
+		change()
+		if i, ok := l.ActivationIndex(); ok {
+			t.Fatalf("stale activation %d", i)
+		}
+		if l.Handle(Event{Kind: Mouse, Button: MouseLeft, Y: 1}) {
+			t.Fatal("stale click")
+		}
+	}
+}
+
+func TestVirtualListCallbackMutation(t *testing.T) {
+	s := surface(t)
+	l := NewVirtualList(5)
+	for _, change := range []func(){
+		func() { l.Select(4) },
+		func() { l.Select(4); l.Select(0) },
+		func() {
+			if err := l.Draw(s, s.Area(), nil); err != ErrListStale {
+				t.Fatal(err)
+			}
+		},
+		func() { l.SetLen(5) },
+		func() { l.SetLen(0) },
+		func() { check(t, s.Resize(10, 4)); check(t, s.Resize(40, 8)) },
+		func() { check(t, s.Close()) },
+	} {
+		l.SetLen(5)
+		l.Select(0)
+		calls := 0
+		err := l.Draw(s, Rect{Width: 10, Height: 2}, func(*Surface, Rect, int, bool) error {
+			calls++
+			change()
+			return nil
+		})
+		if err != ErrListStale || calls != 1 {
+			t.Fatal("continued after callback mutation", calls, err)
+		}
+		if i, ok := l.ActivationIndex(); ok || l.Handle(Event{Kind: Mouse, Button: MouseLeft, Y: 1}) {
+			t.Fatal("stale frame", i, ok)
+		}
+	}
+}

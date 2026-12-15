@@ -591,6 +591,8 @@ pub struct Tidal {
     width: u32,
     height: u32,
     revision: usize,
+    // Created lazily for lists. A weak reference never keeps the grid alive.
+    list_surface: Option<std::sync::Arc<()>>,
     mode: Mode,
     manual_clock: Option<testing::ManualClock>,
     _single_owner: PhantomData<Rc<()>>,
@@ -622,6 +624,7 @@ impl Tidal {
             width,
             height,
             revision: Self::next_revision(),
+            list_surface: None,
             mode: Mode::Rgb,
             manual_clock: None,
             _single_owner: PhantomData,
@@ -648,6 +651,7 @@ impl Tidal {
         self.width = width;
         self.height = height;
         self.revision = Self::next_revision();
+        self.list_surface = None;
         Ok(())
     }
     /// Current output mode for [ink] and [contrast_ratio]. A new surface

@@ -2,13 +2,18 @@
 
 package tidal
 
+import "errors"
+
+// ErrListStale reports a list or viewport change during a row callback.
+var ErrListStale = errors.New("tidal: virtual list changed during draw")
+
 // VirtualList tracks a single selection in a collection with one cell row per
 // item. It stores no items. The zero value is empty. Use it on one goroutine.
 type VirtualList struct {
-	length, selected, offset int
-	area                     Rect
-	paintedStart, paintedEnd int
-	stale, canActivate       bool
+	length, selected, offset    int
+	viewport                    Canvas
+	paintedStart, paintedEnd    int
+	stale, canActivate, drawing bool
 }
 
 // NewVirtualList selects the first item if length is positive.
@@ -41,12 +46,13 @@ func (l *VirtualList) Selected() (index int, ok bool) {
 }
 
 // ActivationIndex reports the current selection for Enter or another action.
-// It requires a successful Draw with a nonempty viewport. Keyboard changes
-// can take effect before the next frame. After SetLen, a left press in the
-// stale viewport blocks activation until a successful redraw. Pass an empty
+// It requires a successful Draw with a nonempty viewport that has not
+// been resized or closed. Keyboard changes can take effect before the
+// next frame. After SetLen, a left press in the stale viewport blocks
+// activation until a successful redraw. Pass an empty
 // area to Draw when hiding the list. Validate any query separately.
 func (l *VirtualList) ActivationIndex() (index int, ok bool) {
-	if !l.canActivate {
+	if !l.canActivate || l.height() == 0 {
 		return 0, false
 	}
 	return l.Selected()
@@ -64,16 +70,20 @@ func (l *VirtualList) Select(index int) bool {
 		index = l.length - 1
 	}
 	changed := index != l.selected
+	if changed && l.drawing {
+		l.stale = true
+	}
 	l.selected = index
 	l.reveal()
 	return changed
 }
 
 func (l *VirtualList) height() int {
-	if l.area.Width == 0 {
+	r := l.viewport.Bounds()
+	if r.Width == 0 {
 		return 0
 	}
-	return l.area.Height
+	return r.Height
 }
 
 func (l *VirtualList) reveal() {
@@ -148,7 +158,7 @@ func (l *VirtualList) Handle(e Event) bool {
 			return l.move(page)
 		}
 	case Mouse:
-		r := l.area
+		r := l.viewport.Bounds()
 		if e.Action != Press || e.X < r.X || e.X >= r.X+r.Width || e.Y < r.Y || e.Y >= r.Y+r.Height {
 			return false
 		}
@@ -182,29 +192,40 @@ func (l *VirtualList) Handle(e Event) bool {
 // index order for visible items only. It stops at the first callback error.
 // Clear the background before drawing. Paint within each supplied rectangle
 // and do not mutate the list or resize the surface from the callback.
+// Changing the selection, calling SetLen, nesting Draw or invalidating the
+// viewport during painting aborts the frame with ErrListStale. Redraw
+// after a resize to restore pointer input and activation.
 func (l *VirtualList) Draw(s *Surface, area Rect, row func(*Surface, Rect, int, bool) error) error {
+	if l.drawing {
+		l.stale = true
+		return ErrListStale
+	}
 	l.canActivate = false
 	l.paintedStart, l.paintedEnd = 0, 0
 	if row == nil {
 		return ErrRange
 	}
-	regions, err := s.Rows(area, 0, Flex(1))
+	view, err := s.View(area)
 	if err != nil {
 		return err
 	}
-	l.area = regions[0]
+	l.viewport = view
+	l.drawing, l.stale = true, false
+	defer func() { l.drawing = false }()
 	l.reveal()
 	start, end := l.Visible()
-	r := l.area
+	r := l.viewport.Bounds()
 	r.Height = 1
 	for i := start; i < end; i++ {
 		if err := row(s, r, i, i == l.selected); err != nil {
 			return err
 		}
+		if l.stale || s.state != view.surface.state || view.Bounds() == (Rect{}) {
+			return ErrListStale
+		}
 		r.Y++
 	}
 	l.paintedStart, l.paintedEnd = start, end
-	l.stale = false
-	l.canActivate = l.height() > 0
+	l.canActivate = true
 	return nil
 }

@@ -423,3 +423,58 @@ fn invalid_tile_sizes_and_reserved_reveal_cannot_alias_valid_inputs() {
         );
     }
 }
+
+#[test]
+fn resized_or_dropped_surface_retires_rows_until_redrawn() -> Result<()> {
+    let mut list = VirtualList::new(5);
+    let area = Rect::new(0, 0, 10, 2);
+    let mut ui = Tidal::new(10, 2)?;
+    list.draw(&mut ui, area, blank)?;
+    ui.resize(10, 2)?;
+    assert_eq!(ui.resize(0, 1), Err(Error::InvalidSize));
+    assert_eq!(list.activation_index(), Some(0));
+    let saved = list.clone();
+    ui.resize(5, 1)?;
+    ui.resize(10, 2)?;
+    assert_eq!(list.activation_index(), None);
+    assert!(!list.handle(press(Button::Left, 1, 1)));
+    assert!(!list.handle(press(Button::WheelDown, 1, 1)));
+    list.set_len(5);
+    assert!(list.handle(key(Key::Down)));
+    assert_eq!(list.selected(), Some(1));
+    assert_eq!(list.activation_index(), None);
+    list.draw(&mut ui, area, blank)?;
+    assert_eq!(list.activation_index(), Some(1));
+    assert_eq!(saved.activation_index(), None);
+    list.set_len(5);
+    assert_eq!(list.activation_index(), Some(1));
+    drop(ui);
+    assert_eq!(list.activation_index(), None);
+    Ok(())
+}
+
+#[test]
+fn row_callback_must_keep_the_same_surface() -> Result<()> {
+    let mut list = VirtualList::new(5);
+    let area = Rect::new(0, 0, 10, 2);
+    let mut ui = Tidal::new(10, 2)?;
+    for replace in [false, true] {
+        list.draw(&mut ui, area, blank)?;
+        let mut calls = 0;
+        let result = list.draw(&mut ui, area, |ui, _, _, _| {
+            calls += 1;
+            if replace {
+                *ui = Tidal::new(10, 2)?;
+            } else {
+                ui.resize(5, 1)?;
+                ui.resize(10, 2)?;
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(Error::InvalidDraw));
+        assert_eq!(calls, 1);
+        assert_eq!(list.activation_index(), None);
+        assert!(!list.handle(press(Button::Left, 1, 1)));
+    }
+    Ok(())
+}

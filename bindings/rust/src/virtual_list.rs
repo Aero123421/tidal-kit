@@ -1,7 +1,10 @@
 use crate::{
     check_abi, ffi, Button, Error, Event, Key, Modifiers, MouseKind, Rect, Result, Tidal, Track,
 };
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 /// Selection and scrolling for one-line rows in a caller-owned collection.
 ///
@@ -32,6 +35,7 @@ pub struct VirtualList {
     first: usize,
     area: Rect,
     viewport: Viewport,
+    surface: Weak<()>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -81,7 +85,9 @@ impl VirtualList {
     }
 
     /// The row to act on, if the last draw succeeded and had room for rows.
-    /// Pass an empty area to [Self::draw] when hiding a list.
+    /// Resizing or dropping the surface invalidates activation and pointer hits
+    /// until the next successful draw. Pass an empty area to [Self::draw] when
+    /// hiding a list.
     ///
     /// [Self::set_len] allows immediate keyboard navigation and activation.
     /// An unmodified left press inside the invalidated viewport blocks
@@ -90,7 +96,8 @@ impl VirtualList {
     pub fn activation_index(&self) -> Option<usize> {
         match self.viewport {
             Viewport::Blocked => None,
-            _ => self.selected(),
+            _ if self.surface.strong_count() > 0 => self.selected(),
+            _ => None,
         }
     }
 
@@ -154,6 +161,7 @@ impl VirtualList {
                 y,
                 mods,
             } if mods == Modifiers::default()
+                && self.surface.strong_count() > 0
                 && x >= self.area.x
                 && y >= self.area.y
                 && x - self.area.x < self.area.w
@@ -187,7 +195,8 @@ impl VirtualList {
     /// absolute one-line rectangle. Use [Tidal::view] to clip a custom row
     /// painter to it, or pass it directly to [Tidal::label].
     /// Clear the background yourself before drawing to erase stale rows.
-    /// Do not resize the grid during the callback.
+    /// Resizing or replacing the grid during the callback stops the draw
+    /// with [Error::InvalidDraw] and leaves the list inactive.
     pub fn draw(
         &mut self,
         ui: &mut Tidal,
@@ -199,13 +208,18 @@ impl VirtualList {
         self.area = clipped;
         self.reveal();
         let visible = self.visible();
+        let origin = ui.revision;
         for (offset, index) in visible.clone().enumerate() {
             let row = Rect::new(clipped.x, clipped.y + offset as u32, clipped.w, 1);
             paint(ui, row, index, index == self.cursor)?;
+            if ui.revision != origin {
+                return Err(Error::InvalidDraw);
+            }
         }
         // Keyboard navigation may scroll before the next frame. Pointer
         // hits still refer to the records the user actually saw.
         if self.height() > 0 {
+            self.surface = Arc::downgrade(ui.list_surface.get_or_insert_with(Arc::default));
             self.viewport = Viewport::Painted(visible);
         }
         Ok(())

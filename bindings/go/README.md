@@ -1241,6 +1241,9 @@ func (m *search) add(labels []string) error {
    `m.labels[m.matches[i]]`. Keep filtering out of `Draw`. At two rows,
    give the second row to the list before adding a footer. When only the
    field fits, pass `tidal.Rect{}` to `m.list.Draw` to disable activation.
+   Redraw after resizing to restore clicks and activation. Changing the
+   selection or length during a row callback aborts the draw with
+   `tidal.ErrListStale`.
 3. Send input to `kind, err := m.field.Handle(e)`. Check the error first.
    On `FieldEdited`, call `m.refresh()` and redraw. Redraw on
    `FieldMoved`. For `FieldIgnored`, let `m.list.Handle(e)` process

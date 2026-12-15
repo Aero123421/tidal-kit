@@ -748,7 +748,7 @@ cargo test --locked --offline --features static --example filter
 
 Type `café` to match `CAFÉ`. Press Down, then F5 to append another 10,000 jobs without losing the selected record. The example stops at 100,000. Ctrl+U clears the query. Enter prints the chosen label to stdout. Esc cancels. Matching records stay in insertion order.
 
-Use `list.selected()` to preserve selection during updates and `list.activation_index()` for Enter. Draw with an empty rectangle when hiding the list. After `list.set_len(count)`, keyboard navigation still works. A left press on stale results blocks activation until the next successful draw. If focus can move to the list, check `query.can_submit()` on that path too. It blocks pending pastes as well as rejections.
+Use `list.selected()` to preserve selection during updates and `list.activation_index()` for Enter. Draw with an empty rectangle when hiding the list. Resizing or dropping the surface disables pointer hits and activation until a successful redraw. After `list.set_len(count)`, keyboard navigation still works. A left press on stale results blocks activation until the next successful draw. If focus can move to the list, check `query.can_submit()` on that path too. It blocks pending pastes as well as rejections.
 
 For a standalone dependency, start with this headless example. It searches duplicate labels and recovers a match in the **original label's UTF-8 bytes**, even when the query uses a different number of bytes.
 
