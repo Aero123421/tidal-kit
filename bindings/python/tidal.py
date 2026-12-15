@@ -3831,11 +3831,29 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     app.run(ui.draw, ui.on_event, on_tick=ui.on_tick, on_wake=receive)
 
     closing = False
+    cancelled: Optional[asyncio.CancelledError] = None
 
     async def publish(source: AsyncIterable[_Update]) -> None:
+        # A cancelled task loses its exception chain when joined. Preserve
+        # a failed read interrupted during the generator's own finally block.
+        try:
+            await pump(source)
+        except asyncio.CancelledError as exc:
+            cause = exc.__cause__
+            if cause is None and not exc.__suppress_context__ and cancelled is None:
+                cause = exc.__context__
+            if not isinstance(cause, Exception) or isinstance(cause, (StopIteration, StopAsyncIteration)):
+                raise
+        else:
+            return
+        # Raise outside the handler so we don't link the exceptions in a cycle.
+        raise cause
+
+    async def pump(source: AsyncIterable[_Update]) -> None:
         nonlocal closing
         await ready.wait()
         iterator = source.__aiter__()
+        failed = False
         try:
             while True:
                 try:
@@ -3847,12 +3865,21 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                 if not app.notify():
                     return
                 await received.wait()
+        except Exception:
+            failed = True
+            raise
         finally:
             if hasattr(iterator, "aclose"):
                 # Both this transition and producer.cancel() run on the caller
                 # loop. Never interrupt cleanup already underway after EOF/error.
                 closing = True
-                await iterator.aclose()
+                try:
+                    await iterator.aclose()
+                except asyncio.CancelledError:
+                    # Cleanup may await a cancelled child. A source failure
+                    # already unwinding through finally takes precedence.
+                    if not failed:
+                        raise
 
     # A dedicated worker leaves the default executor available for async I/O.
     # Never cancel its future. Only App.stop can wake the native terminal.
@@ -3860,7 +3887,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
         # create_task copies the current context for the producer. Enter a fresh
         # copy for the entire UI session, regardless of thread inheritance.
         owner = loop.run_in_executor(pool, copy_context().run, terminal)
-        producer = cancelled = None
+        producer = None
         tasks: tuple[asyncio.Future[None], ...] = (owner,)
         try:
             if updates is not None:

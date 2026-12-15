@@ -517,6 +517,104 @@ assert events == expected + [FocusEvent(True), MouseEvent("left", "press", 2, 0)
             with self.subTest(cleanup=cleanup):
                 asyncio.run(check(cleanup))
 
+    def test_async_cancelled_cleanup_preserves_source_failure(self):
+        import asyncio
+        import threading
+
+        async def check(case):
+            started = threading.Event()
+            failure = ValueError("bad row")
+            finished = []
+
+            class Source:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    if case == "cause":
+                        raise asyncio.CancelledError from failure
+                    if case == "plain":
+                        raise asyncio.CancelledError
+                    raise failure
+
+                async def aclose(self):
+                    finished.append(True)
+                    if case == "child":
+                        child = asyncio.create_task(asyncio.sleep(1))
+                        child.cancel()
+                        await child
+
+            async def rows():
+                try:
+                    raise failure
+                finally:
+                    started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        finished.append(True)
+                yield 1
+
+            def build(stack):
+                return tidal.AsyncUI(lambda ui: None, lambda event: None, lambda value: None)
+
+            with patch("tidal.App") as create:
+                app = create.return_value
+                app._stopped = False
+                app.stop.side_effect = started.set
+                app.run.side_effect = lambda *a, **kw: self.assertTrue(started.wait(5))
+                source = rows() if case == "finally" else Source()
+                if case == "plain":
+                    with self.assertRaises(asyncio.CancelledError):
+                        await tidal.run_async(build, source)
+                else:
+                    with self.assertRaises(ValueError) as caught:
+                        await tidal.run_async(build, source)
+                    self.assertIs(caught.exception, failure)
+                    self.assertIsNone(failure.__context__)
+                self.assertEqual(finished, [True])
+
+        for case in ("child", "cause", "plain", "finally"):
+            with self.subTest(case=case):
+                asyncio.run(check(case))
+
+    def test_external_cancel_during_source_retry(self):
+        import asyncio
+        import threading
+
+        async def check():
+            retrying = asyncio.Event()
+            stopped = threading.Event()
+            finished = []
+
+            async def rows():
+                try:
+                    raise OSError("temporary")
+                except OSError:
+                    retrying.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        finished.append(True)
+                yield 1
+
+            def build(stack):
+                return tidal.AsyncUI(lambda ui: None, lambda event: None, lambda value: None)
+
+            with patch("tidal.App") as create:
+                app = create.return_value
+                app._stopped = False
+                app.run.side_effect = lambda *a, **kw: self.assertTrue(stopped.wait(5))
+                app.stop.side_effect = stopped.set
+                task = asyncio.create_task(tidal.run_async(build, rows()))
+                await asyncio.wait_for(retrying.wait(), 5)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertEqual(finished, [True])
+
+        asyncio.run(check())
+
     def test_async_exit_during_iterator_close(self):
         import asyncio
         import threading
