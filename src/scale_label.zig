@@ -62,8 +62,13 @@ pub fn fit(value: f64, columns: usize) ?Label {
     while (true) : (precision -= 1) {
         const out = std.fmt.formatFloat(&buf, value, .{ .precision = precision }) catch unreachable;
         if (out.len <= width) {
-            // The largest finite double can round up to 2e308.
-            if (mag >= 1e308 and !math.isFinite(std.fmt.parseFloat(f64, out) catch return null)) return null;
+            // A larger budget can round an otherwise finite label up
+            // past floatMax. Try a shorter finite exponent before giving
+            // up so that widening a column never loses a readable value.
+            if (mag >= 1e308 and !math.isFinite(std.fmt.parseFloat(f64, out) catch return null)) {
+                if (precision == 0) return null;
+                continue;
+            }
             // Make a collapsed tick indistinguishable from its exact
             // neighbor. For example, keep "1e9" and "1.00e9" together.
             if (precision == 0) return copy(out, true);
@@ -73,6 +78,22 @@ pub fn fit(value: f64, columns: usize) ?Label {
             return copy(buf[0 .. mantissa.len + out.len - e], true);
         }
         if (precision == 0) return null;
+    }
+}
+
+test "a budget that rounds past floatMax keeps the best shorter finite label" {
+    for ([_]f64{ std.math.floatMax(f64), -std.math.floatMax(f64) }) |value| {
+        var previous: f64 = 0;
+        for (12..capacity + 1) |width| {
+            const n = fit(value, width) orelse return error.NoLabel;
+            const parsed = try std.fmt.parseFloat(f64, n.text());
+            try std.testing.expect(math.isFinite(parsed));
+            try std.testing.expectEqual(value < 0, parsed < 0);
+            try std.testing.expect(@abs(parsed) >= previous);
+            try std.testing.expectEqual(parsed != value, n.rounded);
+            previous = @abs(parsed);
+        }
+        try std.testing.expectEqual(@abs(value), previous);
     }
 }
 
