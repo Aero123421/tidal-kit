@@ -46,7 +46,7 @@ await runApp({
 - **Build a CLI** with a [text prompt](#add-a-prompt-to-a-typescript-cli), [multiline editor](#edit-a-multiline-note) or [picker that pipes results to stdout](#keep-stdout-clean-for-pipelines).
 - **Handle input** with [keyboard and mouse events](#rendering-and-input), [arrow-key navigation](#let-users-drag-away-to-cancel-a-click) or [nested dialogs](#return-to-the-same-button-after-help).
 - **Test a layout** with [headless input and resize checks](#test-input-and-resizing-without-a-terminal), [narrow panes](#keep-the-editor-visible-on-narrow-screens) or an [SVG snapshot](#save-a-frame-as-svg).
-- **Draw a screen** with [themes](#switch-themes), [charts](#plot-irregular-measurements) or [RGB images](#draw-rgb-images-in-a-layout).
+- **Draw a screen** with [a list and preview](#split-a-list-and-preview), [themes](#switch-themes), [charts](#plot-irregular-measurements) or [RGB images](#draw-rgb-images-in-a-layout).
 
 The counter and generated picker work with v2.0.0. Examples using `focusedInput`, `TextArea.submission()`, `hintBar` or `hintGuide` need the current checkout. From your app directory, run `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` to use its JavaScript, types and Wasm together.
 
@@ -394,6 +394,46 @@ ui.destroy();
 - For a form, use `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` with `Focus`. Read `ports.selected` in single mode. Tab moves focus and Escape bubbles to the dialog. When calling `handle` directly, Tab and Shift+Tab toggle and move in multiple mode.
 - Redraw after input. Commit only on `chosen`, `confirmed` or `onActivate`. A rejected edit or truncated paste blocks Enter until recovery. `reset()` clears the query and checks. Call `destroy()` when replacing a picker. The screen releases any remaining pickers.
 - Allow up to 131,072 labels and 16 MiB of UTF-8 including one separator byte per label. Labels cannot contain NUL. The query fits 1,024 UTF-8 bytes.
+
+## Split a list and preview
+
+**Current checkout.** The v2.0.0 package lacks the workspace API. [Install the checkout](#find-an-example) and save this as `jobs.mjs` or `jobs.mts` for strict TypeScript. Run `node jobs.mjs` to print three snapshots without entering interactive mode.
+
+```js
+import { Tidal } from "tidal-kit";
+
+const current = { label: "Deploy", meta: "42 s", status: "Waiting for approval" };
+const jobs = [{ label: "Build", meta: "18 s" }, current];
+const ui = await Tidal.create(79, 4);
+try {
+  const system = ui.designSystem({ theme: ui.themePreset("paper") });
+  function draw(width = ui.width, listFocused = true) {
+    ui.resize(width, 4);
+    ui.clear(system.theme.bg);
+    const { list, detail } = system.split({ x: 0, y: 0, width, height: ui.height });
+    const rows = ui.region(ui.workspacePanel(list, "Jobs", system));
+    jobs.forEach((job, y) => {
+      const selected = job === current;
+      const focused = selected && listFocused;
+      rows.workspaceRow({ y, height: 1 }, { ...job, selected, focused }, system);
+    });
+    if (detail) {
+      const body = ui.workspacePanel(detail, current.label, system);
+      ui.workspaceHeading(body, { title: current.status, meta: current.meta }, system);
+    }
+    console.log(ui.snapshot());
+  }
+  draw();
+  draw(80, false);
+  draw(16);
+} finally {
+  ui.destroy();
+}
+```
+
+At 79 columns the job list fills the screen. At 80, `draw(80, false)` shows the list after focus moves to the preview. Deploy stays selected. At 16, `workspaceRow` drops the duration to leave room for the label. Plain text snapshots omit the focus styling.
+
+Reuse the same `DesignSystem` and call `split` on each resize. `workspacePanel` returns its inner bounds in absolute screen coordinates. Pass them to `ui.region` on the root screen so row zero starts just inside the border.
 
 ## Browse and sort a table
 

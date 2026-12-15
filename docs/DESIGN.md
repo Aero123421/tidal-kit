@@ -1,10 +1,23 @@
-# Share styles and spacing across Zig views
+# Share styles and spacing across views
 
 [日本語](DESIGN.ja.md) · [Files](FILES.md) · [Typed views](COMPONENTS.md) · [Canvas](CANVAS.md)
 
 In a file browser, moving focus to the preview should leave the selected file visible. Keep selection on the row and move the focus cue to the active pane. A single `ui.design.System` gives the list painter and the preview controls the same colors and emphasis while your app owns both states.
 
-Use Zig 0.14.1 with this checkout. The system, typed view extensions and workspace components are Zig source APIs introduced after v2.0.0. For the color palette shared across seven languages, see [Palette](PALETTE.md).
+The layout and style functions below share one Zig implementation. They arrived after v2.0.0. Build the headers, libraries and language bindings from the same checkout. The Zig example uses 0.14.1. See [Palette](PALETTE.md) to choose your six base colors.
+
+## Choose a language
+
+| Example | Create or configure | Split an area | Measure and paint a row |
+| --- | --- | --- | --- |
+| [Zig 0.14.1](../tests/workspace_parity/main.zig) | `ui.design.System` | `ui.workspace.layout` | `measureRow`, `paintRow` |
+| [C](C.md#fit-a-list-and-preview-to-the-screen) | `tidal_system` | `tidal_workspace_split` | `tidal_workspace_row` |
+| [Rust](../bindings/rust/README.md#keep-retry-and-quit-visible-on-a-small-screen) | `DesignSystem` | `system.split` | `system.measure_row`, `ui.workspace_row` |
+| [Go](../bindings/go/README.md#keep-retry-and-quit-visible-on-a-small-screen) | `DesignSystem` | `system.Split` | `system.MeasureRow`, `s.WorkspaceRow` |
+| [Python](../bindings/python/README.md#split-a-list-and-preview) | `DesignSystem` | `system.split` | `system.measure_row`, `ui.workspace_row` |
+| [JS and TS](../bindings/js/README.md#split-a-list-and-preview) | `ui.designSystem()` | `system.split` | `system.measureRow`, `ui.workspaceRow` |
+
+In Zig, call `ui.workspace.split` when you want clipped canvases instead of rectangles. In C, pass a null context to measure a row. [Zig 0.17 Jobs](../bindings/zig17/README.md#show-a-preview-when-the-terminal-is-wide-enough) uses the C interface. The [cross-language test](../tests/workspace_parity.py) compares the actual cell geometry, wrapped help and styled SVG, including a title with mixed opacity.
 
 ## Draw a frame without a terminal
 
@@ -46,6 +59,20 @@ test "a list and a typed preview share one design system" {
     const narrow = c.view(.{ .w = 79, .h = c.h });
     try std.testing.expect(ui.workspace.split(narrow, system, .{}).detail == null);
 }
+
+test "measure an absolute row before choosing the detail view" {
+    const system = ui.design.System{};
+    const area = ui.Rect{ .x = 3, .y = 2, .w = 80, .h = 8 };
+    const panes = ui.workspace.layout(area, system, .{});
+    try std.testing.expectEqual(32, panes.list.w);
+    try std.testing.expectEqual(37, panes.detail.?.x);
+    const item = ui.workspace.Row{ .label = "東京の議事録.md", .meta = "421 B" };
+    const row = ui.workspace.measureRow(panes.list, system, item);
+    try std.testing.expectEqual(4, row.label.x);
+    try std.testing.expectEqual(2, row.label.y);
+    try std.testing.expectEqual(5, row.meta.w);
+    try std.testing.expect(!row.clipped);
+}
 ```
 
 ```sh
@@ -77,3 +104,11 @@ Density controls horizontal spacing. Regular uses one cell of inset and two cell
 Give `ui.workspace.heading` a one-line canvas with `.context`, `.title` and `.meta` for a path, name and count. Draw one `ui.workspace.row` per visible record. Use `.strong = true` for a name that needs emphasis. The returned rectangle covers the label column in absolute grid coordinates. Use it to repaint just the name. For clicks anywhere on the row, use the full pane bounds and the visible row offset. See [Files source](../examples/files.zig) for a complete example.
 
 Try 80 → 79 → 80 columns with a long Japanese filename. Check that the selection survives, the old preview disappears and a click lands on the visible record. Repeat in [monochrome](ACCESSIBILITY.md) to check that keyboard focus is still visible.
+
+## Keep focus distinct from selection
+
+At 80 columns the default split gives the list 32 columns, a gap of 2 and the preview 46. The test above starts at column 3, so the preview starts at column 37. Measurements are absolute. Pass local coordinates to a clipped canvas when painting. `ui.workspace.paintRow` returns the same layout as `measureRow`, including the label, metadata, full label width and clipping flag. `ui.workspace.row` returns just the label rectangle.
+
+With a regular inset, a marker at the left edge identifies keyboard focus. With no inset, the focused label reverses and the matching text gains an underline. Move focus to the preview and the selection remains visible. Even if a search highlights every character, the underline changes. Explicit style overrides still apply last.
+
+Draw the [shortcut bar](HINT_BARS.md) and its full labels from the same actions. [Preferences](PREFERENCES.md) shows how to keep the reason for a disabled action readable.

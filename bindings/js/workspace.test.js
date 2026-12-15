@@ -142,3 +142,25 @@ test("compact focus survives a full-width Unicode match without color", async t 
     }
   }
 });
+
+test("the job list guide preserves selection when the preview takes focus and drops metadata on narrow rows", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const recipe = (file, title) => readFileSync(new URL(file, import.meta.url), "utf8")
+    .split("## " + title + "\n")[1].split("```js\n")[1].split("\n```")[0];
+  const source = recipe("README.md", "Split a list and preview");
+  assert.equal(source, recipe("README.ja.md", "一覧と詳細を画面幅に合わせる"));
+  const program = source.replace("console.log(ui.snapshot());",
+    "console.log(JSON.stringify([ui.snapshot(), ui.cellAt(1, 2), ui.cellAt(1, 1)]));");
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", program],
+    { cwd: new URL(".", import.meta.url), encoding: "utf8" });
+  const frames = output.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(frames.map(([text]) => text.indexOf("\n")), [79, 80, 16]);
+  for (const [text, marker, other] of frames) {
+    assert.match(text, /Build.*\n│ Deploy/);
+    assert.notEqual(marker.bg, other.bg);
+  }
+  assert.deepEqual(frames.map(([, marker]) => !!(marker.attrs & Attr.reverse)), [true, false, true]);
+  assert.deepEqual(frames.map(([text]) => text.includes("Waiting for approval")), [false, true, false]);
+  assert.deepEqual(frames.map(([text]) => /Deploy +42 s/.test(text)), [true, true, false]);
+});

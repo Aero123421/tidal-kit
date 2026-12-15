@@ -23,7 +23,7 @@ npx --no-install tidal doctor
 - **CLI に組み込む**　[入力欄](#既存の-typescript-cli-に入力欄を追加する)・[複数行のメモ](#複数行のメモを編集する)・[選択結果をパイプに渡す](#標準出力に選択結果だけを返す)
 - **操作を設定する**　[キーとマウスのイベント](#node-で対話アプリを作る)・[独自のキー操作](#モーダルとフォーカス)・[ダイアログを重ねる](#ヘルプを閉じて元のボタンに戻る)
 - **画面を検証する**　[端末なしで入力とリサイズを試す](#端末なしで入力とリサイズを試す)・[狭い画面に対応する](#画面が狭くても編集欄を残す)・[SVG に保存する](#画面を-svg-に保存する)
-- **画面を描く**　[配色](#配色を切り替える)・[グラフ](#不規則な間隔の測定値を描く)・[RGB 画像](#rgb-画像を文字画面に描く)
+- **画面を描く**　[一覧と詳細](#一覧と詳細を画面幅に合わせる)・[配色](#配色を切り替える)・[グラフ](#不規則な間隔の測定値を描く)・[RGB 画像](#rgb-画像を文字画面に描く)
 
 カウンターの例と自動生成したカラーピッカーは v2.0.0 でも動きます。`focusedInput`、`TextArea.submission()`、`hintBar`、`hintGuide` を使う例には現在のソースが必要です。アプリのフォルダで `npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js` を実行すると、同じチェックアウトの JavaScript、型定義、Wasm をまとめて使えます。
 
@@ -368,6 +368,46 @@ ui.destroy();
 - フォームでは `Focus` と `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` を組み合わせます。単一選択では `ports.selected` を読みます。Tab はフォーカスを移し、Esc はダイアログに渡ります。複数選択で `handle` に Tab または Shift+Tab を直接渡すと、チェックを切り替えて次または前の項目に移ります。
 - 入力後に再描画し、`chosen`、`confirmed` または `onActivate` でのみ確定します。編集の拒否や貼り付けの切り詰めがあると、復旧するまで Enter で確定できません。`reset()` は検索語とチェックを消します。ピッカーを交換するときは `destroy()` を呼びます。残りは画面が解放します。
 - ラベルは最大 131,072 件、各項目の区切り 1 バイトを含めて UTF-8 で 16 MiB までです。ラベルに NUL は使えません。検索語は UTF-8 で 1,024 バイトまでです。
+
+## 一覧と詳細を画面幅に合わせる
+
+**現在のチェックアウト用です。** v2.0.0 にはワークスペース API がありません。[手元のソースからインストール](#目的別の作例)し、次の例を `jobs.mjs` に保存して `node jobs.mjs` で実行すると、端末を対話モードにせずに 3 つの画面を出力できます。TypeScript の厳密な型検査には同じコードを `jobs.mts` に保存します。
+
+```js
+import { Tidal } from "tidal-kit";
+
+const current = { label: "Deploy", meta: "42 s", status: "Waiting for approval" };
+const jobs = [{ label: "Build", meta: "18 s" }, current];
+const ui = await Tidal.create(79, 4);
+try {
+  const system = ui.designSystem({ theme: ui.themePreset("paper") });
+  function draw(width = ui.width, listFocused = true) {
+    ui.resize(width, 4);
+    ui.clear(system.theme.bg);
+    const { list, detail } = system.split({ x: 0, y: 0, width, height: ui.height });
+    const rows = ui.region(ui.workspacePanel(list, "Jobs", system));
+    jobs.forEach((job, y) => {
+      const selected = job === current;
+      const focused = selected && listFocused;
+      rows.workspaceRow({ y, height: 1 }, { ...job, selected, focused }, system);
+    });
+    if (detail) {
+      const body = ui.workspacePanel(detail, current.label, system);
+      ui.workspaceHeading(body, { title: current.status, meta: current.meta }, system);
+    }
+    console.log(ui.snapshot());
+  }
+  draw();
+  draw(80, false);
+  draw(16);
+} finally {
+  ui.destroy();
+}
+```
+
+79 列ではジョブの一覧が画面いっぱいに広がります。80 列の `draw(80, false)` は、右側の詳細にフォーカスを移した状態を表します。Deploy の選択は残ります。16 列では `workspaceRow` が所要時間を省いてジョブ名を残します。テキスト出力ではフォーカスの装飾は見えません。
+
+画面サイズが変わるたびに同じ `DesignSystem` で `split` を呼びます。`workspacePanel` は枠の内側の領域を画面上の絶対座標で返します。これをルート画面の `ui.region` に渡すと、領域内の 0 行目が枠のすぐ下になります。
 
 ## 表を表示して並べ替える
 

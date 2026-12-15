@@ -1,10 +1,23 @@
-# Zig の画面で配色と余白を共有する
+# 画面の配色と余白を共有する
 
 [English](DESIGN.md) · [Files](FILES.ja.md) · [型付きビュー](COMPONENTS.md) · [Canvas](CANVAS.ja.md)
 
 ファイル一覧からプレビューへフォーカスを移しても、どのファイルを読んでいるかは一覧に残したいところです。選択した行の背景を保ち、フォーカスの印だけを操作中の領域に移します。アプリで選択とフォーカスを別々に管理し、一覧の描画処理とプレビューの部品には同じ `ui.design.System` を渡します。
 
-このリポジトリと Zig 0.14.1 を使います。ここで扱うシステム、型付きビューの拡張、一覧とプレビューの部品は v2.0.0 のリリース後に Zig ソース版へ追加されました。7 言語で共通の配色については[パレット](PALETTE.ja.md)を参照してください。
+以下の配置とスタイルは、どの言語からも共通の Zig 実装を呼び出します。v2.0.0 より後に追加した機能なので、同じソースからビルドしたヘッダー、ライブラリ、バインディングを組み合わせます。Zig の作例は 0.14.1 用です。基本の 6 色は[パレット](PALETTE.ja.md)で選べます。
+
+## 開発言語を選ぶ
+
+| 作例 | 設定 | 領域を分割 | 1 行の計測と描画 |
+| --- | --- | --- | --- |
+| [Zig 0.14.1](../tests/workspace_parity/main.zig) | `ui.design.System` | `ui.workspace.layout` | `measureRow`, `paintRow` |
+| [C](C.ja.md#一覧とプレビューを画面幅に合わせる) | `tidal_system` | `tidal_workspace_split` | `tidal_workspace_row` |
+| [Rust](RUST.md#画面が狭くても再試行と終了を残す) | `DesignSystem` | `system.split` | `system.measure_row`, `ui.workspace_row` |
+| [Go](GO.md#画面が狭くても再試行と終了を残す) | `DesignSystem` | `system.Split` | `system.MeasureRow`, `s.WorkspaceRow` |
+| [Python](PYTHON.md#一覧と詳細を画面幅に合わせて切り替える) | `DesignSystem` | `system.split` | `system.measure_row`, `ui.workspace_row` |
+| [JS・TS](../bindings/js/README.ja.md#一覧と詳細を画面幅に合わせる) | `ui.designSystem()` | `system.split` | `system.measureRow`, `ui.workspaceRow` |
+
+Zig で分割後の領域に直接描くには、描画範囲を限定したキャンバスを返す `ui.workspace.split` が便利です。C では行の計測時にコンテキストを NULL にします。[Zig 0.17 版の Jobs](../bindings/zig17/README.md#show-a-preview-when-the-terminal-is-wide-enough) でもこの C API を使用しています。[言語間の比較テスト](../tests/workspace_parity.py)ではセル座標、ヘルプの折り返し、指定した不透明度で色を重ねた見出しを含む SVG が一致することを確認しています。
 
 ## 端末を開かずに描画を試す
 
@@ -46,6 +59,20 @@ test "a list and a typed preview share one design system" {
     const narrow = c.view(.{ .w = 79, .h = c.h });
     try std.testing.expect(ui.workspace.split(narrow, system, .{}).detail == null);
 }
+
+test "measure an absolute row before choosing the detail view" {
+    const system = ui.design.System{};
+    const area = ui.Rect{ .x = 3, .y = 2, .w = 80, .h = 8 };
+    const panes = ui.workspace.layout(area, system, .{});
+    try std.testing.expectEqual(32, panes.list.w);
+    try std.testing.expectEqual(37, panes.detail.?.x);
+    const item = ui.workspace.Row{ .label = "東京の議事録.md", .meta = "421 B" };
+    const row = ui.workspace.measureRow(panes.list, system, item);
+    try std.testing.expectEqual(4, row.label.x);
+    try std.testing.expectEqual(2, row.label.y);
+    try std.testing.expectEqual(5, row.meta.w);
+    try std.testing.expect(!row.clipped);
+}
 ```
 
 ```sh
@@ -77,3 +104,11 @@ zig test --dep tidal -Mroot=design_test.zig -Mtidal=src/root.zig
 `ui.workspace.heading` には高さ 1 行の描画領域を渡し、パス、名前、件数を `.context`、`.title`、`.meta` に指定します。一覧は見えているレコードごとに `ui.workspace.row` で描きます。名前の強調には `.strong = true` を使います。戻り値はラベル欄の矩形で、座標はグリッド左上が基準です。名前だけを独自に描き直すときに使えます。行全体をクリック対象にする場合は、ペインの範囲と表示中の先頭行の位置で判定します。[Files の実装](../examples/files.zig)で一連の処理を確認できます。
 
 長い日本語のファイル名を選び、幅を 80 → 79 → 80 列と変えてみてください。選択が残るか、前のプレビューが消えるか、クリックした行と対象が一致するかを確認します。[モノクロ表示](ACCESSIBILITY.md)でもキーボードのフォーカスを見分けられるか試します。
+
+## フォーカスと選択を見分ける
+
+80 桁の既定の配置では、一覧が 32 桁、間隔が 2 桁で、詳細欄に 46 桁を使えます。上のテストでは左端の座標が 3 なので、詳細欄の開始位置は 37 です。計測結果は絶対座標です。部分キャンバスに描く際は、その領域の左上を原点とします。`ui.workspace.paintRow` は `measureRow` と同じく、ラベルと補足欄の矩形、ラベルの全幅、省略の有無を返します。`ui.workspace.row` の戻り値はラベルの矩形だけです。
+
+左右に余白がある場合は、左端の印がキーボードの操作先を示します。余白がない場合は操作中のラベルを反転し、検索に一致した箇所に下線を付けます。詳細欄へ移動しても一覧の選択は残ります。行全体が一致する場合も、下線の変化で操作先を見分けられます。明示したスタイルの指定は最後に適用します。
+
+[画面下の操作バー](HINT_BARS.ja.md)と説明の一覧には同じ操作定義を使えます。[Preferences](PREFERENCES.ja.md) では、使えないキーを暗くしても理由が読み取れるようにしています。

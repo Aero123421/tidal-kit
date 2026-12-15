@@ -28,7 +28,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
-| Share styles and spacing across Zig views | [Design system](DESIGN.md) · [日本語](DESIGN.ja.md) | [Files](FILES.md) · [Source](../examples/files.zig) (Zig 0.14.1 checkout) |
+| Share styles and spacing across seven languages | [Design system](DESIGN.md) · [日本語](DESIGN.ja.md) | [Files](FILES.md) · [Compare layouts and SVG](../tests/workspace_parity.py) |
 | Show progress without taking over stdin | [Live output](LIVE.md) · [日本語](LIVE.ja.md) | [Transfer meter](../examples/meter.zig) · [Pipeline tests](../tests/meter.py) |
 | Build a searchable help viewer | [Manual](MANUAL.md) · [日本語](MANUAL.ja.md) | [Search and navigation](../tools/manual/reader.mjs) · [Clickable spans](../tools/manual/article.mjs) |
 | Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
@@ -84,7 +84,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 日本語で読める導入手順と、実装の仕組みを詳しく扱う資料です。上の英語のガイドには、同じSDKで試せるアプリとテストが載っています。
 
 - **入力と確認**　[通知設定を JSON で受け渡す](PREFERENCES.ja.md) · [確認画面からヘルプを開く](DIALOGS.ja.md)
-- **画面のデザイン**　[配色と余白の共有](DESIGN.ja.md) · [Files の一覧とプレビュー](FILES.ja.md)（このリポジトリの Zig 0.14.1 版）
+- **画面のデザイン**　[7 言語で配色と余白を共有する](DESIGN.ja.md) · [Files の一覧とプレビュー](FILES.ja.md)
 - **アプリを動かす**　[画像比較](INSPECT.ja.md) · [CSV の範囲選択と出力](SHEET.ja.md) · [ログ検索](LOGS.ja.md) · [グリッド](DATA-GRID.ja.md) · [セルと画像を組み合わせる](PANES.ja.md)
 - **文書を読む**　[長文の検索とリンク](DOCUMENT.ja.md) · [API の閲覧と宣言の出力](../examples/reference.mjs)
 - **画面を共有する**　[7 言語での SVG 出力](SNAPSHOTS.ja.md) · [96 列の文字盤](quiet-hours.svg) · [18 列の入力欄](quiet-hours-compact.svg)

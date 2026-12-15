@@ -19,7 +19,7 @@
 
 [Zig 0.17.1 アダプター](../bindings/zig17/README.md)は配布用の静的ライブラリを使い、`App.run`、`Canvas`、`TestScreen` などを提供します。[型付きビュー](COMPONENTS.md)を含むソース版のフレームワークには Zig 0.14.1 が必要です。TypeScript は JavaScript と同じ実装に、同梱の型宣言を組み合わせて使います。
 
-このリポジトリの Zig 0.14.1 版では、型付きビューと独自の描画処理で[配色や余白の設定](DESIGN.ja.md)を共有できます。[Files](FILES.ja.md) は `ui.workspace` で一覧とプレビューを配置します。これらは Zig ソース版の拡張で、v2.0.0 の配布物や各言語の共通 API には含まれません。
+このソースでは、Zig、C、Rust、Go、Python、JavaScript、TypeScript から共通の[デザインシステム](DESIGN.ja.md)と一覧・詳細の配置を使えます。[Files](FILES.ja.md) でペイン間のフォーカスと選択を試せます。Zig 0.14.1 には型付きビューの設定機能もあります。いずれも v2.0.0 のリリース後に追加した機能です。
 
 ## 別の言語に移すとき
 
