@@ -1,5 +1,7 @@
 # Review a patch in the terminal
 
+[日本語](DIFF.ja.md) · [Pick a line as JSON](#return-a-line-to-another-program)
+
 Use [changes](../examples/changes.zig) to inspect a proposed edit before committing it or to read a unified patch from a build or code assistant. It reads a finite snapshot through EOF. It never runs commands, follows patch paths, edits files, or applies changes.
 
 To browse files directly in a Git repository, run [tidal-review](GIT-REVIEW.md). It reads the worktree, index or a branch comparison and loads one patch at a time.
@@ -16,7 +18,7 @@ git diff --cached --no-color | zig-out/bin/changes
 zig-out/bin/changes --once < proposed.patch
 ```
 
-The interactive pipe reads keys from the foreground terminal on Linux and macOS, or from an attached Windows console. Use `--once` for jobs without a terminal. Redirected stdout or an empty patch also selects the plain summary. Use `--sample` with a terminal to try the viewer without a pipe.
+The interactive pipe reads keys from the foreground terminal on Linux and macOS, or from an attached Windows console. Use `--once` for jobs without a terminal. By default, redirected stdout or an empty patch also selects the plain summary. Use `--sample` with a terminal to try the viewer without a pipe.
 
 ```console
 $ zig-out/bin/changes --sample --once
@@ -24,6 +26,31 @@ files=2 hunks=3 additions=4 deletions=2
 ```
 
 Only counts go to stdout in summary mode. Invalid input returns a nonzero status and a diagnostic on stderr without source text. A successful interactive review exits without printing a summary.
+
+## Return a line to another program
+
+In this checkout, `--pick` reads the patch from stdin, opens the foreground terminal for interaction, and reserves stdout for one JSON line. Try the built-in patch with a consumer that just displays the record.
+
+```sh
+zig build apps -Doptimize=ReleaseSafe
+zig-out/bin/changes --sample --split --pick | cat
+```
+
+At 72 columns or more press `j` twice to reach the removed line. Press `t` to select its replacement. Once the heading says **New 4**, press Enter. The terminal returns to normal before the record appears.
+
+```json
+{"path":"b/src/prompt.zig","kind":"added","oldLine":null,"newLine":4,"text":"const prompt = \"Open a project\";"}
+```
+
+For a staged edit, run `git diff --cached --no-color | zig-out/bin/changes --split --pick > line.json`. A caller should handle three outcomes.
+
+- A record holds an `added`, `removed` or `context` line. Line numbers start at one. A missing side is `null`. The text is the whole source line without the patch marker or line ending, even when the screen shows an ellipsis. The output escapes controls and non-ASCII text. Parse it as JSON.
+- Empty stdout with status zero means no choice. This includes canceling with `q`, Escape or Ctrl+C, an empty patch and hunks with no source lines.
+- Invalid input or an unavailable foreground terminal for a nonempty selection produces a nonzero status. Check the status before reading the record.
+
+Enter works on a displayed source line in a focused terminal of at least 32 × 6. It does nothing on a hunk heading or a missing-newline note. After moving, wait for the heading to update. See the [selection code](../examples/changes_pick.zig) and the [terminal tests](../tests/changes.py).
+
+Treat `path` as a patch label. It can be `(patch)`, a Git-quoted name or a path that does not exist locally. Resolve it against your own list of files. Both the label and text can contain controls after JSON decoding.
 
 ## Compare before and after
 
@@ -64,6 +91,7 @@ The heading follows the selected row's hunk and file. The left and right numbers
 | 0 | Return to the first source column |
 | n, p | Jump to the next or previous hunk |
 | Home / g, End / G | Jump to the first or last row |
+| Enter | Return the displayed source line in `--pick` mode |
 | q, Escape, Ctrl+C | Leave the example |
 
 Tabs in source advance to four-column stops. An ellipsis marks clipped source on the right when space permits. Pan with the arrow keys to read the rest. The heading shows the offset in display columns, for example `+8 cols`. A `<` beside the change sign marks hidden text to the left. Line numbers, signs, hunk headers and notes stay fixed. A wide glyph crossing the left edge leaves a blank cell so the following columns stay aligned. The offset resets when crossing into another hunk and shrinks as needed to keep the longest visible line in view.
