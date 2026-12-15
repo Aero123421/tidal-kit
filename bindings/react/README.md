@@ -156,7 +156,15 @@ function Search() {
 await App.render(<Search />);
 ```
 
-Typing and paste can continue through reactive updates while the same field stays visible and focused. Assigning `value` loads a replacement and blocks submission until repaint. After a rejected edit, submission stays blocked until recovery. A multiline `TextArea` also supports `onEdit`, with Enter inserting a newline.
+Typing and paste can continue through reactive updates while the same field stays visible and focused. After a rejected edit, submission stays blocked until recovery. A multiline `TextArea` also supports `onEdit`, with Enter inserting a newline.
+
+When switching jobs in a form with `onSubmit`, load the new job’s initial name into `line.value` **even if both names are identical**. This clears undo history and blocks typing, paste and Enter on the old field until the new one is painted. Use `useLayoutEffect` from React so the reset runs when the job changes. Keep the progress count out of its dependencies.
+
+```tsx
+useLayoutEffect(() => {
+  line.value = job.name;
+}, [line, job.id, job.name]);
+```
 
 Fields with custom `onEvent` handlers and virtual rows skip this between-frame routing. A Tab or click during a pending update also blocks further input until paint.
 

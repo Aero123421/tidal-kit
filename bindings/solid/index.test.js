@@ -617,6 +617,31 @@ test("multiline edits continue in a stable modal and Enter inserts a newline", a
   assert.equal(body.state.row, 2);
 });
 
+test("switching jobs with the same name retires the previous field until repaint", async t => {
+  const line = new LineEditor({ value: "draft" });
+  const saved = [];
+  const { attach } = await surface(t);
+  const [jobId, setJobId] = createSignal(1);
+  function selectJob(job) {
+    line.value = job.name;
+    setJobId(job.id);
+  }
+  const root = attach(() => () => {
+    const id = jobId();
+    return stack({}, modal({ id: "review", width: 24, height: 5 },
+      view(line, { id: "name", height: 1, onSubmit: () => saved.push([id, line.value]) })));
+  });
+  selectJob({ id: 2, name: "draft" });
+  root.dispatch(letter("x"));
+  root.dispatch(key("enter"));
+  assert.equal(line.value, "draft");
+  assert.deepEqual(saved, []);
+  root.draw();
+  root.dispatch(letter("!"));
+  root.dispatch(key("enter"));
+  assert.deepEqual(saved, [[2, "draft!"]]);
+});
+
 test("pending input cannot cross identities, disabled fields, dialogs or a stale pointer press", async t => {
   const { attach } = await surface(t);
   const [status, update] = createSignal("idle");
