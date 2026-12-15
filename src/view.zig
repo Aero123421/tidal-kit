@@ -87,6 +87,33 @@ const Control = struct {
     readable_end: usize = 0,
 };
 
+/// Keep equal hit targets. Once two neighbours are visible, add another
+/// only when all captions can keep a blank cell between them. A wider strip
+/// should never turn "Account US" and "Account UK" into two "Account…" tabs.
+///
+/// For a fixed cursor and scroll offset, each larger fitted window adds
+/// exactly one label on its left or right. Measure only that new label.
+/// Stop at the first overflow, even for an arbitrarily long borrowed string.
+fn tabPage(labels: []const Text, selection: widgets.Selection, columns: usize) usize {
+    const limit = @min(labels.len, @max(1, columns / 8));
+    if (limit <= 2) return limit;
+    var first = labels.len;
+    var widest: usize = 0;
+    for (1..limit + 1) |count| {
+        const width = columns / @max(3, count);
+        if (widest >= width) return count - 1;
+        var probe = selection;
+        probe.fit(labels.len, count);
+        const added = if (probe.first < first) probe.first else probe.first + count - 1;
+        const label = labels[added];
+        const span = unicode.fitPrefix(label, width - 1, false);
+        if (span.bytes < label.len) return @max(2, count - 1);
+        widest = @max(widest, span.cells);
+        first = probe.first;
+    }
+    return limit;
+}
+
 const Appearance = struct {
     theme: Theme,
     system: ?*const System = null,
@@ -1410,12 +1437,12 @@ pub fn UI(comptime Id: type) type {
                 },
                 .list, .tabs => {
                     var sel = (try binding(widgets.Selection, model, id)).*;
-                    control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
+                    const labels = if (kind == .list) node.content.list else node.content.tabs;
+                    control.count = labels.len;
                     // A PageDown can follow Tab in the same input batch.
-                    control.visible = if (control.kind == .list) c.h else @min(control.count, @max(1, c.w / 8));
+                    control.visible = if (kind == .list) c.h else tabPage(labels, sel, c.w);
                     // Check the current page and adjacent pages for batched
                     // navigation + Enter without retaining borrowed captions.
-                    const labels = if (kind == .list) node.content.list else node.content.tabs;
                     const page = control.visible;
                     sel.fit(control.count, page);
                     control.readable_first = sel.first -| page;
@@ -1556,6 +1583,10 @@ pub fn UI(comptime Id: type) type {
                     }
                     if (active and labels.len == 0) c.put(0, 0, ' ', t.focusStyle());
                     control.first = sel.first;
+                    // A page can move underneath a partial mouse report
+                    // without changing the outer control's rectangle.
+                    const page = [_]usize{ sel.first, control.visible, labels.len };
+                    control.label_hash = std.hash.Wyhash.hash(0, std.mem.asBytes(&page));
                 },
                 .custom => |v| v.paint(v.ctx, c, t, active),
             }
@@ -2340,6 +2371,106 @@ test "view rejects a paste that loses its owner across frames and maps unsorted 
     try std.testing.expect(v.focused() == .open);
 }
 
+test "wide or translated tabs remain distinct when the strip gains a slot" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 84, 6);
+    defer grid.deinit();
+    var m = struct { menu: widgets.Selection = .{} }{};
+    var v = TestUI{};
+    for (&[_][3]Text{
+        .{ "請求書作成", "請求書履歴", "設定" },
+        .{ "Account US", "Account UK", "More" },
+    }) |*labels| {
+        const root = TestUI.tabs(.menu, labels);
+        for (23..81) |w| {
+            const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = w, .h = 1 });
+            m.menu = .{};
+            const count: usize = if (w < 33) 2 else 3;
+            v.draw(&m, c, root);
+            for (0..count) |i| {
+                const start = i * w / count;
+                const end = (i + 1) * w / count;
+                const label = labels[i];
+                var x = start + (end - start - unicode.width(label)) / 2;
+                var rest = label;
+                while (unicode.next(rest)) |glyph| {
+                    try t.expectEqual(glyph.cp, c.get(x, 0).cp);
+                    x += glyph.width;
+                    rest = rest[glyph.len..];
+                }
+                try t.expect(x < end and c.get(x, 0).cp == ' ');
+                for (start..end) |col| {
+                    _ = v.handle(&m, mouseEvent(2 + col, 1, .left));
+                    try t.expectEqual(i, m.menu.index);
+                }
+            }
+            _ = v.handle(&m, keyEvent(.home));
+            for (0..labels.len) |i| {
+                v.draw(&m, c, root);
+                try t.expectEqual(i, m.menu.index);
+                try t.expect(i >= m.menu.first and i < m.menu.first + count);
+                try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+                _ = v.handle(&m, keyEvent(.right));
+            }
+        }
+    }
+}
+
+test "tab page measures the fitted window for any cursor and scroll offset" {
+    const t = std.testing;
+    const labels = [_]Text{ "First", "文字幅", "e\u{301}", "東京駅に集合", "👍", "A", "This tab is unusually long", "B", "Last" };
+    for (0..labels.len + 2) |index| {
+        for (0..labels.len + 2) |start| {
+            const sel = widgets.Selection{ .index = index, .first = start };
+            for (1..160) |width| {
+                const limit = @min(labels.len, @max(1, width / 8));
+                var expected = limit;
+                while (expected > 2) : (expected -= 1) {
+                    var window = sel;
+                    window.fit(labels.len, expected);
+                    var fits = true;
+                    for (labels[window.first..][0..expected]) |caption| {
+                        if (unicode.width(caption) >= width / expected) fits = false;
+                    }
+                    if (fits) break;
+                }
+                try t.expectEqual(expected, tabPage(&labels, sel, width));
+            }
+        }
+    }
+}
+
+test "disabled selection is visible when focus moves and the marker does not fit" {
+    const t = std.testing;
+    const V = TestUI;
+    const labels = &.{ "個人", "法人", "全社" };
+    var grid = try core.Grid.init(t.allocator, 24, 6);
+    defer grid.deinit();
+    var model = struct {
+        group: widgets.Selection = .{ .index = 1 },
+        menu: widgets.Selection = .{ .index = 1 },
+    }{};
+    var sys = System{};
+    var ui = V{ .system = &sys };
+    const node = V.column(.{}, &.{
+        V.tabs(.group, labels).disabled(true),
+        V.row(.{}, &.{V.list(.menu, labels).width(.{ .fixed = 5 }).disabled(true)}).fixed(3),
+        V.button(.save, "Save"),
+    });
+    for (std.enums.values(design.Preset)) |preset| {
+        sys.theme = design.preset(preset);
+        const c = grid.canvas();
+        ui.draw(&model, c, node);
+        try t.expect(ui.focused() == .save);
+        for ([_]core.Style{ c.get(12, 0).style, c.get(0, 2).style }) |s|
+            try t.expect(s.attrs.underline and !s.attrs.reverse);
+        try t.expect(!c.get(2, 0).style.attrs.underline and !c.get(0, 1).style.attrs.underline);
+        _ = ui.handle(&model, mouseEvent(1, 0, .left));
+        _ = ui.handle(&model, mouseEvent(1, 1, .wheel_down));
+        try t.expect(ui.focused() == .save and model.group.index == 1 and model.menu.index == 1);
+    }
+}
+
 test "tabs require a readable selection across resize, clicks and batched navigation" {
     const t = std.testing;
     var grid = try core.Grid.init(t.allocator, 17, 1);
@@ -2403,7 +2534,7 @@ test "narrow lists preserve wide labels and block Enter on unreadable rows" {
     _ = v.handle(&m, keyEvent(.up));
     try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .menu);
     v.draw(&m, c, root);
-    try t.expect(c.get(0, 1).cp == '›' and c.get(2, 1).cp == '大');
+    try t.expect(c.get(0, 1).cp == '›' and c.get(1, 1).cp == '大');
     try t.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
 
     // A jump beyond the checked pages needs one more draw.

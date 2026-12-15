@@ -526,7 +526,7 @@ pub fn listStyles(sys: *const design.System, focused: bool, disabled: bool) widg
         .label = label,
         .selected_surface = selected_surface,
         .selected_label = selected_label,
-        .compact_label = if (focused) marker else null,
+        .compact_label = if (focused and !disabled) marker else null,
         .marker = marker,
     };
 }

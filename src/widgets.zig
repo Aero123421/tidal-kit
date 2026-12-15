@@ -489,7 +489,9 @@ pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme)
 /// The same width is used to validate keyboard activation in ui.view.
 pub fn listLabelWidth(columns: usize, overflow: bool) usize {
     const w = columns - @as(usize, @intFromBool(overflow and columns >= 3));
-    return if (w >= 6) w - 2 else w;
+    // At six cells fit only the marker. Spend the seventh on padding.
+    // Growing the window must never take a cell away from a caption.
+    return if (w <= 5) w else @max(5, w - 2);
 }
 
 /// Keep the selected item identifiable while keyboard focus moves elsewhere.
@@ -1267,4 +1269,18 @@ test "field reclaims a long cluster after deleting the scrolled suffix" {
     try expect(g.text_cursor.?.x == 79);
     try expect(e.handle(.{ .code = .left }) and e.cursor == kept.len - tail.len);
     try expect(e.handle(.{ .code = .left }) and e.cursor == 0);
+}
+
+test "list labels retain all five cells when a marker appears" {
+    for ([_]bool{ false, true }) |scroll| {
+        var previous: usize = 0;
+        for (0..core.Grid.max_axis + 1) |width| {
+            const available = listLabelWidth(width, scroll);
+            try std.testing.expect(available >= previous and available <= width);
+            previous = available;
+        }
+        for (5..8) |width| {
+            try std.testing.expectEqual(5, listLabelWidth(width + @intFromBool(scroll), scroll));
+        }
+    }
 }

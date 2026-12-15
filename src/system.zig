@@ -97,7 +97,7 @@ fn resolve(t: Theme, part: Part, state: design.State) core.Style {
     if (state.selected) s.bg = t.selected;
     switch (part) {
         .field, .button => return design.style(t, .control, state),
-        .tab => return design.style(t, .text, state),
+        .tab => if (!state.disabled) return design.style(t, .text, state),
         .body, .title => {
             if (state.selected) s = t.selectionStyle(false);
             if (part == .title) s.attrs.bold = true;
@@ -124,7 +124,16 @@ fn resolve(t: Theme, part: Part, state: design.State) core.Style {
             s.attrs.underline = part == .danger;
         },
     }
-    if (state.disabled) return design.apply(t, s, state);
+    if (state.disabled) {
+        // A disabled control still has a value. Keep its caption identifiable
+        // without relying on the background or suggesting keyboard focus.
+        var muted = design.apply(t, s, state);
+        if (state.selected) switch (part) {
+            .tab, .body, .title, .match => muted.attrs.underline = true,
+            else => {},
+        };
+        return muted;
+    }
     if (part == .row or part == .marker) return s;
     if (state.pressed) return design.apply(t, s, state);
     if (state.hovered) s.attrs.underline = true;
@@ -189,5 +198,24 @@ test "semantic status inks keep contrast on both surfaces and cues without color
             try expect(s.attrs.bold == (part != .success));
             try expect(s.attrs.underline == (part == .danger));
         }
+    }
+}
+
+test "a disabled tab or row keeps a selection cue without a focus cue" {
+    for (std.enums.values(design.Preset)) |preset| {
+        var sys = System{ .theme = design.preset(preset) };
+        for ([_]Part{ .tab, .body, .title, .match }) |part| {
+            const inactive = sys.style(part, .{ .disabled = true });
+            const current = sys.style(part, .{ .disabled = true, .selected = true, .focused = true, .pressed = true });
+            var expected = sys.theme.disabledAttrs();
+            try std.testing.expectEqual(expected, inactive.attrs);
+            expected.underline = true;
+            try std.testing.expectEqual(expected, current.attrs);
+            try expect(current.fg == inactive.fg);
+        }
+        sys.styles.tab.remove.underline = true;
+        try expect(!sys.style(.tab, .{ .disabled = true, .selected = true }).attrs.underline);
+        try expect(sys.style(.body, .{ .disabled = true, .selected = true }).attrs.underline);
+        try expect(!sys.style(.button, .{ .disabled = true, .selected = true }).attrs.underline);
     }
 }
