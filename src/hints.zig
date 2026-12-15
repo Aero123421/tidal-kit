@@ -17,10 +17,18 @@ pub const Placement = responsive.Placement;
 pub const measureBar = responsive.measureBar;
 pub const bar = responsive.bar;
 pub const Controller = @import("hint_controller.zig").Controller;
+const guide_impl = @import("hint_guide.zig");
+pub const GuidePosition = guide_impl.Position;
+pub const GuideOptions = guide_impl.Options;
+pub const GuideLayout = guide_impl.Layout;
+pub const measureGuide = guide_impl.measureGuide;
+pub const guide = guide_impl.guide;
+pub const scrollGuide = guide_impl.scrollGuide;
 
 test {
     _ = responsive;
     _ = @import("hint_bar_test.zig");
+    _ = @import("hint_guide_test.zig");
     _ = @import("hint_controller.zig");
 }
 

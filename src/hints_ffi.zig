@@ -64,6 +64,75 @@ export fn tidal_hint_bar(ctx: ?*ffi.Context, area: ?*const abi.Rect, raw: ?[*]co
     return shared.write(&result, slots, out);
 }
 
+const System = @import("workspace_ffi.zig").System;
+const GuidePosition = extern struct {
+    item: u32,
+    line: u32,
+
+    fn from(pos: hints.GuidePosition) GuidePosition {
+        return .{ .item = @intCast(pos.item), .line = @intCast(pos.line) };
+    }
+};
+const GuideOptions = extern struct { first: GuidePosition, gap: u32, min_label: u32, disabled_lo: u32, disabled_hi: u32 };
+const GuideLayout = extern struct {
+    first: GuidePosition,
+    previous: GuidePosition,
+    next: GuidePosition,
+    page_up: GuidePosition,
+    page_down: GuidePosition,
+    last: GuidePosition,
+    end: u32,
+    count: u32,
+    rows: u32,
+    total_rows: u32,
+    label_x: u32,
+};
+
+export fn tidal_hint_guide(
+    ctx: ?*ffi.Context,
+    area: ?*const abi.Rect,
+    sys: ?*const System,
+    raw: ?[*]const shared.Hint,
+    count: u32,
+    opts: ?*const GuideOptions,
+    out: ?*GuideLayout,
+) u32 {
+    const dest = out orelse return 0;
+    const rect = area orelse return 0;
+    if (count > hints.max_items) return 0;
+    const system = System.read(sys) orelse return 0;
+    const o = opts orelse &std.mem.zeroes(GuideOptions);
+    const options = hints.GuideOptions{
+        .first = .{ .item = o.first.item, .line = o.first.line },
+        .gap = o.gap,
+        .min_label = o.min_label,
+        .disabled = @as(u64, o.disabled_hi) << 32 | o.disabled_lo,
+        .system = &system,
+    };
+    var scratch: [hints.max_items]hints.Item = undefined;
+    const items = scratch[0..count];
+    var remaining: u32 = 1 << 20;
+    if (!shared.readItems(raw, items, &remaining)) return 0;
+    const result = if (ctx) |ui|
+        hints.guide(ui.renderer.canvas().view(rect.area()), items, options) catch return 0
+    else
+        hints.measureGuide(rect.w, rect.h, items, options) catch return 0;
+    dest.* = .{
+        .first = GuidePosition.from(result.first),
+        .previous = GuidePosition.from(result.previous),
+        .next = GuidePosition.from(result.next),
+        .page_up = GuidePosition.from(result.page_up),
+        .page_down = GuidePosition.from(result.page_down),
+        .last = GuidePosition.from(result.last),
+        .end = @intCast(result.end),
+        .count = @intCast(result.count),
+        .rows = @intCast(result.rows),
+        .total_rows = @intCast(result.total_rows),
+        .label_x = @intCast(result.label_x),
+    };
+    return 1;
+}
+
 const sample = shared.Hint{ .key = "x", .key_len = 1, .label = null, .label_len = 0, .compact = null, .compact_len = 0, .priority = 0 };
 
 test "bar ABI preserves one-based state indices, trailing group, underlay and high bit" {

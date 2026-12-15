@@ -760,6 +760,36 @@ uint32_t tidal_hint_bar(tidal_ctx *ctx, const tidal_rect *area, const tidal_hint
                         const tidal_theme *theme, tidal_hint_placement *slots,
                         tidal_hint_bar_layout *out);
 
+/* Show the full captions of the same shortcuts, including those that did
+ * not fit a hint bar. Keys are display text, never parsed as bindings.
+ * Position is zero-based. A line offset is used only when one action is
+ * taller than the viewport. Keep the position to follow a key on resize.
+ * Use the returned positions for arrows, Page Up/Down, Home ({0,0}) and
+ * End. Clamp the start to the last page, filling it with whole actions.
+ * Movement stops at either edge. A zero height or width returns an empty
+ * range and zero positions. Measure at positive width for total_rows. */
+typedef struct tidal_guide_position { uint32_t item, line; } tidal_guide_position;
+typedef struct tidal_hint_guide_options {
+    tidal_guide_position first;
+    uint32_t gap, min_label; /* Zero selects 2 cells and 12 cells. */
+    uint32_t disabled_lo, disabled_hi; /* Bits outside count must be zero. */
+} tidal_hint_guide_options;
+typedef struct tidal_hint_guide_layout {
+    tidal_guide_position first, previous, next, page_up, page_down, last;
+    uint32_t end, count; /* Visible items [first.item, end), input count. */
+    uint32_t rows, total_rows; /* Visible rows, full height at this width. */
+    uint32_t label_x; /* Local column, or 0 if captions follow keys vertically. */
+} tidal_hint_guide_layout;
+/* NULL ctx measures a width and height up to 8192, otherwise clears and
+ * paints the clipped area. NULL system and options choose defaults. The
+ * system styles title and body control key and caption ink. Up to 64 hints
+ * and 1 MiB of valid UTF-8 including unused compact labels. Gap and min_label
+ * are at most 8192. Supply disjoint buffers and a non-NULL out. No allocation.
+ * Returns 1 on success, 0 without writes on invalid input. */
+uint32_t tidal_hint_guide(tidal_ctx *ctx, const tidal_rect *area, const tidal_system *system,
+                          const tidal_hint *items, uint32_t count,
+                          const tidal_hint_guide_options *options, tidal_hint_guide_layout *out);
+
 /* Label, status and one line of supporting text around a single-row control.
  * Measure with ctx=NULL and set area->w and area->h to the available cells
  * (0..8192). With a live ctx, clip to the screen and draw the surroundings.

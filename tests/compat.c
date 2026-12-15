@@ -215,6 +215,11 @@ VALUE(sizeof(tidal_hint_placement), 88);
 VALUE(sizeof(tidal_hint_bar_layout), 32);
 API(tidal_hint_bar, U, Grid, const tidal_rect *, const tidal_hint *, U, const tidal_hint_bar_options *,
     const tidal_theme *, tidal_hint_placement *, tidal_hint_bar_layout *);
+VALUE(sizeof(tidal_guide_position), 8);
+VALUE(sizeof(tidal_hint_guide_options), 24);
+VALUE(sizeof(tidal_hint_guide_layout), 68);
+API(tidal_hint_guide, U, Grid, const tidal_rect *, const tidal_system *, const tidal_hint *, U,
+    const tidal_hint_guide_options *, tidal_hint_guide_layout *);
 VALUE(TIDAL_FORM_NORMAL, 0);
 VALUE(TIDAL_FORM_PENDING, 1);
 VALUE(TIDAL_FORM_VALID, 2);
