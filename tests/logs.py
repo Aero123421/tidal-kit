@@ -1,5 +1,6 @@
 """Portable log summaries and exports, plus POSIX foreground terminal checks."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -83,6 +84,22 @@ class Files(unittest.TestCase):
         self.assertNotIn(b"#010203", self.cli("--svg", path))
         self.assertIn(b"#010203", self.cli("--svg", "--ansi", path))
         self.assertNotIn(b"#010203", self.cli("--svg", "--ansi", "--mono", path))
+
+    def test_pick_requires_paths_and_its_own_output_mode(self):
+        self.cli("--pick", status=2)
+        self.cli("--pick", "", status=2)
+        if os.name == "posix":
+            self.cli("--pick", b"\xff", status=2)
+        for flag in ("--once", "--tty", "--svg", "--snapshot"):
+            self.cli("--pick", flag, "build.log", status=2)
+        self.cli("--pick", "--height", "5", "build.log", status=2)
+
+    @unittest.skipUnless(os.name == "posix", "requires setsid")
+    def test_pick_never_falls_back_to_summaries(self):
+        result = subprocess.run([binary, "--pick", "missing.log"], cwd=self.folder,
+                                start_new_session=True, input=b"", capture_output=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"logs: ", result.stderr)
 
     def test_cli_validation_and_small_viewports(self):
         for args in (("--unknown",), ("--once", "--tty"), ("--width", "2"),
@@ -242,14 +259,71 @@ class Browse(TerminalTest):
         self.finish(b"\r")
         self.expect("file=3 lines=2 error_lines=1 warn_lines=1 first_error=2")
 
-    def test_controlling_terminal_and_clean_pipe(self):
-        import termios
+    def launch_attached(self, *args):
+        self.color = False
         from tty_session import attached
         self.proc = subprocess.Popen(
-            attached([binary, "--tty"], self.slave), cwd=self.cwd, start_new_session=True,
+            attached([binary, *args], self.slave), cwd=self.cwd, start_new_session=True,
             pass_fds=(self.slave,), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=dict(os.environ, NO_COLOR="1", TERM="xterm-256color"))
         self.addCleanup(self.reap)
+        self.expect("\x1b[?1002h")
+
+    def test_pick_follows_search_and_returns_only_the_source_location(self):
+        self.resize(36, 8)
+        name = '-test "海"\n.log'
+        (self.cwd / "a.log").write_text("ERROR alpha\n")
+        (self.cwd / name).write_bytes(b"one\r\nERROR old\r\n\r\nerr\x1b[33mor SECRET\xff\n")
+        self.launch_attached("--pick", "--", "a.log", name)
+        self.expect("alpha")
+        self.command(b"\ttest\r", "SECRET")  # Filter Files, then open Lines
+        self.command(b"/error\r", "1/2")
+        self.command(b"n\r", "2/2")  # Same read, no intervening paint.
+        self.command(b"", "L4/4")
+        self.expect("Pick")
+        out = self.finish_attached(b"\r")
+        self.assertEqual(out.splitlines(keepends=True), [out])
+        self.assertTrue(out.endswith(b"\n") and out.isascii())
+        self.assertEqual(json.loads(out), {"file": 2, "path": name, "line": 4})
+
+    def test_pick_retry_empty_replacement_and_click(self):
+        self.resize(36, 8)
+        self.launch_attached("--pick", "later.log")
+        self.expect("FileNotFound")
+        self.command(b"\r", "Retry")
+        path = self.cwd / "later.log"
+        path.touch()
+        self.command(b"\x1b[15~\r", "Empty file")
+        path.write_bytes(b"one\nERROR here\n")
+        self.command(b"\x1b[15~\r", "here")
+        self.command(b"", "Pick")
+        self.resize(23, 5)
+        self.expect("Grow to 24")
+        self.command(b"\r", "Grow to 24")
+        self.resize(36, 8)
+        self.expect("Pick")
+        out = self.finish_attached(b"\x1b[<0;3;8M\x1b[<0;3;8m")
+        self.assertEqual(json.loads(out), {"file": 1, "path": "later.log", "line": 2})
+
+    def test_pick_cancel_after_miss(self):
+        (self.cwd / "a.log").write_bytes(b"ERROR hidden\n")
+        self.launch_attached("--pick", "a.log")
+        self.expect("hidden")
+        self.command(b"/absent\r", "No matches")
+        self.command(b"\r", "No matches")
+        self.command(b"\x1b", "Pick")
+        self.assertEqual(self.finish_attached(b"\x1b"), b"")
+
+    def test_pick_ctrl_c_during_find_cancels_without_output(self):
+        (self.cwd / "a.log").write_bytes(b"ERROR private\n")
+        self.launch_attached("--pick", "a.log")
+        self.expect("private")
+        self.command(b"/partial", "partial")
+        self.assertEqual(self.finish_attached(b"\x03"), b"")
+
+    def test_controlling_terminal_and_clean_pipe(self):
+        import termios
+        self.launch_attached("--tty")
         self.expect("build.log")
         self.command(paste("テスト"), "期待した値")
         os.write(self.master, b"\r")

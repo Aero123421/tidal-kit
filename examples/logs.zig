@@ -5,11 +5,14 @@ const data = @import("log_source.zig");
 const View = @import("log_view.zig");
 const Text = []const u8;
 const usage =
-    \\logs [--once | --tty | --snapshot | --svg] [--mono] [--ansi] [--] [path ...]
-    \\  Inspect up to 64 regular files of 4 MiB each. No paths opens a sample.
+    \\logs [--once | --tty | --pick | --snapshot | --svg] [--mono] [--ansi] [--] [path ...]
+    \\  Inspect up to 64 regular files of 4 MiB each. Omit paths for a sample (except --pick).
     \\  Counts visible lines containing ERROR and WARN, ignoring case.
     \\  --once      Print all numeric summaries. Automatic when redirected.
     \\  --tty       Open the controlling terminal and pipe the chosen summary.
+    \\  --pick      Pick a line on the controlling terminal (24 × 4 or larger).
+    \\              Pass at least one UTF-8 path. Enter in Lines prints JSON with
+    \\              file, path and line. No log text. Cancel for empty output.
     \\  --snapshot  Export the first view as plain text, including file contents.
     \\  --svg       Export the first view as SVG, including file contents.
     \\  --ansi      Trust SGR foreground colors in ordinary lines.
@@ -19,7 +22,7 @@ const usage =
 ;
 
 const Config = struct {
-    mode: enum { auto, once, tty, snapshot, svg, help } = .auto,
+    mode: enum { auto, once, tty, pick, snapshot, svg, help } = .auto,
     mono: bool = false,
     ansi: bool = false,
     width: usize = 96,
@@ -56,11 +59,29 @@ const Config = struct {
                 sized = true;
             } else {
                 if (result.mode != .auto) return error.ConflictingOptions;
-                if (eq(u8, arg, "--once")) result.mode = .once else if (eq(u8, arg, "--tty")) result.mode = .tty else if (eq(u8, arg, "--snapshot")) result.mode = .snapshot else if (eq(u8, arg, "--svg")) result.mode = .svg else return error.UnknownOption;
+                result.mode = if (eq(u8, arg, "--once"))
+                    .once
+                else if (eq(u8, arg, "--tty"))
+                    .tty
+                else if (eq(u8, arg, "--pick"))
+                    .pick
+                else if (eq(u8, arg, "--snapshot"))
+                    .snapshot
+                else if (eq(u8, arg, "--svg"))
+                    .svg
+                else
+                    return error.UnknownOption;
             }
         }
         if (result.width > ui.Grid.max_cells / result.height) return error.InvalidSize;
         if (sized and result.mode != .snapshot and result.mode != .svg) return error.ExpectedExport;
+        if (result.mode == .pick) {
+            if (result.count == 0) return error.ExpectedPath;
+            for (result.names[0..result.count]) |path| {
+                if (path.len == 0) return error.ExpectedPath;
+                if (!std.unicode.utf8ValidateSlice(path)) return error.InvalidUtf8;
+            }
+        }
         return result;
     }
 };
@@ -100,14 +121,30 @@ fn run(a: std.mem.Allocator, config: *const Config) !void {
     var view = try View.init(&storage, source, &reader);
     defer view.deinit();
     view.ansi = config.ansi;
+    const picking = config.mode == .pick;
+    if (picking) {
+        view.pick = .{};
+        view.focus = .lines;
+    }
     try reader.start();
     try ui.run(a, &view, .{
-        .terminal = .{ .standalone = true, .focus = true, .mouse = true, .controlling_tty = config.mode == .tty },
+        .terminal = .{ .standalone = true, .focus = true, .mouse = true, .controlling_tty = picking or config.mode == .tty },
+        .focused_input = picking,
         .waker = &waker,
         .mode = mono,
         .max_redraw_fps = 60,
     });
-    if (view.choice) |i| try view.reports[i].?.write(i, out.writer());
+    if (view.choice) |i| {
+        const pick = view.pick orelse return view.reports[i].?.write(i, out.writer());
+        var buf = std.io.bufferedWriter(out.writer());
+        try std.json.stringify(.{
+            .file = i + 1,
+            .path = source.names[i],
+            .line = pick.accepted.? + 1,
+        }, .{ .escape_unicode = true }, buf.writer());
+        try buf.writer().writeByte('\n');
+        try buf.flush();
+    }
 }
 
 pub fn main() !u8 {

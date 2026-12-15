@@ -124,6 +124,7 @@ fn prefix(w: usize, digits: usize) usize {
 
 const Rows = struct {
     v: *const View,
+    painted: ?usize = null,
     it: ?Source.Document.Iterator = null,
     digits: usize,
 
@@ -140,6 +141,7 @@ const Rows = struct {
         if (selected) c.clear(s);
         const x = prefix(c.w, self.digits);
         if (x > 2) {
+            if (selected) self.painted = i;
             var buf: [32]u8 = undefined;
             const number = std.fmt.bufPrint(&buf, "{d}", .{i + 1}) catch "";
             _ = c.text(self.digits + 1 - number.len, 0, number, if (selected) s else style(dim, bg, false));
@@ -255,6 +257,13 @@ fn detail(v: *View, c: Canvas) void {
     const w = lines.w - @as(usize, @intFromBool(scroll));
     v.fitSearch(textWidth(w, rows.digits));
     v.list.draw(lines.view(.{ .w = w, .h = lines.h }), &rows, Rows.paint);
+    // A selectable row must have a painted line number, even in mono.
+    if (v.pick) |*p| {
+        if (v.active and v.focus == .lines and !v.help and !v.finding and !v.split.dragging() and
+            v.picker.confirmable() == i and !v.searching and v.search_error == null and
+            (v.query.len == 0 or (v.hits != null and v.hits.?.marks.count() != 0)))
+            p.ready = rows.painted;
+    }
     if (scroll) ui.widgets.scrollbar(lines, doc.lines.len, v.list.selection.first, graph);
 }
 
@@ -323,14 +332,15 @@ fn results(v: *View, c: Canvas) void {
     else
         false;
     const start: usize = @intFromBool(c.w > 10);
-    const room = c.w -| 5;
+    const ready = v.pick != null and v.pick.?.ready != null;
+    const room = c.w -| @as(usize, if (ready) 17 else 5);
     var x = start;
     if (c.w >= 48 and room >= start + ui.width(status) + 5) x += c.text(x, 0, "Find ", style(dim, rail, false));
     if (room >= x + ui.width(status)) x += c.text(x, 0, status, info);
     // In 36 columns reserve "n Next Tab Files Esc Clear" for repeated
     // matches, or just "Tab Files Esc Clear" for a single match or miss.
     const gap: usize = if (c.w >= 48) 2 else 1;
-    const budget: usize = if (can_jump)
+    const budget: usize = if (ready) (if (can_jump) 30 else 22) else if (can_jump)
         (if (c.w >= 56) 36 else if (c.w >= 36) 28 else if (c.w >= 26) 18 else 10)
     else if (c.w >= 56) 29 else if (c.w >= 32) 21 else 10;
     const query_w = @min(ui.width(v.query.value()), c.w -| (x + budget + gap));
@@ -342,6 +352,7 @@ fn results(v: *View, c: Canvas) void {
     const origin = if (x > start) x + gap - 1 else 0;
     const space = c.w -| origin;
     var bar = Bar{};
+    if (ready) bar.named(.enter, "Enter", "Pick", 11);
     if (can_jump) {
         bar.add(.next, "n", "Next", 8);
         if (space >= 35) bar.add(.previous, "N", "Prev", 7);
@@ -385,6 +396,11 @@ fn footer(v: *View, c: Canvas) void {
         else
             bar.add(.clear_filter, "Ctrl+U", "Clear", 9);
     } else {
+        if (v.pick) |p| {
+            if (p.ready != null) bar.named(.enter, "Enter", "Pick", 11);
+            if (!v.pending and v.list.selected() == null)
+                bar.named(.reload, "F5", if (v.document == null) "Retry" else "Reload", 9);
+        }
         if (!files_active and v.document != null and c.w >= 30) bar.add(.edit, "/", "Find", 7);
         if (files_active and v.query.len > 0 and c.w >= 30)
             bar.named(.tab, "Tab", "Results", 9)
@@ -398,9 +414,9 @@ fn footer(v: *View, c: Canvas) void {
             bar.add(null, "[ ]", "Jump", 3);
             bar.add(null, "e/w", "Level", 1);
         }
-        if (!v.pending and v.picker.confirmable() != null and c.w >= 44) bar.named(.enter, "Enter", "Print", 6);
+        if (v.pick == null and !v.pending and v.picker.confirmable() != null and c.w >= 44) bar.named(.enter, "Enter", "Print", 6);
         if (v.has_divider and c.w >= 48) bar.add(.resize, "F4", "Resize", 3);
-        if (c.w >= 65) bar.add(.reload, "F5", "Reload", 2);
+        if (c.w >= 65 and (v.pick == null or v.list.selected() != null or v.pending)) bar.add(.reload, "F5", "Reload", 2);
     }
     bar.right = bar.n;
     bar.add(.help, "F1", if (c.w < 44) "" else "Help", 8);
@@ -439,7 +455,10 @@ fn shortcuts(v: *View, c: Canvas) void {
     var n: usize = 0;
     for (keys) |item| {
         if (!v.has_divider and std.mem.eql(u8, item[0], "F4")) continue;
-        available[n] = item;
+        available[n] = if (v.pick != null and std.mem.eql(u8, item[0], "Enter"))
+            .{ "Enter", "Open file / pick line" }
+        else
+            item;
         n += 1;
     }
     v.help_top = @min(v.help_top, n -| h);
@@ -498,9 +517,13 @@ pub fn screen(v: *View, c: Canvas) void {
         v.picker.beginRowsWithQuery(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = head }, c.view(.{}), false);
         v.picker.selection.first = first_row;
     }
+    if (v.pick) |*p| p.ready = null;
     detail(v, pair.second);
     // Search can adjust the horizontal offset when laying out the lines.
-    if (head != 0) header(v, row(c, 0));
+    if (v.pick != null and (c.w < 24 or c.h < 4)) {
+        v.pick.?.ready = null;
+        if (head != 0) _ = c.text(0, 0, "Grow to 24 × 4", theme.normal());
+    } else if (head != 0) header(v, row(c, 0));
     if (v.has_divider) {
         const active = v.focus == .divider or v.split.dragging();
         const divider = pair.divider;

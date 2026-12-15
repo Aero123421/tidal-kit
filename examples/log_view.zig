@@ -54,6 +54,7 @@ reports: [data.limit]?data.Report = @splat(null),
 bookmarks: [data.limit]?usize = @splat(null),
 loaded: usize = 0,
 choice: ?usize = null,
+pick: ?struct { ready: ?usize = null, accepted: ?usize = null } = null,
 selected: ?usize = null,
 generation: u64 = 0,
 pending: bool = false,
@@ -107,6 +108,7 @@ fn releaseDocument(self: *View) void {
 
 fn request(self: *View) void {
     self.footer.invalidate();
+    if (self.pick) |*p| p.ready = null;
     if (self.selected) |old| {
         if (self.list.selected()) |i| self.bookmarks[old] = i;
     }
@@ -331,7 +333,18 @@ fn fileEvent(self: *View, ev: Event) Action {
     switch (self.picker.handle(ev)) {
         .cancelled => return .quit,
         .chosen => |i| {
-            if (self.pending or self.selected != i or self.reports[i] == null) return .ignore;
+            if (self.selected != i) return .ignore;
+            if (self.pick != null and self.focus == .files) {
+                // Open Lines even if the selected file is still loading.
+                self.focus = .lines;
+                return .redraw;
+            }
+            if (self.pending or self.reports[i] == null) return .ignore;
+            if (self.pick) |*p| {
+                const row = p.ready orelse return .ignore;
+                if (self.focus != .lines or row != self.list.selected()) return .redraw;
+                p.accepted = row;
+            }
             self.choice = i;
             return .quit;
         },
@@ -356,6 +369,7 @@ fn fileEvent(self: *View, ev: Event) Action {
 pub fn event(self: *View, raw: Event) Action {
     const hint = self.footer.handle(raw);
     if (raw == .focus) {
+        if (self.pick) |*p| p.ready = null;
         self.active = raw.focus;
         if (!self.active) {
             self.footer.invalidate();
@@ -384,8 +398,10 @@ pub fn event(self: *View, raw: Event) Action {
     const action = self.route(ev);
     // Discard old click targets immediately on a change of mode, even if
     // several input events arrive between paints.
-    if (action == .redraw and (ev == .key or ev == .paste_end or (ev == .mouse and ev.mouse.kind == .press)))
+    if (action == .redraw and (ev == .key or ev == .paste_end or (ev == .mouse and ev.mouse.kind == .press))) {
         self.footer.invalidate();
+        if (self.pick) |*p| p.ready = null;
+    }
     if (action == .ignore and (hint.redraw or (dragging and !self.split.dragging()))) return .redraw;
     return action;
 }

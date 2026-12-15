@@ -745,3 +745,84 @@ test "a unique hit gives compact footer space to the term and the next action" {
     try screen.expectContains("No matches  unicode");
     try t.expect(view.footer.bounds(.next) == null and view.footer.bounds(.previous) == null);
 }
+
+test "pick requires a visible current row, active lines and a completed search" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    view.pick = .{};
+    view.focus = .lines;
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished());
+    for ([_][2]usize{ .{ 36, 8 }, .{ 24, 4 }, .{ 79, 18 }, .{ 96, 24 } }) |size| {
+        try screen.resize(size[0], size[1]);
+        _ = screen.step(0);
+        try screen.expectContains("Enter Pick");
+        try t.expectEqual(view.list.selected(), view.pick.?.ready);
+    }
+    screen.feed("\t\r\r"); // Files opens Lines. It cannot also pick.
+    try t.expect(!screen.finished() and view.focus == .lines);
+    _ = screen.step(0);
+    screen.feed("\x1b[B\r");
+    try t.expect(!screen.finished());
+    _ = screen.step(0);
+    screen.feed("/NO_SUCH_MATCH\r");
+    _ = screen.step(0);
+    try screen.expectContains("No matches");
+    try t.expect(view.footer.bounds(.enter) == null);
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished());
+    screen.feed("/S19\r\r");
+    try t.expect(!screen.finished());
+    _ = screen.step(0);
+    screen.feed("n\r");
+    try t.expect(!screen.finished());
+    const row = view.list.selected().?;
+    for ([_][2]usize{ .{ 23, 6 }, .{ 50, 3 }, .{ 1, 1 } }) |size| {
+        try screen.resize(size[0], size[1]);
+        _ = screen.step(0);
+        try t.expect(view.footer.bounds(.enter) == null);
+        _ = screen.press(.enter);
+        try t.expect(!screen.finished());
+    }
+    for (24..97) |width| {
+        try screen.resize(width, 8);
+        _ = screen.step(0);
+        try screen.expectContains("Enter Pick");
+        try t.expect(view.footer.bounds(.enter) != null);
+    }
+    try screen.clickId(&view.footer, .enter);
+    try t.expect(screen.finished());
+    try t.expectEqual(row, view.pick.?.accepted.?);
+}
+
+test "a reload retires the pressed Pick button even at the same file and row" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    view.pick = .{};
+    view.focus = .lines;
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const pick = try target(&view, .enter);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = pick.x, .y = pick.y } });
+    _ = screen.press(.f5);
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished() and view.pending);
+    load(&view, t.allocator);
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished());
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = pick.x, .y = pick.y } });
+    try t.expect(!screen.finished());
+    _ = screen.dispatch(.{ .focus = false });
+    _ = screen.dispatch(.{ .focus = true });
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished());
+    _ = screen.step(0);
+    _ = screen.press(.enter);
+    try t.expect(screen.finished() and view.pick.?.accepted == 19);
+}

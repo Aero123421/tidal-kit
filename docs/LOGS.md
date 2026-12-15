@@ -46,7 +46,7 @@ Logs reads up to 64 local regular files, 4 MiB each. Put `--` before names start
 | Lines | ↑ ↓, Page Up, Page Down, ← →, 0 | Move by line or page, pan eight cells or return to column one |
 | Divider | F4, arrows, Shift, Enter, Esc | F4 focuses a visible divider. Move with arrows, hold Shift for larger steps, press Enter to reset or Esc to finish |
 | Either pane | F5 | Reload the selected file and repeat the current search |
-| Either pane | Enter | Restore the terminal and print the selected summary |
+| Either pane | Enter | Restore the terminal and print the selected summary (except in `--pick` mode) |
 | Either pane | F1 | Open help. Scroll with ↑ ↓ and close with Esc |
 
 The file filter accepts 256 UTF-8 bytes and the search accepts 512, each on one line. The first hit on each matching line is underlined, with the current hit in reverse video. Press Esc while editing to discard just the edit. Press Esc again to clear an active search. Submitting an empty term also clears it.
@@ -58,6 +58,30 @@ Try the sample above. With **S19** active, press **Tab**, **↓**, then **Tab**.
 Only the selected document is searched. Logs starts at the remembered line when possible, then wraps once. With no hits it leaves the cursor at the starting line. The file filter is separate. Even if it hides every file, **Ctrl+U** in Files restores the list and keeps the search term. The [terminal tests](../tests/logs.py) run through a file replacement, a read failure and a narrow pane.
 
 Click a file or line to select it, or a chart column to jump to its group of lines. The wheel moves the selection under the pointer without changing keyboard focus. Drag across the filter to select text for replacement. Drag the divider to resize, or press Esc during the drag to cancel. Logs remembers separate proportions for each orientation. Press and release on the same single-action footer hint to run it.
+
+## Open the selected log line in an editor
+
+With this checkout, run `zig-out/bin/logs --pick build.log test.log > location.json` in a foreground terminal. Start in Lines at the first error, first warning or first line. Use **F3** to jump, or **/** to search and **n** to move between hits. **Tab** opens Files. There, **Enter** opens the selected file in Lines. In Lines, press **Enter** or click **Enter Pick** to confirm the row marked **>**.
+
+```json
+{"file":2,"path":"test.log","line":20}
+```
+
+After restoring the terminal, Logs writes one JSON object and a newline. File number (argument order) and log line number start at 1. The path is the original UTF-8 argument, so keep the same working directory. The record contains no log text. This example passes the path as a single argument even if it contains spaces or quotes.
+
+```sh
+python3 -c '
+import json, subprocess, sys
+
+result = subprocess.run(["zig-out/bin/logs", "--pick", "--", *sys.argv[1:]],
+                        stdout=subprocess.PIPE, check=True)
+if result.stdout:
+    row = json.loads(result.stdout)
+    subprocess.run(["vim", "+" + str(row["line"]), "--", row["path"]], check=True)
+' build.log test.log
+```
+
+Supply at least one path. A missing controlling terminal or invalid arguments give exit status 2. Cancel with Ctrl+C for status 0 and empty stdout. Esc backs out of a search or temporary view before quitting. A selection requires at least 24 columns and 4 rows. Wait for **Enter Pick** after moving or reloading. For no matches, clear the search with Esc. For a failed read or empty file, try **F5** or switch files. The line number refers to the displayed version. Reload if the file has changed.
 
 ## Export intentionally
 
