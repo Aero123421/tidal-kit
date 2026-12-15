@@ -83,6 +83,10 @@ The first two comparisons start from the empty tree before the first commit. The
 
 The list is a snapshot. Switching comparisons also reloads it. Patches are read when opened. If the bytes change between visits, the reviewer drops that file's mark and saved row. Review marks never change the Git index.
 
+## Stage selected hunks
+
+To move individual hunks into the Git index, run the separate [Python staging example](GIT-REVIEW-STAGE.md) ([日本語](GIT-REVIEW-STAGE.ja.md)). It opens a second preview of just the marked changes and waits for explicit confirmation. The reviewer above stays read-only.
+
 ## Use it in a pipeline
 
 ```sh
