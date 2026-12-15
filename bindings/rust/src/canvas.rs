@@ -2,8 +2,8 @@
 use crate::{
     ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, DesignSystem, Document,
     DocumentSpan, Error, FormLayout, FormRow, Hint, HintBarLayout, HintBarOptions, HintGuideLayout,
-    HintGuideOptions, HintLayout, HintStyle, ImageMetrics, ImageOptions, Layer, LayerOptions, Rect,
-    Result, Style, Theme, Tidal, Wrap,
+    HintGuideOptions, HintLayout, HintStyle, ImageMetrics, ImageOptions, IndexedAnsiLine,
+    IndexedAnsiOptions, Layer, LayerOptions, Rect, Result, Style, Theme, Tidal, Wrap,
 };
 
 impl Rect {
@@ -269,6 +269,19 @@ impl Canvas<'_> {
     ) -> Result<u32> {
         let r = self.row(x, y, max_cells);
         self.ui.ansi_line(r.x, r.y, r.w, line, options)
+    }
+
+    /// Like [Tidal::indexed_ansi_line], clipped to this view in local cells.
+    pub fn indexed_ansi_line(
+        &mut self,
+        x: u32,
+        y: u32,
+        max_cells: u32,
+        line: &IndexedAnsiLine,
+        options: &IndexedAnsiOptions,
+    ) -> Result<u32> {
+        let r = self.row(x, y, max_cells);
+        self.ui.indexed_ansi_line(r.x, r.y, r.w, line, options)
     }
 
     /// Like [Tidal::paragraph], wrapping at the clipped local width.

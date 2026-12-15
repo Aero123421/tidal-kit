@@ -1,5 +1,6 @@
 //! Cell inspection, color scales, styled text and cursor placement.
-use super::{check_abi, ffi, size, Attrs, Error, Mode, Rect, Result, Style, Tidal};
+use super::{check_abi, ffi, size, Attrs, Error, FilterIndex, Mode, Rect, Result, Style, Tidal};
+use std::{ffi::c_void, ops::Range, ptr::NonNull};
 
 /// Relative luminance contrast (1 to 21). Indexed output uses the renderer's
 /// xterm palette. In monochrome the terminal chooses the colors, so returns None.
@@ -234,6 +235,102 @@ impl Default for AnsiOptions {
     }
 }
 
+/// An owned log line with checkpoints for repeated horizontal scrolling.
+/// Create it once per line and tab width. It can outlive any [Tidal] screen.
+/// Use [Tidal::ansi_line] instead for one-off draws.
+///
+/// ```
+/// use tidal_kit::{AnsiColors, IndexedAnsiLine, IndexedAnsiOptions, Tidal};
+/// let line = IndexedAnsiLine::new("ok\t東\x1b[31m京\x1b[0m!", 4)?;
+/// let hit = line.find("東京")?.unwrap();
+/// assert_eq!(hit, 4..8);
+/// let options = IndexedAnsiOptions {
+///     colors: AnsiColors::Plain,
+///     scroll: hit.start,
+///     highlight: Some(hit),
+///     ellipsis: true,
+///     ..Default::default()
+/// };
+/// let mut ui = Tidal::new(4, 1)?;
+/// ui.indexed_ansi_line(0, 0, 4, &line, &options)?;
+/// assert_eq!(ui.snapshot()?, "東 …");
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct IndexedAnsiLine {
+    handle: NonNull<c_void>,
+}
+
+impl IndexedAnsiLine {
+    /// Copy bytes up to the first LF, excluding it. The entire input must
+    /// fit [crate::MAX_TEXT_BYTES]. As with [ansi_width], a zero tab stop
+    /// means one column. Pass four to match [AnsiOptions] defaults.
+    pub fn new(line: impl AsRef<[u8]>, tab_stop: u8) -> Result<Self> {
+        let bytes = line.as_ref();
+        let len = size(bytes)?;
+        check_abi()?;
+        // SAFETY: the input stays live until the native copy is complete.
+        let ptr = unsafe { ffi::tidal_ansi_index_create(bytes.as_ptr(), len, tab_stop.into()) };
+        Ok(Self {
+            handle: NonNull::new(ptr).ok_or(Error::Allocation)?,
+        })
+    }
+
+    /// Total display columns, before scrolling or clipping.
+    pub fn width(&self) -> u32 {
+        // SAFETY: this index remains live while borrowed.
+        unsafe { ffi::tidal_ansi_index_width(self.handle.as_ptr()) }
+    }
+
+    /// Find the first visible literal match in unscrolled display columns.
+    /// Uses Unicode simple case folding across SGR boundaries. Tabs match
+    /// spaces, and a partial glyph match includes the whole glyph.
+    /// An empty query returns None. The limit is 512 UTF-8 bytes.
+    pub fn find(&self, query: &str) -> Result<Option<Range<u32>>> {
+        if query.len() > FilterIndex::MAX_QUERY_BYTES {
+            return Err(Error::InvalidFilter);
+        }
+        let mut hit = [0; 2];
+        // SAFETY: live handle, bounded query and two distinct writable words.
+        let status = unsafe {
+            ffi::tidal_ansi_index_find(
+                self.handle.as_ptr(),
+                query.as_ptr(),
+                query.len() as u32,
+                &mut hit,
+            )
+        };
+        match status {
+            0 => Ok(None),
+            1 => Ok(Some(hit[0]..hit[1])),
+            _ => Err(Error::InvalidFilter),
+        }
+    }
+}
+
+impl Drop for IndexedAnsiLine {
+    fn drop(&mut self) {
+        // SAFETY: only this owner releases the index and its copy of the line.
+        unsafe { ffi::tidal_ansi_index_destroy(self.handle.as_ptr()) }
+    }
+}
+
+/// Draw settings for [Tidal::indexed_ansi_line]. The tab stop is fixed
+/// when creating the index. Style, scroll and colors default as in [AnsiOptions].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexedAnsiOptions {
+    pub style: Style,
+    pub scroll: u32,
+    pub colors: AnsiColors,
+    /// Mark right clipping with an ellipsis in the last available cell.
+    pub ellipsis: bool,
+    /// Unscrolled columns, as returned by [IndexedAnsiLine::find].
+    pub highlight: Option<Range<u32>>,
+    /// Overrides SGR on the highlighted cells, including in plain mode.
+    /// Defaults to swapping the base colors and clearing attributes.
+    pub highlight_style: Option<Style>,
+}
+
 fn extent(n: u32) -> Result<u32> {
     if n == u32::MAX {
         Err(Error::Render)
@@ -330,6 +427,46 @@ impl Tidal {
                 options.scroll,
                 options.tab_stop.into(),
                 options.colors as u32,
+            )
+        })
+    }
+
+    /// Draw a window of an indexed line. Returns the number of cells
+    /// painted. Use [AnsiColors::Plain] with a trusted style for untrusted
+    /// logs. Invalid colors or ranges return [Error::Render] without drawing.
+    pub fn indexed_ansi_line(
+        &mut self,
+        x: u32,
+        y: u32,
+        max_cells: u32,
+        line: &IndexedAnsiLine,
+        options: &IndexedAnsiOptions,
+    ) -> Result<u32> {
+        let Style { fg, bg, attrs } = options.style;
+        let mark = options.highlight_style.unwrap_or(Style::new(bg, fg));
+        if (fg | bg | mark.fg | mark.bg) > 0xffffff {
+            return Err(Error::Render);
+        }
+        let highlight = options
+            .highlight
+            .as_ref()
+            .map(|r| [r.start, r.end, mark.fg, mark.bg, mark.attrs.0]);
+        // SAFETY: the screen is exclusive and the index stays live. The
+        // optional five-word highlight is read only during this call.
+        extent(unsafe {
+            ffi::tidal_ansi_index_draw(
+                self.ctx.as_ptr(),
+                line.handle.as_ptr(),
+                x,
+                y,
+                max_cells,
+                fg,
+                bg,
+                attrs.0,
+                options.scroll,
+                options.colors as u32,
+                options.ellipsis.into(),
+                highlight.as_ref().map_or(std::ptr::null(), |h| h),
             )
         })
     }

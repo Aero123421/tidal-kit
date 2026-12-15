@@ -296,6 +296,34 @@ fn main() -> Result<(), tidal_kit::Error> {
 
 ログなどに含まれる ANSI 装飾を表示するときは [`ansi_line` と `ansi_width`](../bindings/rust/README.md#inspect-styled-log-lines) を使います。端末操作やリンク先 URI は読み飛ばしますが、装飾で文字が見えなくなる場合があります。外部から受け取るログは `AnsiColors::Plain` を指定し、アプリ側で読みやすい配色を設定してください。
 
+### 長いログで検索位置に横スクロールする
+
+このチェックアウトのバインディングと同じ版のネイティブライブラリを使います。行の読み込み時に `IndexedAnsiLine` を作り、検索語が変わったときだけ `find` を呼びます。次の例は 1 行目に先頭、2 行目に検索位置を表示します。色の指定をまたぐ「東京」も見つかります。
+
+```rust
+use tidal_kit::{AnsiColors, IndexedAnsiLine, IndexedAnsiOptions, Tidal};
+
+fn main() -> tidal_kit::Result<()> {
+    let line = IndexedAnsiLine::new("ok\t東\x1b[31m京\x1b[0mOK", 4)?;
+    let mut ui = Tidal::new(5, 2)?;
+    let mut opts = IndexedAnsiOptions {
+        colors: AnsiColors::Plain,
+        highlight: line.find("東京")?,
+        ellipsis: true,
+        ..Default::default()
+    };
+    ui.indexed_ansi_line(0, 0, 5, &line, &opts)?;
+    if let Some(hit) = &opts.highlight {
+        opts.scroll = hit.start;
+        ui.indexed_ansi_line(0, 1, 5, &line, &opts)?;
+    }
+    assert_eq!(ui.snapshot()?, "ok  …\n東京…");
+    Ok(())
+}
+```
+
+入力は改行以降を含めて 1 MiB までです。対象は最初の LF の直前までで、`width()` は横スクロール前の表示幅を返します。検索語は UTF-8 で 512 バイトまでです。空なら一致しません。`find` の範囲は 0 始まりで、末尾を含みません。この例では `4..8` です。`scroll` を変えても同じ範囲で強調できます。`highlight_style` を省略すると基本の前景色と背景色を入れ替えます。
+
 ### 数値に色を付けて詳細をスクロールする
 
 [CPU 使用率の例](../bindings/rust/README.md#color-a-reading-and-scroll-its-details) では、描画ループの前に `color_scale(&[0x14233a, 0xfaca62], 101)?` で 0〜100% に対応する配色を作ります。`ink(bg, 0, 0xffffff, ui.mode())` は端末の色モードに合わせて黒と白のうち背景とのコントラストが高い方を選びます。モノクロでは `contrast_ratio` は `None` を返すので、数値も文字で表示します。

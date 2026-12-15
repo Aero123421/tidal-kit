@@ -1101,6 +1101,29 @@ extern "C" {
         tab_stop: u32,
         colors: u32,
     ) -> u32;
+    pub fn tidal_ansi_index_create(bytes: *const u8, len: u32, tab_stop: u32) -> Context;
+    pub fn tidal_ansi_index_destroy(line: Context);
+    pub fn tidal_ansi_index_width(line: *const c_void) -> u32;
+    pub fn tidal_ansi_index_find(
+        line: *const c_void,
+        query: *const u8,
+        len: u32,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_ansi_index_draw(
+        ctx: Context,
+        line: *const c_void,
+        x: u32,
+        y: u32,
+        max_cells: u32,
+        fg: u32,
+        bg: u32,
+        attrs: u32,
+        scroll: u32,
+        colors: u32,
+        ellipsis: u32,
+        highlight: *const [u32; 5],
+    ) -> u32;
     pub fn tidal_theme_from_colors(
         bg: u32,
         fg: u32,

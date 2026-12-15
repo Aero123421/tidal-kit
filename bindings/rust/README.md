@@ -965,6 +965,34 @@ For trusted output `AnsiColors::All` (default) accepts styling. `Foreground` kee
 
 In headless tests use `screen.cell_at(x, y)` and `screen.text_cursor()` after stepping. A text snapshot alone misses a moving caret or changes in selection style. `screen.set_mode(Mode::Mono)?` requests a redraw without color. `screen.step_bytes(elapsed)?` advances one turn and borrows its ANSI diff. See the [wide caret test](tests/cells.rs).
 
+### Pan to a match in a long log line
+
+With the matching native build from this checkout, prepare an immutable line once. Keep the index across frames and reuse the match until the query changes. The example shows the start of the line, then the first match. The tab puts 東京 at columns 4 through 7.
+
+```rust
+use tidal_kit::{AnsiColors, IndexedAnsiLine, IndexedAnsiOptions, Tidal};
+
+fn main() -> tidal_kit::Result<()> {
+    let line = IndexedAnsiLine::new("ok\t東\x1b[31m京\x1b[0mOK", 4)?;
+    let mut ui = Tidal::new(5, 2)?;
+    let mut opts = IndexedAnsiOptions {
+        colors: AnsiColors::Plain,
+        highlight: line.find("東京")?,
+        ellipsis: true,
+        ..Default::default()
+    };
+    ui.indexed_ansi_line(0, 0, 5, &line, &opts)?;
+    if let Some(hit) = &opts.highlight {
+        opts.scroll = hit.start;
+        ui.indexed_ansi_line(0, 1, 5, &line, &opts)?;
+    }
+    assert_eq!(ui.snapshot()?, "ok  …\n東京…");
+    Ok(())
+}
+```
+
+`width` and `find` work without a screen. The index owns the bytes before the first LF. The full input must fit 1 MiB. Search accepts up to 512 UTF-8 bytes, folds case and skips hidden links. An empty query returns `None`. Keep the half-open display columns as returned when you change `scroll`. Set `highlight_style` to override the default swapped base colors. A clipped `Canvas` supports the same call. Dropping the line frees the index.
+
 ## Track hover and subcell motion
 
 Run `cargo run --offline --features static,pixels --example pixels -- --hover --images=cells` and move the pointer across the [tide chart](examples/pixels.rs). The marker tracks the nearest reading. Press q to exit. Input precision is independent of graphics output. The mouse API itself works without the `pixels` feature.
