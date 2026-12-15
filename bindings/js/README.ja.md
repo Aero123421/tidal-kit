@@ -410,6 +410,37 @@ try {
 
 画面サイズが変わるたびに同じ `DesignSystem` で `split` を呼びます。`workspacePanel` は枠の内側の領域を画面上の絶対座標で返します。これをルート画面の `ui.region` に渡すと、領域内の 0 行目が枠のすぐ下になります。
 
+## 差分の行にコメントを付ける
+
+このチェックアウトの JS と Wasm を組み合わせて使います。次の例を `review.mjs` に保存し、`node review.mjs` を実行してください。左右の行は画面上では同じ高さに並びます。選択中の追加行は `b/config.zig` の 12 行目に対応します。削除行にコメントを付ける場合は `oldLine` の 10 を使います。
+
+```js
+import { Tidal } from "tidal-kit";
+
+const patch = "--- a/config.zig\n+++ b/config.zig\n@@ -10 +12 @@\n-limit = 3;\n+limit = 5;\n";
+const ui = await Tidal.create(84, 6);
+try {
+  const diff = ui.diffView(patch);
+  diff.setSplit(true);
+  if (!diff.find("limit = 5")) throw new Error("Missing change");
+  diff.draw(ui, { theme: "dusk" });
+  console.log(ui.snapshot());
+
+  const row = diff.selectedRow;
+  if (row?.kind === "added") {
+    console.log(JSON.stringify({ path: row.path, line: row.newLine }));
+  }
+} finally {
+  ui.destroy();
+}
+```
+
+`selectedRow` は変更できないコピーを返し、空のパッチなら `null` です。選択位置を動かさずに読むには `diff.row(index)` を使います。統一差分の行とハンクのインデックスは 0 始まりです。元の行番号は 1 始まりで、対応する行がない側は `null` です。見出しと注記には行番号がありません。
+
+キー操作は `diff.handle(event)` に渡します。ポインターを自分で処理する場合は、描画後に画面の絶対座標で `diff.selectAt(x, y)` を呼びます。`view(diff, { id, onActivate })` で組み込むとクリック位置の選択まで処理されます。検索後は一致がなくても再描画します。左右分割を指定しても 72 列未満では統一表示に戻ります。
+
+`path` はパッチ由来の未検証のラベルです。`text` は制御文字を含み得る元の文字列です。パッチを差し替えるときは `diff.destroy()` を呼びます。残ったビューは画面と一緒に破棄されます。[7 言語で同じ行を選ぶテスト](../../tests/diff_parity.py)も参照してください。
+
 ## 表を表示して並べ替える
 
 次の例を `orders.mjs` に保存して `node orders.mjs` で起動します。最初は **West** が選択されています。**→** で Orders 列に移り、**s** で注文数順に並べ替え、**↓** と **Enter** で East の行を出力します。見出しのクリックでも並べ替えを要求できます。見出しの境界をドラッグするか **Alt+←/→** で列幅を変更し、**Shift+矢印** またはドラッグで範囲を選択します。**Esc** でドラッグの取り消し、範囲選択の解除、終了ができます。
@@ -1304,7 +1335,7 @@ ui.batch([
 ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
 
 ```text
-index.js abi.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
+index.js abi.js input.js batch.js data-grid.js diff-view.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
 Vite など `?url` でアセットの URL を取得できるバンドラーでは、同梱の Wasm を明示的に渡せます。セルだけを描く場合はピクセル用の import と最後の行を省けます。

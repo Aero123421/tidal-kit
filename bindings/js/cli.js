@@ -176,7 +176,7 @@ async function init(args) {
         pkg.files.some(name => typeof name !== "string" || /[\\/]/.test(name) || !name || name === ".."))
       throw new Error("Invalid package.json. Reinstall the complete tidal-kit package.");
     for (const name of ["index.js", "app.js", "tidal.wasm", "pixel.wasm", "cli.js", "abi.js", "input.js", "batch.js",
-      "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js", ...required]) {
+      "data-grid.js", "diff-view.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js", ...required]) {
       if (!pkg.files.includes(name))
         throw new Error(`Missing ${name} in package.json. Reinstall the complete tidal-kit package.`);
     }

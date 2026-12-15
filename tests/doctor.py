@@ -413,7 +413,7 @@ class Doctor(unittest.TestCase):
         self.tools.update(node="v20.13.0", npm="npm")
         files = ["index.js", "app.js", "cli.js", "testing.js", "index.d.ts", "starter.js", "pixel-starter.js",
                  "pixels.js", "line-editor.js", "line-editor.d.ts", "batch.d.ts",
-                 "input.js", "batch.js", "abi.js", "data-grid.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js",
+                 "input.js", "batch.js", "abi.js", "data-grid.js", "diff-view.js", "text-area.js", "picker.js", "tty-output.js", "fit-kitty.js",
                  "typescript-starter.mts", "typescript-run.mjs", "tidal.wasm", "pixel.wasm"]
         self.write("bindings/js/package.json", json.dumps({"name": "tidal-kit", "files": files}).encode())
         for name in ["LICENSE", *files]:

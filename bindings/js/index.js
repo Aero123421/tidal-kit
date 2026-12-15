@@ -7,9 +7,10 @@ import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequen
   blurredFrames, retainCaretSpace, canvasWheels, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
+import { DiffView, createDiffView } from "./diff-view.js";
 import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
 import { Picker, createPicker, inspectPickerConfirmation } from "./picker.js";
-export { DataGrid, Picker, TextArea };
+export { DataGrid, DiffView, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const snapshotDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const key = Symbol("Tidal");
@@ -459,6 +460,10 @@ export class Tidal {
 
   dataGrid(options) {
     return createDataGrid(this.#controlOwner("DataGrid"), options);
+  }
+
+  diffView(patch) {
+    return createDiffView(this.#controlOwner("DiffView"), patch);
   }
 
   textArea(options) {
@@ -3507,6 +3512,10 @@ export class Focus {
         return true;
       }
       if (clicked && current.rowList && !listCurrent(current.rowList)) return true;
+      // A diff click selects the painted side of a pair before activation.
+      // Dividers and blank cells must never activate the previous selection.
+      if (clicked && current.node.painter instanceof DiffView &&
+          !current.node.painter.selectAt(event.x, event.y)) return true;
       if (current.node.kind === "view" && current.node.painter.handle) {
         // Record the owner before invoking handle so even a synchronous
         // redraw can revoke or remap it. Only keep an accepted press.
@@ -3564,6 +3573,7 @@ export class Focus {
         if (current.viewport ? current.viewport.activationIndex === null : !current.rows) return true;
       }
       if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
+        if (current.node.painter instanceof DiffView && current.node.painter.info.selected === null) return true;
         syncResult(o.onActivate(), "onActivate");
         return true;
       }

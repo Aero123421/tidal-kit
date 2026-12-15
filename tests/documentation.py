@@ -320,7 +320,12 @@ func TestDocs(t *testing.T) {
         raise ValueError("Layout inspection JS examples differ across translations")
     (work / "inspection.mjs").write_text(inspection, encoding="utf-8")
     command(work, ["node", "inspection.mjs"])
-    print("PASS Python and JS test screens and JS layout inspection")
+    (review,) = [code for code in blocks("bindings/js/README.md", "js") if "ui.diffView(" in code]
+    if review not in blocks("bindings/js/README.ja.md", "js"):
+        raise ValueError("JS patch review examples differ across translations")
+    (work / "review.mjs").write_text(review, encoding="utf-8")
+    command(work, ["node", "review.mjs"], expected='{"path":"b/config.zig","line":12}')
+    print("PASS Python and JS test screens, JS layout inspection and patch review")
 
 
 if __name__ == "__main__":

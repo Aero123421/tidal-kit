@@ -436,6 +436,37 @@ At 79 columns the job list fills the screen. At 80, `draw(80, false)` shows the 
 
 Reuse the same `DesignSystem` and call `split` on each resize. `workspacePanel` returns its inner bounds in absolute screen coordinates. Pass them to `ui.region` on the root screen so row zero starts just inside the border.
 
+## Attach a comment to a diff row
+
+Use the JS module and Wasm from this checkout together. Save this example as `review.mjs` and run `node review.mjs`. The two sides share a screen row. The selected addition belongs to line 12 of `b/config.zig`. A comment on the deletion would use `oldLine` (10).
+
+```js
+import { Tidal } from "tidal-kit";
+
+const patch = "--- a/config.zig\n+++ b/config.zig\n@@ -10 +12 @@\n-limit = 3;\n+limit = 5;\n";
+const ui = await Tidal.create(84, 6);
+try {
+  const diff = ui.diffView(patch);
+  diff.setSplit(true);
+  if (!diff.find("limit = 5")) throw new Error("Missing change");
+  diff.draw(ui, { theme: "dusk" });
+  console.log(ui.snapshot());
+
+  const row = diff.selectedRow;
+  if (row?.kind === "added") {
+    console.log(JSON.stringify({ path: row.path, line: row.newLine }));
+  }
+} finally {
+  ui.destroy();
+}
+```
+
+`selectedRow` returns a frozen copy, or `null` for an empty patch. Use `diff.row(index)` to inspect a row without moving. The unified index and hunk index start at 0. Original line numbers start at 1, with `null` for an absent side. Headers and notes have no source line.
+
+Pass keyboard events to `diff.handle(event)`. For manual pointer routing, call `diff.selectAt(x, y)` with absolute screen coordinates after drawing. `view(diff, { id, onActivate })` handles clicks for you. Redraw after a search, including a miss. A requested split returns to unified mode below 72 cells.
+
+Treat `path` as an untrusted patch label, and `text` as unescaped input that can include control characters. Call `diff.destroy()` when replacing a patch. The screen releases any remaining views on destruction. Compare [the same selections in seven languages](../../tests/diff_parity.py).
+
 ## Browse and sort a table
 
 Save this as `orders.mjs` and run `node orders.mjs`. The grid starts on **West**. Press **→** to reach Orders, **s** to sort by order count, then **↓** and **Enter** to print the East record. Clicking a header also requests a sort. Drag a header separator to resize, or use **Alt+←/→**. **Shift+arrows** or dragging selects a rectangle. **Esc** cancels a drag, collapses a selection or quits.
@@ -1473,7 +1504,7 @@ The SVG limit is 64 MiB of UTF-8. The method throws if the file would be larger 
 For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
 
 ```text
-index.js abi.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
+index.js abi.js input.js batch.js data-grid.js diff-view.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
 
 If your bundler supports asset URLs via `?url` (for example Vite), you can supply the packaged Wasm explicitly. Omit the pixel imports and last line for a cell-only app.

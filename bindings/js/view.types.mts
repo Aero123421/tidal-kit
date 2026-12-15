@@ -1,6 +1,7 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
 import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
+import type { DiffView, DiffInfo, DiffRow, DiffDrawOptions } from "tidal-kit";
 import type { Bounds, LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
 import type { TestScreen } from "tidal-kit/testing";
 
@@ -151,3 +152,19 @@ const presented: HintBarLayout = surface.presentHintBar(footer, shortcuts, { ...
 surface.presentHintBar(ui, shortcuts, { pressed: presented.hit(0, 0) });
 // @ts-expect-error Live bars get their pixel metrics from the terminal.
 surface.presentHintBar(ui, shortcuts, { cellWidth: 10 });
+
+const diff: DiffView = ui.diffView("@@ -0,0 +1 @@\n+new\n");
+const info: DiffInfo = diff.info;
+const drawDiff: DiffDrawOptions = { theme: "dusk", width: 80 };
+diff.setSplit(true);
+diff.draw(ui.region({ x: 1 }), drawDiff);
+if (diff.find("new", true)) {
+  const line: DiffRow | null = diff.selectedRow;
+  if (line?.newLine != null) diff.selectRow(line.index);
+}
+if (info.selected !== null) diff.row(info.selected);
+ui.draw(view(diff, { id: "patch", onActivate() { diff.clearMatch(); } }));
+// @ts-expect-error The patch may have no selection.
+diff.selectedRow.path;
+// @ts-expect-error The copied row is immutable.
+if (diff.selectedRow) diff.selectedRow.text = "changed";

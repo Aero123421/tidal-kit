@@ -815,6 +815,9 @@ export declare class Tidal {
   placePopup(bounds: Required<Bounds>, anchor: PopupAnchor, options: PopupOptions): Popup | null;
   /** Create once per table. Destroying this screen closes all of its data grids. */
   dataGrid(options: DataGridOptions): DataGrid;
+  /** Copy a unified patch (8 MiB UTF-8, 100,000 rows, 10,000 hunks at most).
+   * Destroying this screen also closes its diff views. */
+  diffView(patch: string): DiffView;
   /** Create once per multiline editor. Destroying the screen closes all of its editors. */
   textArea(options?: TextAreaOptions): TextArea;
   /** Copy up to 131,072 labels (16 MiB UTF-8 including one NUL separator per label). */
@@ -1136,6 +1139,62 @@ export declare class TextArea {
   /** End a drag without changing the selection. */
   cancelPointer(): void;
   /** Safe to call more than once. The owning screen releases remaining editors. */
+  destroy(): void;
+}
+
+export interface DiffInfo {
+  readonly files: number;
+  readonly hunks: number;
+  readonly additions: number;
+  readonly deletions: number;
+  /** Unified row count including headers and notes. */
+  readonly rows: number;
+  /** Zero-based unified row and hunk indices. */
+  readonly selected: number | null;
+  readonly hunk: number | null;
+  /** Actual layout after drawing. Split needs at least 72 columns. */
+  readonly split: boolean;
+  /** Horizontal offset in display cells. */
+  readonly offset: number;
+}
+
+export interface DiffRow {
+  readonly index: number;
+  readonly kind: "header" | "context" | "added" | "removed" | "note";
+  /** Raw row content without the source marker or line ending. May contain controls or NUL. */
+  readonly text: string;
+  /** Untrusted patch label. Validate before filesystem use or terminal output. */
+  readonly path: string;
+  /** Zero-based hunk index. */
+  readonly hunk: number;
+  /** One-based source line numbers, null on an absent side. */
+  readonly oldLine: number | null;
+  readonly newLine: number | null;
+}
+
+export interface DiffDrawOptions extends Bounds {
+  /** Use "dusk" for syntax colors, inline edits and a hunk overview. */
+  theme?: Theme | "dusk";
+}
+
+export declare class DiffView implements ViewController {
+  private constructor();
+  readonly info: DiffInfo;
+  readonly selectedRow: DiffRow | null;
+  /** Copy a unified row without moving. Returns null outside the patch. */
+  row(index: number): DiffRow | null;
+  setSplit(enabled: boolean): void;
+  /** Select a zero-based unified row. An invalid index leaves the selection alone. */
+  selectRow(index: number): boolean;
+  /** Hit-test absolute screen cells against the last successful draw. */
+  selectAt(x: number, y: number): boolean;
+  /** Wrap once, ignoring case. Redraw on a hit or miss. */
+  find(query: string, backwards?: boolean): boolean;
+  clearMatch(): void;
+  /** Keyboard navigation. For raw pointer events call selectAt explicitly. */
+  handle(event: InputEvent): boolean;
+  /** Bounds are local to this screen or region. */
+  draw(area: Tidal | Region, options?: DiffDrawOptions): void;
   destroy(): void;
 }
 

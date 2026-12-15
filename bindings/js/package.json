@@ -64,6 +64,7 @@
     "canvas.js",
     "canvas.d.ts",
     "data-grid.js",
+    "diff-view.js",
     "text-area.js",
     "picker.js",
     "app.js",
