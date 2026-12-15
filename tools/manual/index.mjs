@@ -49,6 +49,16 @@ function heading(raw) {
     .replace(/\s+/g, " ");
 }
 
+// Store command words only. The reader never interprets shell syntax.
+function command(part, line) {
+  const words = fold(line).trim().replace(/^\$\s+/, "").split(/\s+/);
+  if (words.length > 1 && /^[a-z0-9_./-]+$/.test(words[0])) part.commands.push(words);
+}
+
+function section(start, title) {
+  return { start, title, samples: [], commands: [], tableHosts: new Set() };
+}
+
 // Split on ATX headings. A shorter fence, another delimiter or an info
 // string inside an example cannot end it. Retain the original line numbers.
 function sections(file, source) {
@@ -60,7 +70,9 @@ function sections(file, source) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
-        if (language && parts.length) {
+        if (language === "shell" && parts.length) {
+          for (let j = start; j < i; j++) command(parts.at(-1), lines[j]);
+        } else if (language && parts.length) {
           // Keep exact API spellings and their words (PickCLI also matches pick).
           const code = lines.slice(start, i).join("\n");
           const words = code.replace(/([a-z])([A-Z])/g, "$1 $2");
@@ -73,21 +85,32 @@ function sections(file, source) {
     }
     if (marker && (marker[1][0] !== "`" || !marker[2].includes("`"))) {
       fence = marker[1];
-      language = hosts.get(fold(marker[2].trim().split(/\s+/, 1)[0]));
+      const tag = fold(marker[2].trim().split(/\s+/, 1)[0]);
+      language = ["sh", "shell", "bash", "console"].includes(tag) ? "shell" : hosts.get(tag);
       start = i + 1;
       continue;
     }
     const match = /^ {0,3}#{1,6}[ \t]+(.+)$/.exec(line);
-    if (match) parts.push({ start: i, samples: [], title: heading(match[1]) });
+    if (match) parts.push(section(i, heading(match[1])));
+    if (parts.length && line.includes("`")) {
+      const part = parts.at(-1);
+      // Inline terms like `python pick_many` can be search examples.
+      // Require a path, option or command table before treating prose as shell.
+      for (const [, code] of line.matchAll(/`([^`]+)`/g)) {
+        if (/\/|\s-/.test(code) || /^ *\|/.test(line)) command(part, code);
+      }
+      const column = /^ *\|([^|]+)\|/.exec(line);
+      if (column) for (const host of hints(fold(column[1]))) part.tableHosts.add(host);
+    }
   }
-  if (!parts.length && source.trim()) parts.push({ start: 0, samples: [], title: posix.basename(file, ".md") });
+  if (!parts.length && source.trim()) parts.push(section(0, posix.basename(file, ".md")));
   const book = parts[0]?.title;
-  return parts.map(({ start, title, samples }, i) => {
+  return parts.map(({ start, title, samples, commands, tableHosts }, i) => {
     const text = printable(lines.slice(start, parts[i + 1]?.start).join("\n").trimEnd());
     // Some Japanese guides use an English product name as the book title.
     const ja = japanese.test(book) || japanese.test(title) || /[ぁ-ゖ]{2,}/.test(text.slice(0, 512));
     const lang = /\.ja\.md$/i.test(file) || (!/\.en\.md$/i.test(file) && ja) ? "ja" : "en";
-    return { entry: { file, line: start + 1, title, book, text, lang }, samples };
+    return { entry: { file, line: start + 1, title, book, text, lang }, samples, commands, tableHosts };
   });
 }
 
@@ -163,6 +186,19 @@ function score(row, term, topics) {
   return row.file.includes(term) || row.book.includes(term) || row.body.includes(term) ? 3 : 0;
 }
 
+// Prefer words from a single command to incidental matches throughout a
+// section. Allow omitted operands (for example, a local project name).
+function commandMatch(words, terms) {
+  if (words[0] !== terms[0] && words[0] !== "./" + terms[0]) return false;
+  let i = 1;
+  for (let j = 1; j < terms.length; j++) {
+    const at = words.indexOf(terms[j], i);
+    if (at < 0) return false;
+    i = at + 1;
+  }
+  return true;
+}
+
 export function indexManual(files) {
   const rows = [], books = new Map();
   const ordered = [...files.keys()].sort();
@@ -176,12 +212,12 @@ export function indexManual(files) {
     const stem = posix.basename(path).replace(/(?:\.(?:ja|en))?\.md$/, "");
     const guides = hints(path + " " + book);
     books.set(file, { first: parts[0], anchors, parts });
-    for (const { entry, samples } of blocks) {
+    for (const { entry, samples, commands, tableHosts } of blocks) {
       const base = slug(entry.title);
       let anchor = base;
       for (let i = 1; anchors.has(anchor); i++) anchor = base + "-" + i;
       const title = fold(entry.title), body = fold(entry.text);
-      rows.push({ entry, samples, intro: entry === parts[0], title, body, file: path, book, stem,
+      rows.push({ entry, samples, commands, tableHosts, intro: entry === parts[0], title, body, file: path, book, stem,
         guides, titles: hints(title), languages: hints(body) });
       anchors.set(anchor, entry);
     }
@@ -212,7 +248,11 @@ export function indexManual(files) {
     const terms = [...new Set(fold(query).split(/\s+/).filter(Boolean))];
     if (!terms.length) return entries.slice();
     const results = [];
-    const topics = terms.filter(t => !hosts.has(t) && t !== "ja" && t !== "en");
+    const words = terms.filter(t => t !== "ja" && t !== "en");
+    const topics = words.filter(t => !hosts.has(t));
+    const commandQuery = topics.length && (words.length > 1 || words[0].startsWith("./"));
+    const stem = topics.join("-");
+    const requested = words.filter(t => hosts.has(t)).map(t => hosts.get(t));
     const lang = japanese.test(query) ? "ja" : "en";
     outer: for (const row of rows) {
       let total = row.entry.lang === lang ? 1 : 0;
@@ -221,9 +261,21 @@ export function indexManual(files) {
         if (!points) continue outer;
         total += points;
       }
-      results.push({ entry: row.entry, total });
+      let rank = 0;
+      // When translations show the same command, prefer the query language
+      // before incidental differences in prose length or term frequency.
+      if (commandQuery && row.commands.some(line => commandMatch(line, words)))
+        rank = row.entry.lang === lang ? 4 : 3;
+      else if (row.stem === stem) {
+        // A named guide can show an API without repeating the guide's
+        // name in the sample. Prefer runnable code, then a host's table row.
+        if (!requested.length) rank = row.intro ? 1 : 0;
+        else if (requested.every(host => row.samples.some(s => s.language === host))) rank = 2;
+        else if (requested.every(host => row.tableHosts.has(host))) rank = 1;
+      }
+      results.push({ entry: row.entry, rank, total });
     }
-    results.sort((a, b) => b.total - a.total);
+    results.sort((a, b) => b.rank - a.rank || b.total - a.total);
     return results.map(hit => hit.entry);
   }
 

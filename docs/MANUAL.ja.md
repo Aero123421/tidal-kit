@@ -42,6 +42,13 @@ node tools/help.mjs --snapshot 42 12 python pick_many
 - `--snapshot` は指定サイズの画面をプレーンテキストとして出力します。CI でも使えます。
 - `--list`、`--json`、`--print` で一致する節がなければ終了コードは 1、引数の誤りは 2 です。検索語は 1 行、UTF-8 で合計 512 バイトまでです。
 
+このソース版では、拡張子を除いたガイド名で検索できます。単語を空白で区切って `ja readable labels` と入力しても構いません。`ja js flow` なら JavaScript の API 表が開きます。コマンドは入力した語が同じ行に順番に並ぶ例を優先します。`./tidal inspect --check` のようにプロジェクト名を省けます。npm のコマンドと区別するには、先頭の `./` を残してください。
+
+```sh
+node tools/help.mjs --print ja ./tidal inspect --check
+node tools/help.mjs --list en ./tidal dev --fit
+```
+
 このソース版では、検索結果の位置を指定して同じ節を開けます。次の例では Go の検索結果の 2 件目を取り出し、続いて Markdown のリンク先を開きます。v2.0.0 の SDK にはまだこの機能がありません。
 
 ```sh

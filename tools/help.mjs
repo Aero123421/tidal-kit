@@ -8,6 +8,7 @@ const usage = `Usage: node tools/help.mjs [mode] [--] [words...]
   --pick                Read on stderr, press p to send a section to stdout
   --snapshot COLS ROWS  Show the interface as plain text without a terminal
 
+Try en js flow or ja ./tidal dev --fit. Use en or ja to filter by guide language.
 To open one section, use just its path.md:headingLine from --list or path.md#fragment.
 With a terminal, browse with ↑ ↓, scroll with PgUp/Dn or j k, / to search.
 Tab selects links. Enter follows. Left goes back. n/N move between matches.

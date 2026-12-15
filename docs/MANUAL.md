@@ -42,6 +42,13 @@ node tools/help.mjs --snapshot 42 12 python pick_many
 - `--snapshot` draws a plain text frame of a given size, including in CI.
 - A noninteractive search with `--list`, `--json` or `--print` exits with 1 on no matches. Usage errors exit with 2. Keep the query to one line of at most 512 UTF-8 bytes.
 
+In this checkout, search for a guide by filename without the extension, or use spaces between the words. Try `ja readable labels` or `en js flow`. The latter opens the JavaScript API table. For a command, keep its words in order. The reader favors a single example containing them, so `./tidal inspect --check` can skip the project name. Keep `./` to distinguish the checkout launcher from the npm command.
+
+```sh
+node tools/help.mjs --print en ./tidal inspect --check
+node tools/help.mjs --list ja ./tidal dev --fit
+```
+
 In this checkout, pass a result's location as the entire query to reopen it. For example, print the second result for Go, then open a section by its Markdown link. These lookups are newer than the v2.0.0 SDK.
 
 ```sh

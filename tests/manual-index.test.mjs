@@ -160,3 +160,50 @@ test("SDK task searches surface examples ahead of guide links", () => {
     ["rust gradient", /```rust\n[\s\S]*?Gradient::/],
   ]) assert.match(search(query)[0].text, sample, query);
 });
+
+test("one command line outranks scattered mentions without merging separate examples", () => {
+  const { search } = indexManual(new Map([
+    ["tutorial.md", "# Run\n~~~console\n$ ./paint show desk --check image\n~~~"],
+    ["tutorial.ja.md", "# 試す\n例は `./paint show desk --check image` です。"],
+    ["paths.md", "# ./paint show --check\n~~~sh\n./paint show desk\n./paint test --check\n~~~"],
+    ["api.md", "# paint show --check\n~~~js\n./paint show desk --check image\n~~~"],
+    ["npm.md", "# Commands\n| `paint show --check` | Inspect |"],
+  ]));
+  for (const query of ["./paint show --check", "paint show desk --check", "en ./paint show --check"]) {
+    const results = search(query);
+    assert.equal(results[0].file, "tutorial.md", query);
+    assert.ok(results.some(entry => entry.file === "paths.md"));
+  }
+  assert.equal(search("ja ./paint show --check")[0].file, "tutorial.ja.md");
+  assert.ok(!search("./paint show --check").some(entry => entry.file === "npm.md"));
+  assert.deepEqual(search("./paint show --missing"), []);
+});
+
+test("the bilingual manual finds checkout guides, binding examples and launcher commands", () => {
+  const { search } = loadManual();
+  for (const lang of ["en", "ja"]) {
+    const file = stem => "docs/" + stem + (lang === "ja" ? ".ja.md" : ".md");
+    for (const stem of ["PROJECT-CLI", "SHORTCUTS", "FLOW", "READABLE-LABELS", "APPROVALS", "GIT-REVIEW-STAGE"]) {
+      const first = search(lang + " " + stem.replaceAll("-", " "))[0];
+      assert.equal(first.file, file(stem));
+      assert.equal(first.line, 1);
+    }
+    for (const [query, stem, sample] of [
+      ["zig shortcuts", "SHORTCUTS", "ui.hints.Bindings"],
+      ["python shortcuts", "SHORTCUTS", "keys = Shortcuts("],
+      ["js shortcuts", "SHORTCUTS", "ui.shortcuts("],
+      ["js flow", "FLOW", "ui.flow("],
+      ["python flow", "FLOW", "plan = flow("],
+      ["js readable labels", "READABLE-LABELS", "ui.drawExcerpt("],
+      ["./tidal inspect --check", "PROJECT-CLI", "./tidal inspect viewer --check"],
+      ["./tidal dev --fit", "PROJECT-CLI", "./tidal dev viewer --fit"],
+      ["./tidal new go --template jobs", "PROJECT-CLI", "./tidal new go queue --template jobs"],
+      ["node examples/approvals.mjs --events", "APPROVALS", "node examples/approvals.mjs --events"],
+      ["python3 -I examples/git_review_stage.py --snapshot", "GIT-REVIEW-STAGE", "--snapshot 80 16"],
+    ]) {
+      const first = search(lang + " " + query)[0];
+      assert.equal(first?.file, file(stem), query);
+      assert.ok(first.text.includes(sample), lang + " " + query);
+    }
+  }
+});
