@@ -1,6 +1,8 @@
 """Exercise the read-only patch viewer from piped stdin on Linux and macOS."""
 import argparse
 import fcntl
+import json
+import re
 import os
 from pathlib import Path
 import pty
@@ -112,13 +114,8 @@ def check(binary):
     print("PASS changes pipe, sample, invalid arguments, split snapshot, SVG, empty, truncated and oversized data")
 
 
-def interactive(binary, quit_key):
-    master, slave = pty.openpty()
+def terminal_reader(master, child, full):
     pending = bytearray()
-    full = bytearray()
-
-    def resize(w, h):
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
 
     def wait_for(text):
         token = text.encode()
@@ -130,8 +127,116 @@ def interactive(binary, quit_key):
             packet = os.read(master, 65536)
             full.extend(packet)
             pending.extend(packet)
+            pending[:] = re.sub(rb"\x1b\[[0-9;]*m", b"", pending)
             assert len(full) < 1024 * 1024
-        del pending[:pending.index(token) + len(token)]
+        end = pending.index(token) + len(token)
+        seen = pending[:end]
+        del pending[:end]
+        return seen
+
+    return wait_for
+
+
+def pick(binary, *steps, data=PATCH, args=(), size=(72, 12), finish=b"\r", expected=None):
+    """Keep stdin and stdout on pipes. Only the terminal may carry the UI."""
+    master, slave = pty.openpty()
+    try:
+        def resize(w, h):
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
+
+        resize(*size)
+        cmd = attached([binary, "--pick", *args], fd=2)
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=slave,
+                              start_new_session=True, env=dict(os.environ, NO_COLOR="1")) as child:
+            try:
+                child.stdin.write(data)
+                child.stdin.close()
+                wait = terminal_reader(master, child, bytearray())
+                wait("Pick")
+                wait("Select a line")
+                assert b"Enter Pick" not in wait("Quit")
+                for action, marker in steps:
+                    if isinstance(action, tuple):
+                        resize(*action)
+                    else:
+                        # Force a full repaint even if only one digit changed.
+                        os.write(master, action + b"\x1b[I")
+                    wait(marker)
+                    if marker == "Grow":
+                        continue
+                    footer = wait("Quit")
+                    assert (b"Enter Pick" in footer) == (marker != "Select a line"), footer
+                assert not select.select([child.stdout], [], [], 0)[0], "premature result"
+                os.write(master, finish)
+                wait("\x1b[?1049l")
+                assert child.wait(timeout=6) == 0
+                result = child.stdout.read()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        if expected is None:
+            assert result == b"", result
+        else:
+            assert result.endswith(b"\n") and result.count(b"\n") == 1, result
+            assert b"\x7f" not in result and b"\xc2\x9b" not in result, result
+            assert json.loads(result) == expected, result
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def check_pick(binary):
+    def run(data, *flags):
+        return subprocess.run([binary, "--pick", *flags], input=data, capture_output=True,
+                              start_new_session=True, timeout=5)
+
+    for data in (b"", b"@@ -0,0 +0,0 @@\n", b"@@ -0,0 +0,0 @@\n\\ No newline at end of file\n"):
+        empty = run(data)
+        assert (empty.returncode, empty.stdout, empty.stderr) == (0, b"", b""), empty
+    for flags in (["--once"], ["--snapshot"], ["--svg"], ["--width", "36"], ["--height", "8"]):
+        p = run(PATCH, *flags)
+        assert p.returncode == 1 and not p.stdout and b"usage:" in p.stderr, p
+    for data in (PATCH, b"@@ -1 +1 @@\n-private\n", b"\xff"):
+        p = run(data)
+        assert p.returncode == 1 and not p.stdout and p.stderr and b"private" not in p.stderr, p
+
+    # A press on the hunk header does nothing. Old and new are separate
+    # source rows even though they share the same split display row.
+    old = (b"\rj", "Old 1")
+    pick(binary, old, args=("--split",),
+         expected=dict(path="b/" + FIRST, kind="removed", oldLine=1, newLine=None, text="old label"))
+    pick(binary, old, (b"t\r", "New 1"), ((36, 8), "New 1"), ((72, 12), "New 1"),
+         args=("--split",),
+         expected=dict(path="b/" + FIRST, kind="added", oldLine=None, newLine=1, text="海辺へ"))
+    pick(binary, (b"j", "Old 3"), args=("--sample",), data=b"", size=(36, 8),
+         expected=dict(path="b/src/prompt.zig", kind="context", oldLine=3, newLine=3,
+                       text='const title = "海辺";'))
+
+    # The two line numbers can consume almost the entire minimum width.
+    path = 'b/"quoted"\\name'
+    context = f"--- a/x\n+++ {path}\n@@ -4294967294 +4294967295 @@\n same\n".encode()
+    pick(binary, (b"j", "Old 4294967294  New 4294967295"), data=context, size=(32, 6),
+         expected=dict(path=path, kind="context", oldLine=4294967294, newLine=4294967295, text="same"))
+
+    raw = '東京\t"quote"\\\x00\x1b[31m\x7f\x9b\u2028' + "long " * 32
+    patch = f"--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1,2 @@\n+\n+{raw}\n\\ No newline at end of file\n".encode()
+    pick(binary, (b"j", "New 1"), data=patch, size=(36, 8),
+         expected=dict(path="b/a.txt", kind="added", oldLine=None, newLine=1, text=""))
+    pick(binary, (b"G", "Select a line"), (b"\rk", "New 2"), data=patch, size=(36, 8),
+         expected=dict(path="b/a.txt", kind="added", oldLine=None, newLine=2, text=raw))
+    for key in (b"q", b"\x03", b"\x1b"):
+        pick(binary, old, (b"\x1b[O\r", "Old 1"), finish=key)
+    pick(binary, old, ((31, 8), "Grow"), (b"\r", "Grow"), ((36, 5), "Grow"),
+         (b"\r", "Grow"), ((36, 8), "Old 1"), finish=b"q")
+    print("PASS changes --pick JSON, focus, resize, cancellation and terminal cleanup")
+
+
+def interactive(binary, quit_key):
+    master, slave = pty.openpty()
+    full = bytearray()
+
+    def resize(w, h):
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
 
     try:
         resize(88, 18)
@@ -140,6 +245,7 @@ def interactive(binary, quit_key):
             try:
                 child.stdin.write(PATCH)
                 child.stdin.close()
+                wait_for = terminal_reader(master, child, full)
                 wait_for("Changes")
                 wait_for("Hunk 1/3")
                 wait_for(FIRST)
@@ -195,5 +301,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs="?", default=Path("zig-out/bin/changes"))
     args = parser.parse_args()
     check(args.binary)
+    check_pick(args.binary)
     for key in (b"q", b"\x03", b"\x1b"):
         interactive(args.binary, key)

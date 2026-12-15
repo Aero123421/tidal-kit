@@ -2,6 +2,7 @@
 const std = @import("std");
 const ui = @import("tidal");
 const chrome = @import("review/chrome.zig");
+const Pick = @import("changes_pick.zig");
 
 const sample =
     \\diff --git a/src/prompt.zig b/src/prompt.zig
@@ -25,17 +26,23 @@ const sample =
 ;
 
 const Model = struct {
-    const Footer = ui.hints.Controller(enum { reset, layout, other, quit });
+    const Footer = ui.hints.Controller(enum { reset, layout, other, pick, quit });
     view: ui.diff.View,
     footer: Footer = .{},
     painted_row: ?usize = null,
     focused: bool = true,
+    pick: ?Pick = null,
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
         const bar = self.footer.handle(ev);
-        if (ev == .focus) self.focused = ev.focus;
+        if (ev == .focus) {
+            self.focused = ev.focus;
+            if (self.pick) |*p| p.ready = null;
+            return .redraw;
+        }
         if (!self.focused) return if (bar.redraw) .redraw else .ignore;
         if (bar.activated) |action| {
+            if (action == .pick) return self.dispatch(.{ .key = .{ .code = .enter } });
             if (action == .other and self.painted_row != self.view.selectedRow()) return .redraw;
             return self.dispatch(.{ .key = .{
                 .code = .char,
@@ -43,6 +50,7 @@ const Model = struct {
                     .reset => '0',
                     .layout => 's',
                     .other => 't',
+                    .pick => unreachable,
                     .quit => 'q',
                 },
             } });
@@ -53,6 +61,24 @@ const Model = struct {
     }
 
     fn dispatch(self: *Model, ev: ui.input.Event) ui.app.Action {
+        if (ev == .key) {
+            const k = ev.key;
+            if (k.code == .escape or (k.code == .char and !k.mods.alt and !k.mods.ctrl and
+                (k.cp == 'q' or k.cp == 'Q'))) return .quit;
+        }
+        if (self.pick) |*p| {
+            if (p.suspended) return .ignore;
+            if (ev == .key and ev.key.code == .enter and ev.key.activates())
+                return p.confirm(&self.view);
+        }
+        const result = self.navigate(ev);
+        if (result == .redraw) {
+            if (self.pick) |*p| p.ready = null;
+        }
+        return result;
+    }
+
+    fn navigate(self: *Model, ev: ui.input.Event) ui.app.Action {
         if (ev == .mouse and ev.mouse.kind == .press) {
             const m = ev.mouse;
             switch (m.button) {
@@ -71,8 +97,6 @@ const Model = struct {
                 self.view.layout = if (self.view.layout == .split) .unified else .split;
                 return .redraw;
             }
-            if (k.code == .escape or (k.code == .char and !k.mods.alt and !k.mods.ctrl and
-                (k.cp == 'q' or k.cp == 'Q'))) return .quit;
         }
         return if (self.view.handle(ev)) .redraw else .ignore;
     }
@@ -121,9 +145,16 @@ const Model = struct {
     pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
         const header: usize = @intFromBool(c.h >= 5);
         const footer: usize = @intFromBool(c.h >= 2);
-        if (header != 0) self.heading(chrome.line(c, 0));
+        if (self.pick) |*p| {
+            if (!p.fits(c)) {
+                self.painted_row = null;
+                self.view.invalidatePointer();
+                return self.footer.invalidate();
+            }
+        } else if (header != 0) self.heading(chrome.line(c, 0));
         self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), chrome.palette);
         self.focused = frame.focused;
+        if (self.pick) |*p| p.heading(chrome.line(c, 0), &self.view, frame.focused);
         const row = self.view.selectedRow();
         // Consecutive replacements can have identical button labels.
         // Retire holds and partial mouse input when the target row changes.
@@ -152,8 +183,18 @@ const Model = struct {
             .label = if (side == .old) "New" else "Old",
             .priority = 3,
         };
+        const pick = Action{
+            .id = .pick,
+            .key = if (self.pick != null and self.pick.?.ready != null) "Enter" else "",
+            .label = "Pick",
+            .priority = 5,
+        };
         // Keep Move (or Reset) ahead of Pan even one cell below its minimum.
-        const actions: []const Action = if (bar.w < 15)
+        const actions: []const Action = if (self.pick != null and bar.w >= ui.diff.View.split_min_width)
+            &.{ hunk, movement, pan, layout, other, ends, page, pick, quit }
+        else if (self.pick != null)
+            &.{ hunk, movement, pan, page, ends, pick, quit }
+        else if (bar.w < 15)
             &.{ movement, quit }
         else if (bar.w < ui.diff.View.split_min_width)
             &.{ hunk, movement, pan, page, ends, quit }
@@ -179,9 +220,14 @@ const Model = struct {
 };
 
 const usage =
-    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg] [--width COLS] [--height ROWS]
+    \\usage: changes [--sample] [--split] [--once | --pick | --snapshot | --svg] [--width COLS] [--height ROWS]
     \\       git diff --no-color | changes --split
+    \\       git diff --no-color | changes --split --pick > line.json
     \\  --once      Print a summary
+    \\  --pick      Select a source line on the controlling terminal (32 × 6 or larger).
+    \\              Enter writes one JSON record with the full text after exit.
+    \\              Esc or q cancels without output. Do not trust patch paths.
+    \\              A patch without source lines also writes nothing.
     \\  --snapshot  Print a plain text preview
     \\  --svg       Export the preview as a standalone SVG
     \\  --width     Set the column count for --snapshot or --svg (default 96)
@@ -206,7 +252,7 @@ fn review() !void {
     var split = false;
     var width: ?usize = null;
     var height: ?usize = null;
-    var output: enum { automatic, once, snapshot, svg } = .automatic;
+    var output: enum { automatic, once, pick, snapshot, svg } = .automatic;
     const stdout = std.io.getStdOut();
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--sample")) {
@@ -219,6 +265,8 @@ fn review() !void {
             height = try dimension(args.next());
         } else if (std.mem.eql(u8, arg, "--once") and output == .automatic) {
             output = .once;
+        } else if (std.mem.eql(u8, arg, "--pick") and output == .automatic) {
+            output = .pick;
         } else if (std.mem.eql(u8, arg, "--snapshot") and output == .automatic) {
             output = .snapshot;
         } else if (std.mem.eql(u8, arg, "--svg") and output == .automatic) {
@@ -256,19 +304,32 @@ fn review() !void {
         defer allocator.free(text);
         return ui.terminal.writeUtf8(stdout, text);
     }
-    if (output == .once or !stdout.isTty() or patch.rows.len == 0) {
+    const picking = output == .pick;
+    if (picking) {
+        // Empty ranges may still leave headers and notes in patch.rows.
+        for (patch.rows) |row| {
+            if (row.old != 0 or row.new != 0) break;
+        } else return;
+    }
+    if (!picking and (output == .once or !stdout.isTty() or patch.rows.len == 0)) {
         const s = patch.stats;
         return stdout.writer().print("files={d} hunks={d} additions={d} deletions={d}\n", .{ s.files, s.hunks, s.additions, s.deletions });
     }
     var model = Model{ .view = try patch.splitView() };
     if (!split) model.view.layout = .unified;
-    try ui.run(allocator, &model, .{ .terminal = .{
-        .controlling_tty = !stdin.isTty(),
+    if (picking) model.pick = .{};
+    try ui.run(allocator, &model, .{ .focused_input = true, .terminal = .{
+        .controlling_tty = picking or !stdin.isTty(),
         .mouse = true,
         .standalone = true,
         .focus = true,
         .quit_during_output = true,
     } });
+    if (model.pick) |p| {
+        var out = std.io.bufferedWriter(stdout.writer());
+        try p.write(&patch, out.writer());
+        try out.flush();
+    }
 }
 
 pub fn main() u8 {
@@ -438,4 +499,77 @@ test "side action stays on a visible pair and cannot follow the pointer to anoth
     try s.resize(71, 10);
     _ = s.step(0);
     try t.expect(m.footer.bounds(.other) == null);
+}
+
+test "line picking requires a focused, painted source row" {
+    const t = std.testing;
+    var patch = try ui.diff.Patch.parse(t.allocator, sample, .{});
+    defer patch.deinit();
+    var m = Model{ .view = try patch.splitView(), .pick = .{} };
+    var s = try ui.testing.init(t.allocator, &m, 72, 12, .{ .focused_input = true });
+    defer s.deinit();
+    _ = s.step(0);
+    try s.expectContains("Select a line");
+    try t.expect(m.footer.bounds(.pick) == null);
+    s.feed("\rjj\r");
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    try s.expectContains("Old 4");
+    // Even if the cursor returns to the same row, do not guess what the
+    // user saw while a batch of navigation keys was still in flight.
+    s.feed("tt\r");
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    s.feed("t\r");
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    try s.expectContains("New 4");
+    s.paste("\rq");
+    for ([_]ui.input.Mods{ .{ .alt = true }, .{ .ctrl = true }, .{ .shift = true } }) |mods|
+        _ = s.dispatch(.{ .key = .{ .code = .enter, .mods = mods } });
+    try t.expect(!s.finished());
+    s.feed("\x1b[O\r\x1b[I\r");
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    s.feed("s\r");
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    try s.expectContains("Unified");
+    _ = s.press(.enter);
+    try t.expect(s.finished());
+    try t.expectEqual(@as(?usize, 3), m.pick.?.accepted);
+}
+
+test "a held Pick cannot move with the selection or survive a resize" {
+    const t = std.testing;
+    var patch = try ui.diff.Patch.parse(t.allocator, sample, .{});
+    defer patch.deinit();
+    var m = Model{ .view = try patch.splitView(), .pick = .{} };
+    var s = try ui.testing.init(t.allocator, &m, 36, 8, .{ .focused_input = true });
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("jjj");
+    _ = s.step(0);
+    const button = m.footer.bounds(.pick).?;
+    _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = button.x, .y = button.y } });
+    s.feed("j");
+    _ = s.step(0);
+    try t.expectEqual(button, m.footer.bounds(.pick).?);
+    _ = s.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = button.x, .y = button.y } });
+    try t.expect(!s.finished());
+    _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = button.x, .y = button.y } });
+    try s.resize(31, 6);
+    _ = s.step(0);
+    try s.expectContains("Grow to 32 × 6");
+    try t.expect(m.footer.bounds(.pick) == null);
+    s.feed("k\r");
+    try s.resize(36, 8);
+    _ = s.step(0);
+    _ = s.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = button.x, .y = button.y } });
+    try t.expect(!s.finished());
+    _ = s.step(0);
+    try s.expectContains("New 5");
+    try s.clickId(&m.footer, .pick);
+    try t.expect(s.finished());
+    try t.expectEqual(@as(?usize, 4), m.pick.?.accepted);
 }
