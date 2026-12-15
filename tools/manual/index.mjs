@@ -54,29 +54,40 @@ function heading(raw) {
 function sections(file, source) {
   const lines = source.replace(/^\uFEFF/, "").split(/\r\n?|\n/);
   const parts = [];
-  let fence;
+  let fence, language, start;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        if (language && parts.length) {
+          // Keep exact API spellings and their words (PickCLI also matches pick).
+          const code = lines.slice(start, i).join("\n");
+          const words = code.replace(/([a-z])([A-Z])/g, "$1 $2");
+          const text = fold(code === words ? code : code + "\n" + words);
+          parts.at(-1).samples.push({ language, text });
+        }
+        fence = undefined;
+      }
       continue;
     }
     if (marker && (marker[1][0] !== "`" || !marker[2].includes("`"))) {
       fence = marker[1];
+      language = hosts.get(fold(marker[2].trim().split(/\s+/, 1)[0]));
+      start = i + 1;
       continue;
     }
     const match = /^ {0,3}#{1,6}[ \t]+(.+)$/.exec(line);
-    if (match) parts.push({ start: i, title: heading(match[1]) });
+    if (match) parts.push({ start: i, samples: [], title: heading(match[1]) });
   }
-  if (!parts.length && source.trim()) parts.push({ start: 0, title: posix.basename(file, ".md") });
+  if (!parts.length && source.trim()) parts.push({ start: 0, samples: [], title: posix.basename(file, ".md") });
   const book = parts[0]?.title;
-  return parts.map(({ start, title }, i) => {
+  return parts.map(({ start, title, samples }, i) => {
     const text = printable(lines.slice(start, parts[i + 1]?.start).join("\n").trimEnd());
     // Some Japanese guides use an English product name as the book title.
     const ja = japanese.test(book) || japanese.test(title) || /[ぁ-ゖ]{2,}/.test(text.slice(0, 512));
     const lang = /\.ja\.md$/i.test(file) || (!/\.en\.md$/i.test(file) && ja) ? "ja" : "en";
-    return { file, line: start + 1, title, book, text, lang };
+    return { entry: { file, line: start + 1, title, book, text, lang }, samples };
   });
 }
 
@@ -111,7 +122,7 @@ function wordOffset(text, term) {
   return -1;
 }
 
-function score(row, term, terms) {
+function score(row, term, topics) {
   if (term === "ja" || term === "en") return row.entry.lang === term ? 1 : 0;
   const host = hosts.get(term);
   if (host) {
@@ -119,9 +130,21 @@ function score(row, term, terms) {
     // titles. Keep the adapter searchable but prefer source examples by default.
     if (host === "zig") {
       if (row.file === "starter/readme.md") return 225 + (row.intro ? 4 : 0);
-      if (row.guides.has("zig17") && !terms.some(t => /^0\.\d/.test(t) && row.book.includes(t))) return 18;
+      if (row.guides.has("zig17") && !topics.some(t => /^0\.\d/.test(t) && row.book.includes(t))) return 18;
     }
-    if (row.guides.has(host)) return 210 + (row.intro ? 4 : 0);
+    const guide = row.guides.has(host);
+    if (!topics.length) {
+      // A host alone asks for its entry guide, even if another book names it.
+      if (row.intro && (hosts.get(row.stem) === host || row.file.startsWith("bindings/" + host + "/")))
+        return 218;
+      if (guide) return 210 + (row.intro ? 4 : 0);
+    } else {
+      // Prefer an example using the topic over a list of links. Require all
+      // terms in one fence so a different language's example can't qualify.
+      if (row.samples.some(s => s.language === host && topics.every(t => wordOffset(s.text, t) >= 0)))
+        return guide ? 220 : 205;
+      if (guide) return 175;
+    }
     if (row.titles.has(host)) return 105;
     if (row.languages.has(host)) return 18;
     return 0;
@@ -146,18 +169,19 @@ export function indexManual(files) {
   ordered.sort((a, b) => (priority.get(a) ?? first.length) - (priority.get(b) ?? first.length));
   for (const file of ordered) {
     const anchors = new Map();
-    const parts = sections(file, files.get(file));
+    const blocks = sections(file, files.get(file));
+    const parts = blocks.map(block => block.entry);
     if (!parts.length) continue;
     const path = fold(file), book = fold(parts[0].book);
     const stem = posix.basename(path).replace(/(?:\.(?:ja|en))?\.md$/, "");
     const guides = hints(path + " " + book);
     books.set(file, { first: parts[0], anchors, parts });
-    for (const entry of parts) {
+    for (const { entry, samples } of blocks) {
       const base = slug(entry.title);
       let anchor = base;
       for (let i = 1; anchors.has(anchor); i++) anchor = base + "-" + i;
       const title = fold(entry.title), body = fold(entry.text);
-      rows.push({ entry, intro: entry === parts[0], title, body, file: path, book, stem,
+      rows.push({ entry, samples, intro: entry === parts[0], title, body, file: path, book, stem,
         guides, titles: hints(title), languages: hints(body) });
       anchors.set(anchor, entry);
     }
@@ -188,11 +212,12 @@ export function indexManual(files) {
     const terms = [...new Set(fold(query).split(/\s+/).filter(Boolean))];
     if (!terms.length) return entries.slice();
     const results = [];
+    const topics = terms.filter(t => !hosts.has(t) && t !== "ja" && t !== "en");
     const lang = japanese.test(query) ? "ja" : "en";
     outer: for (const row of rows) {
       let total = row.entry.lang === lang ? 1 : 0;
       for (const term of terms) {
-        const points = score(row, term, terms);
+        const points = score(row, term, topics);
         if (!points) continue outer;
         total += points;
       }

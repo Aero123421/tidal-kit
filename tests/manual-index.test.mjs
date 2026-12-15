@@ -133,3 +133,30 @@ test("Zig searches start with the source SDK unless the adapter is requested", (
   assert.equal(search("zig ja")[0].file, "docs/ZIG.md");
   assert.equal(search("zig scatter")[0].file, "docs/SCALES.md");
 });
+
+test("language searches distinguish a guide, its links and an example in the requested language", () => {
+  const { search } = indexManual(new Map([
+    ["docs/Actions.md", "# Layout in Python\nSee [show_panel](#show_panel) and [render](#render)."],
+    ["docs/PYTHON.md", "# First app\n[show_panel](#show_panel) · [render](#render)"],
+    ["docs/Both.md", "# Mixing languages\n~~~py\nshow_panel()\n~~~\n~~~js\nrender()\n~~~"],
+    ["docs/Canvas.md", "# Draw a frame\n~~~python\nrender(show_panel())\n~~~"],
+    ["docs/Widgets.md", "# Python widgets\n## show_panel\nAvailable in Python."],
+  ]));
+  assert.equal(search("python")[0].file, "docs/PYTHON.md");
+  assert.equal(search("py render")[0].file, "docs/Canvas.md");
+  assert.equal(search("js render")[0].file, "docs/Both.md");
+  assert.equal(search("python render show_panel")[0].file, "docs/Canvas.md");
+  assert.equal(search("python show_panel")[0].title, "show_panel");
+});
+
+test("SDK task searches surface examples ahead of guide links", () => {
+  const { search } = loadManual();
+  for (const [query, sample] of [
+    ["zig charts", /```zig\n[\s\S]*?ui\.charts\./],
+    ["js modal", /```js\n[\s\S]*?modal\(/],
+    ["python pick_many", /```python\n[\s\S]*?pick_many\(/],
+    ["go pick", /```go\n[\s\S]*?\.PickCLI\(/],
+    ["go PickCLI", /```go\n[\s\S]*?\.PickCLI\(/],
+    ["rust gradient", /```rust\n[\s\S]*?Gradient::/],
+  ]) assert.match(search(query)[0].text, sample, query);
+});
