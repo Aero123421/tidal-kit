@@ -962,6 +962,8 @@ with Tidal(36, 7) as ui, MultiPicker(["Tokyo", "Kyoto", "Osaka"]) as places:
 
 Pass either `theme=` or `system=`. Omitting both keeps the classic picker. Use `system=DesignSystem()` for Harbor. Set `focused=False` when another control owns keyboard input. **`disabled=True` affects paint only** and takes precedence over focus. It uses Harbor unless you supply a theme or system. Also disable the corresponding `Region` and skip `handle` for that picker. Older libraries still support classic drawing and raise `NotImplementedError` if you request the new rendering.
 
+In a form, reuse the same system with `query.draw(ui, 0, 0, system=system)` for a `Field` and `notes.draw(ui, 0, 1, system=system, disabled=True)` for a `TextArea`. Both honor `PartPatch("field", ...)`. The field paints only the first row. Skip input to disabled editors just as you would for a disabled picker.
+
 ### Edit Unicode text
 
 `Field` and `TextArea` use Unicode 17 extended grapheme clusters for Left, Right, Backspace, Delete and selection. An Indic conjunct such as `क्षि`, a letter with a spacing vowel sign such as `का`, and a base with five combining marks each take one editing step. In `TextArea`, CRLF also counts as one step.

@@ -533,6 +533,8 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
 
+**このチェックアウト**の Python モジュールと共有ライブラリでは、`system = DesignSystem()` を検索欄と本文で共有できます。`Field` は `query.draw(ui, 0, 0, system=system)` で先頭の 1 行だけに、`TextArea` は `notes.draw(ui, 0, 1, system=system, disabled=True)` で次の行から描画します。どちらにも `PartPatch("field", ...)` が適用されます。`theme=` と `system=` は併用できません。`disabled=True` は表示だけを無効にするため、アプリ側でも対応する `Region` を無効にし、`handle` を呼ばないでください。v2.0.0 の共有ライブラリでは従来の描画が使え、`system=` や `disabled=True` を指定すると `NotImplementedError` が発生します。
+
 ### Enter で何が確定するかをボタンに表示する
 
 `Picker` と `MultiPicker` の描画後に、読み取り専用の `can_confirm` でボタンの有効・無効を、`confirmation` で表示する文言を決められます。どちらも**このチェックアウト**の Python モジュールと共有ライブラリが必要です。共有ライブラリが v2.0.0 の場合、従来の描画や入力は使えますが、どちらのプロパティを読んでも `NotImplementedError` が発生します。

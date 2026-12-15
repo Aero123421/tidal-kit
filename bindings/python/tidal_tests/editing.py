@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import tidal
 from tidal import (
-    Attr, Decoder, Edit, Field, FieldResult, FieldState, KeyEvent, MouseEvent, PasteEvent,
+    Attr, Decoder, DesignSystem, Edit, Field, FieldResult, FieldState, KeyEvent, MouseEvent, PartPatch, PasteEvent,
     Picker, SubmissionState, TextArea, TextAreaState, Theme, Tidal, graphemes,
 )
 
@@ -223,6 +223,95 @@ class TestField(unittest.TestCase):
                 self.assertEqual(editor.text, "東京　大阪")
                 editor.handle(KeyEvent("char", "z", ctrl=True, shift=True))
                 self.assertEqual(editor.text, "東京　")
+
+    def test_editor_field_patch_preserves_selection_caret_and_ime_anchor(self):
+        for kind in (Field, TextArea):
+            for theme in (None, Theme.preset("paper"), Theme.HIGH_CONTRAST_DARK):
+                system = DesignSystem(theme=theme, styles=(PartPatch("field", add=Attr.UNDERLINE),))
+                with self.subTest(kind=kind, theme=theme), kind("東京") as editor, Tidal(24, 6) as ui:
+                    ui.clear()
+                    editor.select_bytes(0, 6)
+                    editor.draw(ui, 2, 1, 12, 2, theme=theme or Theme.preset("harbor"))
+                    self.assertEqual(ui.text_cursor, (6, 1))
+                    ui.restyle(2, 1, 12, 1 if kind is Field else 2, add=Attr.UNDERLINE)
+                    expected = [ui.cell_at(x, y) for y in (1, 2) for x in range(1, 15)]
+                    ui.clear()
+                    editor.draw(ui, 2, 1, 12, 2, system=system)
+                    self.assertEqual(editor.selected_text, "東京")
+                    self.assertEqual(ui.text_cursor, (6, 1))
+                    self.assertEqual([ui.cell_at(x, y) for y in (1, 2) for x in range(1, 15)], expected)
+                    caret = ui.cell_at(6, 1)
+                    self.assertTrue(caret.attrs & Attr.REVERSE)
+                    self.assertTrue(caret.attrs & Attr.UNDERLINE)
+
+    def test_shared_editor_palette_placeholder_and_single_row_clipping(self):
+        for w, h in ((24, 6), (80, 24)):
+            for theme in (None, Theme.preset("paper"), Theme.HIGH_CONTRAST_LIGHT):
+                palette = theme or Theme.preset("harbor")
+                system = DesignSystem(theme=theme)
+                with Tidal(w, h) as ui, Field() as field, TextArea("海") as draft, Picker(["one"]) as picker:
+                    ui.workspace_panel(0, 0, w, h, "Jobs", system=system)
+                    self.assertEqual(ui.cell_at(1, 1).bg, palette.bg)
+                    picker.draw(ui, 1, 1, 10, 4, focused=False, system=system)
+                    field.draw(ui, 12, 1, w, 2, placeholder="検索".encode(), system=system)
+                    self.assertEqual(ui.cell_at(14, 1).text, "検")
+                    self.assertEqual(ui.cell_at(14, 1).fg, palette.muted)
+                    self.assertEqual(ui.cell_at(14, 1).bg, ui.cell_at(1, 1).bg)
+                    self.assertEqual(ui.cell_at(12, 2).bg, palette.bg)
+                    draft.draw(ui, 12, 2, 8, 2, system=system, focused=False)
+                    self.assertEqual(ui.cell_at(12, 2).fg, palette.fg)
+                    self.assertEqual(ui.text_cursor, (12, 1))
+                    self.assertEqual(ui.cell_at(0, 1).text, "│")
+
+    def test_disabled_editor_paint_and_patch_order(self):
+        for kind in (Field, TextArea):
+            with self.subTest(kind=kind), kind("海") as editor, Tidal(24, 6, mode="mono") as ui:
+                editor.draw(ui, disabled=True)
+                self.assertIsNone(ui.text_cursor)
+                cell = ui.cell_at(0, 0)
+                self.assertTrue(cell.attrs & Attr.DIM)
+                editor.draw(ui, system=DesignSystem(), disabled=True, focused=False)
+                self.assertEqual(ui.cell_at(0, 0), cell)
+                editor.draw(ui, theme=Theme.HIGH_CONTRAST_LIGHT, disabled=True)
+                self.assertTrue(ui.cell_at(0, 0).attrs & Attr.ITALIC)
+                system = DesignSystem(styles=(PartPatch("field", remove=Attr.DIM, add=Attr.BOLD),))
+                editor.draw(ui, system=system, disabled=True)
+                self.assertFalse(ui.cell_at(0, 0).attrs & Attr.DIM)
+                self.assertTrue(ui.cell_at(0, 0).attrs & Attr.BOLD)
+                editor.handle(KeyEvent("char", "x"))  # Input routing belongs to the host.
+                self.assertEqual(editor.text, "海x")
+                editor.draw(ui, system=system)
+                self.assertEqual(ui.text_cursor, (3, 0))
+                editor.draw(ui, system=system, disabled=True)
+                self.assertIsNone(ui.text_cursor)
+
+    def test_editor_system_validation_and_legacy_drawing(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name in ("tidal_field_draw_styled", "tidal_textarea_draw_styled"):
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        for kind in (Field, TextArea):
+            with self.subTest(kind=kind), kind("x") as editor, Tidal(8, 3) as ui:
+                for options in (dict(theme=Theme(), system=DesignSystem()), dict(system=Theme()),
+                                dict(disabled=1), dict(system=DesignSystem(), focused=1),
+                                dict(disabled=True, theme=1), dict(system=DesignSystem(), x=8193)):
+                    with self.assertRaises((ValueError, TypeError)):
+                        editor.draw(ui, **options)
+                self.assertFalse(ui.snapshot().strip())
+                with patch.object(editor._api, "draw_styled", return_value=0), self.assertRaises(ValueError):
+                    editor.draw(ui, system=DesignSystem())
+            with patch("tidal._library", return_value=Legacy()), kind("x") as editor, Tidal(8, 3) as ui:
+                for theme in (None, Theme.DUSK):
+                    editor.draw(ui, theme=theme)
+                    self.assertEqual(ui.cell_at(0, 0).fg, (theme or Theme()).fg)
+                with self.assertRaisesRegex(NotImplementedError, "draw_styled"):
+                    editor.draw(ui, system=DesignSystem())
+                with self.assertRaisesRegex(NotImplementedError, "draw_styled"):
+                    editor.draw(ui, disabled=True)
 
     def test_wide_selection_and_mouse(self):
         with Field("a海") as field, Tidal(14, 3) as ui:

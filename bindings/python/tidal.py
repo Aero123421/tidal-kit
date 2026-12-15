@@ -4228,8 +4228,10 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("cancel_paste", None, p, optional=True)
         bind("revision", C.c_uint64, p, optional=True)
         if kind == "field":
+            bind("draw_styled", u, p, p, p, b, u, p, u, optional=True)
             bind("can_submit", u, p, optional=True)
         else:
+            bind("draw_styled", u, p, p, p, p, u, optional=True)
             bind("submission_state", u, p, optional=True)
             bind("submission", u, p, p, u, optional=True)
             bind("acknowledge_rejection", u, p, optional=True)
@@ -5641,6 +5643,21 @@ class _Widget(_Owned):
         if not self._api.draw(self._ctx, ui._ctx, rect, *flags, colors):
             raise RuntimeError("Widget drawing failed")
 
+    def _draw_input(self, ui: Tidal, area: tuple[int, int, int, int], theme: Optional[Theme],
+                    system: Optional[DesignSystem], focused: bool, disabled: bool, *extra: object) -> None:
+        if not _flag(disabled) and system is None:
+            self._draw(ui, area, theme, *extra, _flag(focused))
+            return
+        if theme is not None:
+            if system is not None:
+                raise ValueError("Pass either theme or system")
+            system = DesignSystem(theme=theme)
+        self._check_screen(ui)
+        state = _design_state(False, False, focused, False, disabled)
+        if not self._api.draw_styled(self._ctx, ui._ctx, _workspace_area(area), *extra,
+                                     _system_arg(system), state):
+            raise ValueError("Tidal rejected styled input")
+
     def _dispatch(self, words: bytes) -> int:
         result: int = self._api.event(self._ctx, words)
         if result == 0xFFFFFFFF:
@@ -6087,13 +6104,18 @@ class Field(_Editable):
         return FieldResult(self._dispatch(_event_words(event)))
 
     def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None, height: int = 1, *,
-             placeholder: _Text = "", focused: bool = True, theme: Optional[Theme] = None) -> None:
-        """Draw the first row of the area and remember its absolute mouse coordinates."""
+             placeholder: _Text = "", focused: bool = True, theme: Optional[Theme] = None,
+             system: Optional[DesignSystem] = None, disabled: bool = False) -> None:
+        """Draw the first row and remember its absolute mouse coordinates.
+
+        Pass either theme or system. Disabled overrides focused for painting
+        only. Skip handle() while disabled.
+        """
         data = _encode(placeholder)
         if isinstance(placeholder, bytes):
             data.decode("utf-8")
         area = _area(ui, x, y, width, height)
-        self._draw(ui, area, theme, data, len(data), _flag(focused))
+        self._draw_input(ui, area, theme, system, focused, disabled, data, len(data))
 
 
 class Edit(Enum):
@@ -6279,8 +6301,13 @@ class TextArea(_Editable):
 
     def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
              height: Optional[int] = None, *, focused: bool = True,
-             theme: Optional[Theme] = None) -> None:
-        self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
+             theme: Optional[Theme] = None, system: Optional[DesignSystem] = None,
+             disabled: bool = False) -> None:
+        """Draw with a theme or a design system, including its field patch.
+
+        Disabled overrides focused for painting only. Skip handle() while disabled.
+        """
+        self._draw_input(ui, _area(ui, x, y, width, height), theme, system, focused, disabled)
 
 
 class Choice(Enum):
@@ -6402,17 +6429,7 @@ class _Picker(_Filter):
         disabled. Pass either theme or system, never both.
         """
         area = _area(ui, x, y, width, height)
-        if not _flag(disabled) and system is None:
-            self._draw(ui, area, theme, _flag(focused))
-            return
-        if theme is not None:
-            if system is not None:
-                raise ValueError("Pass either theme or system")
-            system = DesignSystem(theme=theme)
-        self._check_screen(ui)
-        state = _design_state(False, False, focused, False, disabled)
-        if not self._api.draw_styled(self._ctx, ui._ctx, _workspace_area(area), _system_arg(system), state):
-            raise ValueError("Tidal rejected styled picker")
+        self._draw_input(ui, area, theme, system, focused, disabled)
 
 
 class Picker(_Picker):
