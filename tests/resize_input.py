@@ -84,6 +84,7 @@ class NativeResize(TerminalTest):
         p, u = c.c_void_p, c.c_uint32
         for name, args, result in (
             ("create", [u], p), ("destroy", [p], None), ("sync", [p, p, p, u, u], u),
+            ("sync_path", [p, p, p, u, p, u], u),
             ("event", [p, p, p], u), ("confirmed", [p], u), ("set", [p, u], u),
             ("invalidate", [p], None),
         ):
@@ -104,6 +105,39 @@ class NativeResize(TerminalTest):
         out = (c.c_uint32 * 7)()
         self.assertEqual(self.lib.tidal_focus_event(self.router, (c.c_uint32 * 6)(*words), out), 1)
         return words[:3], out[0], self.lib.tidal_focus_confirmed(self.router)
+
+    def test_split_reports_follow_the_entire_dialog_path(self):
+        self.focus()
+        # Replacing Review below Help changes the owner while the topmost
+        # control, its geometry and even the dialog ID remain identical.
+        def draw_dialog(review):
+            self.assertEqual(self.poll(redraw=1)[0], DRAW)
+            button = (c.c_uint32 * 6)(30, 0, 0, 8, 1, 2 | 4)
+            dialogs = (c.c_uint32 * 2)(review, 99)
+            self.assertEqual(self.lib.tidal_focus_sync_path(self.router, self.ctx, button, 1, dialogs, 2), 1)
+            self.present_frame(self.ctx)
+
+        draw_dialog(7)
+        for parent in (7, 8):
+            self.assertEqual(self.poll(b"\x1b[<0;1;1")[0], IDLE)
+            draw_dialog(parent)
+            end = b"M\x1b[<0;1;1m"
+            if parent == 7:
+                self.assertEqual(self.route(end), ((2, 0, 0), 30, 0))
+                self.assertEqual(self.route(), ((2, 0, 1), 30, 30))
+            else:
+                self.assertEqual(self.route(end + b"!"), ((1, 0, 33), 30, 0))
+        for parent in (8, 9):
+            self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)
+            draw_dialog(parent)
+            end = b"~X\x1b[201~"
+            if parent == 8:
+                self.assertEqual(self.route(end), ((4, 0, 0), 30, 0))
+                self.assertEqual(self.route(), ((5, 0, ord("X")), 30, 0))
+                self.assertEqual(self.route(), ((6, 0, 0), 30, 0))
+            else:
+                self.assertEqual(self.route(end + b"\r\n!"), ((1, 0, 33), 30, 0))
+        self.assertEqual(self.route(b"\r"), ((1, 1, 0), 30, 30))
 
     def test_split_click_across_resize(self):
         self.focus()

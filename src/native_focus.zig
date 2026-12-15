@@ -9,6 +9,7 @@ const Context = @import("ffi.zig").Context;
 const SurfaceLifetime = @import("ffi.zig").SurfaceLifetime;
 const allocator = if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_regions = 1024;
+const max_depth = 16;
 
 const disabled = 1;
 const capture = 2;
@@ -39,7 +40,7 @@ const Result = extern struct {
 
 const Focus = struct {
     router: scene.Scene,
-    scopes: [1]scene.Scope = undefined,
+    scopes: [max_depth]scene.Scope = undefined,
     surface: ?*SurfaceLifetime = null,
     generation: usize = 0,
     geometry: u64 = 0,
@@ -80,13 +81,24 @@ const Focus = struct {
         if (self.paste_owner != s.focused_id) self.paste_owner = null;
     }
 
-    fn sync(self: *Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, modal: u32) bool {
+    fn reject(self: *Focus) u32 {
+        // Never leave a partial hit map or a return path into a rejected frame.
+        self.detach();
+        self.* = .{ .router = scene.Scene.init(self.router.regions, &self.scopes) };
+        return 0;
+    }
+
+    fn sync(self: *Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, path: []const u32) bool {
         const s = &self.router;
-        if (ctx == null or count > s.regions.len or modal > 1) return false;
+        if (ctx == null or count > s.regions.len) return false;
         const regions: []const Region = if (count == 0) &.{} else (raw orelse return false)[0..count];
         const surface = &ctx.?.lifetime;
         const previous = s.focused_id;
-        const scope_changed = self.surface != surface or modal != s.depth;
+        // Repainting the same chain keeps the current target. Replacing an
+        // ancestor changes the action even if the last ID and geometry match.
+        var common: usize = 0;
+        while (common < s.depth and common < path.len and self.scopes[common].id == path[common]) common += 1;
+        const path_changed = common != s.depth or common != path.len;
         // A press belongs to the painted surface, even when the replacement
         // has identical bounds and IDs or was resized back to the old size.
         if (self.surface != null and (self.surface != surface or !self.live())) {
@@ -96,20 +108,26 @@ const Focus = struct {
             self.retire(self.surface == surface);
         }
         s.beginFrame();
-        if (modal != s.depth) {
-            if (modal == 1) s.push(1) catch unreachable else _ = s.pop();
+        if (path_changed) {
+            // During a frame, pop restores the saved ID without resolving it
+            // against the temporary empty layout. A sibling inherits that
+            // return address, never the old dialog's active control.
+            while (s.depth > common) _ = s.pop();
+            for (path[common..]) |id| s.push(id) catch return false;
             self.paste_owner = null;
+            self.grab = null;
+            self.press = .{};
         }
         for (regions) |r| {
             if (r.id == 0 or r.flags > (disabled | capture | dialog | pointer_only)) return false;
             const overlay = r.flags & dialog != 0;
-            if (overlay and modal == 0) return false;
+            if (overlay and path.len == 0) return false;
             const c = native.canvas(ctx, &r.area) orelse return false;
             s.register(r.id, c, .{
                 .disabled = r.flags & disabled != 0,
                 .capture = r.flags & capture != 0,
                 .focusable = r.flags & pointer_only == 0,
-                .scope = @intFromBool(overlay),
+                .scope = if (overlay) s.activeScope() else scene.root_scope,
             }) catch return false;
             if (self.grab) |g| {
                 if (g.target == r.id and (r.flags & capture == 0 or
@@ -122,7 +140,7 @@ const Focus = struct {
         // Region is six u32 words with no padding. Ignore cell content,
         // including animation, when detecting a new hit map.
         const geometry = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(regions));
-        const owner_changed = scope_changed or s.focused_id != previous;
+        const owner_changed = self.surface != surface or path_changed or s.focused_id != previous;
         surface.changed(owner_changed or self.geometry != geometry, owner_changed);
         self.geometry = geometry;
         if (self.surface != surface) {
@@ -161,11 +179,15 @@ export fn tidal_focus_invalidate(handle: ?*Focus) void {
 
 export fn tidal_focus_sync(handle: ?*Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, modal: u32) u32 {
     const self = handle orelse return 0;
-    if (self.sync(ctx, raw, count, modal)) return 1;
-    // A rejected frame must never leave partial or stale targets active.
-    self.detach();
-    self.* = .{ .router = scene.Scene.init(self.router.regions, &self.scopes) };
-    return 0;
+    if (modal > 1) return self.reject();
+    return if (self.sync(ctx, raw, count, if (modal == 0) &.{} else &.{1})) 1 else self.reject();
+}
+
+export fn tidal_focus_sync_path(handle: ?*Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, ids: ?[*]const u32, depth: u32) u32 {
+    const self = handle orelse return 0;
+    if (depth > max_depth) return self.reject();
+    const path: []const u32 = if (depth == 0) &.{} else (ids orelse return self.reject())[0..depth];
+    return if (self.sync(ctx, raw, count, path)) 1 else self.reject();
 }
 
 export fn tidal_focus_current(handle: ?*const Focus) u32 {

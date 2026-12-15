@@ -452,6 +452,88 @@ static void caption(tidal_ctx *ctx, tidal_focus *focus) {
     assert(tidal_focus_button_caption(focus, 1, label, 6) == TIDAL_CAPTION_HIDDEN);
 }
 
+static void nested(tidal_ctx *ctx, tidal_focus *f) {
+    const uint32_t buttons = TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL;
+    tidal_focus_region home[] = {{10, {0, 0, 8, 1}, 0}, {11, {8, 0, 8, 1}, 0}};
+    tidal_focus_region review[] = {{20, {0, 2, 8, 1}, buttons}, {21, {8, 2, 8, 1}, buttons}};
+    const tidal_focus_region help = {30, {0, 4, 8, 1}, buttons};
+    uint32_t path[] = {1, 7};
+    assert(tidal_resize(ctx, 20, 6));
+    assert(tidal_focus_sync_path(f, ctx, home, 2, NULL, 0));
+    assert(tidal_focus_set(f, 11));
+    /* A boolean dialog can open a second dialog and later regain focus. */
+    assert(tidal_focus_sync(f, ctx, review, 2, 1) && tidal_focus_set(f, 21));
+    tidal_focus_invalidate(f);
+    assert(!route(f, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target);
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(tidal_focus_current(f) == 30);
+    assert(!tidal_focus_hit(f, 10, 2));
+    assert(tidal_focus_sync_path(f, ctx, review, 2, path, 1));
+    assert(tidal_focus_current(f) == 21);
+    /* Layout temporarily clips the return target. Never confirm its neighbor. */
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(tidal_resize(ctx, 8, 6) && tidal_focus_sync(f, ctx, review, 2, 1));
+    assert(!tidal_focus_current(f));
+    assert(!route(f, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target);
+    assert(tidal_resize(ctx, 20, 6) && tidal_focus_sync_path(f, ctx, review, 2, path, 1));
+    assert(tidal_focus_current(f) == 21);
+    /* A new sibling with the same controls does not inherit selection. */
+    assert(tidal_focus_sync_path(f, ctx, review, 2, path, 2));
+    assert(tidal_focus_current(f) == 20 && tidal_focus_set(f, 21));
+    path[1] = 8;
+    assert(tidal_focus_sync_path(f, ctx, review, 2, path, 2));
+    assert(tidal_focus_current(f) == 20);
+    assert(tidal_focus_sync(f, ctx, review, 2, 1) && tidal_focus_current(f) == 21);
+    /* An empty top still prevents fallthrough to the background. */
+    assert(tidal_focus_sync_path(f, ctx, home, 2, path, 2));
+    assert(!tidal_focus_current(f));
+    assert(route(f, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).consumed);
+    assert(!mouse(f, TIDAL_MOUSE_PRESS, 2, 0).target);
+    review[1].flags |= TIDAL_FOCUS_DISABLED;
+    assert(tidal_focus_sync(f, ctx, review, 2, 1) && tidal_focus_current(f) == 20);
+    review[1].flags = buttons;
+    /* Replacing an ancestor must cancel all input even if the active dialog,
+     * control ID and rectangle are byte-for-byte identical. */
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(mouse(f, TIDAL_MOUSE_PRESS, 1, 4).captured == 30);
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(tidal_focus_pressed(f) == 30);
+    path[0] = UINT32_MAX;
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(!tidal_focus_pressed(f) && !tidal_focus_captured(f));
+    assert(!mouse(f, TIDAL_MOUSE_RELEASE, 1, 4).target);
+    assert(!tidal_focus_confirmed(f));
+    assert(route(f, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0).target == 30);
+    path[0] = 9;
+    assert(tidal_focus_sync_path(f, ctx, &help, 1, path, 2));
+    assert(!route(f, TIDAL_PASTE_BYTE, 0, 'a', 0, 0, 0).target);
+    assert(!route(f, TIDAL_PASTE_END, 0, 0, 0, 0, 0).target);
+    assert(tidal_focus_sync(f, ctx, home, 2, 0) && tidal_focus_current(f) == 11);
+}
+
+static void path_limits(tidal_ctx *ctx, tidal_focus *f) {
+    uint32_t path[TIDAL_FOCUS_MAX_DEPTH];
+    tidal_focus_region root[] = {{100, {0, 0, 4, 1}, 0}, {101, {4, 0, 4, 1}, 0}};
+    tidal_focus_region top = {100, {2, 2, 4, 1}, TIDAL_FOCUS_MODAL};
+    for (uint32_t i = 0; i < TIDAL_FOCUS_MAX_DEPTH; ++i) path[i] = 100 + i;
+    for (int i = 0; i < 6; ++i) {
+        assert(tidal_focus_sync(f, ctx, root, 2, 0) && tidal_focus_current(f) == 100);
+        assert(tidal_focus_set(f, 101));
+        assert(tidal_focus_sync_path(f, ctx, &top, 1, path, TIDAL_FOCUS_MAX_DEPTH));
+        assert(tidal_focus_current(f) == 100);
+        switch (i) {
+        case 0: assert(!tidal_focus_sync_path(f, ctx, &top, 1, NULL, 1)); break;
+        case 1: assert(!tidal_focus_sync_path(f, ctx, &top, 1, path, UINT32_MAX)); break;
+        case 2: assert(!tidal_focus_sync_path(f, ctx, &top, 1, (uint32_t[]){100, 100}, 2)); break;
+        case 3: assert(!tidal_focus_sync_path(f, ctx, &top, 1, (uint32_t[]){100, 0}, 2)); break;
+        case 4: assert(!tidal_focus_sync_path(f, ctx, &top, 1, NULL, 0)); break;
+        case 5: assert(!tidal_focus_sync(f, ctx, &top, 1, 2)); break;
+        }
+        assert(!tidal_focus_current(f) && !tidal_focus_hit(f, 2, 2));
+    }
+    assert(tidal_focus_sync_path(f, ctx, root, 2, NULL, 0) && tidal_focus_current(f) == 100);
+}
+
 int main(void) {
     lifetime();
     assert(!tidal_focus_create(0) && !tidal_focus_create(1025));
@@ -470,6 +552,8 @@ int main(void) {
     shortcuts(ctx, focus);
     navigation(ctx, focus);
     caption(ctx, focus);
+    nested(ctx, focus);
+    path_limits(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);
     puts("PASS native focus routing");

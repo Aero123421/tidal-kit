@@ -1233,6 +1233,18 @@ void tidal_focus_invalidate(tidal_focus *focus);
  * IDs or flags return 0 and clear routing until a successful sync. */
 uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_region *regions,
                           uint32_t count, uint32_t modal);
+/* Nested dialogs. Supply the full open path every frame, outermost first.
+ * Each dialog needs a distinct nonzero ID, independent of control IDs.
+ * Reuse it for repaints. Give a replacement dialog a fresh ID even when
+ * its controls are identical. Closing a dialog restores the parent's
+ * preferred ID subject to the visibility rules above. Only controls on
+ * the top dialog carry TIDAL_FOCUS_MODAL. Omit intermediate controls.
+ * modal_ids is borrowed for this call and may be NULL at depth 0 (root).
+ * The boolean sync above uses [] for 0 and [1] for 1. Other values fail.
+ * Returns 1 on success. A rejected frame clears routing and focus history. */
+#define TIDAL_FOCUS_MAX_DEPTH 16u
+uint32_t tidal_focus_sync_path(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_region *regions,
+                               uint32_t count, const uint32_t *modal_ids, uint32_t depth);
 /* Current ID or 0 for none. Set and bounds return 1 on success, otherwise
  * 0 without changes. For a partly exposed control, bounds return the entire
  * clipped rectangle in absolute cells. Use hit to check an individual cell. */

@@ -490,6 +490,8 @@ NATIVE_API(tidal_focus_create, tidal_focus *, U);
 NATIVE_API(tidal_focus_destroy, void, tidal_focus *);
 NATIVE_API(tidal_focus_invalidate, void, tidal_focus *);
 NATIVE_API(tidal_focus_sync, U, tidal_focus *, Grid, const tidal_focus_region *, U, U);
+VALUE(TIDAL_FOCUS_MAX_DEPTH, 16);
+NATIVE_API(tidal_focus_sync_path, U, tidal_focus *, Grid, const tidal_focus_region *, U, const U *, U);
 NATIVE_API(tidal_focus_current, U, const tidal_focus *);
 NATIVE_API(tidal_focus_captured, U, const tidal_focus *);
 NATIVE_API(tidal_focus_pressed, U, const tidal_focus *);
