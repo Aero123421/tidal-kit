@@ -61,6 +61,7 @@ pub fn Screen(comptime ModelPtr: type) type {
         }
 
         pub fn dispatch(self: *Self, ev: input.Event) app.Action {
+            input_boundary.routing(self, ev, .host);
             if (ev == .focus and ev.focus != self.loop.frame.focused)
                 input_boundary.retire(self, true, false);
             return self.loop.dispatch(self.model, runtime.CellBackend{ .r = &self.renderer }, ev);

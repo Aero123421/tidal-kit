@@ -75,6 +75,20 @@ class Focus(TerminalTest):
         out = self.result(b"\033[C\033[C\r")
         self.assertEqual(json.loads(out), {"name": "Aria", "daily_digest": False})
 
+    def test_preferences_routes_a_split_paste_after_shift_tab(self):
+        self.launch("preferences", "--from", "-", data=b'{"name":"Ari","daily_digest":false}')
+        self.expect("Ari")
+        self.command(b"\t", "Daily email digest")
+        # Refocus forces a full paint. Shift+Tab selects Name and the
+        # beginning of a paste shares its read. Wait for the intervening
+        # paint before completing the opening delimiter.
+        packet = IN + b"\x1b[Z\x1b[200"
+        self.assertEqual(os.write(self.master, packet), len(packet))
+        self.expect("Notifications")
+        self.command(b"~a\x1b[201~" + SAVE, "Print JSON?")
+        out = self.result(b"\033[C\033[C\r")
+        self.assertEqual(json.loads(out), {"name": "Aria", "daily_digest": False})
+
     def test_scroll_form(self):
         self.launch("scroll-form")
         self.expect("Notifications")

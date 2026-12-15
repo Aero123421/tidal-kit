@@ -30,6 +30,7 @@ pub const InputBatch = struct {
     pub fn next(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker, clock: *std.time.Timer) !?input.Event {
         const event = (try self.read(tty, painted, wait, waker)) orelse return null;
         self.received(clock);
+        boundary.routing(tty, event, .terminal);
         return event;
     }
 

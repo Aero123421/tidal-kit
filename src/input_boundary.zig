@@ -1,11 +1,23 @@
 //! A VT mouse report or paste opener can span reads and repaints. A resize
 //! can also invalidate more than one report in the same buffered read.
 //! Never reset the parser: its suffix and any paste controls remain inert.
+const std = @import("std");
 const input = @import("input.zig");
 
 pub const Targets = struct {
     pointer: u64 = 0,
     owner: u64 = 0,
+    // A typed view may have moved focus while routing an earlier event.
+    // Keep the pre-event identity separate from the eventual layout.
+    before_routing: ?u64 = null,
+
+    pub fn addOwner(self: *Targets, current: u64, previous: u64) void {
+        const hash = std.hash.Wyhash.hash;
+        const bytes = std.mem.asBytes;
+        if (previous != current or self.before_routing != null)
+            self.before_routing = hash(self.before_routing orelse self.owner, bytes(&previous));
+        self.owner = hash(self.owner, bytes(&current));
+    }
 };
 
 /// Shared by the terminal reader and foreign hosts that drive a byte parser.
@@ -40,6 +52,7 @@ pub const PointerButtons = struct {
 
 pub const Boundary = struct {
     last: Targets = .{},
+    routed: bool = false,
     mouse: bool = false,
     blocked: PointerButtons = .{},
     paste: bool = false,
@@ -133,8 +146,24 @@ pub fn observe(tty: anytype, current: Targets) void {
     last.* = current;
 }
 
+/// In an ordered VT stream, a key or click can move focus before the
+/// next ESC. A host-injected event during an unfinished prefix cannot.
+pub fn routing(tty: anytype, event: input.Event, comptime source: enum { terminal, host }) void {
+    if (event != .key and event != .mouse) return;
+    const d = decoder(tty);
+    // Output backpressure can queue an earlier key while the parser
+    // has already begun the next prefix. Terminal events stay ordered.
+    d.boundary.routed = source == .terminal or (d.parser.state != .esc and d.parser.state != .csi);
+}
+
 pub fn painted(tty: anytype, grid: anytype) void {
-    observe(tty, grid.input_targets);
+    const b = &decoder(tty).boundary;
+    const next = grid.input_targets;
+    const prior = if (b.routed) next.before_routing orelse next.owner else next.owner;
+    const changed = prior != b.last.owner;
+    retire(tty, changed or next.pointer != b.last.pointer, changed);
+    b.routed = false;
+    b.last = next;
     grid.input_targets = .{};
 }
 

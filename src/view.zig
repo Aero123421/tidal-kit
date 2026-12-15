@@ -164,6 +164,9 @@ pub fn UI(comptime Id: type) type {
         depth: usize = 0,
         focus_id: ?scene.Id = null,
         input_epoch: usize = 0,
+        // Only continuous changes made by handle() can precede a split
+        // opener in the same read. Programmatic or layout changes break it.
+        routed: ?struct { from: u64, to: u64 } = null,
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
@@ -774,6 +777,23 @@ pub fn UI(comptime Id: type) type {
             };
         }
 
+        fn ownerStamp(self: *const Self) u64 {
+            const kind = if (self.focus_id) |id| @intFromEnum(self.controls[@intCast(id)].kind) else 0;
+            const owner = [_]u64{ @intFromPtr(self), self.input_epoch, self.depth, self.focus_id orelse Index.count, kind };
+            return std.hash.Wyhash.hash(0, std.mem.asBytes(&owner));
+        }
+
+        fn saveRoute(self: *Self, s: *const scene.Scene, ev: input.Event) void {
+            if ((ev != .key and ev != .mouse) or self.focus_id == s.focused_id) return self.save(s);
+            const before = self.ownerStamp();
+            var from = before;
+            if (self.routed) |last| {
+                if (last.to == before) from = last.from;
+            }
+            self.save(s);
+            self.routed = .{ .from = from, .to = self.ownerStamp() };
+        }
+
         fn save(self: *Self, s: *const scene.Scene) void {
             self.len = s.len;
             if (self.focus_id != s.focused_id or self.depth != s.depth) self.input_epoch +%= 1;
@@ -1034,10 +1054,16 @@ pub fn UI(comptime Id: type) type {
             // A split VT opener belongs to this view and keyboard owner.
             // Geometry can change independently while the owner survives.
             const targets = &c.grid.input_targets;
-            const kind = if (s.focused_id) |id| @intFromEnum(self.controls[@intCast(id)].kind) else 0;
-            const owner = [_]u64{ @intFromPtr(self), self.input_epoch, s.depth, s.focused_id orelse Index.count, kind };
-            targets.owner = std.hash.Wyhash.hash(targets.owner, std.mem.asBytes(&owner));
-            targets.pointer = std.hash.Wyhash.hash(targets.pointer, std.mem.asBytes(&owner));
+            const owner = self.ownerStamp();
+            var previous = owner;
+            if (self.routed) |route| {
+                if (route.to == owner) previous = route.from;
+                self.routed = null;
+            }
+            targets.addOwner(owner, previous);
+            const identity = [_]u64{ @intFromPtr(self), s.depth };
+            targets.pointer = std.hash.Wyhash.hash(targets.pointer, std.mem.asBytes(&identity));
+            targets.pointer = std.hash.Wyhash.hash(targets.pointer, std.mem.sliceAsBytes(ids[0..s.depth]));
             for (s.regions[0..s.len]) |r| {
                 if (!r.pointer or r.hidden or r.scope != s.activeScope()) continue;
                 const ctrl = &self.controls[@intCast(r.id)];
@@ -1780,7 +1806,7 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             var s = self.router();
-            defer self.save(&s);
+            defer self.saveRoute(&s, ev);
             var result = Result{};
             if (interrupted or focus_changed) result.action = .redraw;
             if (ev == .focus and !ev.focus) result.rejected = self.interruptPaste(model);
@@ -3244,6 +3270,7 @@ test "view bounds follow clipped nested controls and disappear on invalidation o
 test {
     _ = @import("scroll_form_test.zig");
     _ = @import("dialog_test.zig");
+    _ = @import("view_input_test.zig");
 }
 
 test "field rejection survives traversal and interrupted paste even after focus returns" {
