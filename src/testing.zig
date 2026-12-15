@@ -3,6 +3,7 @@
 const std = @import("std");
 const app = @import("app.zig");
 const input = @import("input.zig");
+const input_boundary = @import("input_boundary.zig");
 const Grid = @import("core.zig").Grid;
 const render = @import("renderer.zig");
 const runtime = @import("runtime.zig");
@@ -40,6 +41,7 @@ pub fn Screen(comptime ModelPtr: type) type {
         renderer: render.Renderer,
         loop: runtime.Loop,
         parser: input.Parser = .{},
+        boundary: input_boundary.Boundary = .{},
         inline_rows: u16,
         physical_height: usize,
         now: u64 = 0,
@@ -59,6 +61,8 @@ pub fn Screen(comptime ModelPtr: type) type {
         }
 
         pub fn dispatch(self: *Self, ev: input.Event) app.Action {
+            if (ev == .focus and ev.focus != self.loop.frame.focused)
+                input_boundary.retire(self, true, false);
             return self.loop.dispatch(self.model, runtime.CellBackend{ .r = &self.renderer }, ev);
         }
 
@@ -69,13 +73,15 @@ pub fn Screen(comptime ModelPtr: type) type {
         /// Feed a fragment of the terminal byte stream. UTF-8, escape and
         /// paste sequences can span calls. No clock or drawing is advanced.
         pub fn feed(self: *Self, bytes: []const u8) void {
+            self.boundary.beginRead();
             for (bytes) |b| {
                 if (self.finished()) return;
+                self.boundary.byte(b);
                 if (self.parser.feed(b)) |ev| {
-                    if (self.dispatch(ev) == .quit) return;
+                    if (self.boundary.deliver(ev) and self.dispatch(ev) == .quit) return;
                 }
                 while (self.parser.drain()) |ev| {
-                    if (self.dispatch(ev) == .quit) return;
+                    if (self.boundary.deliver(ev) and self.dispatch(ev) == .quit) return;
                 }
             }
         }
@@ -114,11 +120,11 @@ pub fn Screen(comptime ModelPtr: type) type {
             if (height > Grid.max_axis) return error.InvalidSize;
             const backend = runtime.CellBackend{ .r = &self.renderer };
             const h = if (self.inline_rows == 0) height else @min(height, self.inline_rows);
-            if (try backend.resize(width, h)) {
-                self.loop.redraw = true;
-            } else if (self.inline_rows != 0 and self.physical_height != height) {
+            const changed = try backend.resize(width, h);
+            if (changed or (self.inline_rows != 0 and self.physical_height != height)) {
                 // Even a change below the reserved rows can move the prompt.
-                backend.invalidate();
+                if (!changed) backend.invalidate();
+                input_boundary.resized(self);
                 self.loop.redraw = true;
             }
             self.physical_height = height;
@@ -137,6 +143,8 @@ pub fn Screen(comptime ModelPtr: type) type {
             self.now +|= @as(u64, elapsed_ms) * std.time.ns_per_ms;
             if (!self.loop.update(self.model, self.now)) return null;
             runtime.paint(self.model, &self.renderer, self.loop.drawingFrame());
+            input_boundary.painted(self, &self.renderer.grid);
+            input_boundary.finishResize(self);
             errdefer self.loop.redraw = true;
             const stats = if (self.inline_rows != 0)
                 try self.renderer.presentInline(writer)
@@ -652,4 +660,82 @@ test "focused input keeps built-in interruption and raw hosts retain their origi
         s.feed("\x1b[OX\x1b[200~A\x1b[201~\x03");
         try t.expect(s.finished() and m.keys == @intFromBool(!guarded) and m.pasted == m.keys);
     }
+}
+
+test "a report cannot start on one screen and press a different target" {
+    const t = std.testing;
+    const Trace = struct {
+        mouse: usize = 0,
+        keys: usize = 0,
+        paste: usize = 0,
+        target: u64 = 1,
+        owner: u64 = 1,
+
+        pub fn event(self: *@This(), ev: input.Event) app.Action {
+            switch (ev) {
+                .mouse => self.mouse += 1,
+                .key => self.keys += 1,
+                .paste_byte => self.paste += 1,
+                else => {},
+            }
+            return .redraw;
+        }
+        pub fn draw(self: *@This(), c: @import("core.zig").Canvas, _: app.Frame) void {
+            c.grid.input_targets = .{ .pointer = self.target, .owner = self.owner };
+        }
+    };
+    var trace: Trace = .{};
+    var s = try init(t.allocator, &trace, 80, 24, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    const down = "\x1b[<0;2;1M";
+    const drag = "\x1b[<32;3;1M";
+    const up = "\x1b[<0;3;1m";
+    for (1..down.len) |i| {
+        trace.mouse = 0;
+        s.feed(down[0..i]);
+        try s.resize(40, 5);
+        _ = s.step(0);
+        s.feed(down[i..]);
+        s.feed(drag ++ up);
+        try t.expectEqual(0, trace.mouse);
+        s.feed(down ++ up);
+        try t.expectEqual(2, trace.mouse);
+        try s.resize(80, 24);
+        _ = s.step(0);
+    }
+
+    s.feed(down[0..1]);
+    _ = s.dispatch(.{ .focus = false });
+    _ = s.dispatch(.{ .focus = true });
+    s.feed(down[1..]);
+    s.feed(up);
+    try t.expectEqual(2, trace.mouse);
+
+    // Moving a target at constant size retires a split report too.
+    s.feed(down[0..5]);
+    trace.target += 1;
+    _ = s.step(0);
+    s.feed(down[5..]);
+    s.feed(up);
+    try t.expectEqual(2, trace.mouse);
+    s.feed(down ++ up[0..5]);
+    try s.resize(24, 6);
+    s.feed(up[5..]);
+    try t.expectEqual(4, trace.mouse); // Finish a valid earlier drag.
+
+    // A split paste belongs to the same editor across a pure resize.
+    s.feed("\x1b[20");
+    try s.resize(40, 7);
+    _ = s.step(0);
+    s.feed("0~abc\x1b[201~");
+    try t.expectEqual(3, trace.paste);
+    s.feed("\x1b[20");
+    trace.owner += 1;
+    _ = s.step(0);
+    s.feed("0~def\x1b[201~\r");
+    try t.expectEqual(3, trace.paste);
+    try t.expectEqual(0, trace.keys);
+    s.feed("\r");
+    try t.expectEqual(1, trace.keys);
 }

@@ -153,6 +153,44 @@ class TestApp(unittest.TestCase):
                                  [FocusEvent(False), FocusEvent(True)] +
                                  ([] if guard else [PasteEvent(b"abc123")]))
 
+    def test_split_mouse_press_across_resize_and_focus_changes(self):
+        press, drag, release = b"\x1b[<0;2;1M", b"\x1b[<32;2;1M", b"\x1b[<0;2;1m"
+        click = [MouseEvent("left", kind, 1, 0) for kind in ("press", "release")]
+        for guard in (True, False):
+            for change in ("resize", "blur", "resume"):
+                for cut in range(1, len(press)):
+                    seen = []
+                    with self.subTest(guard=guard, change=change, cut=cut), TestScreen(
+                            8, 2, lambda ui: None, seen.append, focused_input=guard) as screen:
+                        if change == "resume":
+                            screen.send(FocusEvent(False))
+                        screen.feed(press[:cut])
+                        if change == "resize":
+                            screen.resize(6, 2)
+                        else:
+                            if change == "blur":
+                                screen.send(FocusEvent(False))
+                            screen.send(FocusEvent(True))
+                        seen.clear()
+                        screen.feed(press[cut:] + drag + release + b"q" + press + release)
+                        self.assertEqual(seen, [KeyEvent("char", "q"), *click])
+
+    def test_retiring_pointer_preserves_keys_paste_text_and_existing_release(self):
+        decoder = tidal.Decoder()
+        with ThreadPoolExecutor(1) as pool, self.assertRaisesRegex(RuntimeError, "creating thread"):
+            pool.submit(decoder.retire_pointer).result()
+        self.assertEqual(decoder.feed(b"\x1b[<0;2;1M"), [MouseEvent("left", "press", 1, 0)])
+        for start, end, expected in (
+                (b"\x1b[<32;2;", b"1M", []),
+                (b"\x1b[<0;2;", b"1m", [MouseEvent("left", "release", 1, 0)]),
+                (b"\x1b[", b"B", [KeyEvent("down")]),
+                (b"\xe6", b"\xb5\xb7", [KeyEvent("char", "海")]),
+                (b"\x1b[20", b"0~abc\x1b[201~", [PasteEvent(b"abc")]),
+                (b"\x1b[200~a", b"b\x1b[201~", [PasteEvent(b"ab")])):
+            self.assertEqual(decoder.feed(start), [])
+            decoder.retire_pointer()
+            self.assertEqual(decoder.feed(end), expected)
+
     def test_focused_input_matches_each_button_and_resets_on_blur(self):
         seen = []
         with TestScreen(8, 2, lambda ui: None, seen.append, focused_input=True) as screen:

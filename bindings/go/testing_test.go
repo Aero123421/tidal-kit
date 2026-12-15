@@ -374,3 +374,85 @@ func TestScreenFocusCancelsGestures(t *testing.T) {
 		t.Fatal(p.events)
 	}
 }
+
+func TestScreenSplitMouse(t *testing.T) {
+	const press = "\x1b[<0;1;1M"
+	const tail = "\x1b[<32;1;1M\x1b[<0;1;1m"
+	for _, focused := range []bool{false, true} {
+		for split := 1; split < len(press); split++ {
+			p := new(focusProbe)
+			var app App = p
+			if !focused {
+				app = &p.screenProbe
+			}
+			s, err := NewTestScreen(app, 80, 24, Options{Mouse: true})
+			check(t, err)
+			_, _, err = s.Step(0)
+			check(t, err)
+			check(t, s.Feed([]byte(press[:split])))
+			check(t, s.Resize(40, 5))
+			_, _, err = s.Step(0)
+			check(t, err)
+			check(t, s.Feed([]byte(press[split:]+tail+"!")))
+			if !reflect.DeepEqual(p.events, []Event{{Kind: Key, Code: Char, Rune: '!'}}) {
+				t.Fatalf("focused=%t split=%d stale click: %+v", focused, split, p.events)
+			}
+			check(t, s.Feed([]byte(press+tail)))
+			if len(p.events) != 4 || p.events[1].Action != Press || p.events[2].Action != Move || p.events[3].Action != Release {
+				t.Fatal(p.events)
+			}
+			check(t, s.Close())
+		}
+	}
+}
+
+func TestScreenInterruptedMouse(t *testing.T) {
+	p := new(focusProbe)
+	s, err := NewTestScreen(p, 10, 3, Options{Mouse: true})
+	check(t, err)
+	defer s.Close()
+	prefix := []byte("\x1b[<0;1;1")
+	check(t, s.Feed(prefix))
+	for _, focused := range []bool{false, true} {
+		_, err := s.Dispatch(Event{Kind: Focus, Focused: focused})
+		check(t, err)
+	}
+	check(t, s.Feed([]byte("M\x1b[<0;1;1m")))
+	if len(p.events) != 2 {
+		t.Fatal(p.events)
+	}
+	check(t, s.Feed(prefix))
+	check(t, s.Resize(10, 3))
+	check(t, s.Feed([]byte("M\x1b[<0;1;1")))
+	check(t, s.Resize(8, 4))
+	check(t, s.Feed([]byte("m")))
+	if len(p.events) != 4 || p.events[2].Action != Press || p.events[3].Action != Release {
+		t.Fatal(p.events)
+	}
+	// Resize must preserve an unrelated partial key and literal paste data.
+	check(t, s.Feed([]byte("\x1b[")))
+	check(t, s.Resize(6, 2))
+	check(t, s.Feed([]byte("A\x1b[200~\x1b[<0;1;1")))
+	check(t, s.Resize(7, 2))
+	check(t, s.Feed([]byte("M\x1b[201~")))
+	if len(p.events) < 7 || p.events[4].Code != Up || p.events[5].Kind != PasteBegin || p.events[len(p.events)-1].Kind != PasteEnd {
+		t.Fatal(p.events)
+	}
+	var pasted []byte
+	for _, e := range p.events[6 : len(p.events)-1] {
+		if e.Kind != PasteByte {
+			t.Fatal(e)
+		}
+		pasted = append(pasted, e.Byte)
+	}
+	if string(pasted) != "\x1b[<0;1;1M" {
+		t.Fatal(pasted)
+	}
+	p.events = nil
+	check(t, s.Feed(prefix))
+	alias := *s
+	check(t, s.Close())
+	if err := alias.Feed([]byte("M")); err != ErrClosed || len(p.events) != 0 {
+		t.Fatal(err, p.events)
+	}
+}

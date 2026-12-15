@@ -2315,6 +2315,8 @@ In your own `TestScreen` test, draw once with `screen.Step(0)`, then call `scree
 
 ## Test worker updates and inline layouts
 
+**Checkout only.** `TestScreen` drops partial mouse presses and moves across a resize or a focus change sent with `Dispatch`. With a standalone `Parser`, call `RetirePointer()` between `Feed` calls when input targets change. Keys, pasted text and releases of existing drags still arrive. Older ABI 1 libraries ignore action 258, so use the matching native build.
+
 `NewTestScreen` uses physical terminal dimensions. With `InlineRows: 1`, a
 60 × 24 terminal gives the model a 60 × 1 grid. Changing only the physical
 height still requests a full repaint because the prompt can move. Both

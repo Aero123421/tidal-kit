@@ -201,6 +201,12 @@ uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
  * Pass a byte (0..255) or an action. Use TIMEOUT after a short idle gap
  * to resolve a lone Escape. After each step, process its event if present
  * and call DRAIN until it returns 0 before feeding the next byte.
+ * After a resize or change of input targets, use RETIRE_POINTER before
+ * feeding more bytes. It returns 0. A mouse press or move that started
+ * before that boundary is ignored, including the rest of a discarded
+ * press (drag and release). An earlier valid press still gets its release.
+ * Keys, text and bracketed paste continue across the boundary. Older
+ * ABI 1 libraries ignore RETIRE_POINTER. Use a matching build for this.
  * Returns 1 for an event, 0 otherwise (out unmodified). Use separate
  * storage for out, six little-endian uint32_t words, in this order:
  *   kind, code, cp, mods, x, y
@@ -209,7 +215,7 @@ uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
  * PASTE_BYTE: cp = untrusted raw byte. Do not interpret as a shortcut or
  * write it directly to a terminal. Paste ends on the first end delimiter.
  * Unused fields are zero. */
-enum tidal_parser_action { TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257 };
+enum tidal_parser_action { TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257, TIDAL_RETIRE_POINTER = 258 };
 enum tidal_event_kind {
     TIDAL_KEY = 1, TIDAL_MOUSE, TIDAL_FOCUS, TIDAL_PASTE_BEGIN,
     TIDAL_PASTE_BYTE, TIDAL_PASTE_END

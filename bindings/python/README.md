@@ -1500,6 +1500,8 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
 
 `feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event.
 
+With this checkout’s Python and native library, `TestScreen.resize()` and changes in window focus discard a split mouse press or move that began before the change. A discarded press also loses its drag and release. A release for an earlier valid press still reaches the decoder. Keys, UTF-8 and bracketed paste stay intact. If you drive `Decoder` yourself, call `decoder.retire_pointer()` after the input targets change, before feeding more bytes. Older native libraries ignore this action.
+
 - `advance(seconds)` moves time forward and draws at most one due frame. It never triggers ticks. Check `requested_fps` for a pending frame or `None` when idle. Pass `reduced_motion=True` to test that preference independently of the environment.
 - With `on_tick=update`, the first tick now runs automatically before the first draw. If an existing test calls `tick()` to trigger the first update, remove that call. Each `tick()` simulates one **additional** interval and returns `Action.IGNORE` while unfocused.
 - After focus loss, a burst that ends focused triggers one tick after all its events and before the redraw. A repeated focus-in report forces a full repaint without an extra tick. A tick returning `Action.QUIT` sets `done` and skips that draw.

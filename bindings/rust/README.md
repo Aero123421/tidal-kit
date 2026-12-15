@@ -1592,6 +1592,8 @@ From `bindings/rust` in the full SDK, run `cargo test --offline --features stati
 
 In your own `TestScreen` test, draw once with `screen.step(Duration::ZERO)?`, then call `screen.resize(32, 8)?` and step again. Check `screen.snapshot()?` for the visible rows. Repeat at the original size to check that the selection returns.
 
+A resize or a change of window focus via `screen.dispatch(Event::Focus(...))` retires a mouse press or move split across `feed` calls. If you decode bytes yourself, call `Parser::retire_pointer()` when the input targets change. Partial keys, UTF-8 and bracketed paste survive. Older ABI 1 libraries ignore this action.
+
 ## Test an inline prompt
 
 The headless `TestScreen` can simulate inline prompts on any host. Pass the physical terminal dimensions to `TestScreen::new` and `resize`. With `options.terminal.inline_rows = 3`, a 60 × 20 terminal gives the app a 60 × 3 grid. Resizing to 60 × 10 keeps the grid and forces a repaint because the prompt can move. Resizing to 60 × 2 clears and shrinks the grid. Set `options.mouse = false` for inline mode. The harness counts the grid diff from `Tidal::render` and skips terminal-specific cursor positioning and cleanup.

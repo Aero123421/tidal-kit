@@ -8,13 +8,43 @@ pub const Targets = struct {
     owner: u64 = 0,
 };
 
+/// Shared by the terminal reader and foreign hosts that drive a byte parser.
+/// A discarded press also retires its drag and release across later reads.
+/// The caller distinguishes partial VT reports from complete native records.
+pub const PointerButtons = struct {
+    buttons: u3 = 0,
+
+    pub fn accept(self: *PointerButtons, m: input.Mouse, retired: bool) bool {
+        const button: u3 = switch (m.button) {
+            .left => 1,
+            .middle => 2,
+            .right => 4,
+            .none => if (m.kind == .release) 7 else 0,
+            else => 0,
+        };
+        const blocked = self.buttons & button != 0;
+        switch (m.kind) {
+            .press => {
+                if (retired) self.buttons |= button else self.buttons &= ~button;
+                return !retired;
+            },
+            .move => return !blocked and !retired,
+            .release => {
+                self.buttons &= ~button;
+                // An existing capture still needs its release.
+                return !blocked;
+            },
+        }
+    }
+};
+
 pub const Boundary = struct {
     last: Targets = .{},
     mouse: bool = false,
+    blocked: PointerButtons = .{},
     paste: bool = false,
     dropping: bool = false,
     held_paste: bool = false,
-    buttons: u3 = 0,
     // Keep stale presses separate from moves and releases of an older drag.
     buffered: enum { current, resizing, resized, owner_lost } = .current,
     stale_press: bool = false,
@@ -60,26 +90,7 @@ pub const Boundary = struct {
 
     pub fn pointer(self: *Boundary, m: input.Mouse, retired: bool) bool {
         self.skip_enter = false;
-        const button: u3 = switch (m.button) {
-            .left => 1,
-            .middle => 2,
-            .right => 4,
-            .none => if (m.kind == .release) 7 else 0,
-            else => 0,
-        };
-        const blocked = self.buttons & button != 0;
-        switch (m.kind) {
-            .press => {
-                if (retired) self.buttons |= button else self.buttons &= ~button;
-                return !retired;
-            },
-            .move => return !blocked and !retired,
-            .release => {
-                self.buttons &= ~button;
-                // An existing capture still needs its release.
-                return !blocked;
-            },
-        }
+        return self.blocked.accept(m, retired);
     }
 };
 

@@ -369,6 +369,7 @@ pub fn TestScreen(comptime Model: type) type {
         dirty: bool = true,
         finished: bool = false,
         quit_on_ctrl_c: bool = true,
+        focused: bool = true,
 
         /// Borrow model until deinit. This screen owns its canvas and parser.
         pub fn init(model: *Model, w: u32, h: u32) !Self {
@@ -395,8 +396,11 @@ pub fn TestScreen(comptime Model: type) type {
                     return;
                 }
                 if (e.kind == c.TIDAL_FOCUS) {
+                    const focused = e.cp != 0;
+                    if (focused != self.focused) self.retirePointer();
+                    self.focused = focused;
                     self.dirty = true;
-                    if (e.cp != 0) self.canvas.invalidate();
+                    if (focused) self.canvas.invalidate();
                 }
             }
             errdefer self.finished = true;
@@ -429,9 +433,18 @@ pub fn TestScreen(comptime Model: type) type {
             }
         }
 
+        // Retire partial mouse input without resetting keys or bracketed paste.
+        // Older ABI 1 headers omit the constant and their parsers ignore 258.
+        fn retirePointer(self: *Self) void {
+            const action = if (@hasDecl(c, "TIDAL_RETIRE_POINTER")) c.TIDAL_RETIRE_POINTER else 258;
+            var words: [6]u32 = undefined;
+            _ = c.tidal_parser_step(self.parser, action, &words);
+        }
+
         pub fn resize(self: *Self, w: u32, h: u32) !void {
             if (w == self.canvas.w and h == self.canvas.h) return;
             try self.canvas.resize(w, h);
+            self.retirePointer();
             self.dirty = true;
         }
 

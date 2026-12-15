@@ -16,6 +16,20 @@ The second column of a wide glyph is a continuation. Rust, Go, Python and JavaSc
 
 With the [C API](../include/tidal.h), inspect a `tidal_ctx` directly. Pass `uint32_t words[14]` to `tidal_cell_at(ctx, x, y, words)`. On success, decode the little-endian words as ten zero-padded Unicode scalars, width, foreground RGB, background RGB and an attribute mask. On failure the buffer stays unchanged.
 
+## Split a click across a resize
+
+A terminal can deliver a click in two reads. In this checkout, test it with a button at the same coordinates before and after a resize.
+
+1. Draw an 80×24 screen and feed the bytes `\x1b[<0;2;`. This is the start of a left press at column 2.
+2. Resize to 40×5 and draw a different button in the first row. Feed `1M\x1b[<0;2;1m` to complete the press and release. Neither button should fire.
+3. Send the full click `\x1b[<0;2;1M\x1b[<0;2;1m`. Only the new button should fire, once.
+
+Zig, Rust, Go and Python test screens handle this boundary for raw byte input. See the [terminal check](../tests/resize_input.py) for the same type of interruption over a PTY. [JavaScript](#javascript) accepts decoded events. Use the [Node runner tests](../bindings/js/index.test.js) to exercise the byte stream.
+
+For a custom decoder loop, finish draining each byte. After a resize or a change of pointer targets call `Parser::retire_pointer()` in Rust, `Parser.RetirePointer()` in Go, `Decoder.retire_pointer()` in Python or `tidal_parser_step(storage, TIDAL_RETIRE_POINTER, words)` in C. A discarded press takes its drag and release with it. A release that ends a valid press still reaches the app. Keys, split UTF-8 and bracketed paste continue through a resize. Resetting the decoder here can turn a fragment of a mouse report into text.
+
+This requires a library built from the same checkout. Older ABI 1 libraries ignore this action. A host is still responsible for cancelling its own active gesture if its target disappears.
+
 ## Zig
 
 Add these tests to an app with the [tidal module](EMBED.md) and run

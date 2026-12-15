@@ -499,3 +499,127 @@ fn focus_loss_cancels_gestures() -> Result<()> {
     ]));
     Ok(())
 }
+
+#[test]
+fn resize_retires_a_split_press_and_its_tail_only() -> Result<()> {
+    use tidal_kit::{Button, MouseKind};
+    let mouse = |button, kind| Event::Mouse {
+        button,
+        kind,
+        x: 0,
+        y: 0,
+        mods: Modifiers::default(),
+    };
+    let mut app = Probe::default();
+    let mut s = TestScreen::new(
+        &mut app,
+        80,
+        24,
+        Options {
+            mouse: true,
+            ..Options::default()
+        },
+    )?;
+    s.step(Duration::ZERO)?;
+    // Same packet boundary as NativeResize.test_split_click_across_resize.
+    s.feed(b"\x1b[<0;1;1");
+    s.resize(40, 5)?;
+    s.step(Duration::ZERO)?;
+    s.feed(b"M\x1b[<32;1;1M\x1b[<0;1;1m!");
+    assert_eq!(
+        s.app().events,
+        [Event::Key {
+            key: Key::Character('!'),
+            mods: Modifiers::default()
+        }]
+    );
+
+    // A valid capture must still receive its release across resize.
+    s.feed(b"\x1b[<0;1;1M\x1b[<32;1");
+    s.resize(80, 24)?;
+    s.feed(b";1M\x1b[<0;1;");
+    s.resize(40, 5)?;
+    s.feed(b"1m");
+    assert_eq!(
+        &s.app().events[1..],
+        [
+            mouse(Button::Left, MouseKind::Press),
+            mouse(Button::Left, MouseKind::Release),
+        ]
+    );
+
+    // A lost release cannot poison a new press, even on the same button.
+    s.feed(b"\x1b");
+    s.resize(80, 24)?;
+    s.feed(b"[<0;");
+    s.feed(b"1;1M\x1b[<2;1;1M\x1b[<32;1;1M\x1b[<2;1;1m\x1b[<0;1;1M\x1b[<0;1;1m");
+    assert_eq!(
+        &s.app().events[3..],
+        [
+            mouse(Button::Right, MouseKind::Press),
+            mouse(Button::Right, MouseKind::Release),
+            mouse(Button::Left, MouseKind::Press),
+            mouse(Button::Left, MouseKind::Release),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn resize_preserves_partial_text_and_paste() -> Result<()> {
+    let mut app = FocusProbe::default();
+    let mut s = TestScreen::new(&mut app, 80, 24, Options::default())?;
+    s.feed(b"\xe6");
+    s.resize(40, 5)?;
+    s.feed(b"\xb5\xb7\x1b[20");
+    s.resize(80, 24)?;
+    s.feed(b"0~\x1b[<0;");
+    s.resize(40, 5)?;
+    s.feed(b"1;1M\x1b[20");
+    s.resize(80, 24)?;
+    s.feed(b"1~");
+    let mut expected = vec![
+        Event::Key {
+            key: Key::Character('海'),
+            mods: Modifiers::default(),
+        },
+        Event::PasteBegin,
+    ];
+    expected.extend(b"\x1b[<0;1;1M".iter().copied().map(Event::PasteByte));
+    expected.push(Event::PasteEnd);
+    assert_eq!(s.app().probe.events, expected);
+    Ok(())
+}
+
+#[test]
+fn only_a_real_change_retires_a_partial_press() -> Result<()> {
+    let mut app = Probe::default();
+    let mut s = TestScreen::new(
+        &mut app,
+        8,
+        2,
+        Options {
+            mouse: true,
+            ..Options::default()
+        },
+    )?;
+    s.feed(b"\x1b[<0;1;");
+    s.dispatch(Event::Focus(false));
+    s.feed(b"1M\x1b[<0;1;");
+    s.dispatch(Event::Focus(true));
+    s.feed(b"1M\x1b[<0;1;1m");
+    assert_eq!(s.app().events, [Event::Focus(false), Event::Focus(true)]);
+    s.feed(b"\x1b[<0;1;");
+    s.dispatch(Event::Focus(true));
+    s.resize(8, 2)?;
+    assert_eq!(s.resize(0, 1), Err(Error::InvalidSize));
+    s.feed(b"1M");
+    assert!(matches!(
+        s.app().events.last(),
+        Some(Event::Mouse {
+            kind: tidal_kit::MouseKind::Press,
+            ..
+        })
+    ));
+    Ok(())
+}

@@ -222,3 +222,62 @@ test "an app can own Ctrl+C and still receive literal paste bytes" {
     try screen.feed("q");
     try std.testing.expect(screen.finished);
 }
+
+test "resize and focus changes retire partial mouse reports without resetting keyboard or paste input" {
+    const Model = struct {
+        button: u32 = 0,
+        clicks: usize = 0,
+        releases: usize = 0,
+        pasted: usize = 0,
+        key: u32 = 0,
+
+        pub fn draw(self: *@This(), canvas: t.Canvas) !void {
+            self.button = canvas.w - 1;
+            _ = try canvas.text(self.button, 0, "X", .{});
+        }
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            const e = input.event;
+            if (e.kind == t.c.TIDAL_MOUSE and e.code == t.c.TIDAL_MOUSE_LEFT) {
+                if (e.cp == t.c.TIDAL_MOUSE_PRESS and e.x == self.button) self.clicks += 1;
+                if (e.cp == t.c.TIDAL_MOUSE_RELEASE) self.releases += 1;
+            }
+            if (e.kind == t.c.TIDAL_PASTE_BYTE) self.pasted += 1;
+            if (e.plainChar()) |cp| self.key = cp;
+            return .keep;
+        }
+    };
+    var model = Model{};
+    var screen = try t.TestScreen(Model).init(&model, 8, 1);
+    defer screen.deinit();
+    const check = std.testing.expect;
+    try check(try screen.step());
+    const press = "\x1b[<0;4;1M";
+    const release = "\x1b[<0;4;1m";
+    const retire = @hasDecl(t.c, "TIDAL_RETIRE_POINTER");
+    if (retire) try screen.feed(press[0..6]);
+    try screen.resize(4, 1);
+    try check(try screen.step());
+    if (retire) {
+        try screen.feed(press[6..] ++ release);
+        try screen.feed(press[0..6]);
+        try screen.dispatch(.{ .event = .{ .kind = t.c.TIDAL_FOCUS, .cp = 0 } });
+        try screen.dispatch(.{ .event = .{ .kind = t.c.TIDAL_FOCUS, .cp = 1 } });
+        try screen.feed(press[6..] ++ release);
+        try check(model.clicks == 0 and model.releases == 0);
+    }
+    try screen.feed(press[0..6]);
+    try screen.resize(4, 1);
+    try screen.dispatch(.{ .event = .{ .kind = t.c.TIDAL_FOCUS, .cp = 1 } });
+    try std.testing.expectError(error.ResizeFailed, screen.resize(0, 1));
+    try screen.feed(press[6..] ++ release[0..6]);
+    try screen.resize(8, 1);
+    try screen.feed(release[6..]);
+    try check(model.clicks == 1 and model.releases == 1);
+    try screen.feed("\x1b[200~" ++ press[0..6]);
+    try screen.resize(4, 1);
+    try screen.feed(press[6..] ++ "\x1b[201~\xe6");
+    try screen.resize(8, 1);
+    try screen.feed("\xb5\xb7");
+    try check(model.pasted == press.len and model.key == '海' and model.clicks == 1);
+}

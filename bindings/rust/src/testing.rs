@@ -230,6 +230,10 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// [App::focused_input] filters events as in a live session, including
     /// drag and paste continuations without a matching start.
     pub fn dispatch(&mut self, event: Event) -> Action {
+        // A synthetic focus change can interrupt a report split across feed calls.
+        if !self.finished() && matches!(event, Event::Focus(f) if f != self.session.focused) {
+            self.parser.retire_pointer();
+        }
         self.session.dispatch(event, None)
     }
 
@@ -281,7 +285,8 @@ impl<'a, A: App> TestScreen<'a, A> {
         self.dispatch(Event::PasteEnd);
     }
 
-    /// Resize the physical terminal. A changed viewport clears the grid.
+    /// Resize the physical terminal. A changed viewport clears the grid
+    /// and retires a partial mouse press or move from [Self::feed].
     /// A height change beyond the inline cap preserves it but forces a full
     /// repaint because the prompt may have moved.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
@@ -289,9 +294,11 @@ impl<'a, A: App> TestScreen<'a, A> {
         let rows = viewport_height(height, self.inline_rows)?;
         if (width, rows) != (s.ui.width(), s.ui.height()) {
             s.ui.resize(width, rows)?;
+            self.parser.retire_pointer();
             s.redraw = true;
         } else if self.inline_rows != 0 && height != self.physical_height {
             s.ui.invalidate();
+            self.parser.retire_pointer();
             s.redraw = true;
         }
         self.physical_height = height;

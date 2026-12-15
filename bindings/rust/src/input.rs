@@ -256,6 +256,14 @@ impl Parser {
             Err(Error::Parser)
         }
     }
+    /// After a resize or target change, ignore an incomplete mouse press or
+    /// move and the drag and release belonging to a discarded press. An
+    /// earlier valid press still gets its release. Keys, text and bracketed
+    /// paste continue normally. Older ABI 1 libraries ignore this call.
+    pub fn retire_pointer(&mut self) {
+        const TIDAL_RETIRE_POINTER: u32 = 258;
+        let _ = self.step(TIDAL_RETIRE_POINTER);
+    }
     fn step(&mut self, action: u32) -> Option<Event> {
         let mut out = [0u32; 6];
         // SAFETY: storage is initialized by reset and never edited by Rust.

@@ -587,7 +587,32 @@ test "RGB draws clip before fitting, honor monochrome, and reject invalid inputs
 }
 
 const input = @import("input.zig");
-const Parser = input.Parser;
+const Parser = struct {
+    bytes: input.Parser = .{ .buf = @splat(0) },
+    retired: bool = false,
+    blocked: @import("input_boundary.zig").PointerButtons = .{},
+
+    fn step(self: *Parser, action: u32) ?input.Event {
+        const event = (switch (action) {
+            0...255 => blk: {
+                if (action == 27) self.retired = false;
+                break :blk self.bytes.feed(@intCast(action));
+            },
+            256 => self.bytes.drain(),
+            257 => self.bytes.timeout(),
+            258 => {
+                // Leave the prefix intact. It can still be text, a key,
+                // an existing drag's release or a paste delimiter.
+                if (self.bytes.state == .esc or self.bytes.state == .csi)
+                    self.retired = true;
+                return null;
+            },
+            else => return null,
+        }) orelse return null;
+        if (event == .mouse and !self.blocked.accept(event.mouse, self.retired)) return null;
+        return event;
+    }
+};
 
 /// Opaque byte storage. No pointers or heap allocations are held by a parser.
 export fn tidal_parser_size() u32 {
@@ -596,7 +621,7 @@ export fn tidal_parser_size() u32 {
 
 export fn tidal_parser_reset(storage: ?*anyopaque) u32 {
     const p: *align(1) Parser = @ptrCast(storage orelse return 0);
-    p.* = .{ .buf = @splat(0) };
+    p.* = .{};
     return 1;
 }
 
@@ -616,18 +641,14 @@ fn eventWords(e: input.Event) [6]u32 {
 }
 
 /// Inputs 0..255 feed a byte, 256 drains pending events, 257 expires a
-/// partial sequence. Storage must be reset before use. Drain to zero before
+/// partial sequence, 258 retires a partial pointer report after layout
+/// changes. Storage must be reset before use. Drain to zero before
 /// feeding another byte. The output words use little-endian byte order.
 export fn tidal_parser_step(storage: ?*anyopaque, byte_or_action: u32, out: ?[*]align(1) u32) u32 {
     const p: *align(1) Parser = @ptrCast(storage orelse return 0);
     const dst = out orelse return 0;
     var parser = p.*;
-    const result = switch (byte_or_action) {
-        0...255 => parser.feed(@intCast(byte_or_action)),
-        256 => parser.drain(),
-        257 => parser.timeout(),
-        else => return 0,
-    };
+    const result = parser.step(byte_or_action);
     p.* = parser;
     const event = result orelse return 0;
     for (eventWords(event), 0..) |word, i| dst[i] = std.mem.nativeToLittle(u32, word);
@@ -644,7 +665,7 @@ test "ABI parser accepts byte-aligned storage and writes little-endian events" {
     try std.testing.expect(tidal_parser_reset(null) == 0 and tidal_parser_reset(p) == 1);
     try std.testing.expect(tidal_parser_step(null, 27, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 27, null) == 0);
-    try std.testing.expect(tidal_parser_step(p, 258, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 259, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 27, out) == 0);
     try std.testing.expect(tidal_parser_step(p, 257, out) == 1);
     try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0, 3, 0, 0, 0 }, bytes[1..9]);
@@ -677,6 +698,63 @@ test "ABI parser focus, paste replay, and reset" {
     try std.testing.expect(tidal_parser_reset(&raw) == 1);
     try std.testing.expect(tidal_parser_step(&raw, 257, &out) == 0);
 }
+test "ABI parser retirement drops only the interrupted gesture" {
+    const t = std.testing;
+    const Wire = struct {
+        storage: [tidal_parser_size()]u8 = undefined,
+        event: [6]u32 = @splat(0),
+        fn send(w: *@This(), bytes: []const u8) usize {
+            var count: usize = 0;
+            for (bytes) |b| {
+                count += tidal_parser_step(&w.storage, b, &w.event);
+                while (tidal_parser_step(&w.storage, 256, &w.event) != 0) count += 1;
+            }
+            return count;
+        }
+        fn retire(w: *@This()) !void {
+            const before = w.event;
+            try t.expectEqual(0, tidal_parser_step(&w.storage, 258, &w.event));
+            try t.expectEqual(before, w.event);
+        }
+    };
+    var w: Wire = .{};
+    try t.expectEqual(1, tidal_parser_reset(&w.storage));
+    const press = "\x1b[<0;3;4M";
+    const drag = "\x1b[<32;2;4M";
+    const release = "\x1b[<0;2;4m";
+    const wheel = "\x1b[<65;2;4M";
+    for (1..press.len) |i| {
+        try t.expectEqual(0, w.send(press[0..i]));
+        try w.retire();
+        try w.retire();
+        try t.expectEqual(0, w.send(press[i..]));
+        try t.expectEqual(0, w.send(drag));
+        try t.expectEqual(1, w.send(wheel));
+        try t.expectEqual(0, w.send(release));
+        try t.expectEqual(2, w.send(press ++ release));
+    }
+    try t.expectEqual(1, w.send(press ++ drag[0..6]));
+    try w.retire();
+    try t.expectEqual(0, w.send(drag[6..]));
+    try t.expectEqual(0, w.send(release[0..5]));
+    try w.retire();
+    try t.expectEqual(1, w.send(release[5..]));
+    try t.expectEqual(2, std.mem.littleToNative(u32, w.event[0]));
+    try t.expectEqual(@intFromEnum(input.MouseKind.release), std.mem.littleToNative(u32, w.event[2]));
+
+    try t.expectEqual(0, w.send("\x1b["));
+    try w.retire();
+    try t.expectEqual(1, w.send("A"));
+    try t.expectEqual(1, std.mem.littleToNative(u32, w.event[0]));
+    try t.expectEqual(@intFromEnum(input.Code.up), std.mem.littleToNative(u32, w.event[1]));
+    try t.expectEqual(0, w.send("\x1b[20"));
+    try w.retire();
+    try t.expectEqual(1 + press.len, w.send("0~" ++ press ++ "\x1b[201"));
+    try w.retire();
+    try t.expectEqual(1, w.send("~"));
+    try t.expectEqual(6, std.mem.littleToNative(u32, w.event[0]));
+}
+
 // Validated packed draw calls. All records use little-endian words, so an
 // unaligned JavaScript ArrayBuffer and native clients can share the same ABI.
 export fn tidal_set_mode(handle: ?*Context, mode: u32) u32 {

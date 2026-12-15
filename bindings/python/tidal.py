@@ -1985,6 +1985,15 @@ class Decoder:
             raise RuntimeError("Tidal input reset failed")
         self._events.reset()
 
+    def retire_pointer(self) -> None:
+        """Discard a partial mouse press or move after layout or focus changes.
+
+        An established drag still gets its release. Preserve keys and paste.
+        Older native libraries ignore this action.
+        """
+        self._check()
+        self._lib.tidal_parser_step(self._state, 258, self._out)
+
     def feed(self, data: Union[bytes, bytearray]) -> list[Event]:
         """Decode a complete batch. For ordered focus routing use iter_feed()."""
         return list(self.iter_feed(data))
@@ -7204,6 +7213,8 @@ class TestScreen:
                     continue
                 event = received
             if isinstance(event, FocusEvent):
+                if self._focused != event.focused:
+                    self._decoder.retire_pointer()
                 self._focused = event.focused
                 if self._focused:
                     self._ui.invalidate()
@@ -7256,6 +7267,7 @@ class TestScreen:
     def resize(self, width: int, height: int) -> None:
         self._check()
         self._ui.resize(width, height)
+        self._decoder.retire_pointer()
         self._apply(Action.REDRAW)
 
     def cell_at(self, x: int, y: int) -> Optional[Cell]:

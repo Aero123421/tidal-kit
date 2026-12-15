@@ -344,7 +344,11 @@ parser. Use one thread and keep the model alive for the entire test.
    To bypass decoding, dispatch a normalized event or an explicit
    `try screen.dispatch(.tick)`. The screen uses no clock or automatic ticks.
 3. Call `try screen.resize(w, h)` as needed, then `try screen.step()` for
-   at most one pending draw. Inspect `try screen.snapshot(&buf)` and
+   at most one pending draw. With the current SDK, a size or window
+   focus change discards a partial mouse press or move from the old layout.
+   Split UTF-8 and bracketed paste continue. The v2.0.0 SDK ignores parser
+   action 258 (`TIDAL_RETIRE_POINTER`) and retains partial mouse reports.
+   Inspect `try screen.snapshot(&buf)` and
    `screen.finished`. Ctrl+C ends the test before app dispatch. The
    screen stops on quit and on callback errors.
 

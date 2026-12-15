@@ -110,6 +110,10 @@ func (s *TestScreen) accept(action Action) error {
 // With FocusedInput enabled, unowned drag and paste continuations are
 // ignored as in Run. Dispatch and Feed use cell coordinates only.
 func (s *TestScreen) Dispatch(e Event) (Action, error) {
+	// A manually dispatched focus change can interrupt an SGR report.
+	if !s.Finished() && e.Kind == Focus && s.focused != e.Focused {
+		s.parser.RetirePointer()
+	}
 	return s.dispatch(e, MousePixels{})
 }
 
@@ -233,7 +237,7 @@ func (s *TestScreen) decode(data []byte, timeout bool) error {
 	var err error
 	emit := func(e Event) {
 		if !s.finished {
-			_, err = s.Dispatch(e)
+			_, err = s.dispatch(e, MousePixels{})
 		}
 	}
 	if timeout {
@@ -260,7 +264,9 @@ func (s *TestScreen) Paste(data []byte) error {
 
 // Resize takes physical dimensions. A changed grid starts blank. When only
 // the physical height changes, the inline prompt may move, so the next step
-// repaints the existing grid in full.
+// repaints the existing grid in full. With a matching native library,
+// resizing also retires partial mouse presses and moves from Feed.
+// Keys, paste data and releases of active drags still arrive.
 func (s *TestScreen) Resize(width, height int) error {
 	if s.closed() {
 		return ErrClosed
@@ -278,6 +284,7 @@ func (s *TestScreen) Resize(width, height int) error {
 	} else {
 		return nil
 	}
+	s.parser.RetirePointer()
 	s.physicalHeight = height
 	s.redraw = true
 	return nil
