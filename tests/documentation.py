@@ -23,8 +23,10 @@ def blocks(name, language):
 def command(work, args, env=None, expected=None):
     task = subprocess.run(args, cwd=work, check=True, stdin=subprocess.DEVNULL,
                           env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if expected and expected.encode() not in task.stdout:
-        raise ValueError(f"{args}: missing {expected!r} in {task.stdout[-1000:]!r}")
+    checks = expected if isinstance(expected, tuple) else (expected,)
+    for text in checks:
+        if text and text.encode() not in task.stdout:
+            raise ValueError(f"{args}: missing {text!r} in {task.stdout[-1000:]!r}")
 
 
 def zig_docs(work):
@@ -125,6 +127,11 @@ test "typing, moving focus and printing can arrive before the next draw" {
     cases = blocks("skills/tidal-kit/SKILL.md", "zig")
     if len(cases) != 2:
         raise ValueError("Expected two runnable skill examples")
+    # The starter brings its own tests. Check that each appended example ran.
+    names = [re.findall(r'^test "([^"]+)"', case, re.M) for case in cases]
+    if any(len(matches) != 1 for matches in names):
+        raise ValueError("Expected a named Zig test in each skill example")
+    skill_tests = tuple(f"skill.test.{name}...OK" for name, in names)
     starter = (ROOT / "starter/main.zig").read_text(encoding="utf-8")
     (work / "skill.zig").write_text(starter + "\n" + "\n".join(cases), encoding="utf-8")
     form, sidebar, actions, _, jobs = blocks("docs/COMPONENTS.md", "zig")
@@ -238,7 +245,7 @@ test "render a patch" {
                                      ("test", "glint", "All 1 tests passed"),
                                      ("test", "path_prompt", "All 3 tests passed"),
                                      ("test", "readme", "complete the invoice project...OK"),
-                                     ("test", "skill", "All 3 tests passed"),
+                                     ("test", "skill", skill_tests),
                                      ("test", "form", "All 1 tests passed"),
                                      ("test", "responsive", "All 1 tests passed"),
                                      ("test", "textarea", "All 1 tests passed"),
