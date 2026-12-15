@@ -29,7 +29,7 @@ A terminal can deliver a click in two reads. In this checkout, test it with a bu
 2. Resize to 40×5 and draw a different button in the first row. Feed `1M\x1b[<0;2;1m` to complete the press and release. Neither button should fire.
 3. Send the full click `\x1b[<0;2;1M\x1b[<0;2;1m`. Only the new button should fire, once.
 
-Zig, Rust, Go and Python test screens handle this boundary for raw byte input. See the [terminal check](../tests/resize_input.py) for the same type of interruption over a PTY. [JavaScript](#javascript) accepts decoded events. Use the [Node runner tests](../bindings/js/index.test.js) to exercise the byte stream.
+All seven hosts accept this byte sequence in their test screens. The [format chooser](../tests/screen_parity.py) checks the same sequence in [Zig](../tests/screen_parity/main.zig), [C](../tests/screen_parity/main.c), [Rust](../tests/screen_parity/main.rs), [Go](../tests/screen_parity/main.go), Python, [JavaScript and TypeScript](../tests/screen_parity/main.mts). Run `python3 -I tests/cross_language.py --only screen --link shared` with the [test prerequisites](../CONTRIBUTING.md). The [PTY check](../tests/resize_input.py) covers a real terminal session.
 
 For a custom decoder loop, finish draining each byte. After a resize or a change of pointer targets call `Parser::retire_pointer()` in Rust, `Parser.RetirePointer()` in Go, `Decoder.retire_pointer()` in Python or `tidal_parser_step(storage, TIDAL_RETIRE_POINTER, words)` in C. A discarded press takes its drag and release with it. A release that ends a valid press still reaches the app. Keys, split UTF-8 and bracketed paste continue through a resize. Resetting the decoder here can turn a fragment of a mouse report into text.
 
@@ -282,13 +282,13 @@ with Field("A海") as field:
         assert diff and b"38;" not in diff and b"48;" not in diff
 ```
 
-`feed(bytes)` uses the VT decoder, including split UTF-8 and bracketed paste. A complete paste arrives as one `PasteEvent`. Check its `truncated` flag. With `on_tick`, one tick precedes the initial draw and another runs on refocus. Use `tick()` for further intervals. It pauses while unfocused. `resize()` draws immediately. There is no simulated clock or inline layout.
+`feed(bytes)` uses the VT decoder, including split UTF-8 and bracketed paste. A complete paste arrives as one `PasteEvent`. Check its `truncated` flag. With `on_tick`, one tick precedes the initial draw and another runs on refocus. Use `tick()` for further intervals. Ticks pause while unfocused. `advance(seconds)` can run a requested frame. `resize()` draws immediately. For an inline prompt, pass `inline_rows=2` and check the relative ANSI diff with `render()`.
 
 For [worker results](WORKERS.md), pass the same `on_wake` callback as in `App.run`. Enqueue a result and call `screen.wake()` on the test thread. It runs the callback once and applies its action even while unfocused. The manual screen does not schedule or coalesce notifications. In both hosts, leave the borrowed screen open and at its original size during `draw`.
 
 ## JavaScript
 
-Save as `prompt.mjs` and run `node prompt.mjs` with [tidal-kit](../bindings/js/README.md) installed. The Node test host accepts **decoded events**. Use `press` for a named key or a single Unicode scalar, and `paste(text, truncated)` for a paste.
+Save as `prompt.mjs` and run `node prompt.mjs` with [tidal-kit](../bindings/js/README.md) installed. Use `press` for a named key or a single Unicode scalar, `paste(text, truncated)` for a paste or `dispatch` for a decoded event. With a build from this checkout, `feed(Uint8Array)` runs one terminal read through the Node decoder. Call `timeout()` to resolve a lone Escape without advancing frame time.
 
 ```js
 import assert from "node:assert/strict";
@@ -320,7 +320,7 @@ try {
 }
 ```
 
-Keep callbacks synchronous and await each frame before the next operation. `render(delta)` advances the clock by **seconds** and always draws, even if `pending` is false. A frame can have an empty `ansi` diff. Read the grid before the app calls `controls.stop()` or you call `screen.close()`. This host does not parse raw VT bytes or schedule ticks.
+Keep callbacks synchronous and await each frame before the next operation. `render(delta)` advances the clock by **seconds** and always draws, even if `pending` is false. A frame can have an empty `ansi` diff. Read the grid before the app calls `controls.stop()` or you call `screen.close()`. There is no automatic timer. For a split Left key, replace `screen.press("left")` above with `screen.feed(Uint8Array.of(27, 91))` followed by `screen.feed(Uint8Array.of(68))`.
 
 For [React](../bindings/react/README.md), create a root with `createRoot(ui)` and call `root.render(element)`. For [Solid](../bindings/solid/README.md), `mount(ui, setup)` paints the first frame. With either adapter, dispatch a decoded event with `root.dispatch(event)`, call `root.draw()`, then inspect `ui.cellAt(x, y)` and `ui.textCursor` on your own `Tidal` surface. Commit with `ui.render()` when comparing diffs. Call `root.unmount()` in React or `root.dispose()` in Solid before `ui.destroy()`.
 

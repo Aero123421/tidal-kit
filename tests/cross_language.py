@@ -10,7 +10,7 @@ ROOT = HERE.parent
 
 # Each script also runs independently. The widget and Git review tests
 # compare only Zig, Rust and Go and have separate build requirements.
-CASES = ("search", "image", "svg", "grid", "editor", "live", "picker", "diff", "interaction",
+CASES = ("search", "image", "svg", "grid", "editor", "screen", "live", "picker", "diff", "interaction",
          "color", "gesture", "navigation", "arrange", "tiles", "scale",
          "palette", "document", "trace", "workspace")
 
@@ -49,7 +49,9 @@ def main():
             sys.exit(f"Failed {case} ({mode}). Reproduce with {shlex.join(cmd)}")
         count += 1
     if count:
-        print(f"PASS {count} comparisons across {len(cases)} cases")
+        units = "case" if len(cases) == 1 else "cases"
+        runs = "comparison" if count == 1 else "comparisons"
+        print(f"PASS {count} {runs} across {len(cases)} {units}")
 
 
 if __name__ == "__main__":
