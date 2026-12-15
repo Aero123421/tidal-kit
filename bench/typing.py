@@ -60,7 +60,9 @@ def run(program, draft):
             child = subprocess.Popen([program], stdin=slave, stdout=out, stderr=subprocess.PIPE,
                                      env=env, preexec_fn=attach)
             try:
-                expect(master, b"Ctrl+S Submit")
+                # Wait for bracketed paste to be enabled. Even in NO_COLOR the
+                # footer can change text attributes between a key and its label.
+                expect(master, b"\x1b[?2004h")
                 if termios.tcgetattr(slave)[3] & termios.ECHO:
                     raise RuntimeError("Echo would invalidate this measurement")
                 initial = draft + "界".encode()
