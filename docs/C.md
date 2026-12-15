@@ -37,6 +37,8 @@ The [queue test](../examples/test_queue.c) includes `queue.c` with `TIDAL_NO_MAI
 
 These helpers set the typed fields and the little-endian `words` that controls read. For focus and paste, `tidal_event_from_fields` accepts the six fields documented beside `tidal_parser_step` in [tidal.h](../include/tidal.h) in host byte order. Supply valid values. Use the parser for raw terminal input.
 
+The queue test also interrupts a paste by hiding the list or losing terminal focus. The queue tracks whether the picker received paste-begin because `tidal_resize` can clear the current focus ID before the next draw. If the list disappears, `cancel_paste` sends focus-out and paste-end directly to the picker. The previous filter survives. Edit it or move the selection before pressing Enter again. A resize that keeps the list visible lets the paste finish normally.
+
 Return to the SDK root for the direct build below.
 
 ## Run the queue

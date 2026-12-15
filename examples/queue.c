@@ -22,7 +22,7 @@ typedef struct {
     tidal_picker *picker;
     tidal_focus *focus;
     int released[JOBS];
-    int modal, small;
+    int modal, small, pasting;
 } Queue;
 
 static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
@@ -34,6 +34,16 @@ static uint32_t button_state(uint32_t id, uint32_t focus, uint32_t pressed) {
     return focus == id ? TIDAL_BUTTON_FOCUSED : TIDAL_BUTTON_NORMAL;
 }
 
+/* Resizing can retire the hit map before the picker receives paste-end.
+ * Finish the interrupted edit on its original owner, without committing it. */
+static int cancel_paste(Queue *q) {
+    tidal_event blur = tidal_event_from_fields(TIDAL_FOCUS, 0, 0, 0, 0, 0);
+    tidal_event end = tidal_event_from_fields(TIDAL_PASTE_END, 0, 0, 0, 0, 0);
+    q->pasting = 0;
+    return tidal_picker_event(q->picker, blur.words) != UINT32_MAX &&
+           tidal_picker_event(q->picker, end.words) == TIDAL_PICK_REJECTED;
+}
+
 /* Use the same rectangles for routing and painting. At 32 x 12 each
  * stacked panel still has three interior rows. */
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
@@ -41,8 +51,9 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     tidal_clear(ctx, 0x0b0e18);
     q->small = screen.w < 32 || screen.h < 12;
     if (q->small) {
-        /* Drop a held button even if the dialog returns at the same size. */
-        if (q->modal && !tidal_focus_sync(q->focus, ctx, NULL, 0, 1)) return 0;
+        /* Drop any held button and orphan the remaining paste bytes. */
+        if (q->pasting && !cancel_paste(q)) return 0;
+        if (!tidal_focus_sync(q->focus, ctx, NULL, 0, q->modal)) return 0;
         return label(ctx, screen, "Resize to 32 x 12 or Esc to quit");
     }
 
@@ -104,13 +115,7 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     Queue *q = model;
     if (step != TIDAL_EVENT) return TIDAL_IGNORE;
     int escape = e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ESCAPE;
-    if (q->small) {
-        /* No stale hit tests. Finish only a paste already routed to the list. */
-        if (escape) return TIDAL_QUIT;
-        if (tidal_focus_current(q->focus) != LIST || q->modal ||
-            (e->kind != TIDAL_PASTE_BYTE && e->kind != TIDAL_PASTE_END && e->kind != TIDAL_FOCUS))
-            return TIDAL_IGNORE;
-    }
+    if (q->small) return escape ? TIDAL_QUIT : TIDAL_IGNORE;
     tidal_focus_result r;
     if (!tidal_focus_event(q->focus, e->words, &r)) return TIDAL_FAIL;
     /* A second event can arrive before draw registers the next layer. */
@@ -130,6 +135,10 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
         return TIDAL_REDRAW;
     }
     if (r.target != LIST) return TIDAL_IGNORE;
+    if (q->pasting && e->kind == TIDAL_FOCUS && !e->focused)
+        return cancel_paste(q) ? TIDAL_REDRAW : TIDAL_FAIL;
+    if (e->kind == TIDAL_PASTE_BEGIN) q->pasting = 1;
+    if (e->kind == TIDAL_PASTE_END) q->pasting = 0;
     uint32_t result = tidal_picker_event(q->picker, e->words);
     if (result == UINT32_MAX) return TIDAL_FAIL;
     if (result == TIDAL_PICK_IGNORED) return TIDAL_IGNORE;
