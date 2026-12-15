@@ -39,6 +39,8 @@ python tests/platform_console.py
 
 [C クライアント](../tests/link_clients.py) は[基準ファイル](../tests/compat.c)にある全公開関数をリンクします。`--run` を付けると [TextArea](TEXTAREA.md) の実装を呼び、日本語の選択と置換、不正な UTF-8 や容量超過の拒否、貼り付け、繰り返し読み出し、描画を確認します。
 
+Linux で共有ライブラリを更新する際は、同じ CPU 用の旧 SDK を別の場所に展開してください。`zig build native pixels wasm` の後に `python3 -I tests/compat.py --prefix zig-out --previous-linux /path/to/previous/dist/linux-x64` を実行します。arm64 では末尾を `linux-arm64` に替えます。`nm` で旧版のエクスポートを照合し、旧版にリンクした C プログラムに新版の共有ライブラリを読み込ませます。再ビルドすると別のライブラリが補うことのあるランタイム関数の欠落も検出できます。
+
 [Rust と Go のテスト](../tests/native_apps.py) は Linux x64 用 ZIP の中身から、ヘッダー、対象の共有ライブラリとバインディングを一時ディレクトリに移します。別の Cargo プロジェクトと Go モジュールからオフラインでビルドし、擬似端末で入力、リサイズ、検索、周期更新、エラーと復帰を検査します。`--static` を付けて静的リンクでも同じ試験を実行できます。[400 サイズの表示比較](../tests/widgets_parity.py) と [別アプリから導入後に SDK を外す試験](../tests/install_native.py) も行います。端末とウィジェットのネイティブ専用 API は Wasm に公開しません。
 
 [wheel のテスト](../tests/compat_wheel.py) は指定した共有ライブラリを一時ディレクトリにコピーし、その場で wheel を作ります。新しい仮想環境にオフラインで導入して、作業ツリー外から Python のテストを走らせます。実行には venv と ensurepip が必要です。

@@ -103,6 +103,8 @@ On Linux x86-64, test the C, Rust, Go and Python starters from a local SDK with 
 
 To test the static archives in a local build, run `python3 -I tests/link_clients.py --prefix zig-out --static --run`. It links small grid and pixel programs separately, then checks the complete C ABI in one executable. Use `--report PATH` to record checksums and execution status in a new JSON file.
 
+Before changing Linux shared-library linkage, compare against the previous SDK on the same architecture. After building `native pixels wasm`, run `python3 -I tests/compat.py --prefix zig-out --previous-linux /path/to/previous/dist/linux-x64` (use `linux-arm64` on arm64). This also requires `nm`. The test compares dynamic exports, links a C caller against each old library, then runs it with the new build. A fresh build alone can hide missing runtime functions by resolving them from another library.
+
 You can check a target you cannot run locally. These commands use an isolated prefix for Apple silicon. Omit `--static` from either check to link against the shared libraries. A link-only pass leaves execution, console behavior and output comparisons to a matching host.
 
 ```sh

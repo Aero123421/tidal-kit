@@ -23,7 +23,30 @@ LIBS = {
 }
 
 
-def linux_link_order(prefix, directory, zig):
+def linux_upgrade(previous, prefix):
+    # A linker can satisfy calls with a compiler runtime from another DSO.
+    # A normal rebuild would silently replace these imports and hide a break.
+    def exports(library):
+        output = subprocess.check_output(["nm", "--dynamic", "--defined-only", "--format=posix",
+                                          library], text=True, timeout=30)
+        return {line.split()[0] for line in output.splitlines() if line.strip()}
+
+    if not shutil.which("nm"):
+        raise ValueError("--previous-linux requires nm from binutils or LLVM")
+    for path, version in zip(LIBS["linux"], ("tidal_version", "tidal_pixels_version")):
+        old, new = previous / path, prefix / path
+        if old.samefile(new):
+            raise ValueError(f"Use a separate previous SDK for {path}")
+        names = exports(old)
+        if version not in names:
+            raise ValueError(f"Missing {version} in {old}")
+        missing = sorted(names - exports(new))
+        if missing:
+            raise ValueError(f"{new} lost {len(missing)} previous exports including {', '.join(missing[:8])}")
+        print(f"PASS {path} retains {len(names)} previous exports including compiler runtime symbols")
+
+
+def linux_link_order(prefix, directory, zig, previous=None):
     # Use independent consumers. Python already loaded its own math library
     # and would mask errors during glibc's initial IFUNC relocations.
     system_cc = shutil.which("cc")
@@ -39,22 +62,34 @@ def linux_link_order(prefix, directory, zig):
         flags = ["-DCHECK_ENV"] if name == "tidal" else []
         # v2.0.0 Rust binaries may have no dependency on libm. Also check
         # taking a function address from non-position-independent code.
-        for order in (libs, libs[::-1], libs[1:], ["-fno-pie", "-no-pie", *libs[::-1]]):
-            subprocess.run([*cc, "-std=c11", "-Werror", "-fno-builtin", "-I", prefix / "include",
-                            "-L", prefix / "lib", f"-DVERSION={name}_version", *flags, source,
+        orders = (libs, libs[::-1], libs[1:], ["-fno-pie", "-no-pie", *libs[::-1]])
+        cases = [(prefix, order) for order in orders]
+        if previous:
+            cases.append((previous, libs[1:]))
+        for sdk, order in cases:
+            subprocess.run([*cc, "-std=c11", "-Werror", "-fno-builtin", "-I", sdk / "include",
+                            "-L", sdk / "lib", f"-DVERSION={name}_version", *flags, source,
                             "-Wl,--no-as-needed", *order, "-o", exe], check=True, timeout=60)
             result = subprocess.run([exe], env=env, timeout=10)
             if result.returncode:
-                raise ValueError(f"Linux consumer {' '.join(order)} exited with {result.returncode}")
+                raise ValueError(f"Linux consumer built with {sdk} {' '.join(order)} exited with {result.returncode}")
     print("PASS Linux consumers with libm first, last, omitted and non-PIE function pointers")
+    if previous:
+        print("PASS C consumers linked to previous libraries and run with the current build")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     parser.add_argument("--wasm-dir", type=Path, help="default PREFIX/lib")
+    parser.add_argument("--previous-linux", type=Path, metavar="OLD_PREFIX",
+                        help="also check exports and run callers linked against an older Linux SDK (requires nm)")
     args = parser.parse_args()
     prefix = args.prefix.resolve()
+    if args.previous_linux:
+        if sys.platform != "linux":
+            parser.error("--previous-linux requires a Linux host")
+        linux_upgrade(args.previous_linux, prefix)
     wasm = args.wasm_dir or prefix / "lib"
     zig = zig_command()
     headers = prefix / "include"
@@ -86,7 +121,7 @@ def main():
         obj, module = Path(tmp, "client.o"), Path(tmp, "client.wasm")
         subprocess.run([*zig, "cc", *flags, "-c", CLIENT, "-o", obj], check=True)
         if sys.platform == "linux":
-            linux_link_order(prefix.resolve(), Path(tmp), zig)
+            linux_link_order(prefix, Path(tmp), zig, args.previous_linux)
         native = [ctypes.CDLL(str(prefix / lib)) for lib in LIBS[sys.platform]]
         if sys.platform == "linux" and platform.machine() in ("x86_64", "aarch64"):
             # A rebuild would silently get these from libgcc or libatomic.
