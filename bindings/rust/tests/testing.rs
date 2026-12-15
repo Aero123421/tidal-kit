@@ -623,3 +623,97 @@ fn only_a_real_change_retires_a_partial_press() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn feed_tracks_the_painted_owner_and_pointer_layout_per_read() -> Result<()> {
+    use tidal_kit::{FocusRegion, FocusRouter, Rect};
+    struct Form {
+        router: FocusRouter,
+        events: Vec<Event>,
+        text: Vec<(u32, u8)>,
+        confirmed: Vec<u32>,
+    }
+    impl App for Form {
+        fn focused_input(&self) -> bool {
+            true
+        }
+        fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+            let id = if ui.width() >= 60 { 1 } else { 2 };
+            self.router.sync(
+                ui,
+                &[
+                    FocusRegion::new(id, Rect::new(0, 0, ui.width(), 1)).capture(),
+                    FocusRegion::new(3, Rect::new(0, 1, ui.width(), 1)),
+                ],
+                false,
+            )
+        }
+        fn wake(&mut self) -> Action {
+            self.router.invalidate();
+            Action::Redraw
+        }
+        fn event(&mut self, event: Event) -> Action {
+            self.events.push(event);
+            let routed = self.router.route(event).unwrap();
+            if let Event::PasteByte(b) = event {
+                self.text.push((routed.target.unwrap(), b));
+            }
+            if let Some(id) = self.router.confirmed() {
+                self.confirmed.push(id);
+            }
+            Action::Ignore
+        }
+    }
+
+    let mut form = Form {
+        router: FocusRouter::new(2)?,
+        events: vec![],
+        text: vec![],
+        confirmed: vec![],
+    };
+    let mut s = TestScreen::new(
+        &mut form,
+        80,
+        24,
+        Options {
+            mouse: true,
+            ..Default::default()
+        },
+    )?;
+    s.step(Duration::ZERO)?;
+    s.feed(b"\x1b[200");
+    s.resize(40, 5)?;
+    s.step(Duration::ZERO)?;
+    s.feed(b"~OLD\x1b[201~\r");
+    assert!(s.app().events.is_empty());
+    s.feed(b"\r"); // A new read may submit.
+    assert_eq!(s.app().confirmed, [2]);
+
+    // Wake retires the hit map even when the painted bounds are identical.
+    s.feed(b"\x1b[<0;1;1");
+    s.wake();
+    s.step(Duration::ZERO)?;
+    s.feed(b"M\x1b[<0;1;1m");
+    assert_eq!(s.app().events.len(), 1);
+    s.feed(b"\x1b[<0;1;1");
+    s.set_reduced_motion(true);
+    s.step(Duration::ZERO)?;
+    s.feed(b"M\x1b[<0;1;1m");
+    assert_eq!(s.app().confirmed, [2, 2]);
+
+    // Geometry alone changes. The keyboard owner survives the resize.
+    s.feed(b"\x1b[200");
+    s.resize(48, 5)?;
+    s.step(Duration::ZERO)?;
+    s.feed(b"~A\x1b[201~\r");
+    assert_eq!(s.app().confirmed, [2, 2, 2]);
+    s.feed(b"\t\x1b[200~B\x1b[201~\r");
+    assert_eq!(s.app().text, [(2, b'A'), (3, b'B')]);
+    assert_eq!(s.app().confirmed, [2, 2, 2, 3]);
+    // The opener belongs to the owner after Tab, even across reads.
+    s.feed(b"\t\x1b[200");
+    s.feed(b"~ok\x1b[201~\r");
+    assert_eq!(&s.app().text[2..], [(2, b'o'), (2, b'k')]);
+    assert_eq!(s.app().confirmed, [2, 2, 2, 3, 2]);
+    Ok(())
+}

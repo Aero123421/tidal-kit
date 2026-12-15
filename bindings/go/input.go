@@ -145,6 +145,37 @@ func (p *Parser) Reset() {
 	C.tidal_parser_reset(unsafe.Pointer(&p.buf[0]))
 }
 
+// Sample the layout on both sides of a read without locking across callbacks.
+func (p *Parser) feedRead(s *Surface, data []byte, emit func(Event)) error {
+	if len(data) == 0 {
+		return nil
+	}
+	if p.buf == nil {
+		p.Reset()
+	}
+	buf := unsafe.Pointer(unsafe.SliceData(p.buf))
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	ok := C.tidal_parser_begin_read(buf, st.ptr)
+	st.mu.Unlock()
+	if ok != 1 {
+		return ErrClosed
+	}
+	p.Feed(data, emit)
+	// Tab may have moved focus before a partial opener in this same read.
+	st, err = s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_parser_end_read(buf, st.ptr) != 1 {
+		return ErrClosed
+	}
+	return nil
+}
+
 // RetirePointer discards any partial mouse press or move after a resize
 // or target change. Call between Feed calls. Keys, paste data and releases
 // of previously accepted presses still arrive. Older ABI 1 libraries

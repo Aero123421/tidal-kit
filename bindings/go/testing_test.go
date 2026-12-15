@@ -456,3 +456,106 @@ func TestScreenInterruptedMouse(t *testing.T) {
 		t.Fatal(err, p.events)
 	}
 }
+
+type readForm struct {
+	t                 *testing.T
+	router            *FocusRouter
+	events            []Event
+	text              []byte
+	owners, confirmed []FocusID
+}
+
+func (p *readForm) FocusedInput() bool { return true }
+func (p *readForm) Draw(s *Surface) error {
+	w := s.Area().Width
+	id := FocusID(1)
+	if w < 60 {
+		id = 2
+	}
+	_, err := p.router.Sync(s, []FocusRegion{
+		{ID: id, Area: Rect{0, 0, w, 1}, Capture: true},
+		{ID: 3, Area: Rect{0, 1, w, 1}},
+	}, false)
+	return err
+}
+func (p *readForm) Wake() Action {
+	check(p.t, p.router.Invalidate())
+	return Redraw
+}
+func (p *readForm) Event(e Event) Action {
+	p.events = append(p.events, e)
+	routed, err := p.router.Handle(e)
+	check(p.t, err)
+	if e.Kind == PasteByte {
+		p.text = append(p.text, e.Byte)
+		p.owners = append(p.owners, routed.Target)
+	}
+	id, err := p.router.Confirmed()
+	check(p.t, err)
+	if id != 0 {
+		p.confirmed = append(p.confirmed, id)
+	}
+	return Ignore
+}
+
+func TestScreenReadTargets(t *testing.T) {
+	router, err := NewFocusRouter(2)
+	check(t, err)
+	defer router.Close()
+	p := &readForm{t: t, router: router}
+	s, err := NewTestScreen(p, 80, 24, Options{Mouse: true})
+	check(t, err)
+	defer s.Close()
+	step := func() { t.Helper(); _, _, err := s.Step(0); check(t, err) }
+	feed := func(data string) { t.Helper(); check(t, s.Feed([]byte(data))) }
+	confirmed := func(ids ...FocusID) {
+		t.Helper()
+		if !reflect.DeepEqual(p.confirmed, ids) {
+			t.Fatalf("got confirmations %v, want %v", p.confirmed, ids)
+		}
+	}
+	step()
+	feed("\x1b[200")
+	check(t, s.Resize(40, 5))
+	step()
+	feed("~OLD\x1b[201~\r")
+	if len(p.events) != 0 {
+		t.Fatal(p.events)
+	}
+	feed("\r") // A new read may submit.
+	confirmed(2)
+
+	// Wake retires the hit map even when the painted bounds are identical.
+	feed("\x1b[<0;1;1")
+	_, err = s.Wake()
+	check(t, err)
+	step()
+	feed("M\x1b[<0;1;1m")
+	if len(p.events) != 1 {
+		t.Fatal(p.events)
+	}
+	feed("\x1b[<0;1;1")
+	check(t, s.SetReducedMotion(true))
+	step()
+	feed("M\x1b[<0;1;1m")
+	confirmed(2, 2)
+
+	// Geometry alone changes. The keyboard owner survives the resize.
+	feed("\x1b[200")
+	check(t, s.Resize(48, 5))
+	step()
+	feed("~A\x1b[201~\r")
+	confirmed(2, 2, 2)
+	feed("\t\x1b[200~B\x1b[201~\r")
+	if string(p.text) != "AB" || !reflect.DeepEqual(p.owners, []FocusID{2, 3}) {
+		t.Fatal(p.text, p.owners)
+	}
+	confirmed(2, 2, 2, 3)
+	// The opener belongs to the owner after Tab, even across reads.
+	feed("\t\x1b[200")
+	feed("~ok\x1b[201~\r")
+	if string(p.text[2:]) != "ok" || !reflect.DeepEqual(p.owners[2:], []FocusID{2, 2}) {
+		t.Fatal(p.text, p.owners)
+	}
+	confirmed(2, 2, 2, 3, 2)
+}

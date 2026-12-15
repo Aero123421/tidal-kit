@@ -220,7 +220,9 @@ func (s *TestScreen) Wake() (Action, error) {
 	return action, nil
 }
 
-// Feed decodes terminal input synchronously, retaining partial sequences.
+// Feed decodes one terminal read synchronously. A split paste opener follows
+// its original focus owner. If that owner changed, the paste and an adjacent
+// Enter in the same read as its closing delimiter are discarded.
 func (s *TestScreen) Feed(data []byte) error {
 	return s.decode(data, false)
 }
@@ -243,7 +245,9 @@ func (s *TestScreen) decode(data []byte, timeout bool) error {
 	if timeout {
 		s.parser.Timeout(emit)
 	} else {
-		s.parser.Feed(data, emit)
+		if readErr := s.parser.feedRead(s.ui, data, emit); err == nil {
+			err = readErr
+		}
 	}
 	return err
 }

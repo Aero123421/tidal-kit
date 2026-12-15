@@ -256,12 +256,20 @@ impl<'a, A: App> TestScreen<'a, A> {
         Ok(self.session.dispatch(event, pixels))
     }
 
-    /// Decode a chunk of terminal input. Partial sequences survive across calls.
+    /// Decode one terminal read. A split paste opener follows its original focus
+    /// owner. If that owner changed, the paste and an adjacent Enter in the same
+    /// read as its closing delimiter are discarded.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         let session = &mut self.session;
+        self.parser.begin_read(&session.ui);
         self.parser.feed(bytes, |event| {
             session.dispatch(event, None);
         });
+        // Tab may have moved focus before a partial opener in this same read.
+        self.parser.end_read(&session.ui);
     }
 
     /// Resolve pending input such as a lone Escape without advancing time.

@@ -1163,5 +1163,7 @@ extern "C" {
     pub fn tidal_snapshot_svg(ctx: Context, vector_dots: u32, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_parser_size() -> u32;
     pub fn tidal_parser_reset(storage: *mut c_void) -> u32;
+    pub fn tidal_parser_begin_read(storage: *mut c_void, ctx: *const c_void) -> u32;
+    pub fn tidal_parser_end_read(storage: *mut c_void, ctx: *const c_void) -> u32;
     pub fn tidal_parser_step(storage: *mut c_void, action: u32, out: *mut u32) -> u32;
 }

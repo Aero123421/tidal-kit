@@ -256,6 +256,21 @@ impl Parser {
             Err(Error::Parser)
         }
     }
+    pub(super) fn begin_read(&mut self, ui: &super::Tidal) {
+        // SAFETY: both handles are live. The parser copies the input generations
+        // without retaining the surface across application callbacks.
+        let ok = unsafe {
+            ffi::tidal_parser_begin_read(self.storage.as_mut_ptr().cast(), ui.ctx.as_ptr())
+        };
+        debug_assert_eq!(ok, 1);
+    }
+    pub(super) fn end_read(&mut self, ui: &super::Tidal) {
+        // SAFETY: the same live parser and surface finish the read after dispatch.
+        let ok = unsafe {
+            ffi::tidal_parser_end_read(self.storage.as_mut_ptr().cast(), ui.ctx.as_ptr())
+        };
+        debug_assert_eq!(ok, 1);
+    }
     /// After a resize or target change, ignore an incomplete mouse press or
     /// move and the drag and release belonging to a discarded press. An
     /// earlier valid press still gets its release. Keys, text and bracketed
