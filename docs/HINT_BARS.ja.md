@@ -66,6 +66,46 @@ test "an action moves with its label" {
 - 非表示にするときや、コマンドの組を入れ替えるときは `invalidate()` を呼びます。リサイズとフォーカスの変化も渡します。ボタンを押しただけでは実行されません。
 - [部品を組み合わせる画面](COMPONENTS.md)では `V = ui.view.UI(Command)` として `V.hintBar(&options, &actions)` を使えます。端末設定で `.mouse = true` と `.hover = true` を指定すると、操作可能な項目にポインターを合わせたときにキーに下線が付きます。クリックを確定するのはボタンを離したときで、編集中の欄にキーボードフォーカスが残ります。
 
+## 省略した操作をヘルプで読めるようにする
+
+下段の操作バーとヘルプに同じ `actions` を渡せます。バーで **? Help** が **?** に縮まっても、ヘルプには各操作の説明が定義順に残ります。バーに入りきらなかった操作も読めます。[Preferences](PREFERENCES.ja.md) で **F1** を押してみてください。名前に問題があれば **Ctrl+S** のキーだけが暗くなり、対処方法は通常の明るさで表示されます。
+
+先ほどの例に次のテストを追加します。3 件の操作のうち、表示領域に入るのは 2 件です。Page Down を押すと **Help** の説明を読めます。
+
+```zig
+test "a two-row guide restores the full help caption" {
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 4);
+    defer grid.deinit();
+    const pane = grid.canvas().view(.{ .x = 2, .y = 1, .w = 20, .h = 2 });
+    var help = ui.hints.GuideOptions{};
+    const first = try ui.hints.guide(pane, &actions, help);
+    try std.testing.expectEqual(2, first.end);
+    try std.testing.expectEqual(3, first.total_rows);
+
+    const event = ui.input.Event{ .key = .{ .code = .page_down } };
+    if (try ui.hints.scrollGuide(&help, ui.data.area(pane), &actions, event)) {
+        const last = try ui.hints.guide(pane, &actions, help);
+        try std.testing.expectEqual(actions.len, last.end);
+        try std.testing.expectEqual('?', pane.get(0, 1).cp);
+        try std.testing.expectEqual('H', pane.get(last.label_x, 1).cp);
+    } else return error.UnhandledPageDown;
+}
+```
+
+`help` はモデルに保持します。一覧全体の高さは `measureGuide(width, 0, &actions, help)` で測れます。描画結果の `first.item..end` は表示中の操作の範囲、`rows` は使用した行数です。長いキー名だけを説明の上に置き、短いキーの説明は同じ列に揃えられます。`label_x` は揃えた説明の領域内での開始列で、0 ならすべて上下に並びます。
+
+ヘルプを開いている間は、入力を先にヘルプへ渡します。`scrollGuide` が受け取るのは、修飾キーなしの ↑、↓、Home、End、Page Up、Page Down と、絶対座標で渡した矩形内での縦ホイール操作です。次の描画までに入力が複数回あっても、毎回 `help.first` を更新します。閉じる処理はアプリ側で行います。一覧の項目自体は実行されません。
+
+他の言語では、計測結果の `next`、`previous` やページの開始位置を、現在の画面サイズとともに次の計測に渡します。1 件の説明が画面より長い場合に備え、項目番号と行番号を組で保存します。幅や高さが一時的に 0 になったら、保存済みの位置をそのまま保ちます。
+
+| 作例 | 計測と描画 |
+| --- | --- |
+| [C](../tests/native_hint_guide.c) | `tidal_hint_guide` のコンテキストに NULL または描画先を渡す |
+| [Rust](RUST.md#フッターに収まらない操作もヘルプに表示する) | `measure_hint_guide`、`ui.hint_guide` |
+| [Go](GO.md#操作欄に収まらないキーもヘルプで確認する) | `MeasureHintGuide`、`s.HintGuide` |
+| [Python](PYTHON.md#ショートカットの説明をページごとに表示する) | `measure_hint_guide`、`ui.hint_guide` |
+| [JS・TS](../bindings/js/README.ja.md#ヘルプ欄にすべてのショートカットを表示する) | `ui.measureHintGuide`、`ui.hintGuide` |
+
 ## 形式を選ぶ
 
 切り替えるたびに隣のキーが動くと、同じ場所を続けて押せません。先頭が `P Play` と `P Pause` に切り替わるときは `.reserve = &.{7}` を指定します。短い Play の後に余る 1 セルはクリックに反応しません。余白を除いた希望幅を元の配列順にセル数で指定します。0 や省略した項目は実際の幅を使います。全体が収まらない場合は幅の予約をまとめて解除し、文字を優先します。

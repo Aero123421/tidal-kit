@@ -66,6 +66,46 @@ Keep `footer` in the application model. Call `draw` each frame. Pass each event 
 - Call `invalidate()` when hiding the bar or replacing its commands. Forward resize and focus changes. A press alone never executes a command.
 - For a [composed screen](COMPONENTS.md), use `V.hintBar(&options, &actions)` with `V = ui.view.UI(Command)`. With `.mouse = true` and `.hover = true` in the terminal options, pointing at an enabled action underlines its key. The view activates it on release and keeps keyboard focus in the editor.
 
+## Give omitted actions a place in Help
+
+Use the same `actions` array in the footer and the help pane. The bar can compress **? Help** to **?**. The guide keeps the full label and the original order, including actions omitted from the bar. Try **F1** in [Preferences](PREFERENCES.md). While a name is invalid, the **Ctrl+S** key dims and its explanation stays readable.
+
+Add this test to the example above. The pane has room for two of the three actions. Page Down brings back the full **Help** caption.
+
+```zig
+test "a two-row guide restores the full help caption" {
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 4);
+    defer grid.deinit();
+    const pane = grid.canvas().view(.{ .x = 2, .y = 1, .w = 20, .h = 2 });
+    var help = ui.hints.GuideOptions{};
+    const first = try ui.hints.guide(pane, &actions, help);
+    try std.testing.expectEqual(2, first.end);
+    try std.testing.expectEqual(3, first.total_rows);
+
+    const event = ui.input.Event{ .key = .{ .code = .page_down } };
+    if (try ui.hints.scrollGuide(&help, ui.data.area(pane), &actions, event)) {
+        const last = try ui.hints.guide(pane, &actions, help);
+        try std.testing.expectEqual(actions.len, last.end);
+        try std.testing.expectEqual('?', pane.get(0, 1).cp);
+        try std.testing.expectEqual('H', pane.get(last.label_x, 1).cp);
+    } else return error.UnhandledPageDown;
+}
+```
+
+Keep `help` in your model. Call `measureGuide(width, 0, &actions, help)` for the height of the full list. After drawing, `first.item..end` is the visible range and `rows` is the number of cells used vertically. A long chord can sit above its own caption while shorter keys stay aligned. `label_x` is the local column for aligned captions. Zero stacks them all.
+
+While help is open, route input to it first. `scrollGuide` handles plain ↑, ↓, Home, End, Page Up, Page Down and vertical wheel presses inside the absolute rectangle. It updates `help.first` on each event, even if several arrive before the next frame. Close the guide separately. Actions listed inside it are read-only.
+
+For a different host, pass the returned `next`, `previous` or page position into another measurement at the current size. Keep the pair of item and line. A single tall action can occupy several pages. Preserve your position while the pane has no width or height.
+
+| Example | Measure and draw |
+| --- | --- |
+| [C](../tests/native_hint_guide.c) | `tidal_hint_guide` with NULL or a live context |
+| [Rust](../bindings/rust/README.md#show-shortcuts-omitted-from-the-footer) | `measure_hint_guide`, `ui.hint_guide` |
+| [Go](../bindings/go/README.md#show-the-shortcuts-that-did-not-fit) | `MeasureHintGuide`, `s.HintGuide` |
+| [Python](../bindings/python/README.md#page-through-full-shortcut-labels) | `measure_hint_guide`, `ui.hint_guide` |
+| [JS and TS](../bindings/js/README.md#show-all-shortcuts-in-a-help-pane) | `ui.measureHintGuide`, `ui.hintGuide` |
+
 ## Pick a layout
 
 Keep a toggle under the pointer. For `P Play` and `P Pause` in the first position, set `.reserve = &.{7}`. Both captions then leave the next command in the same column. The spare cell after Play stays outside its hit area. Give preferred widths in cells, before padding, in item order. Zero and omitted entries use their natural size. The whole group of reservations yields when needed to fit the text.
