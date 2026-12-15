@@ -176,7 +176,7 @@ pub const Model = struct {
         self.selection = .{};
         self.count = 0;
         self.hover = null;
-        self.pressed = null;
+        self.cancelPress();
         const q = ui.search.Query.init(self.query.text());
         for (self.dir.entries, 0..) |e, i| {
             if (!self.hidden and e.name[0] == '.') continue;
@@ -304,7 +304,7 @@ pub const Model = struct {
     fn dispatch(self: *Model, cmd: Command) !Action {
         self.footer.invalidate();
         self.hover = null;
-        self.pressed = null;
+        self.cancelPress();
         const current = if (self.selected()) |e| e.name else null;
         switch (cmd) {
             .review => {
@@ -397,7 +397,7 @@ pub const Model = struct {
             self.detail.reset();
             self.footer.invalidate();
             self.hover = null;
-            self.pressed = null;
+            self.cancelPress();
             self.notice = null;
         }
     }
@@ -409,7 +409,7 @@ pub const Model = struct {
 
     fn key(self: *Model, k: ui.input.Key) Action {
         self.notice = null;
-        self.pressed = null;
+        self.cancelPress();
         if (k.code == .escape) return self.command(.back);
         if (k.code == .enter and !k.activates()) return .redraw;
         if (self.marks.reviewing) {
@@ -512,6 +512,11 @@ pub const Model = struct {
         return .redraw;
     }
 
+    fn cancelPress(self: *Model) void {
+        self.pressed = null;
+        self.check_press = null;
+    }
+
     fn mouse(self: *Model, m: ui.input.Mouse) Action {
         if (self.marks.reviewing) {
             if (m.kind != .press or !inside(self.list, m)) return .ignore;
@@ -528,16 +533,21 @@ pub const Model = struct {
         }
         if (self.inspection != null) return .ignore;
         if (self.help) return if (view.scrollHelp(self, .{ .mouse = m })) .redraw else .ignore;
+        if (m.button == .right or m.button == .middle) return .ignore;
         const in_list = inside(self.list, m);
         const in_detail = inside(self.pane, m);
         const target = if (in_list) self.selection.first + m.y - self.list.y else self.count;
         const old = self.hover;
         self.hover = if (target < self.count) target else null;
         const checkbox = self.multi and self.list.w >= 9 and in_list and m.x - self.list.x < 3;
+        if (m.kind == .move and m.button == .none and self.pressed != null) {
+            self.cancelPress();
+            return .redraw;
+        }
         if (m.kind == .release) {
+            if (m.button != .left and m.button != .none) return .ignore;
             const toggle = checkbox and self.check_press == target and self.pressed == target and self.selection.index == target;
-            self.pressed = null;
-            self.check_press = null;
+            self.cancelPress();
             if (toggle) return self.command(.accept);
         }
         if (m.kind == .move and self.hover == old) return .ignore;
@@ -568,7 +578,7 @@ pub const Model = struct {
                     self.focus = ev.focus;
                     _ = self.footer.handle(ev);
                 }
-                self.pressed = null;
+                self.cancelPress();
                 self.hover = null;
                 self.bytes = 0;
                 return response;
@@ -579,7 +589,7 @@ pub const Model = struct {
             self.focus = ev.focus;
             if (!ev.focus) self.marks.painted_index = null;
             self.hover = null;
-            self.pressed = null;
+            self.cancelPress();
             self.bytes = 0;
             return .redraw;
         }
@@ -587,7 +597,7 @@ pub const Model = struct {
         if (hints.activated) |cmd| return self.command(cmd);
         if (hints.consumed) {
             self.hover = null;
-            self.pressed = null;
+            self.cancelPress();
             return .redraw;
         }
         switch (ev) {
@@ -629,6 +639,10 @@ pub const Model = struct {
 
     pub fn drawApp(self: *Model, c: ui.Canvas, focused: bool) void {
         if (self.height == 1 and c.h > 1) self.notice = null;
+        if (self.width != c.w or self.height != c.h) {
+            self.cancelPress();
+            self.hover = null;
+        }
         self.height = c.h;
         self.width = c.w;
         view.draw(self, c, focused);
@@ -713,6 +727,37 @@ pub fn main() u8 {
 }
 
 const t = std.testing;
+
+test "Files checkboxes match left releases and forget interrupted presses" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "item", .data = "" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .multi = true }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 96, 16, .{ .focused_input = true });
+    defer s.deinit();
+    _ = s.step(0);
+    const down = "\x1b[<0;2;2M";
+    const up = "\x1b[<0;2;2m";
+    // Press both buttons so the foreground input filter admits both releases.
+    s.feed("\x1b[<2;2;2M" ++ down ++ "\x1b[<2;2;2m");
+    try t.expectEqual(0, m.marks.count());
+    s.feed(up);
+    try t.expectEqual(1, m.marks.count());
+    s.feed(down ++ "\x1b[<35;2;2M");
+    try t.expect(m.pressed == null and m.check_press == null);
+    s.feed(down);
+    _ = s.step(0);
+    try s.resize(97, 16);
+    _ = s.step(0);
+    s.feed(up);
+    try t.expectEqual(1, m.marks.count());
+    s.feed(down ++ "\x1b[<3;2;2m");
+    try t.expectEqual(0, m.marks.count());
+}
 
 test "Files keeps list and preview navigation separate through resize, refresh and parent" {
     var tmp = t.tmpDir(.{});
