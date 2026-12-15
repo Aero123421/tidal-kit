@@ -114,6 +114,44 @@ class NativeStarters(unittest.TestCase):
         return subprocess.run([exe, *args], cwd=self.work, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=15)
 
+    def apply_first_change(self, app, old, new, *files):
+        """Follow only the first-edit links, leaving vendored dependencies alone."""
+        guide = (app / "README.md").read_text(encoding="utf-8")
+        edit = guide.split("## Make a first change\n", 1)[1].split("\n\n", 1)[0]
+        for text in (old, new, "--snapshot"):
+            self.assertIn(f"`{text}`", edit)
+        self.assertEqual(re.findall(r"\]\(([^)]+)\)", edit), list(files))
+        for name in files:
+            path = app / name
+            # Match the C label Count without renaming the Counter type.
+            source = path.read_text(encoding="utf-8")
+            edited, count = re.subn(r"\b" + re.escape(old) + r"\b", new, source)
+            self.assertGreater(count, 0, (name, old))
+            path.write_text(edited, encoding="utf-8")
+
+    def check_binding_change(self, app, language, template):
+        old, new = {
+            "counter": ("カウント", "Attempts"),
+            "projects": ("Build pipeline", "Build website"),
+            "jobs": ("Build API", "Build CLI"),
+            "compose": ("Release notes", "Field notes"),
+        }[template]
+        if language == "rust":
+            files = ["src/main.rs"]
+            test = ["cargo", "test", "--offline"]
+            preview = ["cargo", "run", "--offline", "--", "--snapshot"]
+        else:
+            files = ["main.go"]
+            if template != "projects":
+                files.append("main_test.go")
+            test = ["go", "test", "./..."]
+            preview = ["go", "run", ".", "--snapshot"]
+        self.apply_first_change(app, old, new, *files)
+        subprocess.run(test, cwd=app, env=self.env, check=True, timeout=180)
+        frame = subprocess.check_output(preview, cwd=app, env=self.env, stdin=subprocess.DEVNULL, timeout=180)
+        self.assertIn(new.encode(), frame)
+        self.assertNotIn(old.encode(), frame)
+
     def test_c_starters(self):
         for template in ("counter", "queue"):
             with self.subTest(template=template):
@@ -140,6 +178,14 @@ class NativeStarters(unittest.TestCase):
                     self.assertIn(b"Night bus maps", frame)
                     self.assertIn(b"PRINT ROOM", self.invoke(self.work, binary, "--snapshot", "32", "12"))
 
+                old, new = ("Count", "Score") if template == "counter" else ("Night bus maps", "Night rail map")
+                self.apply_first_change(app, old, new, template + ".c", test + ".c")
+                for name in (test, template):
+                    self.invoke(app, "cc", "-std=c11", "-Isdk/include", name + ".c",
+                                "sdk/lib/libtidal_static.a", "-o", name)
+                self.assertEqual(self.invoke(app, app / test), b"")
+                self.assertIn(new.encode(), self.invoke(app, app / template, "--snapshot"))
+
     def test_python_starters_without_installed_packages(self):
         for template in ("counter", "snippets"):
             with self.subTest(template=template):
@@ -153,6 +199,15 @@ class NativeStarters(unittest.TestCase):
                 else:
                     self.assertIn(b"Project update", frame)
                 self.assertEqual(self.invoke(app, sys.executable, "-S", f"{template}.py"), frame)
+
+                if template == "counter":
+                    new = "Attempts"
+                    self.apply_first_change(app, "カウント", new, "counter.py", "test_counter.py")
+                else:
+                    new = "Daily update"
+                    self.apply_first_change(app, "Project update", new, "snippets.py")
+                self.invoke(app, sys.executable, "-S", "-m", "unittest", f"test_{template}")
+                self.assertIn(new.encode(), self.invoke(app, sys.executable, "-S", f"{template}.py", "--snapshot"))
 
     def test_c_and_python_dependencies(self):
         c = self.standalone("c", "library", "--library")
@@ -229,6 +284,7 @@ class NativeStarters(unittest.TestCase):
                                check=True, timeout=180)
 
         exe = binary.rename(self.work / f"{language}-{template}")
+        self.check_binding_change(app, language, template)
         shutil.rmtree(app)
         run = self.launch(exe, "--snapshot")
         self.assertEqual(run.returncode, 0, run.stderr)

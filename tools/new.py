@@ -26,6 +26,38 @@ TEMPLATES = {
 }
 
 
+def first_change(lang, template, entry):
+    """Give the reader a visible edit that works with the bundled screen tests."""
+    changes = {
+        "counter": ("カウント", "Attempts", "counter label"),
+        "queue": ("Night bus maps", "Night rail map", "first print job"),
+        "snippets": ("Project update", "Daily update", "first snippet"),
+        "projects": ("Build pipeline", "Build website", "first project"),
+        "jobs": ("Build API", "Build CLI", "first sample job"),
+        "compose": ("Release notes", "Field notes", "first line of the sample draft"),
+    }
+    old, new, label = changes[template]
+    note = ""
+    if template == "counter":
+        if lang == "c":
+            old, new = "Count", "Score"
+            note = " Change only the text inside quotes. Both labels use five bytes."
+        else:
+            note = " Both labels occupy eight columns, so the same narrow layouts still fit."
+    files = f"[`{entry}`]({entry})"
+    if template in ("counter", "queue", "jobs") or (template == "compose" and lang == "go"):
+        if lang == "rust":
+            files += " (including the tests in the same file)"
+        else:
+            test = "main_test.go" if lang == "go" else "test_" + entry
+            files += f" and the matching screen checks in [`{test}`]({test})"
+    return f"""## Make a first change
+
+Change the {label} from `{old}` to `{new}` in {files}.{note}
+Repeat the test and preview commands above. Look for `{new}` in the
+`--snapshot` output."""
+
+
 def library_guide(lang, target, version):
     archives = archive_names(target)
     core = archives[0]
@@ -295,7 +327,8 @@ opening it in a terminal. Both executables link Tidal statically."""
 
 {TEMPLATES[template]}
 
-Edit [{entry}]({entry}) and repeat the commands above.
+{first_change(lang, template, entry)}
+
 See the [coding skill](skills/tidal-kit/SKILL.md) for API guidance.
 Keep the license and notices with redistributed copies.
 """.encode()
@@ -442,7 +475,11 @@ Run `{commands[2]}` in a terminal to interact. {TEMPLATES[template]}
 {preview}
 {workspace}
 
-Edit [`{entry}`]({entry}) and its tests. Keep `sdk/` with the sources.
+{first_change(lang, template, entry)}
+
+## Move the project
+
+Keep `sdk/` with the sources.
 It contains [Tidal Kit {version}](sdk/bindings/{lang}/README.md), a static library for `{target}` and the
 [license](sdk/LICENSE) and [notices](sdk/NOTICE). The generated project
 selects the bundled static library automatically.
