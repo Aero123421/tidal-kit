@@ -1,6 +1,6 @@
 // A dedicated textarea holds only the browser's current composition. The
 // editor owns committed text, selection and history. No DOM work at import.
-import { clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
+import { canvasWheels, clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
 
 const attached = new WeakMap();
 // A host can detach in beforeinput and immediately reuse the same element.
@@ -270,12 +270,24 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     }
     if (kind === "release") release();
     const press = kind === "press" && button === "left";
+    const event = { type: "mouse", kind, button, ...point,
+      ctrl: !!(e.ctrlKey || e.metaKey), alt: !!e.altKey, shift: !!e.shiftKey };
+    const wheel = e.type === "wheel";
     if (press) pressing = true;
+    if (wheel) canvasWheels.add(event);
+    let handled;
     try {
-      if (!focus.dispatch({ type: "mouse", kind, button, ...point,
-        ctrl: !!(e.ctrlKey || e.metaKey), alt: !!e.altKey, shift: !!e.shiftKey })) return;
+      handled = focus.dispatch(event);
     } finally {
+      if (wheel) canvasWheels.delete(event);
       if (press) pressing = false;
+    }
+    // A wheel can disarm a release button even when the page scrolls.
+    const disarmed = wheel && held && held.owner !== focus[pointerOwner];
+    if (disarmed) release();
+    if (!handled) {
+      if (disarmed && attached.get(canvas) === handlers) redraw();
+      return;
     }
     e.preventDefault();
     e.stopPropagation();
@@ -318,7 +330,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     pointercancel: lost, lostpointercapture: lost, blur,
     contextlost() { cancel(false); },
     wheel(e) {
-      if (e.ctrlKey || e.metaKey || (!e.deltaX && !e.deltaY)) return;
+      if (!e.cancelable || e.ctrlKey || e.metaKey || (!e.deltaX && !e.deltaY)) return;
       const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
       route(e, "press", horizontal ? (e.deltaX > 0 ? "wheel_right" : "wheel_left")
                                   : (e.deltaY > 0 ? "wheel_down" : "wheel_up"));

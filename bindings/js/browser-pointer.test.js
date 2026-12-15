@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Tidal, Focus, button, view } from "tidal-kit";
+import { Tidal, Focus, button, modal, stack, view } from "tidal-kit";
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
 
@@ -30,10 +30,14 @@ class Canvas extends EventTarget {
 }
 
 async function setup(t, options) {
+  if (!globalThis.Path2D) {
+    globalThis.Path2D = class { rect() {} };
+    t.after(() => { delete globalThis.Path2D; });
+  }
   const canvas = new Canvas(), focus = new Focus();
   const ui = await Tidal.create(8, 3);
   const screen = new CanvasRenderer({ canvas, fillText() {}, fillRect() {}, save() {},
-    restore() {}, setTransform() {} });
+    restore() {}, translate() {}, clip() {}, setTransform() {} });
   const events = [];
   let cancellations = 0;
   const control = view(() => {}, { id: "track", focusable: true, capturePointer: true,
@@ -79,6 +83,74 @@ test("canvas pointer maps CSS, visible rows, subcells, modifiers, hover and whee
     assert.equal(events.at(-1).button, button);
   }
   assert.equal(canvas.emit("wheel", 25, { ctrlKey: true, deltaY: 2 }), false);
+});
+
+test("page scrolling passes through a fitting editor but a wrapped draft keeps the wheel", async t => {
+  const { ui, canvas, focus, screen, paint, detach } = await setup(t);
+  detach();
+  const area = ui.textArea({ wrap: "word" });
+  let draws = 0, events = 0, claim = false;
+  const draw = () => {
+    draws++;
+    paint(view(area, { id: "note", width: 4, height: 2, onEvent() { events++; return claim; } }));
+  };
+  t.after(bindCanvasPointer(canvas, screen, focus, draw));
+  const down = props => canvas.emit("wheel", 25, { deltaX: 0, deltaY: 60, ...props });
+  draw();
+  assert.equal(down(), false);
+  assert.equal(events, 1);
+  assert.equal(draws, 1);
+  claim = true;
+  assert.equal(down(), true);
+  assert.equal(events, 2);
+  assert.equal(draws, 2);
+  claim = false;
+  assert.equal(focus.dispatch({ type: "mouse", kind: "press", button: "wheel_down", x: 0, y: 0 }), true);
+  area.value = "海海海"; // Exactly two rows at this width.
+  draw();
+  assert.equal(down(), false);
+  area.value += "海水";
+  area.moveTo(0, 0);
+  draw();
+  const before = events;
+  assert.equal(down({ ctrlKey: true }), false);
+  assert.equal(down({ metaKey: true }), false);
+  canvas.dispatchEvent(Object.assign(new Event("wheel"), { deltaY: 60, clientX: 25, clientY: 28 }));
+  assert.equal(events, before);
+  assert.equal(down(), true);
+  assert.equal(events, before + 1);
+  assert.equal(ui.cellAt(0, 1).text, "水");
+  assert.equal(down(), true); // Keep scrolling local even at the boundary.
+  assert.equal(down({ deltaY: -60 }), true);
+  assert.equal(ui.cellAt(0, 1).text, "海");
+  assert.equal(down({ deltaX: 90 }), false);
+});
+
+test("a passive modal or disabled blocker never routes wheel to a covered handler", async t => {
+  const { canvas, paint } = await setup(t);
+  const below = view(() => {}, { id: "below", focusable: true, onEvent: assert.fail });
+  for (const above of [view(() => {}, { id: "busy", disabled: true, focusable: true }),
+    modal({ id: "dialog", width: 8, height: 3 })]) {
+    paint(stack({}, below, above));
+    assert.equal(canvas.emit("wheel", 25, { deltaY: 60 }), false);
+  }
+});
+
+test("a page wheel can disarm a button without leaving capture or pressed ink", async t => {
+  const { canvas, paint, focus, screen, detach } = await setup(t);
+  detach();
+  const control = button("Go", { id: "go", activateOn: "release", onActivate: assert.fail });
+  let draws = 0;
+  const draw = () => { draws++; paint(control); };
+  draw();
+  t.after(bindCanvasPointer(canvas, screen, focus, draw));
+  assert.equal(canvas.emit("pointerdown"), true);
+  assert.equal(focus.pressedId, "go");
+  assert.equal(canvas.emit("wheel", 35, { deltaY: 1 }), false);
+  assert.equal(focus.pressedId, undefined);
+  assert.equal(canvas.held, undefined);
+  assert.equal(draws, 3);
+  assert.equal(canvas.emit("pointerup"), false);
 });
 
 test("lost captures, interrupted streams and out-of-bounds releases never commit", async t => {

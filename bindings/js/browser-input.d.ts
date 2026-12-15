@@ -18,7 +18,9 @@ export declare function bindTextInput(
 ): () => void;
 
 /** Bind the renderer's HTML canvas to a Focus tree. The host controls DOM
- * focus, touch-action and backing size. Detach cancels a held drag. */
+ * focus, touch-action and backing size. Detach cancels a held drag.
+ * Unhandled wheel events and Ctrl/Cmd+wheel stay with the browser. A
+ * TextArea keeps vertical wheel input when its content exceeds its height. */
 export declare function bindCanvasPointer(
   canvas: HTMLCanvasElement,
   renderer: import("./canvas.js").CanvasRenderer,

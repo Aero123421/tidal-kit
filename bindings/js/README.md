@@ -1563,7 +1563,9 @@ try {
 
 Give each canvas its own input. Register `focusNote` after binding pointer events so a press that starts a selection also focuses the matching entry box.
 
-`bindCanvasPointer` sends primary presses, captured drags and wheel steps through the same `Focus`. Pass `{ hover: true }` as its fifth argument for unpressed motion. It leaves DOM focus in the entry box when you drag a selection. For touch drawing, use `touch-action: none` only on a canvas that should own those gestures. Ctrl/Cmd+wheel stays with the browser.
+`bindCanvasPointer` sends primary presses, captured drags and wheel steps through the same `Focus`. Pass `{ hover: true }` as its fifth argument for unpressed motion. It leaves DOM focus in the entry box when you drag a selection. For touch drawing, use `touch-action: none` only on a canvas that should own those gestures.
+
+The page can scroll over a canvas when no control handles the wheel. A `TextArea` that fits lets the page scroll. If its wrapped content is taller than the field, the editor keeps the vertical wheel even at the first and last rows. Return `true` from `onEvent` when your control handles the wheel itself. Ctrl/Cmd+wheel stays with the browser.
 
 Use the default canvas image fit. CSS resizing, positive axis-aligned scaling, padding, borders and high-DPI bitmaps are supported. During a drag, the preview follows the edge. Releasing outside the content box, losing capture, window blur or resizing cancels the gesture. Present every new layout, including visually identical ones, before accepting input.
 

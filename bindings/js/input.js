@@ -31,6 +31,9 @@ export const clipboardEditor = Symbol("clipboardEditor");
 // exact gesture still held by Focus. IDs can survive a cancelled drag.
 export const pointerFrame = Symbol("pointerFrame");
 export const pointerOwner = Symbol("pointerOwner");
+// A modal can block the controls below it without claiming the page's wheel.
+// Keep this distinction private to synchronous canvas dispatch.
+export const canvasWheels = new WeakSet();
 export function tagInput(event, start, received) {
   const tag = { start, received, committed: 0 };
   inputStarts.set(event, tag);

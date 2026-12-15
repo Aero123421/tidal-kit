@@ -4,7 +4,7 @@ import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, 
   workspaceOptions, workspaceHeading, workspaceRow, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts,
-  blurredFrames, retainCaretSpace, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
+  blurredFrames, retainCaretSpace, canvasWheels, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
@@ -3407,13 +3407,14 @@ export class Focus {
       owner.armed = this.#over(owner, event.x, event.y);
     }
     let current = owner || this.#active;
+    const canvasWheel = mouse && canvasWheels.has(event);
     // Give the focused controller a chance to cancel its own editor or
     // selection. During a drag, route Escape directly to cancellation.
     if (dismiss && (this.#capture || !current?.node.painter?.handle)) current = undefined;
     if (released) this.#capture = undefined;
     if (mouse && !owner) {
       const cell = this.#cell(event.x, event.y);
-      if (cell === -1) return true;
+      if (cell === -1) return !canvasWheel;
       current = this.#targets[cell - 1];
     }
     if (current) {
@@ -3424,6 +3425,7 @@ export class Focus {
       // data changes. Pointer reports keep using the painted row map.
       if (current.unreadable ||
           (event.type === "key" && current.node.kind === "button" && !currentRow(current))) {
+        if (canvasWheel) return false;
         if (clicked) {
           if (!current.pointerFrame) this.#select(current);
           this.#cancelled = true;
@@ -3498,6 +3500,11 @@ export class Focus {
           // Escape collapses a multiline selection first. With no selection
           // it belongs to the enclosing dialog or the application.
           const editor = painter instanceof TextArea;
+          // Native wheel input also cancels selection drags and changes cursor
+          // following. Leave a fitting editor untouched on an embedded page.
+          if (canvasWheel && editor && (event.button === "wheel_up" || event.button === "wheel_down") &&
+              inputCore(current.inputFrame.ui).tidal_textarea_height &&
+              painter.heightForWidth(current.w, current.h + 1) <= current.h) return false;
           const before = editor && event.type === "key" && event.code === "escape" ? painter.state : undefined;
           const result = handleView(current.node, event);
           if (painter instanceof Picker) {
@@ -3544,7 +3551,7 @@ export class Focus {
       if (clicked || owner) return true;
     }
     if (dismiss) return this.#dismiss(dismiss);
-    return !!this.#dialog && event.type !== "focus";
+    return !canvasWheel && !!this.#dialog && event.type !== "focus";
   }
 
   // A stack may keep several sibling dialogs mounted. Remember each open
