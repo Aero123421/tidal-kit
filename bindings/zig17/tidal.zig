@@ -186,8 +186,13 @@ pub const App = struct {
         /// Use the foreground terminal or attached Windows console.
         controlling_tty: bool = false,
         /// Reserve up to 8192 rows below the prompt. Requires mouse off.
-        /// Zero uses the alternate screen. Windows requires zero.
+        /// Zero uses the alternate screen. Live Windows sessions require zero.
         inline_rows: u32 = 0,
+
+        fn validate(self: Options) !void {
+            if (self.inline_rows > 8192 or (self.inline_rows != 0 and self.mouse))
+                return error.InvalidOptions;
+        }
     };
     pub const Action = enum { keep, redraw, quit };
     pub const Input = union(enum) { event: Event, tick };
@@ -229,8 +234,8 @@ pub const App = struct {
     /// Manual loop. Pair each successful open with exactly one close.
     pub fn open(options: Options) !App {
         try checkAbi();
-        if (options.inline_rows != 0 and
-            (options.inline_rows > 8192 or options.mouse or @import("builtin").os.tag == .windows))
+        try options.validate();
+        if (options.inline_rows != 0 and @import("builtin").os.tag == .windows)
             return error.InvalidOptions;
         var flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
         if (options.standalone) flags |= c.TIDAL_STANDALONE;
@@ -370,6 +375,8 @@ pub fn TestScreen(comptime Model: type) type {
         finished: bool = false,
         quit_on_ctrl_c: bool = true,
         focused: bool = true,
+        inline_rows: u32 = 0,
+        physical_height: u32 = 0,
 
         /// Borrow model until deinit. This screen owns its canvas and parser.
         pub fn init(model: *Model, w: u32, h: u32) !Self {
@@ -378,7 +385,25 @@ pub fn TestScreen(comptime Model: type) type {
             const parser = c.tidal_alloc(c.tidal_parser_size()) orelse return error.OutOfMemory;
             errdefer c.tidal_free(parser, c.tidal_parser_size());
             if (c.tidal_parser_reset(parser) == 0) return error.ParserFailed;
-            return .{ .model = model, .canvas = canvas, .parser = parser };
+            return .{ .model = model, .canvas = canvas, .parser = parser, .physical_height = h };
+        }
+
+        /// Use physical terminal dimensions and the app's layout, mode and
+        /// Ctrl+C policy. Auto stays RGB. No terminal setup or automatic ticks.
+        pub fn initWithOptions(model: *Model, w: u32, h: u32, options: App.Options) !Self {
+            try options.validate();
+            if (h > 8192) return error.CreateFailed;
+            var screen = try init(model, w, canvasHeight(h, options.inline_rows));
+            errdefer screen.deinit();
+            if (options.mode != .auto) try screen.canvas.setMode(options.mode);
+            screen.quit_on_ctrl_c = options.quit_on_ctrl_c;
+            screen.inline_rows = options.inline_rows;
+            screen.physical_height = h;
+            return screen;
+        }
+
+        fn canvasHeight(h: u32, rows: u32) u32 {
+            return if (rows == 0) h else @min(h, rows);
         }
 
         pub fn deinit(self: Self) void {
@@ -391,6 +416,8 @@ pub fn TestScreen(comptime Model: type) type {
             if (self.finished) return;
             if (input == .event) {
                 const e = input.event;
+                // Mouse coordinates refer to the window, not the prompt.
+                if (self.inline_rows != 0 and e.kind == c.TIDAL_MOUSE) return;
                 if (self.quit_on_ctrl_c and e.kind == c.TIDAL_KEY and e.code == c.TIDAL_KEY_CHAR and e.cp == 'c' and e.mods == c.TIDAL_CTRL) {
                     self.finished = true;
                     return;
@@ -449,8 +476,16 @@ pub fn TestScreen(comptime Model: type) type {
         }
 
         pub fn resize(self: *Self, w: u32, h: u32) !void {
-            if (w == self.canvas.w and h == self.canvas.h) return;
-            try self.canvas.resize(w, h);
+            if (h > 8192) return error.ResizeFailed;
+            const height = canvasHeight(h, self.inline_rows);
+            if (w == self.canvas.w and height == self.canvas.h) {
+                if (self.inline_rows == 0 or self.physical_height == h) return;
+                // A change below the reserved rows can still move the prompt.
+                self.canvas.invalidate();
+            } else {
+                try self.canvas.resize(w, height);
+            }
+            self.physical_height = h;
             self.retirePointer();
             self.dirty = true;
         }
@@ -460,7 +495,7 @@ pub fn TestScreen(comptime Model: type) type {
             if (self.finished or !self.dirty) return false;
             errdefer self.finished = true;
             try self.model.draw(self.canvas);
-            _ = try self.canvas.render();
+            _ = if (self.inline_rows != 0) try self.canvas.renderInline() else try self.canvas.render();
             self.dirty = false;
             return true;
         }

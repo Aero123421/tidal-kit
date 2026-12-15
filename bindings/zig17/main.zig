@@ -223,6 +223,74 @@ test "an app can own Ctrl+C and still receive literal paste bytes" {
     try std.testing.expect(screen.finished);
 }
 
+test "inline screens cap the canvas but repaint on physical height changes" {
+    const Screen = t.TestScreen(Counter);
+    var model = Counter{};
+    const options = t.App.Options{ .inline_rows = 2, .mode = .mono };
+    try std.testing.expectError(error.InvalidOptions, Screen.initWithOptions(&model, 6, 8, .{ .inline_rows = 2, .mouse = true }));
+    try std.testing.expectError(error.InvalidOptions, Screen.initWithOptions(&model, 6, 8, .{ .inline_rows = 8193 }));
+    try std.testing.expectError(error.CreateFailed, Screen.initWithOptions(&model, 6, 8193, options));
+
+    var screen = try Screen.initWithOptions(&model, 6, 24, options);
+    defer screen.deinit();
+    var buf: [13]u8 = undefined;
+    for ([_]u32{ 24, 20, 1, 2, 8192 }) |h| {
+        try screen.resize(6, h);
+        try std.testing.expect(try screen.step());
+        try std.testing.expectEqualStrings(if (h == 1) "0     " else "0     \nq quit", try screen.snapshot(&buf));
+        try std.testing.expectEqual(0, (try screen.canvas.renderInline()).len);
+        try std.testing.expectError(error.ResizeFailed, screen.resize(6, 8193));
+        try screen.resize(6, h);
+        try std.testing.expect(!try screen.step());
+    }
+    // Even with an unchanged grid, moving the prompt invalidates the diff.
+    try screen.resize(6, 24);
+    try std.testing.expect((try screen.canvas.renderInline()).len > 0);
+}
+
+test "inline screens ignore window mouse events and preserve split text and paste" {
+    const Model = struct {
+        events: usize = 0,
+        pasted: usize = 0,
+        key: u32 = 0,
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            const e = input.event;
+            self.events += 1;
+            if (e.kind == t.c.TIDAL_PASTE_BYTE) self.pasted += 1;
+            if (e.kind == t.c.TIDAL_KEY) self.key = e.cp;
+            return .keep;
+        }
+    };
+    var model = Model{};
+    const Screen = t.TestScreen(Model);
+    var screen = try Screen.initWithOptions(&model, 6, 8, .{ .inline_rows = 2, .quit_on_ctrl_c = false });
+    defer screen.deinit();
+    const click = t.App.Input{ .event = .{ .kind = t.c.TIDAL_MOUSE, .code = t.c.TIDAL_MOUSE_LEFT, .cp = t.c.TIDAL_MOUSE_PRESS } };
+    const press = "\x1b[<0;1;1M";
+    try screen.dispatch(click);
+    try screen.feed(press[0..6]);
+    try screen.resize(6, 7);
+    try screen.feed(press[6..] ++ "\x1b[<0;1;1m");
+    try std.testing.expectEqual(0, model.events);
+    try screen.feed("\x1b[200~" ++ press[0..6]);
+    try screen.resize(6, 1);
+    try screen.feed(press[6..] ++ "\x1b[201~\xe6");
+    try screen.resize(6, 8);
+    try screen.feed("\xb5\xb7");
+    try std.testing.expectEqual(press.len, model.pasted);
+    try std.testing.expectEqual('海', model.key);
+    try screen.feed("\x03");
+    try std.testing.expectEqual('c', model.key);
+
+    var full = try Screen.initWithOptions(&model, 6, 8, .{});
+    defer full.deinit();
+    const before = model.events;
+    try full.dispatch(click);
+    try full.feed(press);
+    try std.testing.expectEqual(before + 2, model.events);
+}
+
 test "resize and focus changes retire partial mouse reports without resetting keyboard or paste input" {
     const Model = struct {
         button: u32 = 0,

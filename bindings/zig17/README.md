@@ -351,6 +351,25 @@ parser. Use one thread and keep the model alive for the entire test.
    and `screen.finished`. Ctrl+C ends the test before app dispatch. The
    screen stops on quit and on callback errors.
 
+To test a prompt with the same `t.App.Options` you pass to `t.App.run`,
+give `initWithOptions` and `resize` the physical terminal dimensions.
+
+```zig
+const options = t.App.Options{ .inline_rows = 2 };
+var screen = try t.TestScreen(Model).initWithOptions(&model, 60, 24, options);
+defer screen.deinit();
+try std.testing.expect(try screen.step());
+try std.testing.expectEqual(2, screen.canvas.h);
+try screen.resize(60, 20);
+try std.testing.expect(try screen.step()); // The prompt may have moved.
+```
+
+The canvas shrinks when the terminal is shorter than the row limit.
+Inline screens commit relative output and ignore both raw and dispatched
+mouse events. Enabling the mouse with a row limit returns `error.InvalidOptions`.
+Headless tests can simulate a prompt on Windows too. They honor
+`quit_on_ctrl_c` and explicit color modes. Auto uses RGB.
+
 If your model calls `tidal_focus_sync` during draw, a paste that starts
 before a resize can continue when the same control keeps focus. If focus
 changes while the opening escape sequence is incomplete, the screen
