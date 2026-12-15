@@ -32,6 +32,8 @@ Try resizing below 60 columns. Details move below the list. At 36 × 8 you can s
 
 When adapting [Projects](../examples/projects.zig), keep the names and picker storage alive. Use `self.search.selected()` for the preview. In `Projects.dispatch`, `self.search.confirmable()` gives the original array index when the selection is safe to act on. It can return `null` after a rejected paste or a click on stale results.
 
+If you move the theme into `theme.zig`, add `"theme.zig"` to `.paths` in the generated `build.zig.zon`. List a directory such as `"src"` once to include all its files. A local build can use unlisted files, but `zig fetch` omits them.
+
 ### Use a read-only SDK
 
 If the SDK is installed in a shared directory, put Zig's local cache and

@@ -27,6 +27,8 @@ For a smaller app, run `zig build new -- my-counter`. Enter or left click increm
 
 The generator requires a new directory with an existing parent. It copies the SDK into `vendor/tidal`. Commit that directory and the generated `.gitignore` with your app. Its rules keep the SDK and embedded fonts even when a parent repository ignores `vendor/` or `*.bin`. The generated `build.zig.zon` includes `vendor/tidal` in `.paths` so Zig keeps it when fetching a source archive.
 
+If you split `main.zig`, add files such as `"theme.zig"` or directories such as `"src"` to `.paths` in the app’s `build.zig.zon`. Zig filters source archives using this list. A missing file can break an import after `zig fetch` even if the app builds locally.
+
 The copy will not automatically track upstream changes. To update, replace `vendor/tidal` with an unpacked, compatible Zig SDK and repeat the tests.
 
 ## Use a coding assistant

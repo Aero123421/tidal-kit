@@ -174,6 +174,10 @@ fn guide(template: Template) []const u8 {
         \\the [offline SDK](vendor/tidal/README.md), [license](vendor/tidal/LICENSE),
         \\[notices](vendor/tidal/NOTICE) and [coding skill](vendor/tidal/skills/tidal-kit/SKILL.md).
         \\
+        \\If you split `main.zig` into files, add each new source file or directory
+        \\to `.paths` in [build.zig.zon](build.zig.zon). For example, include
+        \\`"theme.zig"` or `"src"` so that `zig fetch` keeps those imports.
+        \\
     ;
     return switch (template) {
         .counter => "# Counter\n\nPress Enter or click to increment. Esc quits.\n\n" ++ start ++ edit ++

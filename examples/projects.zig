@@ -80,6 +80,26 @@ const Projects = struct {
         return r.action;
     }
 
+    // Reserve the percentage before fitting the status in terminal cells.
+    fn progress(p: *const Project, c: ui.Canvas, _: ui.widgets.Theme, _: bool) void {
+        const ink = system.style(.accent, .{});
+        var buf: [6]u8 = undefined; // Two spaces, a u8 and '%'.
+        const suffix = std.fmt.bufPrint(&buf, "  {d}%", .{p.percent}) catch unreachable;
+        // Never turn "100%" into a misleading "0%" in a tiny view.
+        if (c.w < suffix.len - 2) {
+            c.put(0, 0, '…', ink);
+            return;
+        }
+        const room = c.w -| suffix.len;
+        const label = ui.widgets.fitLabel(p.status, room, .left);
+        var x = c.text(0, 0, label.text, ink);
+        if (label.clipped and x < room) {
+            c.put(x, 0, '…', ink);
+            x += 1;
+        }
+        _ = c.text(x, 0, suffix[suffix.len -| c.w..], ink);
+    }
+
     // A week of edits for the selected project, Monday through Sunday.
     fn activity(p: *const Project, c: ui.Canvas, t: ui.widgets.Theme, _: bool) void {
         var total: usize = 0;
@@ -174,10 +194,8 @@ const Projects = struct {
         var completed: usize = 0;
         for (self.done) |value| completed += @intFromBool(value);
         var count_buf: [32]u8 = undefined;
-        var status_buf: [48]u8 = undefined;
         var total_buf: [48]u8 = undefined;
         const count = if (selected != null) std.fmt.bufPrint(&count_buf, "{d}/{d}", .{ self.search.selection.index + 1, self.search.count }) catch unreachable else "";
-        const status = std.fmt.bufPrint(&status_buf, "{s}  {d}%", .{ if (done) "Complete" else p.status, if (done) 100 else p.percent }) catch unreachable;
         const total = std.fmt.bufPrint(&total_buf, "{d} of {d} complete", .{ completed, names.len }) catch unreachable;
 
         const header = V.row(.{}, &.{
@@ -188,7 +206,7 @@ const Projects = struct {
             V.picker(.search),
             V.text(total).muted().fixed(@intFromBool(wide and rows >= 9)),
         });
-        const state = V.text(status).semantic(if (done) .success else .accent);
+        const state = if (done) V.text("Complete  100%").semantic(.success) else V.custom(null, p, progress);
         const details = if (selected == null) V.spacer() else V.column(.{}, &.{
             V.spacer().fixed(@intFromBool(!wide and spare >= 1)),
             V.row(.{ .gap = 1 }, &.{
@@ -447,6 +465,35 @@ test "Q stays bound to quit when the review button has focus" {
     try std.testing.expect(screen.dispatch(.{ .key = .{ .code = .char, .cp = 'Q' } }) == .quit);
 }
 
+// A task without word separators can wrap between any two glyphs.
+fn taskEnding(text: []const u8) []const u8 {
+    const end = std.mem.trimRight(u8, text, " ");
+    return if (std.mem.lastIndexOfScalar(u8, end, ' ')) |i| end[i + 1 ..] else end[ui.unicode.previous(end)..];
+}
+
+test "translated project data keeps the percentage and accepts a task without spaces" {
+    try std.testing.expectEqualStrings("る", taskEnding("リリース前に最新の更新手順を確認する"));
+    var item = projects[0];
+    item.status = "カ\u{3099}イドの最終確認をチームに依頼中です";
+    item.percent = 100;
+    var grid = try ui.Grid.init(std.testing.allocator, 48, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    Projects.progress(&item, c, theme, false);
+    try std.testing.expectEqual('カ', c.get(0, 0).cp);
+    try std.testing.expectEqual(0x3099, c.get(0, 0).tail.a);
+    try std.testing.expectEqual('%', c.get(ui.width(item.status) + 5, 0).cp);
+
+    const narrow = c.view(.{ .w = 17, .h = 1 });
+    Projects.progress(&item, narrow, theme, false);
+    try std.testing.expectEqual('…', narrow.get(10, 0).cp);
+    for ("  100%", 11..) |ch, x| try std.testing.expectEqual(ch, narrow.get(x, 0).cp);
+    c.clear(.{});
+    Projects.progress(&item, c.view(.{ .w = 3, .h = 1 }), theme, false);
+    try std.testing.expectEqual('…', c.get(0, 0).cp);
+    try std.testing.expectEqual(' ', c.get(1, 0).cp);
+}
+
 test "every project keeps its full next step and review action across layout changes" {
     var storage: Storage = undefined;
     var model = try init(&storage);
@@ -459,7 +506,7 @@ test "every project keeps its full next step and review action across layout cha
             for (projects) |p| {
                 _ = screen.step(0);
                 try screen.expectContains(p.name);
-                try screen.expectContains(p.next[std.mem.lastIndexOfScalar(u8, p.next, ' ').? + 1 ..]);
+                try screen.expectContains(taskEnding(p.next));
                 try screen.expectContains("Mark complete");
                 _ = screen.press(.down);
             }

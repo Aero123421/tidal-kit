@@ -32,6 +32,8 @@ zig build new -- my-app --template projects
 
 [Projects](../examples/projects.zig) を自分のデータで使うときは、名前と選択リストの作業領域を実行中ずっと保持します。プレビューには `self.search.selected()` を使います。`Projects.dispatch` で `self.search.confirmable()` を呼ぶと、確定できる場合に元の配列の添字が得られます。貼り付けが拒否された直後や更新前の検索結果をクリックした場合は `null` になることがあります。
 
+テーマを `theme.zig` に分けたら、生成された `build.zig.zon` の `.paths` に `"theme.zig"` を追加します。`"src"` のようにディレクトリ単位で指定することもできます。一覧にないファイルは、手元ではビルドできても `zig fetch` で取得したパッケージには含まれません。
+
 ### 読み取り専用の SDK を使う
 
 SDK が共有ディレクトリにある場合は、Zig のローカルキャッシュとプロジェクトを自分の作業場所に置きます。SDK のルートから、まだ存在しないプロジェクト名を指定してください。
