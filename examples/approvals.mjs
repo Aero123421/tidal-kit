@@ -74,7 +74,7 @@ async function main(args) {
   });
   try {
     await runApp({
-      terminal:"stderr", focus:true, interruptPaste:true, maxRedrawFps:30, signal:controller.signal,
+      terminal:"stderr", focus:true, focusedInput:true, interruptPaste:true, maxRedrawFps:30, signal:controller.signal,
       draw(ui, frame) {
         redraw = frame.redraw;
         if (!input) {

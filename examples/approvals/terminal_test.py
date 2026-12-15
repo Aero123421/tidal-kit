@@ -47,6 +47,16 @@ def run():
                     wait_for(master, b"New title")
                     os.write(master, key)
                     wait_for(master, b"Enter " + choice)
+                    if number == 1:
+                        # Blur cancels the painted Allow prompt. A fresh D
+                        # in that same read must not arm Deny in the background.
+                        os.write(master, b"\x1b[Od")
+                        wait_for(master, b"A allow")
+                        # Neither a background Enter nor Enter on return
+                        # may decide the request. Require a new choice.
+                        os.write(master, b"\r\x1b[I\ra")
+                        wait_for(master, b"Enter allow")
+                        assert not select.select([app.stdout], [], [], 0)[0]
                     os.write(master, b"\r")
                     wait_for(master, b"Waiting for requests")
                     assert select.select([app.stdout], [], [], 3)[0]
