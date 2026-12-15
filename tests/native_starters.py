@@ -211,6 +211,13 @@ class NativeStarters(unittest.TestCase):
             subprocess.run(["go", "mod", "vendor"], cwd=app, env=self.env, check=True, timeout=60)
             module = (local / "go.mod").read_text(encoding="utf-8").split()[1]
             vendor = app / "vendor" / module
+            # The app can still compile when an optional widget is absent.
+            # Compare the full package with both copies, independent of the
+            # generator's own list of files.
+            sources = {p.name for p in (ROOT / "bindings/go").glob("*.go")
+                       if not p.name.endswith("_test.go")}
+            for installed in (local, vendor):
+                self.assertEqual({p.name for p in installed.glob("*.go")}, sources)
             for name in ("tidal.h", ARCHIVE.name, "link.go", "LICENSE", "NOTICE", ".gitignore",
                          "LICENSE-Inter.txt", "tidal_pixels.h", pixels.name, "README.md"):
                 self.assertEqual((vendor / name).read_bytes(), (local / name).read_bytes())
