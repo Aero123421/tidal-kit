@@ -933,7 +933,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_can_submit", "tidal_field_revision",
                             "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
-                            "tidal_grapheme_ends",
+                            "tidal_grapheme_ends", "tidal_fit_text",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
@@ -1003,6 +1003,8 @@ class TestCellImages(unittest.TestCase):
                     ui.label(0, 0, 8, 1, "new")
                 with self.assertRaises(NotImplementedError):
                     ui.fitted_width("new", 2)
+                with self.assertRaisesRegex(NotImplementedError, "fit_text"):
+                    ui.fit_text("new", 2)
                 with self.assertRaises(NotImplementedError):
                     ui.view(0, 0, 2, 1).restyle(0, 0, 1, 1, add=Attr.BOLD)
                 focus.sync(ui, [Region(1, 0, 0, 8, 1)])

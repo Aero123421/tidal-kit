@@ -414,6 +414,14 @@ export declare class Tiles {
 /** Prose also looks for breaks around East Asian characters and keeps
  * common punctuation with its text when space permits. */
 export type Wrap = "word" | "glyph" | "prose";
+export interface TextFit {
+  /** Unmodified source prefix, without a marker. */
+  prefix: string;
+  /** Cells occupied by the prefix alone. */
+  cells: number;
+  /** True when any source text was omitted. */
+  clipped: boolean;
+}
 export interface WrappedTextOptions extends Bounds, Style {
   /** First wrapped row to display, zero-based. */
   offset?: number;
@@ -803,6 +811,10 @@ export declare class Tidal {
   /** Unicode 17 extended grapheme clusters (UAX #29), independent of cell width.
    * Up to 1 MiB of UTF-8. Rejects lone UTF-16 surrogates. */
   graphemes(value: string): string[];
+  /** Longest prefix ending at both a grapheme and display glyph boundary.
+   * Defaults to the area width. ellipsis reserves one cell only on overflow.
+   * Up to 1 MiB of UTF-8. Rejects lone UTF-16 surrogates. */
+  fitText(value: string, limit?: number, options?: { ellipsis?: boolean }): TextFit;
   /** Cells occupied by a prefix of complete glyphs. Defaults to this area’s width. */
   fittedWidth(value: string, limit?: number): number;
   /** Measure up to maxRows. Width defaults to this screen or region. */
@@ -959,7 +971,7 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fittedWidth" | "find" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fitText" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "supportsHintGuide" | "hintGuide" | "measureHintGuide" |
   "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |

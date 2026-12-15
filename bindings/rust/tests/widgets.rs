@@ -730,6 +730,48 @@ fn word_keys_edit_fields_pickers_and_multiline_text() -> Result<()> {
 }
 
 #[test]
+fn fit_text_borrows_whole_clusters_and_reserves_only_on_overflow() -> Result<()> {
+    use tidal_kit::{fit_text, fitted_width, measure, TextFit, MAX_TEXT_BYTES};
+
+    for (text, limit, reserve, prefix, cells) in [
+        ("", 0, true, "", 0),
+        ("A", 0, false, "", 0),
+        ("ab", 1, true, "", 0),
+        ("abc", 2, false, "ab", 2),
+        ("abc", 2, true, "a", 1),
+        ("A海", 2, false, "A", 1),
+        ("A海", 3, true, "A海", 3),
+        ("e\u{301}👩‍💻!", 3, false, "e\u{301}👩‍💻", 3),
+        ("A🇯🇵!", 3, true, "A", 1),
+        ("A\r\nB", 2, false, "A", 1),
+        ("A\0B", 2, false, "A\0", 2),
+    ] {
+        let fit = fit_text(text, limit, reserve)?;
+        assert_eq!(
+            fit,
+            TextFit {
+                prefix,
+                cells,
+                clipped: prefix != text
+            }
+        );
+        assert_eq!(fit.prefix.as_ptr(), text.as_ptr());
+        assert_eq!(measure(fit.prefix)?, fit.cells);
+    }
+
+    // The renderer can split a long cluster across multiple glyphs.
+    let marks = format!("ab{}", "\u{301}".repeat(12));
+    assert_eq!(fitted_width(&marks, 2)?, 2);
+    assert_eq!(fit_text(&marks, 2, false)?.prefix, "a");
+    assert_eq!(fit_text(&marks, u32::MAX, true)?.prefix, marks);
+    let mut long = "x".repeat(MAX_TEXT_BYTES);
+    assert_eq!(fit_text(&long, 2, true)?.prefix, "x");
+    long.push('x');
+    assert_eq!(fit_text(&long, 1, false), Err(Error::TextTooLong));
+    Ok(())
+}
+
+#[test]
 fn styled_labels_fit_whole_glyphs() -> Result<()> {
     use tidal_kit::{fitted_width, Attrs, Style};
     let mut ui = Tidal::new(8, 1)?;

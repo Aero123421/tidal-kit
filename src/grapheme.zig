@@ -130,6 +130,29 @@ pub fn next(bytes: []const u8) ?usize {
     return i;
 }
 
+/// Longest single-line prefix ending at both an editing cluster and a
+/// display glyph boundary. On overflow, optionally leave one cell for an
+/// ellipsis. Neither count includes the marker. A zero limit returns zero.
+pub fn fit(bytes: []const u8, limit: usize, reserve_ellipsis: bool) unicode.Prefix {
+    var result = unicode.Prefix{};
+    var glyph_end: usize = 0;
+    var cells: usize = 0;
+    var cluster_end: usize = 0;
+    while (cells < limit) {
+        const glyph = unicode.next(bytes[glyph_end..]) orelse break;
+        if (glyph.width > limit - cells) break;
+        cells += glyph.width;
+        glyph_end += glyph.len;
+        if (reserve_ellipsis and cells == limit and glyph_end < bytes.len) break;
+
+        // Merge the two forward boundary streams. Never restart either
+        // segmenter inside a cluster or remeasure a growing prefix.
+        while (cluster_end < glyph_end) cluster_end += next(bytes[cluster_end..]).?;
+        if (cluster_end == glyph_end) result = .{ .bytes = glyph_end, .cells = cells };
+    }
+    return result;
+}
+
 /// Start of the last cluster, or zero for empty input. A run of regional
 /// indicators requires looking back to the beginning to establish parity.
 pub fn previous(bytes: []const u8) usize {
@@ -236,6 +259,58 @@ test "grapheme forward and backward agree across mixed and malformed sequences" 
                 try t.expectEqual(if (i == j) i else i + n, snap(text, j, true));
             }
             i += n;
+        }
+    }
+}
+
+test "grapheme fit reserves space only when the full text overflows" {
+    const t = std.testing;
+    const Prefix = unicode.Prefix;
+    const text = "Aक्षिB";
+    const first = Prefix{ .bytes = 1, .cells = 1 };
+    try t.expectEqual(Prefix{}, fit("", 3, true));
+    try t.expectEqual(Prefix{}, fit(text, 0, false));
+    try t.expectEqual(Prefix{}, fit(text, 1, true));
+    try t.expectEqual(first, fit(text, 1, false));
+    // The first display glyph of the conjunct would fit, but not the cluster.
+    try t.expect(unicode.fitPrefix(text, 3, false).bytes > 1);
+    try t.expectEqual(first, fit(text, 3, false));
+    try t.expectEqual(first, fit(text, 4, true));
+    try t.expectEqual(Prefix{ .bytes = 13, .cells = 4 }, fit(text, 4, false));
+    try t.expectEqual(Prefix{ .bytes = text.len, .cells = 5 }, fit(text, 5, true));
+    try t.expectEqual(first, fit("A\r\nB", 2, false));
+    try t.expectEqual(Prefix{ .bytes = 3, .cells = 3 }, fit("A\r\nB", 3, false));
+    try t.expectEqual(first, fit("A海", 2, true));
+    try t.expectEqual(Prefix{ .bytes = 4, .cells = 3 }, fit("A海", 3, true));
+}
+
+test "grapheme fit keeps long clusters whole across many bounded glyphs" {
+    const t = std.testing;
+    const sequence = "👩" ++ ("\u{301}" ** 8192) ++ "\u{200d}💻";
+    const text = "A" ++ sequence ++ "B";
+    const end = 1 + sequence.len;
+    const width = unicode.width(text[0..end]);
+    try t.expect(width > 8192);
+    try t.expectEqual(1, fit(text, width - 1, false).bytes);
+    try t.expectEqual(1, fit(text, width, true).bytes);
+    try t.expectEqual(unicode.Prefix{ .bytes = end, .cells = width }, fit(text, width, false));
+    try t.expectEqual(text.len, fit(text, width + 1, true).bytes);
+}
+
+test "grapheme fit finds the last boundary shared by both segmenters at every width" {
+    const t = std.testing;
+    const text = "🇧🇷🇯か\u{3099}ｶﾞ한👩🏻‍❤️‍💋‍👨🏾\u{600}a\r\n\xff\x80\u{301}क्षि👩‍💻";
+    const width = unicode.width(text);
+    for (0..width + 2) |limit| {
+        for ([_]bool{ false, true }) |reserve| {
+            const available = if (reserve and width > limit) limit -| 1 else limit;
+            var want = unicode.Prefix{};
+            for (1..text.len + 1) |end| {
+                if (snap(text, end, false) != end or unicode.snap(text, end, false) != end) continue;
+                const cells = unicode.width(text[0..end]);
+                if (cells <= available) want = .{ .bytes = end, .cells = cells };
+            }
+            try t.expectEqual(want, fit(text, limit, reserve));
         }
     }
 }

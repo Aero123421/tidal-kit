@@ -11,7 +11,7 @@ ROOT = HERE.parent
 # Each script also runs independently. The widget and Git review tests
 # compare only Zig, Rust and Go and have separate build requirements.
 CASES = ("search", "image", "svg", "grid", "editor", "ansi", "screen", "live", "picker", "diff", "interaction",
-         "color", "gesture", "navigation", "arrange", "tiles", "scale",
+         "color", "gesture", "navigation", "arrange", "flow", "fit", "tiles", "scale",
          "palette", "document", "trace", "workspace")
 
 

@@ -45,10 +45,11 @@ test("legacy screens do not require grapheme segmentation for ordinary text", as
   const instantiate = WebAssembly.instantiate;
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
     const { exports } = await instantiate(...args);
-    return { exports: { ...exports, tidal_grapheme_ends: undefined } };
+    return { exports: { ...exports, tidal_grapheme_ends: undefined, tidal_fit_text: undefined } };
   });
   const ui = await screen(t);
   assert.throws(() => ui.graphemes("a"), /matching/);
+  assert.throws(() => ui.fitText("a"), /matching/);
   assert.equal(ui.text(0, 0, "海"), 2);
 });
 
@@ -88,4 +89,46 @@ test("clicking inside a multi-cell editing cluster keeps the caret on a boundary
   assert.equal(draft.state.selectionStart, 0);
   draft.handle({ type: "key", code: "delete" });
   assert.equal(draft.value, "X");
+});
+
+test("fitText uses local width and reserves a marker only when clipped", async t => {
+  const ui = await screen(t), pane = ui.region({ width: 3 });
+  const marker = { ellipsis: true };
+  ui.render();
+  assert.deepEqual(ui.fitText("", 0, marker), { prefix: "", cells: 0, clipped: false });
+  assert.deepEqual(ui.region({ width: 0 }).fitText("a"), { prefix: "", cells: 0, clipped: true });
+  assert.deepEqual(ui.fitText("a海b"), { prefix: "a海b", cells: 4, clipped: false });
+  assert.deepEqual(pane.fitText("a海b"), { prefix: "a海", cells: 3, clipped: true });
+  assert.deepEqual(pane.fitText("a海", undefined, marker), { prefix: "a海", cells: 3, clipped: false });
+  assert.deepEqual(pane.fitText("a海b", undefined, marker), { prefix: "a", cells: 1, clipped: true });
+  assert.deepEqual(pane.fitText("ab", 1, marker), { prefix: "", cells: 0, clipped: true });
+  assert.equal(ui.render().length, 0);
+});
+
+test("fitText preserves whole graphemes, glyphs and exact UTF-16 source prefixes", async t => {
+  const ui = await screen(t);
+  for (const cluster of [...clusters, "e" + "\u0301".repeat(65536)]) {
+    const text = "\ufeff海" + cluster;
+    const cells = ui.measure(text);
+    assert.deepEqual(ui.fitText(text, cells - 1), { prefix: "\ufeff海", cells: 3, clipped: true });
+    assert.deepEqual(ui.fitText(text + "Z", cells), { prefix: text, cells, clipped: true });
+    assert.deepEqual(ui.fitText(text, cells, { ellipsis: true }), { prefix: text, cells, clipped: false });
+    assert.deepEqual(ui.fitText(text + "Z", cells, { ellipsis: true }),
+      { prefix: "\ufeff海", cells: 3, clipped: true });
+  }
+});
+
+test("fitText validates Unicode, byte budget, options and lifetime", async t => {
+  const ui = await screen(t), pane = ui.region();
+  const full = "🌊".repeat(1 << 18);
+  assert.deepEqual(ui.fitText(full, 2), { prefix: "🌊", cells: 2, clipped: true });
+  for (const bad of [full + "a", "x\ud800", "\udc00", "a".repeat((1 << 20) + 1)])
+    assert.throws(() => ui.fitText(bad, 0), RangeError);
+  assert.throws(() => ui.fitText(null), TypeError);
+  for (const bad of [-1, 0.5, "2", 0x100000000])
+    assert.throws(() => pane.fitText("abc", bad), RangeError);
+  assert.equal(ui.fitText("abc", 0xffffffff).cells, 3);
+  assert.throws(() => pane.fitText("abc", 1, { ellipsis: 1 }), TypeError);
+  ui.destroy();
+  assert.throws(() => pane.fitText(""), /closed/);
 });

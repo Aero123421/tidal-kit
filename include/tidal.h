@@ -61,6 +61,15 @@ uint32_t tidal_grapheme_ends(const char *text, uint32_t len,
 /* As tidal_width, counting only complete glyphs that fit in limit cells.
  * A wide glyph at the right edge can leave one cell unused. */
 uint32_t tidal_fitted_width(const char *text, uint32_t len, uint32_t limit);
+/* Longest single-line prefix ending at both a grapheme and a display
+ * glyph boundary. With reserve_ellipsis=1, leave one cell for a marker
+ * only on overflow. Neither count includes the marker. Zero limit gives
+ * zero counts. Each malformed byte stands alone. Returns 1 on success,
+ * 0 without writing for len over 1 MiB, NULL text with nonzero len,
+ * NULL out or reserve_ellipsis outside 0..1. */
+typedef struct tidal_text_fit { uint32_t bytes, cells; } tidal_text_fit;
+uint32_t tidal_fit_text(const char *text, uint32_t len, uint32_t limit,
+                        uint32_t reserve_ellipsis, tidal_text_fit *out);
 /* Draw one line with SGR styling and tab expansion. Neither call writes
  * escape sequences to the terminal. The first LF ends the line. Other
  * terminal commands are skipped. ALL accepts color and attribute changes,

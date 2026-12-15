@@ -580,6 +580,45 @@ pub fn fitted_width(text: &str, limit: u32) -> Result<u32> {
     Ok(unsafe { ffi::tidal_fitted_width(text.as_ptr(), len, limit) })
 }
 
+/// A borrowed prefix ending at both a grapheme and a display glyph boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextFit<'a> {
+    pub prefix: &'a str,
+    /// Display columns used by the prefix alone.
+    pub cells: u32,
+    /// True if any input was omitted.
+    pub clipped: bool,
+}
+
+/// Fit one line of up to [MAX_TEXT_BYTES] bytes into `limit` columns.
+/// Set `reserve_ellipsis` to leave one column for a marker only on overflow.
+/// The caller can draw the marker when `clipped` and `limit > 0`.
+///
+/// ```
+/// use tidal_kit::fit_text;
+/// let fit = fit_text("海岸", 3, true)?;
+/// assert_eq!((fit.prefix, fit.cells, fit.clipped), ("海", 2, true));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn fit_text(text: &str, limit: u32, reserve_ellipsis: bool) -> Result<TextFit<'_>> {
+    check_abi()?;
+    let len = size(text)?;
+    let mut out = ffi::TextFit::default();
+    // SAFETY: text stays live and out is exclusive. The call retains neither pointer.
+    let ok = unsafe {
+        ffi::tidal_fit_text(text.as_ptr(), len, limit, reserve_ellipsis.into(), &mut out)
+    };
+    if ok != 1 || out.cells > limit {
+        return Err(Error::WrongAbi);
+    }
+    let prefix = text.get(..out.bytes as usize).ok_or(Error::WrongAbi)?;
+    Ok(TextFit {
+        prefix,
+        cells: out.cells,
+        clipped: out.bytes < len,
+    })
+}
+
 /// An exclusive native screen. Rust's borrow checker prevents concurrent
 /// drawing or destruction while a frame is in use. No Clone, Send or Sync.
 ///

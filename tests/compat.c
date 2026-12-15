@@ -665,6 +665,8 @@ API(tidal_text, U, Grid, U, U, U, Text, U, U, U, U);
 API(tidal_width, U, Text, U);
 API(tidal_grapheme_ends, U, Text, U, U *, U);
 API(tidal_fitted_width, U, Text, U, U);
+VALUE(sizeof(tidal_text_fit), 8);
+API(tidal_fit_text, U, Text, U, U, U, tidal_text_fit *);
 API(tidal_ansi_line, U, Grid, U, U, U, Text, U, U, U, U, U, U, U);
 API(tidal_ansi_width, U, Text, U, U);
 API(tidal_ansi_index_create, tidal_ansi_index *, Text, U, U);
@@ -914,6 +916,13 @@ int check_textarea(void) {
         uint32_t ends[3] = {0};
         CHECK(tidal_grapheme_ends(clusters, 8, ends, 3) == 3);
         CHECK(ends[0] == 3 && ends[1] == 6 && ends[2] == 8);
+        tidal_text_fit fit = {0, 0};
+        CHECK(tidal_fit_text(clusters, 8, 4, 0, &fit));
+        CHECK(fit.bytes == 6 && fit.cells == 3);
+        CHECK(!tidal_fit_text(NULL, 1, 1, 0, &fit));
+        CHECK(fit.bytes == 6 && fit.cells == 3);
+        CHECK(tidal_fit_text("A\xff" "B", 3, 2, 1, &fit));
+        CHECK(fit.bytes == 1 && fit.cells == 1);
     }
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BEGIN}) == TIDAL_EDIT_IGNORED);
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BYTE, 0, 'X'}) == TIDAL_EDIT_IGNORED);

@@ -54,6 +54,12 @@ function imageBounds(bounds = {}) {
   return bounds;
 }
 
+function checkUnicodeText(value) {
+  if (typeof value !== "string") throw new TypeError("Expected text");
+  if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
+  if (/[\ud800-\udfff]/u.test(value)) throw new RangeError("Expected well-formed Unicode text");
+}
+
 function checkSize(w, h) {
   if (!uint(w, "width", 8192) || !uint(h, "height", 8192) || w * h > MAX)
     throw new RangeError("Expected a nonempty grid with at most 1,048,576 cells");
@@ -324,9 +330,7 @@ export class Tidal {
     this.#open();
     const w = this.#wasm;
     if (!w.tidal_grapheme_ends) throw new Error("graphemes requires a matching tidal.wasm");
-    if (typeof value !== "string") throw new TypeError("Expected text");
-    if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
-    if (/[\ud800-\udfff]/u.test(value)) throw new RangeError("Expected well-formed Unicode text");
+    checkUnicodeText(value);
     if (!value.length) return [];
     // Each cluster uses at least one UTF-16 unit. Reserve one output word
     // per unit before the encoded input and make a single call to Wasm.
@@ -348,6 +352,28 @@ export class Tidal {
       result[i] = value.slice(start, index);
     }
     return result;
+  }
+
+  fitText(value, limit = this.width, { ellipsis = false } = {}) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_fit_text) throw new Error("fitText requires a matching tidal.wasm");
+    uint(limit, "limit", 0xffffffff);
+    if (typeof ellipsis !== "boolean") throw new TypeError("Expected a boolean ellipsis");
+    checkUnicodeText(value);
+    // Leave space for two aligned output words before the UTF-8 input.
+    const length = this.#encode(value, 11);
+    const out = Math.ceil(this.#scratch / 4) * 4;
+    const input = this.#scratch + 11;
+    if (!w.tidal_fit_text(input, length, limit, Number(ellipsis), out))
+      throw new Error("Tidal text fitting failed");
+    const data = new DataView(w.memory.buffer, out, 8);
+    const bytes = data.getUint32(0, true), cells = data.getUint32(4, true);
+    if (bytes > length || cells > limit) throw new Error("Invalid Tidal text fit");
+    // Preserve a leading U+FEFF even when the result is a partial string.
+    const clipped = bytes < length;
+    const prefix = clipped ? snapshotDecoder.decode(new Uint8Array(w.memory.buffer, input, bytes)) : value;
+    return { prefix, cells, clipped };
   }
 
   fittedWidth(value, limit = this.width) {
@@ -1413,6 +1439,7 @@ export class Region {
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
   graphemes(value) { return this.#ui.graphemes(value); }
+  fitText(value, limit = this.width, options) { return this.#ui.fitText(value, limit, options); }
   fittedWidth(value, limit = this.width) { return this.#ui.fittedWidth(value, limit); }
   paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
   scale(...args) { return this.#ui.scale(...args); }

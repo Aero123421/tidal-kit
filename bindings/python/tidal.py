@@ -26,7 +26,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
                     TypeVar, Union, cast, overload)
 
 __version__ = "2.0.0"
-__all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
+__all__ = ["Tidal", "Canvas", "Layer", "Cell", "TextFit", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color", "IndexedLine", "AnsiMatch",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
@@ -105,6 +105,7 @@ else:
     _Doubles = array
 
 _Words = C.Array[C.c_uint32]
+_Prefix = TypeVar("_Prefix", bound=_Text)
 _Output = TypeVar("_Output", bound=Union[bytearray, memoryview, _Indices])
 
 
@@ -115,6 +116,14 @@ class Attr(IntFlag):
     UNDERLINE = 8
     REVERSE = 16
     STRIKE = 32
+
+
+@dataclass(frozen=True)
+class TextFit(Generic[_Prefix]):
+    """Original prefix and its cell width, excluding any reserved ellipsis."""
+    prefix: _Prefix
+    cells: int
+    clipped: bool
 
 
 class Cell(NamedTuple):
@@ -204,6 +213,8 @@ def _load(path: Path) -> C.CDLL:
         bind("grapheme_ends", u, b, u, p, u)
     if hasattr(lib, "tidal_fitted_width"):
         bind("fitted_width", u, b, u, u)
+    if hasattr(lib, "tidal_fit_text"):
+        bind("fit_text", u, b, u, u, u, p)
     bind("panel", None, p, u, u, u, u, u, u)
     bind("line", None, p, u, u, u, u, u)
     bind("progress", None, p, u, u, u, u, u, u)
@@ -1285,6 +1296,25 @@ class _Controls:
         if not self._lib.tidal_restyle(self._ctx, rect, ink, paper, _uint(opacity, 255),
                                        _attrs(add), _attrs(remove)):
             raise ValueError("Tidal rejected style patch")
+
+    def fit_text(self, text: _Prefix, limit: int, *, ellipsis: bool = False) -> TextFit[_Prefix]:
+        """Fit whole grapheme clusters and display glyphs in a cell budget.
+
+        The prefix keeps the input type. With ellipsis=True reserve one
+        cell only when clipped. Append the marker yourself if limit > 0.
+        """
+        self._ctx
+        if not hasattr(self._lib, "tidal_fit_text"):
+            raise NotImplementedError("Rebuild Tidal for fit_text")
+        data = _encode(text)
+        out = (C.c_uint32 * 2)()
+        if not self._lib.tidal_fit_text(data, len(data), _uint(limit, 0xFFFFFFFF), _flag(ellipsis), out):
+            raise RuntimeError("Tidal rejected the text fit request")
+        end, cells = out
+        if end == len(data):
+            return TextFit(text, cells, False)
+        prefix = data[:end].decode("utf-8") if isinstance(text, str) else data[:end]
+        return TextFit(cast(_Prefix, prefix), cells, True)
 
     def label(self, x: int, y: int, width: int, height: int, label: _Text, *,
               align: Literal["left", "center", "right"] = "left", fg: int = _FG,

@@ -265,6 +265,30 @@ func FittedWidth(text string, maxColumns int) (int, error) {
 	return int(n), nil
 }
 
+// TextFit describes a prefix ending at both a grapheme and a display glyph boundary.
+type TextFit struct {
+	Prefix  string // Shares the original string's bytes.
+	Cells   int    // Width of Prefix alone.
+	Clipped bool   // True if any input was omitted.
+}
+
+// FitText fits a single line of up to MaxText bytes in limit columns.
+// Each malformed byte stands alone. Set reserveEllipsis to leave one cell
+// for a marker only on overflow. Draw it separately if Clipped and limit > 0.
+func FitText(text string, limit int, reserveEllipsis bool) (TextFit, error) {
+	if !valid(limit) || len(text) > MaxText {
+		return TextFit{}, ErrRange
+	}
+	var fit C.tidal_text_fit
+	size := C.uint32_t(len(text))
+	ok := C.tidal_fit_text((*C.char)(unsafe.Pointer(unsafe.StringData(text))),
+		size, C.uint32_t(limit), flag(reserveEllipsis), &fit)
+	if ok != 1 || fit.bytes > size || fit.cells > C.uint32_t(limit) {
+		return TextFit{}, ErrABI
+	}
+	return TextFit{Prefix: text[:fit.bytes], Cells: int(fit.cells), Clipped: fit.bytes < size}, nil
+}
+
 // Text draws a single line and returns the number of cells actually written.
 func (s *Surface) Text(x, y int, text string, style Style) (int, error) {
 	return s.TextN(x, y, MaxAxis, text, style)

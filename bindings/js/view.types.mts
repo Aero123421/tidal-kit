@@ -83,6 +83,12 @@ const unchecked: string = draft.submission();
 const rows: number = draft.heightForWidth(ui.width, ui.height);
 draft.wrap = "glyph";
 draft.wrap = "prose";
+import type { TextFit } from "tidal-kit";
+const fit: TextFit = ui.region().fitText("保存", undefined, { ellipsis: true });
+ui.text(0, 0, fit.prefix + (fit.clipped && fit.cells < ui.width ? "…" : ""));
+// @ts-expect-error ellipsis reserves a cell, not an arbitrary string.
+ui.fitText("abc", 2, { ellipsis: "…" });
+
 const prose = ui.document("海辺。明日", 4, { wrap: "prose" });
 prose.reflow(6, { wrap: "prose" });
 ui.wrappedHeight(prose.text, 6, { wrap: prose.wrap });

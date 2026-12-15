@@ -452,6 +452,52 @@ func TestFittedWidth(t *testing.T) {
 	}
 }
 
+func TestFitText(t *testing.T) {
+	for _, tc := range []struct {
+		text    string
+		limit   int
+		reserve bool
+		want    TextFit
+	}{
+		{"", 0, true, TextFit{"", 0, false}},
+		{"A", 0, false, TextFit{"", 0, true}},
+		{"ab", 1, true, TextFit{"", 0, true}},
+		{"abc", 2, false, TextFit{"ab", 2, true}},
+		{"abc", 2, true, TextFit{"a", 1, true}},
+		{"A海", 2, false, TextFit{"A", 1, true}},
+		{"A海", 3, true, TextFit{"A海", 3, false}},
+		{"e\u0301👩‍💻!", 3, false, TextFit{"e\u0301👩‍💻", 3, true}},
+		{"A🇯🇵!", 3, true, TextFit{"A", 1, true}},
+		{"A\r\nB", 2, false, TextFit{"A", 1, true}},
+		{"a\xff\x00b", 3, false, TextFit{"a\xff\x00", 3, true}},
+		{"ab" + strings.Repeat("\u0301", 12), 2, false, TextFit{"a", 1, true}},
+	} {
+		got, err := FitText(tc.text, tc.limit, tc.reserve)
+		check(t, err)
+		if got != tc.want {
+			t.Fatalf("FitText(%q, %d, %t) = %+v, want %+v", tc.text, tc.limit, tc.reserve, got, tc.want)
+		}
+		if got.Prefix != "" && unsafe.StringData(got.Prefix) != unsafe.StringData(tc.text) {
+			t.Fatal("FitText copied its input")
+		}
+		width, err := Width(got.Prefix)
+		check(t, err)
+		if got.Cells != width {
+			t.Fatalf("FitText(%q) returned %d cells, measured %d", tc.text, got.Cells, width)
+		}
+	}
+	if _, err := FitText("", -1, false); err != ErrRange {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", MaxText)
+	if got, err := FitText(text, 2, true); err != nil || got != (TextFit{"x", 1, true}) {
+		t.Fatal(got, err)
+	}
+	if _, err := FitText(text+"x", 1, false); err != ErrRange {
+		t.Fatal(err)
+	}
+}
+
 func TestGraphemes(t *testing.T) {
 	for _, want := range [][]string{
 		{},

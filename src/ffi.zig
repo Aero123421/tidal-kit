@@ -303,6 +303,17 @@ export fn tidal_fitted_width(ptr: ?[*]const u8, len: u32, limit: u32) u32 {
     return @intCast(@import("unicode.zig").fitPrefix(bytes[0..len], limit, false).cells);
 }
 
+const TextFit = extern struct { bytes: u32, cells: u32 };
+
+export fn tidal_fit_text(ptr: ?[*]const u8, len: u32, limit: u32, reserve_ellipsis: u32, out: ?*TextFit) u32 {
+    const result = out orelse return 0;
+    if (len > max_text or reserve_ellipsis > 1) return 0;
+    const bytes = if (len == 0) "" else (ptr orelse return 0)[0..len];
+    const fit = @import("grapheme.zig").fit(bytes, limit, reserve_ellipsis != 0);
+    result.* = .{ .bytes = @intCast(fit.bytes), .cells = @intCast(fit.cells) };
+    return 1;
+}
+
 fn ansiBytes(ptr: ?[*]const u8, len: u32, tab_stop: u32) ?[]const u8 {
     if (len > max_text or tab_stop > 255) return null;
     if (len == 0) return "";
@@ -2042,6 +2053,26 @@ test "whole glyph fit predicts Canvas.text at every right edge" {
     }
     try t.expectEqual(0, tidal_fitted_width(null, 1, 3));
     try t.expectEqual(0, tidal_fitted_width("x", max_text + 1, 1));
+}
+
+test "grapheme fit ABI preserves invalid outputs and measures malformed bytes" {
+    const t = std.testing;
+    const sentinel = TextFit{ .bytes = 32, .cells = 17 };
+    var out = sentinel;
+    try t.expectEqual(0, tidal_fit_text(null, 1, 1, 0, &out));
+    try t.expectEqual(0, tidal_fit_text("x", max_text + 1, 0, 0, &out));
+    try t.expectEqual(0, tidal_fit_text("x", 1, 1, 0, null));
+    try t.expectEqual(0, tidal_fit_text(null, 0, 0, 2, &out));
+    try t.expectEqualDeep(sentinel, out);
+    try t.expectEqual(1, tidal_fit_text(null, 0, 0, 1, &out));
+    try t.expectEqualDeep(TextFit{ .bytes = 0, .cells = 0 }, out);
+    const text = "\xff\xf0\x9f海X";
+    try t.expectEqual(1, tidal_fit_text(text, text.len, 2, 0, &out));
+    try t.expectEqualDeep(TextFit{ .bytes = 2, .cells = 2 }, out);
+    try t.expectEqual(1, tidal_fit_text(text, text.len, 5, 1, &out));
+    try t.expectEqualDeep(TextFit{ .bytes = 3, .cells = 3 }, out);
+    try t.expectEqual(1, tidal_fit_text(text, text.len, std.math.maxInt(u32), 1, &out));
+    try t.expectEqualDeep(TextFit{ .bytes = 7, .cells = 6 }, out);
 }
 
 test "grapheme end offsets count all clusters even if output is short" {

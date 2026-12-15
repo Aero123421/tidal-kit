@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import tidal
 from tidal import (
     Action, AnsiMatch, Attr, Batch, Canvas, Cell, Decoder, Focus, FocusEvent, IndexedColor, IndexedLine, KeyEvent,
-    Layer, Mode, MouseEvent, Oklch, PasteEvent, Picker, Region, Style, TestScreen, TextArea, Theme,
+    Layer, Mode, MouseEvent, Oklch, PasteEvent, Picker, Region, Style, TestScreen, TextArea, TextFit, Theme,
     Tidal, VirtualList, color_scale, contrast_ratio, indexed_color, ink, live_size, wrapped_height,
 )
 
@@ -58,6 +58,57 @@ class TestTidal(unittest.TestCase):
             snapshot.side_effect = (10, 11)
             with self.assertRaisesRegex(RuntimeError, "snapshot changed"):
                 ui.snapshot_svg()
+
+    def test_fit_text_reserves_only_on_overflow_and_preserves_input(self):
+        with Tidal(8, 1) as ui:
+            self.assertEqual(ui.fit_text("", 0, ellipsis=True), TextFit("", 0, False))
+            self.assertEqual(ui.fit_text("a", 0), TextFit("", 0, True))
+            self.assertEqual(ui.fit_text("海", 1, ellipsis=True), TextFit("", 0, True))
+            self.assertEqual(ui.fit_text("A海", 3, ellipsis=True), TextFit("A海", 3, False))
+            self.assertEqual(ui.fit_text("A海!", 3), TextFit("A海", 3, True))
+            self.assertEqual(ui.fit_text("A海!", 3, ellipsis=True), TextFit("A", 1, True))
+            self.assertEqual(ui.fit_text("海!".encode(), 2), TextFit("海".encode(), 2, True))
+            self.assertEqual(ui.fit_text(b"\xff\0X", 2), TextFit(b"\xff\0", 2, True))
+            self.assertEqual(ui.fit_text(b"x", 0xFFFFFFFF), TextFit(b"x", 1, False))
+            self.assertEqual(ui.snapshot(), " " * 8)
+
+    def test_fit_text_respects_editing_and_display_boundaries(self):
+        with Tidal(5, 1) as ui:
+            self.assertEqual(ui.fitted_width("क्षि", 1), 1)
+            self.assertEqual(ui.fit_text("क्षि", 1), TextFit("", 0, True))
+            for cluster in ("क्षि", "👩🏾‍💻", "e" + "\u0301" * 150):
+                width = ui.measure(cluster)
+                with self.subTest(cluster=cluster):
+                    self.assertEqual(ui.fit_text("A" + cluster, width), TextFit("A", 1, True))
+                    self.assertEqual(ui.fit_text(cluster, width, ellipsis=True), TextFit(cluster, width, False))
+                    self.assertEqual(ui.fit_text(cluster + "!", width), TextFit(cluster, width, True))
+
+    def test_fit_text_canvas_lifetime_and_validation(self):
+        with Tidal(4, 1) as ui:
+            view = ui.view(1, 0, 2, 1)
+            fit = view.fit_text("abc", view.width, ellipsis=True)
+            self.assertEqual(fit, TextFit("a", 1, True))
+            with self.assertRaises(AttributeError):
+                fit.cells = 2
+            for limit in (-1, 2**32):
+                with self.assertRaises(ValueError):
+                    ui.fit_text("x", limit)
+            with self.assertRaises(ValueError):
+                ui.fit_text("é" * (2**19 + 1), 1)
+            with self.assertRaises(TypeError):
+                ui.fit_text("x", True)
+            with self.assertRaises(TypeError):
+                ui.fit_text("x", 1, ellipsis=1)
+            with self.assertRaises(TypeError):
+                ui.fit_text(None, 1)
+            with patch.object(ui._lib, "tidal_fit_text", return_value=0), self.assertRaises(RuntimeError):
+                ui.fit_text("x", 1)
+            ui.resize(5, 1)
+            with self.assertRaises(RuntimeError):
+                view.fit_text("x", 1)
+        with self.assertRaises(RuntimeError):
+            ui.fit_text("x", 1)
+        self.assertEqual(fit.prefix, "a")
 
     def test_fitted_width_and_styled_labels(self):
         with Tidal(8, 3) as ui:
