@@ -11,6 +11,7 @@ node tools/help.mjs python pick_many
 node examples/quiet-hours.mjs
 zig build apps -Doptimize=ReleaseSafe
 zig-out/bin/inspect
+zig-out/bin/projects
 zig-out/bin/sheet
 zig-out/bin/logs
 zig-out/bin/palette
@@ -42,6 +43,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 | `sheet --images=cells` | Compare the [cell chart](sheet-cells.png) with the pixel view. Press **g**, type `E3:F4`, then **Enter** for [statistics over four values](sheet-range.png). | The range and active cell survive. |
 | `sheet --mono` | Press Right. At 56 × 16, use **g** and enter `E3:F4` for [selection without color](sheet-mono.png). | The cursor and selection remain distinct. |
 | Sheet with [stops.csv](SHEET.md#find-a-note-without-losing-a-selection) | Run `zig-out/bin/sheet --range B1:C4 stops.csv` at 96 × 14. Type `/entrance` and press **Enter**. At 56 × 10, [D5 and source record 6](sheet-find.png) identify the same note. | Resize to [36 × 8](sheet-find-narrow.png), then 24 × 6. Open [result controls](sheet-find-help.png) with **?**, press **Esc** and read the [full note](sheet-find-detail.png) with **Space**. Press **Esc**, resize back to 96 × 14, then press **Esc** to recover `B1:C4`. |
+| [Projects](STARTERS.md) | Start at 80 × 18 with the [review list, details and chart](projects.png). Keep **Release notes** selected. | At 56 × 16 the details move below the list. At [36 × 8](projects-compact.png), check the reviewer, 85% progress and next task. |
 | [Files](FILES.md) | Run `files src` at 116 × 24. Move down past `design.zig`, then back up to put it [near the middle](files.png). Repeat with [`--theme paper --density spacious`](files-paper.png) before `src`. | At 56 × 12, press Tab to switch between the [same entry](files-list.png) and its [source](files-preview.png). |
 | [Frozen layout](LAYOUT-INSPECTION.md) | Run `files --inspect-layout 38 14 reports`. Press Esc, move down to `interactive-target25-2.0.0.json` and press F12. Resize to 96 × 19 for the [captured frame and its measurements](layout-viewer.png). | At 36 × 8, press Tab and End for the style and both contrast estimates. At 24 × 6, press Up once to see both ratios together. |
 | [Logs](LOGS.md) | Press Ctrl+F, type `S19` and press Enter. The [second of six matches](logs.png) is the error on line 20. | [The log fills the width](logs-narrow.png) at 56 × 16. Press Tab to see the files. Returning keeps the selection. |

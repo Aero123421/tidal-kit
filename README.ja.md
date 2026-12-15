@@ -1,21 +1,29 @@
 # Tidal Kit
 
-[English](README.md) · [v2.0.0 をダウンロード](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [オフラインガイド](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html) · [最初のアプリ](docs/STARTERS.ja.md) · [ドキュメント一覧](docs/README.md) · [端末の対応範囲](docs/PLATFORMS.md) · [MIT](LICENSE)
+[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別ガイド](#使いたい言語から始める) · [目次](docs/README.md)
 
-Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。地図にメニューを重ねたり、グラフ上のカーソルをドラッグして測定値を読んだり、シェルのパイプラインに選択画面を組み込んだりできます。Zig コアの実行に外部ライブラリは不要です。
+Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。文字、操作部品、ピクセル単位の描画を一つの画面に組み合わせられます。シェルから呼び出す選択欄も、全画面アプリも、Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
   <img src="docs/inspect.png" alt="海岸沿いの赤い遊歩道が境界線をまたいで内陸へ移る。画面下には同じ座標の変更前後の色が並ぶ。">
 </picture>
 
-**遊歩道のルートを変えると、16,735 ピクセルの色が変わりました。** [Inspect](docs/INSPECT.ja.md) は[新旧の地図](examples/inspect_map.zig)をメモリ上に描き、元の解像度で比較します。境界線をドラッグしてみてください。**d** で[差分を表示](docs/inspect-difference.png)し、**]** で次の変更箇所に移動します。**+** で拡大、**?** で[ヘルプ](docs/inspect-help.png)、**q** で終了です。
+**境界線をまたぐと、赤い遊歩道が内陸に移ります。** 線をドラッグして[新旧の地図](examples/inspect_map.zig)を見比べ、**d** で[色が変わった 16,735 ピクセル](docs/inspect-difference.png)を表示します。**]** で次の変更箇所へ移動し、**q** で終了します。[自分の PNG を CI で比較する](docs/INSPECT.ja.md#ci-で判定する)
 
-最下段は[カスタマイズできるキーガイド](docs/HINT_BARS.ja.md)です。ソース版では **d Changes** や **Space A/B** をクリックしても、地図にキーボードフォーカスが残ります。[57 列に縮めた画面](docs/inspect-narrow.png)でも Help と Quit は右端です。ほかの配置は手元で [TidalKit.html](TidalKit.html) を開いて試せます。以下の v2.0.0 配布版には従来のキーガイドが入っています。
+この [Inspect](docs/INSPECT.ja.md) の画面は Kitty で撮影しました。[文字セル](docs/inspect-cells.png)や [xterm の SIXEL](docs/inspect-sixel.png) でも同じ座標から色を読み取れます。下の[キーガイド](docs/HINT_BARS.ja.md)は画面幅に応じて項目を絞ります。**d Changes** をクリックした後も、矢印キーで地図を操作できます。
 
 ## Inspect を起動する
 
-[SDK 一式](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)にはビルド済みの作例が 24 本入っています。主な動作対象の **Linux x86-64** では空のディレクトリで次のコマンドを実行すると、SDK をダウンロードし、[SHA-256 チェックサム](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip.sha256)を照合してから地図を開きます。
+- **ソース版**は [Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで `zig build inspect -Doptimize=ReleaseSafe` を実行します。
+- **[v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)** は展開後の `tidal-kit` で `sh demo.sh inspect` を実行します。PowerShell なら `.\demo.ps1 inspect` です。ビルド済みの作例は 24 本で、キーガイドは従来版です。[オフラインガイド](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html)
+
+主な対象は Linux x86-64 です。Linux arm64、Apple シリコン搭載の macOS 13 以降、Windows x64 は[プレビュー対応](docs/VALIDATION.md)です。バイナリは未署名です。
+
+<details>
+<summary>Linux x86-64 でダウンロードし、チェックサムを検証して地図を開く</summary>
+
+空のディレクトリで実行します。macOS では `sha256sum -c` を `shasum -a 256 -c` に置き換えてください。
 
 ```sh
 base=https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0
@@ -27,112 +35,60 @@ cd tidal-kit &&
 sh demo.sh inspect
 ```
 
-作例の一覧は `sh demo.sh help` で表示できます。
+</details>
 
-Linux arm64、Apple シリコン搭載 Mac（macOS 13 以降）、Windows x64 は**プレビュー版**です。macOS では `sha256sum -c` を `shasum -a 256 -c` に置き換えます。Windows では ZIP を展開し、PowerShell で `tidal-kit` フォルダーに移って `.\demo.ps1 inspect` を実行します。バイナリは未署名です。[OS ごとの検証範囲](docs/VERIFICATION.md) · [検証結果（英語）](docs/VALIDATION.md)
+以下の `sh demo.sh` は展開した SDK で使えます。ソース版では先に `zig build apps -Dapp=choose -Dapp=plot` で必要な 2 本だけをビルドします。
 
-**ソースから試す場合**は [Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで `zig build inspect -Doptimize=ReleaseSafe` を実行します。以下の作例を使うには、先に一度 `zig build apps -Doptimize=ReleaseSafe` を実行してください。
-
-対応するローカル端末では[画像ペイン](docs/PANES.ja.md)が Kitty graphics を使います。[文字セル版](docs/inspect-cells.png)でも、[xterm で SIXEL を指定した場合](docs/inspect-sixel.png)でも、色を読み取るのは元画像のピクセルです。
-
-<details>
-<summary>小さな色の差を無視すると、何ピクセル残る？</summary>
-
-SDK で次のコマンドを 1 行ずつ実行します。どちらも JSON を出力し、最初のコマンドは差分があるため終了コード 1 を返します。
+小さな例なら、POSIX シェルのフォアグラウンドで [Choose](docs/CHOOSE.ja.md) に数行渡してみてください。**Enter** を押すと、選んだ 1 行だけが標準出力に届きます。
 
 ```sh
-sh demo.sh inspect --check --threshold 198
-sh demo.sh inspect --check --threshold 199
+printf '%s\n' London 東京 Lima |
+  sh demo.sh choose
 ```
-
-RGB のどれか 1 成分でも差がしきい値を**超えた**ピクセルを数えます。198 なら 72 個、199 なら 0 個で、後者の終了コードは 0 です。末尾に `before.png after.png` を追加すると[手元のスクリーンショットを CI で比較](docs/INSPECT.ja.md#ci-で判定する)できます。
-
-</details>
 
 ## 使いたい言語から始める
 
-[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。[開発環境の確認](docs/DOCTOR.ja.md)
+[テスト付きのひな形](docs/STARTERS.ja.md)から始められます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)をご覧ください。Zig コアに外部ランタイムの依存はありません。ネイティブ版は [C ABI](include/tidal.h) を共有し、JavaScript と TypeScript は同梱の WebAssembly を使います。
 
-| 言語 | 最初のアプリ | 次に読むもの |
-| --- | --- | --- |
-| [Zig 0.14.1](docs/EMBED.md) | [プロジェクトの確認](docs/STARTERS.ja.md#zig-でプロジェクトを確認するアプリを作る) | [型付きの部品](docs/COMPONENTS.md) · [Zig 0.17.1 アダプター](bindings/zig17/README.md) |
-| [Rust 1.74 以降](docs/RUST.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) | [画面の組み立て方](docs/RUST-COMPONENTS.md) |
-| [Go 1.20 以降と cgo](docs/GO.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) | [画面の組み立て方](docs/GO-COMPONENTS.md) |
-| [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) | [印刷キュー](examples/queue.c) · [実行ループ](include/tidal_app.h) |
-| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) | [非同期処理](bindings/python/async_dashboard.py) · [ラベルの計測](docs/LABELS.ja.md) |
-| [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [セッションの確認](docs/AGENT-UI.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) |
-| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [既存 CLI に入力欄を追加](bindings/js/README.ja.md#既存の-typescript-cli-に入力欄を追加する) |
+| 言語 | 最初のアプリ |
+| --- | --- |
+| [Zig 0.14.1](docs/EMBED.md) | [プロジェクトの確認](docs/STARTERS.ja.md#zig-でプロジェクトを確認するアプリを作る) |
+| [Rust 1.74 以降](docs/RUST.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
+| [Go 1.20 以降と cgo](docs/GO.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
+| [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) |
+| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) |
+| [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
+| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
 
-**Node.js で試すには**、リポジトリのルートで Node.js 20 以降を使って次のどちらかを実行します。上は時間帯の選択、下は日英のマニュアル検索です。どちらもオフラインで動きます。
+[開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
+
+Node.js 20 以降なら、手元のリポジトリで[時刻の選択](docs/QUIET-HOURS.ja.md)を試したり、[マニュアル](docs/MANUAL.ja.md)で Python の複数選択を調べたりできます。どちらもオフラインで動きます。
 
 ```sh
 node examples/quiet-hours.mjs
 node tools/help.mjs python pick_many
 ```
 
-<table>
-  <tr><th width="50%"><a href="docs/QUIET-HOURS.ja.md">JavaScript で通知を休む時間帯を選ぶ</a></th><th width="50%"><a href="docs/LABELS.ja.md">Python で翻訳後の表示幅を確かめる</a></th></tr>
-  <tr>
-    <td><img src="docs/quiet-hours.png" width="100%" alt="24 時間の文字盤で、22 時 30 分から翌朝 7 時 15 分までを選択した様子。"></td>
-    <td><img src="docs/labels.png" width="100%" alt="760 ピクセルの境界が Shin-Osaka の k を横切り、右端の 78 ピクセルがはみ出している。"></td>
-  </tr>
-  <tr>
-    <td>円弧の端を動かすか、<code>23:15-06:40</code> を貼り付けます。Enter で JSON が返ります。<a href="examples/quiet-hours/dial.mjs">文字盤の描き方</a></td>
-    <td>境界を 1 ピクセルずつ動かせます。<b>f</b> で全駅が収まる幅に合わせます。日本語には<a href="docs/LABELS.ja.md#使う文字だけを追加する">手元で作った字形データ</a>を使っています。</td>
-  </tr>
-</table>
-
-## ファイルを探し、その場で読む
-
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/files-list.png">
-  <img src="docs/files.png" alt="Kitty で動く Files。左で選んだ design.zig のソースが右に行番号付きで表示されている。">
-</picture>
-
-Zig 0.14.1 で、このリポジトリのルートから `zig build files -- src` を実行します。**/design** と入力してファイルを絞り込み、**Tab** で本文へ移動します。56 列では [一覧](docs/files-list.png) と [本文](docs/files-preview.png) を同じ場所で切り替えます。**Enter** で絶対パスを標準出力に返し、**Esc** で一つ前の状態に戻ります。
-
-[Files](docs/FILES.ja.md) は左右のペインで [デザインシステム](docs/DESIGN.ja.md) を共有します。`zig build files -- --theme paper --density spacious src` で [明るい配色と広めの余白](docs/files-paper.png) に変えられます。アプリ側では見出しだけの変更、特定の領域へのテーマ適用、[本文の独自描画](examples/files_preview.zig) もできます。Files とこれらの Zig API は v2.0.0 公開後のソース版で利用できます。
-
-## グラフからデータを選ぶ
-
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/plot-narrow.png">
-  <img src="docs/plot.png" alt="3 つの黒体放射スペクトル。5,772 K の曲線がピークを迎える 502 nm 付近に縦のカーソルがある。">
-</picture>
-
-`sh demo.sh plot` で[スペクトル](docs/PLOT.ja.md)を開き、**2** で 5,772 K の曲線を選んで **← →** で値を読みます。この倍率では頂上が平らに見えます。Plot は画面に合わせて描画する点を間引きますが、元の測定値はすべて保持します。[文字セルでの表示](docs/plot-cells.png)
-
-最大値をとる波長を、同じデータの 3 列目から探してみましょう。
-
-```sh
-sh demo.sh plot --print | awk -F, '
-  NR > 1 && $3 + 0 > peak { peak = $3; nm = $1 }
-  END { print nm, peak }
-'
-```
-
-結果は `502 99.99999850673777` です。左が波長（nm）、右が理論上の最大値を 100 としたときの放射輝度です。
-
-次は対話中の POSIX シェルで測定値を渡します。グラフをドラッグして範囲を絞り、**Enter** を押すと見えている行と見出しだけが CSV で `cat` に届きます。1 行だけ選ぶときは **e** を押します。4 秒の値は空欄なので線が途切れます。
-
-```sh
-printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | sh demo.sh plot --tty - | cat
-printf '%s\n' London 東京 Lima | sh demo.sh choose
-printf 'abc' | sh demo.sh meter --label Index --total 3 | wc -c
-```
-
-[Choose](docs/CHOOSE.ja.md) は選んだ 1 行を返します。[Meter](docs/LIVE.ja.md) は進捗を標準エラー出力に表示するので、`wc` が数えるのは入力の 3 バイトだけです。
-
 ## アプリを作ってテストする
 
-[Projects](examples/projects.zig) は絞り込み、詳細表示、確認ダイアログを備えたスターターです。幅が 59 列になると、一覧の下に詳細が移ります。[絞り込みから完了までの操作](docs/tour.svg)も見られます。
+新しいディレクトリに [Zig の案件レビューアプリ](examples/projects.zig)を生成します。テストを実行してから、60 列 × 17 行の画面をテキストで出力します。
 
 ```sh
-zig build new -- review --template projects
-(cd review && zig build test && zig build run -- --snapshot 60 17)
+zig build new -- review \
+  --template projects && (
+  cd review && zig build test &&
+  zig build run -- --snapshot 60 17
+)
 ```
 
-`review` の中で `zig build run` を実行します。`invoice` と入力し、**Enter** を 2 回押してください。[入力から表示までの流れ](docs/ARCHITECTURE.md)を追うと、`event` で状態を更新し、`draw` で表示する様子がわかります。[画面テスト](docs/TEST-SCREEN.md)では同じ処理にキー入力、クリック、サイズ変更を渡し、時間も自分で進められます。レイアウトの変更は [SVG に保存](docs/SNAPSHOTS.ja.md)して確認できます。
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/projects-compact.png">
+  <img src="docs/projects.png" alt="案件一覧で Release notes を選択。レビューの進捗は 85% で、次の作業は新規インストール時の更新手順の確認。">
+</picture>
+
+`review` の中で `zig build run` を実行し、画面を [80 列](docs/projects.png)から [36 列](docs/projects-compact.png)まで縮めてみてください。60 列を切ると詳細が一覧の下に移ります。高さが 8 行になると、グラフが隠れ、次の作業は読める状態で残ります。
+
+`invoice` と入力し、**Enter** を 2 回押して [Invoice export を完了](docs/tour.svg)にします。**Ctrl+Q** で終了です。[画面テスト](docs/TEST-SCREEN.md)では、キー入力、クリック、リサイズを実行時と同じ [`event` と `draw`](docs/ARCHITECTURE.md) に渡します。[SVG に保存](docs/SNAPSHOTS.ja.md)して見比べることもできます。
 
 <details>
 <summary>1 セルに 2 色を描く</summary>
@@ -150,41 +106,72 @@ pixels.plot(80, 57, 0x416a92);
 </details>
 
 <details>
-<summary>チェックボックスとボタンを備えた Zig アプリを書く</summary>
+<summary>パス全体とファイル名だけの出力を切り替える小さな CLI を作る</summary>
 
-リポジトリのルートで `zig build new -- build-view` を実行します。`build-view/main.zig` を以下のコードに置き換え、`build-view` の中で `zig build run` を実行してください。Enter でチェックを切り替え、Tab で Close に移動し、Esc で終了できます。
+ソース版のルートで `zig build new -- paths` を実行します。`paths/main.zig` を次のコードに置き換え、`paths` で `zig build run` を実行します。`notes/海辺.md` と入力し、**Tab**、**Enter** で **Name only** を選びます。もう一度 **Tab**、**Enter** を押すと `海辺.md` が出力されます。**Esc** で取り消すと何も出力しません。
 
 ```zig
 const std = @import("std");
 const ui = @import("tidal");
-const V = ui.view.UI(enum { details, close });
+const V = ui.view.UI(enum { path, short, print });
 
 const App = struct {
     view: V = .{},
-    details: bool = false,
+    path: ui.Field,
+    short: bool = false,
+    accepted: bool = false,
+
+    fn result(self: *const App) []const u8 {
+        const path = self.path.submission() orelse return "";
+        return if (self.short) std.fs.path.basename(path) else path;
+    }
 
     pub fn event(self: *App, ev: ui.input.Event) ui.app.Action {
         const r = self.view.handle(self, ev);
-        if (r.cancelled or r.activated == .close) return .quit;
+        if (r.activated == .print) {
+            self.accepted = self.result().len != 0;
+            if (!self.accepted) {
+                _ = self.view.focusForEvent(ev, .path);
+                return .redraw;
+            }
+        }
+        if (r.cancelled or self.accepted) return .quit;
         return r.action;
     }
 
     pub fn draw(self: *App, c: ui.Canvas, _: ui.app.Frame) void {
-        self.view.draw(self, c, V.panel("Build", &.{
-            V.checkbox(.details, "Show details"),
-            V.text(if (self.details) "3 passed, 0 failed" else "Ready"),
-            V.button(.close, "Close"),
+        const value = self.result();
+        const hint = if (self.path.submission() == null) "Edit to retry" else "Enter a file path";
+        self.view.draw(self, c, V.panel("Print a path", &.{
+            V.field(.path, "Path"),
+            V.checkbox(.short, "Name only").onRelease(),
+            V.text(if (value.len != 0) value else hint),
+            V.button(.print, "Print").onRelease(),
         }));
     }
 };
 
 pub fn main() !void {
-    var app = App{};
+    var bytes: [2 * 512]u8 = undefined; // Value and paste buffer
+    var app = App{ .path = ui.Field.init(&bytes) };
     try ui.run(std.heap.page_allocator, &app, .{
-        .terminal = .{ .standalone = true, .focus = true, .mouse = true },
+        .focused_input = true,
+        .terminal = .{
+            .standalone = true,
+            .focus = true,
+            .mouse = true,
+            .controlling_tty = true,
+        },
     });
+    if (app.accepted) {
+        const out = std.io.getStdOut();
+        try ui.terminal.writeUtf8(out, app.result());
+        try out.writeAll("\n");
+    }
 }
 ```
+
+入力値と貼り付け用に 512 バイトずつ確保します。編集に失敗すると、次に編集するまで `submission()` が古い値の送信を防ぎます。画面とキー入力には制御端末を使うため、確定した結果をパイプに渡せます。
 
 </details>
 
@@ -217,27 +204,68 @@ test "complete the invoice project" {
 
 </details>
 
-## 作例を試す
+## ファイルを探して読む
 
 <picture>
-  <source media="(max-width: 700px)" srcset="docs/contact-sheet-narrow.png">
-  <img src="docs/contact-sheet.png" alt="Tidal 製の画像一覧に、地図、曲線エディター、色選択、処理時間のグラフ、日照時間の表、ログの 6 枚が並ぶ。">
+  <source media="(max-width: 700px)" srcset="docs/files-list.png">
+  <img src="docs/files.png" alt="Kitty で動く Files。左で選んだ design.zig のソースが右に行番号付きで表示されている。">
 </picture>
 
-この[画像一覧](docs/TILES.ja.md)も Tidal 製です。裏で PNG を読み込み、画面の幅が変わっても選択を保持し、選んだファイルのパスを返します。[画面を再現する](docs/TERMINAL-CAPTURES.md)
+ソース版で `zig build files -- src` を実行します。**/design** と入力して絞り込み、**Tab** で本文に移ります。56 列では Tab で[一覧](docs/files-list.png)と[本文](docs/files-preview.png)を切り替えます。**Enter** で絶対パスを標準出力に返し、**Esc** で一つ前の状態に戻ります。
 
-| リポジトリから実行 | 試せる操作 |
+[Files](docs/FILES.ja.md) は左右のペインで[デザインシステム](docs/DESIGN.ja.md)を共有します。[明るい配色と広めの余白](docs/files-paper.png)に変えることも、部品を一つだけ調整したり[本文を自分で描画](examples/files_preview.zig)したりすることもできます。2 行目では [38 列の画面を固定](docs/layout-viewer.png)して、[見切れとコントラスト](docs/LAYOUT-INSPECTION.ja.md)を調べられます。**F12** で通常の操作に戻ります。Files は v2.0.0 公開後のソース版で試せます。
+
+```sh
+zig build files -- --theme paper \
+  --density spacious src
+zig build files -- --inspect-layout 38 14 \
+  --filter target reports
+```
+
+## グラフからデータを選ぶ
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/plot-narrow.png">
+  <img src="docs/plot.png" alt="3 つの黒体放射スペクトル。5,772 K の曲線がピークを迎える 502 nm 付近に縦のカーソルがある。">
+</picture>
+
+`sh demo.sh plot` を実行し、**2** で [5,772 K のスペクトル](docs/PLOT.ja.md)を選びます。**← →** で 502 nm にあるピークを探してください。グラフはウィンドウに合わせて点を間引いて描画します。[文字セルでの表示](docs/plot-cells.png)でも、元の測定値はすべて残っています。
+
+POSIX シェルのフォアグラウンドで、手元の CSV も試せます。次の例では 4 秒の値が空なので線が途切れます。グラフをドラッグして **Enter** を押すと、見出しと表示範囲の行が `cat` に届きます。1 点だけ欲しいときは **e** を押します。
+
+```sh
+printf '%s\n' seconds,ms 0,6 \
+  1,9 4, 10,85 16,8 |
+  sh demo.sh plot --tty - | cat
+```
+
+## 作例を試す
+
+[スクリーンショットの一覧](docs/contact-sheet.png)も Tidal で作った[画像ビューア](docs/TILES.ja.md)です。裏で PNG を読み込み、選んだファイルのパスを返します。[画面を再現する](docs/TERMINAL-CAPTURES.md)
+
+| コマンド | 試せる操作 |
 | --- | --- |
+| [`zig build preferences`](docs/PREFERENCES.ja.md) | 設定を編集し、確認後に JSON を返す。日本語は `-- --ja`。 |
 | [`zig build easing`](docs/MOTION.ja.md) | ベジェ曲線の制御点をドラッグして CSS に書き出す。 |
 | [`zig build palette`](docs/PALETTE.ja.md) | 256 色に減色した後のコントラストを調べる。 |
 | [`zig build timings`](docs/TRACE.ja.md) | 遅いフレームを見つけ、前後の区間を選ぶ。 |
 | [`zig build sheet`](docs/SHEET.ja.md) | 日照時間の表をキーボードで矩形選択する。 |
 | [`zig build logs`](docs/LOGS.ja.md) | 複数のログからエラーを探し、仕切りを動かして前後を読む。 |
-| [`zig build review -- --base HEAD~1 --map`](docs/GIT-REVIEW.md) | [変更の分布図](docs/git-review-map.svg)からファイルを開く。Git と 2 件以上のコミットが必要。 |
 | [`zig build jobs`](docs/JOBS.md) | End で 10 万件の最後に移動する。行のラベルを作るのは表示範囲だけ。 |
 | [`zig build demo`](docs/GRAPHICS.md#horizon) | 波を調べ、結び目を回し、Unicode 文字の中身を見る。 |
 
-Linux x86-64 版 Jobs の実行ファイルは約 207 KiB です。キャッシュを温めて 60 回起動したとき、擬似端末に最初の画面が届くまでの中央値は **2.06 ms** でした。[6 つのアプリの起動時間とメモリ使用量](docs/PERFORMANCE.md#起動時間とメモリ)を掲載しています。
+[Changes](docs/DIFF.ja.md) では差分の左右どちらかで行を選び、パスと行番号を返せます。2 件以上のコミットがある Git リポジトリで [Review](docs/GIT-REVIEW.md) を開くと、[直近の変更の分布図](docs/git-review-map.svg)からファイルを探せます。
+
+```sh
+zig build changes -- \
+  --sample --split --pick
+zig build review -- \
+  --base HEAD~1 --map
+```
+
+Python の作例では[翻訳後のラベル幅をピクセル単位で確認](docs/LABELS.ja.md)できます。対話を必要としないパイプラインには、標準出力のデータを変えずに標準エラー出力へ進捗を表示する [Meter](docs/LIVE.ja.md) があります。
+
+v2.0.0 の Linux x86-64 版 Jobs は約 207 KiB です。キャッシュを温めて 60 回起動したとき、擬似端末に最初の画面が届くまでの中央値は **2.06 ms** でした。[6 つのアプリの起動時間とメモリ使用量](docs/PERFORMANCE.md#起動時間とメモリ)
 
 ブラウザーで試すには、HTML の生ファイルをダウンロードして手元で開きます。[Horizon](TidalDemo.html) · [部品ギャラリー](TidalKit.html) · [Studio](TidalStudio.html) · [セッション閲覧](TidalSession.html)
 

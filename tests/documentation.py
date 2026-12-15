@@ -57,25 +57,69 @@ test "the two colors share one cell" {
     try t.expectEqual(0x416a92, cell.style.bg);
 }
 """, encoding="utf-8")
-    (work / "build_view.zig").write_text(app + """
+    (work / "path_prompt.zig").write_text(app + r"""
 
-test "checkbox binds to the model and close honors focus" {
-    var app = App{};
-    var screen = try ui.testing.init(std.testing.allocator, &app, 36, 8, .{});
+test "a UTF-8 filename is ready only after confirmation" {
+    const t = std.testing;
+    var bytes: [1024]u8 = undefined;
+    var app = App{ .path = ui.Field.init(&bytes) };
+    var screen = try ui.testing.init(t.allocator, &app, 36, 8, .{});
     defer screen.deinit();
     _ = screen.step(0);
-    try screen.expectContains("Ready");
-    _ = screen.press(.enter);
+    screen.paste("notes/海辺.md");
     _ = screen.step(0);
-    try std.testing.expect(app.details);
-    try screen.expectContains("3 passed, 0 failed");
+    try screen.expectContains("notes/海辺.md");
+    try t.expectEqualStrings("notes/海辺.md", app.result());
     _ = screen.press(.tab);
     _ = screen.step(0);
-    try std.testing.expect(screen.press(.enter) == .quit);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try t.expect(app.short and !app.accepted);
+    try t.expectEqualStrings("海辺.md", app.result());
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try t.expect(screen.press(.enter) == .quit);
+    try t.expect(app.accepted);
+}
+
+test "a rejected paste cannot print the old path" {
+    const t = std.testing;
+    var bytes: [32]u8 = undefined;
+    var app = App{ .path = ui.Field.init(&bytes) };
+    var screen = try ui.testing.init(t.allocator, &app, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.paste("notes/海辺.md");
+    _ = screen.step(0);
+    try t.expectEqualStrings("notes/海辺.md", app.result());
+    screen.paste("extra");
+    _ = screen.step(0);
+    try screen.expectContains("Edit to retry");
+    try t.expectEqualStrings("notes/海辺.md", app.path.value());
+    try t.expectEqualStrings("", app.result());
+    _ = screen.press(.tab);
+    _ = screen.press(.tab);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try t.expect(!app.accepted and !screen.finished());
+    try t.expect(screen.press(.escape) == .quit);
+    try t.expect(!app.accepted);
+}
+
+test "typing, moving focus and printing can arrive before the next draw" {
+    const t = std.testing;
+    var bytes: [64]u8 = undefined;
+    var app = App{ .path = ui.Field.init(&bytes) };
+    var screen = try ui.testing.init(t.allocator, &app, 24, 6, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("notes/海辺.md\t\r\t\r");
+    try t.expect(screen.finished() and app.accepted);
+    try t.expectEqualStrings("海辺.md", app.result());
 }
 """, encoding="utf-8")
     command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
-                   "-Mroot=build_view.zig", "-Mtidal=" + str(sdk)])
+                   "-Mroot=path_prompt.zig", "-Mtidal=" + str(sdk)])
     projects = (ROOT / "examples/projects.zig").read_text(encoding="utf-8")
     (work / "readme.zig").write_text(projects + "\n" + interaction, encoding="utf-8")
     cases = blocks("skills/tidal-kit/SKILL.md", "zig")
@@ -192,7 +236,7 @@ test "render a patch" {
     (work / "pointer.zig").write_text(blocks("docs/TERMINAL.md", "zig")[-1], encoding="utf-8")
     for action, source, expected in (("test", "pointer", "All 1 tests passed"),
                                      ("test", "glint", "All 1 tests passed"),
-                                     ("test", "build_view", "All 1 tests passed"),
+                                     ("test", "path_prompt", "All 3 tests passed"),
                                      ("test", "readme", "complete the invoice project...OK"),
                                      ("test", "skill", "All 3 tests passed"),
                                      ("test", "form", "All 1 tests passed"),
