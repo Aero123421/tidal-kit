@@ -5,14 +5,18 @@ const Model = @import("log_view.zig");
 const data = @import("log_source.zig");
 const t = std.testing;
 
-fn load(view: *Model) void {
-    view.receive(data.Source.demo.load(t.allocator, .{ .index = view.selected.?, .generation = view.generation }));
+fn load(view: *Model, allocator: std.mem.Allocator) void {
+    view.receive(data.Source.demo.load(allocator, .{ .index = view.selected.?, .generation = view.generation }));
 }
 
 fn sample(storage: *Model.Storage) !Model {
+    return sampleWithAllocator(storage, t.allocator);
+}
+
+fn sampleWithAllocator(storage: *Model.Storage, allocator: std.mem.Allocator) !Model {
     var view = try Model.init(storage, data.Source.demo, null);
-    load(&view);
-    for (1..3) |i| view.receive(.{ .index = i, .report = data.Source.demo.report(t.allocator, i) });
+    load(&view, allocator);
+    for (1..3) |i| view.receive(.{ .index = i, .report = data.Source.demo.report(allocator, i) });
     return view;
 }
 
@@ -162,7 +166,7 @@ test "marker navigation, histogram clicks, divider reset and return to a file bo
     _ = screen.press(.up);
     view.receive(old);
     try t.expect(view.pending and view.document == null and view.selected == 0);
-    load(&view);
+    load(&view, t.allocator);
     try t.expectEqual(6, view.list.selected().?);
 }
 
@@ -295,13 +299,17 @@ test "a match beyond a narrow viewport remains visible after widening" {
 
 test "queued searches own their input while the UI changes files or exits" {
     if (@import("builtin").single_threaded) return error.SkipZigTest;
+    // Zig 0.14 can fail to unwind Linux pthreads. Keep leak and double-free checks.
+    var heap: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+    defer std.debug.assert(heap.deinit() == .ok);
     for ([_]bool{ false, true }) |race| {
         var wake = try ui.Waker.init();
         defer wake.deinit();
-        var reader = data.Reader.init(t.allocator, data.Source.demo, &wake);
+        var reader = data.Reader.init(heap.allocator(), data.Source.demo, &wake);
         defer reader.deinit();
         var storage = Model.Storage{};
-        var view = try sample(&storage);
+        // The worker can drop the last reference to the original document.
+        var view = try sampleWithAllocator(&storage, heap.allocator());
         defer view.deinit();
         view.reader = &reader;
         if (race) try reader.start();
@@ -497,16 +505,16 @@ test "pending Find follows the selected document until cancelled" {
     screen.feed("\x06S19\r");
     try t.expect(view.pending and view.searching and view.focus == .lines);
     try t.expectEqualStrings("", view.picker.editor.text());
-    load(&view);
+    load(&view, t.allocator);
     try t.expectEqual(6, view.hits.?.marks.count());
     _ = screen.press(.f5);
     screen.feed("/Ferry\r");
     _ = screen.press(.escape);
-    load(&view);
+    load(&view, t.allocator);
     try t.expect(view.hits == null and !view.searching);
     _ = screen.press(.f5);
     screen.feed("/Road\r\t\x1b[B");
-    load(&view);
+    load(&view, t.allocator);
     try t.expect(view.selected == 1 and view.hits.?.marks.count() == 0 and !view.searching);
     try t.expectEqualStrings("Road", view.query.value());
 }
@@ -617,7 +625,7 @@ test "expanding a filter keeps the second document, search and print target" {
     _ = screen.step(0);
     screen.feed("review");
     try t.expect(view.pending and view.selected == 1);
-    load(&view);
+    load(&view, t.allocator);
     screen.feed("\x06guide\r\t");
     _ = screen.step(0);
     try screen.expectContains("Find guide");
@@ -651,18 +659,18 @@ test "reloading repeats Find from the bookmark and replacement results outlive s
     _ = screen.step(0);
     try screen.expectContains("Reading…");
     try t.expect(view.hits == null and view.searching);
-    load(&view);
+    load(&view, t.allocator);
     view.receive(.{ .index = 0, .generation = generation, .result = result });
     try t.expectEqual(selected, view.list.selected().?);
     try t.expectEqual(6, view.hits.?.marks.count());
     screen.feed("\t\x1b[B");
-    load(&view);
+    load(&view, t.allocator);
     try t.expectEqual(Model.Focus.files, view.focus);
     try t.expectEqualStrings("S19", view.query.value());
     try t.expectEqual(0, view.hits.?.marks.count());
     try t.expectEqual(2, view.list.selected().?); // No hits. Keep the issue in view.
     _ = screen.press(.up);
-    load(&view);
+    load(&view, t.allocator);
     _ = screen.press(.tab);
     _ = screen.step(0);
     try screen.expectContains("3/6");
@@ -688,7 +696,7 @@ test "the file filter and saved search have separate reset and cancellation path
     try t.expect(view.pending and view.searching);
     _ = screen.press(.escape);
     try t.expect(!view.searching and view.pending and !screen.finished());
-    load(&view);
+    load(&view, t.allocator);
     try t.expect(view.query.len == 0 and view.hits == null);
     screen.feed("\x06S19\r/another");
     _ = screen.press(.escape);

@@ -423,11 +423,14 @@ test "seek from every row across consecutive long lines, CRLF, checkpoints and f
 
 test "early exit with a queued document or a waiting reader releases every allocation" {
     if (@import("builtin").single_threaded) return error.SkipZigTest;
+    // Zig 0.14 can fail to unwind Linux pthreads. Keep leak and double-free checks.
+    var heap: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+    defer std.debug.assert(heap.deinit() == .ok);
     const t = std.testing;
     var wake = try ui.Waker.init();
     defer wake.deinit();
     for ([_]usize{ 0, 1, 3 }) |drained| {
-        var reader = Reader.init(t.allocator, Source.demo, &wake);
+        var reader = Reader.init(heap.allocator(), Source.demo, &wake);
         defer reader.deinit();
         reader.request(.{ .index = 0, .generation = 1 });
         reader.request(.{ .index = 2, .generation = 2 });

@@ -96,6 +96,15 @@ the job may have more data. Process the final batch before handling `done`
 or `failure`. Values are copied by value. If messages contain pointers,
 arrange ownership and release any undelivered allocations during shutdown.
 
+Use a thread-safe allocator for data that can be freed on either thread.
+Keep it alive until the worker has joined and the last result is released.
+On Linux with Zig 0.14.1 and `-lc`, the default debug allocator can panic
+while recording a stack trace on a worker, even during `free`. The
+[Logs tests](../examples/log_tests.zig) use a local
+`std.heap.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 })`
+for these messages. This keeps leak and double-free checks. The
+[application](../examples/logs.zig) uses `std.heap.page_allocator`.
+
 For CPU-heavy work call `sender.check()` between chunks. `sender.sleep`
 is interruptible. `job.deinit()` closes the queue and joins the producer.
 A blocking call inside a producer needs its own cancellation mechanism.

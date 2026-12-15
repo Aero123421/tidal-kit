@@ -66,6 +66,8 @@ pub fn onTick(self: *Counter, _: ui.app.Frame) ui.app.Action {
 
 [Logs](LOGS.ja.md) では、画面からワーカーへの要求を `ui.stream.Latest` の1枠に入れます。未処理の要求は新しいもので置き換え、置き換えた側が古い要求の参照を解放します。ワーカーから戻る結果は `ui.stream.Worker(Message, 1)` が1件ずつ保持します。`ui.Waker` が到着を通知し、画面側の `onWake()` が取り出すため、待機中の定期更新は不要です。実装は [読み込み処理](../examples/log_source.zig) と [入力処理](../examples/log_view.zig) に分かれています。
 
+どちらのスレッドでも解放し得るデータには、スレッドセーフなアロケータを使います。ワーカーが終了し、最後の結果を解放するまでアロケータを保持してください。Linux で Zig 0.14.1 に `-lc` を指定すると、ワーカー上ではメモリの解放時にも、標準のデバッグ用アロケータが呼び出し履歴の記録中に異常終了することがあります。[Logs のテスト](../examples/log_tests.zig)では、このデータに `std.heap.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 })` を使い、メモリ漏れと二重解放の検査を残しています。[アプリ本体](../examples/logs.zig)は `std.heap.page_allocator` を使います。
+
 順番に複数のメッセージを渡す場合は `ui.Mailbox` を使えます。
 
 | 呼び出し | 契約 |

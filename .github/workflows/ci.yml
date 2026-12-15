@@ -51,6 +51,9 @@ jobs:
       - run: python -I tests/zig_selector.py -v
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
       - run: python -m ziglang build test test-apps --summary all
+      - name: Check worker cleanup with Linux pthreads
+        if: matrix.target == 'linux-x64'
+        run: zig test -lc --dep tidal -Mroot=examples/logs.zig -Mtidal=src/root.zig
       - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
       - name: Build C starters with the commands generated for this host
