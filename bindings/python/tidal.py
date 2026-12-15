@@ -1841,14 +1841,20 @@ class IndexedLine(_Owned):
             raise RuntimeError("Cannot read ANSI line width")
         return width
 
-    def find(self, query: _Text) -> Optional[AnsiMatch]:
-        """Find the first visible literal using Unicode simple case folding.
+    def find(self, query: _Text, *, case_sensitive: bool = False, backward: bool = False) -> Optional[AnsiMatch]:
+        """Find the first visible literal, or the last with backward=True.
 
+        Unicode simple case folding is on unless case_sensitive=True.
         Pass up to 512 UTF-8 bytes. An empty query or a miss returns None.
+        Older indexes support only the default search.
         """
         needle = _encode(query, 512)
+        options = _flag(backward) | (0 if _flag(case_sensitive) else 2)
         out = (C.c_uint32 * 2)()
-        result = self._api.find(self._ctx, needle, len(needle), out)
+        if options == 2:
+            result = self._api.find(self._ctx, needle, len(needle), out)
+        else:
+            result = self._api.find_ex(self._ctx, needle, len(needle), options, out)
         if result == 0xFFFFFFFF:
             raise ValueError("Expected a valid UTF-8 query")
         return AnsiMatch(out[0], out[1]) if result else None
@@ -4244,6 +4250,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("create", p, b, u, u)
         bind("width", u, p)
         bind("find", u, p, b, u, p)
+        bind("find_ex", u, p, b, u, u, p, optional=True)
         bind("draw", u, p, p, u, u, u, u, u, u, u, u, u, p)
         return api
     if kind == "layer":

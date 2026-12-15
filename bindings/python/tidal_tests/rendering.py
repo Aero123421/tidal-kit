@@ -676,6 +676,45 @@ class TestCells(unittest.TestCase):
                 self.assertNotIn(b"hidden", ui.render())
         self.assertEqual((hit.start, hit.end), (0, 4))
 
+    def test_indexed_find_case_and_direction(self):
+        with IndexedLine("aba\x1b[31mba ABA") as line:
+            self.assertEqual(line.find("aba"), AnsiMatch(0, 3))
+            self.assertEqual(line.find(b"ABA", case_sensitive=True), AnsiMatch(6, 9))
+            self.assertEqual(line.find("aba", backward=True), AnsiMatch(6, 9))
+            self.assertEqual(line.find("aba", case_sensitive=True, backward=True), AnsiMatch(2, 5))
+            self.assertIsNone(line.find("aBa", case_sensitive=True))
+            self.assertIsNone(line.find("", backward=True))
+            for options in (dict(case_sensitive=0), dict(backward=1), dict(case_sensitive=True, backward=None)):
+                with self.assertRaises(TypeError):
+                    line.find("aba", **options)
+            with self.assertRaises(TypeError):
+                line.find("aba", True)
+            for invalid in (b"\xff", b"x" * 513):
+                with self.assertRaises(ValueError):
+                    line.find(invalid, backward=True)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            line.find("aba", case_sensitive=True)
+
+        with IndexedLine("海σ\t海Σ") as line:
+            self.assertEqual(line.find("海σ", backward=True), AnsiMatch(4, 7))
+            self.assertEqual(line.find("海σ", backward=True, case_sensitive=True), AnsiMatch(0, 3))
+
+    def test_indexed_find_on_a_library_without_search_options(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name == "tidal_ansi_index_find_ex":
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), IndexedLine("AbA") as line:
+            self.assertEqual(line.find("aba"), AnsiMatch(0, 3))
+            for options in (dict(case_sensitive=True), dict(backward=True)):
+                with self.assertRaisesRegex(NotImplementedError, "find_ex"):
+                    line.find("aba", **options)
+            self.assertEqual(line.find("aba", case_sensitive=False, backward=False), AnsiMatch(0, 3))
+
     def test_indexed_pans_match_direct_ansi_styles_and_tab_expansion(self):
         value = "\x1b[1;7;38;2;17;34;51;48;2;68;85;102m" + "x" * 8191 + "海\t\x1b[0mend"
         with Tidal(12, 2) as ui:

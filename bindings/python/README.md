@@ -549,7 +549,7 @@ with IndexedLine(raw) as line, Tidal(12, 2) as ui:
     assert ui.snapshot().splitlines()[1] == "東京 FAILED…"
 ```
 
-`find()` searches visible text with Unicode simple case folding. Tabs match spaces. Pass up to 512 UTF-8 bytes. An empty query or a miss returns `None`. The first `AnsiMatch(start, end)` gives display columns before scrolling, with `end` excluded.
+`find()` returns the first visible match using Unicode simple case folding. Use `line.find("FAILED", case_sensitive=True, backward=True)` for the last exact match. Either option works independently and requires the matching native library. A library with only the original index API raises `NotImplementedError` for nondefault searches. Tabs match spaces. Pass up to 512 UTF-8 bytes. An empty query or a miss returns `None`. The `AnsiMatch(start, end)` gives display columns before scrolling, with `end` excluded.
 
 `draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. Use this checkout’s module and native library. Older libraries still support `ansi_line()` and raise `NotImplementedError` when constructing an index.
 

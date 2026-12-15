@@ -14,6 +14,11 @@ EXPECTED = ("20|5|12|14|12294|14|13434880|1193046|238\n"
 
 
 def python_client(library):
+    with IndexedLine("aba\x1b[31mba ABA", library=library) as line:
+        matches = (line.find("aba"), line.find("aba", case_sensitive=True, backward=True),
+                   line.find("aba", backward=True))
+        if matches != ((0, 3), (2, 5), (6, 9)):
+            raise AssertionError(f"Unexpected case or direction in visible search: {matches!r}")
     short = "!\t\x1b]0;hidden\x07\x1b[31mX\0E\x1b[32mRR\x1b[0mOR海 details\nskip"
     long = "\x1b[34m" + "x" * 12288 + "tail海"
     mark = Style(0x123456, 0xabcdef, Attr.BOLD)
