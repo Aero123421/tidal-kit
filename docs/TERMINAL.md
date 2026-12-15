@@ -178,6 +178,7 @@ If your app saves a file, submits a form or changes a queue, decide what happens
 | Host | Enable the policy |
 | --- | --- |
 | Zig | Pass `.focused_input = true` to `ui.run` or `ui.testing.init`. For hybrid and pane apps the option belongs in `.app`. |
+| [Zig 0.17.1 adapter](../bindings/zig17/README.md) | Set `.focused_input = true` in `App.Options` for both interactive and test screens. |
 | C | Include `TIDAL_FOCUSED_INPUT` in the flags of `tidal_program`, `tidal_app_open_ex` or `tidal_app_open_into`. |
 | [Rust](../bindings/rust/README.md) | Implement `fn focused_input(&self) -> bool { true }` in `App`. |
 | [Go](../bindings/go/README.md) | Implement `func (*model) FocusedInput() bool { return true }`. |
@@ -187,6 +188,8 @@ If your app saves a file, submits a form or changes a queue, decide what happens
 The event loop asks for focus reports and starts focused. From focus loss to regain it discards keys, pointer input and pastes, even if both reports arrive in a single read. It still delivers focus events and worker notifications. The built-in Ctrl+C exit stays available. When your program handles Ctrl+C itself, the same filtering applies to that key.
 
 Forward **both** focus events to controls. On focus loss cancel any local press or partial paste. A release without a new press cannot finish an old action. A terminal that sends no focus reports cannot provide this protection. Keep confirmation dialogs and checks on the data being saved. A byte sequence that resembles a focus event inside bracketed paste remains part of the pasted text.
+
+On Windows a native focus record can arrive midway through a bracketed paste, even before the opening sequence is complete. With this policy the interrupted paste cannot continue into the new window or submit the old selection. A queued Enter is discarded with the paste. A fresh Enter still works. [Replay this in a test screen](TEST-SCREEN.md#split-a-paste-across-a-focus-change).
 
 Raw host callbacks keep their original behavior unless you opt in. The standalone single and multiple selection prompts in C, Go, Rust and Python already apply this policy. Drawing a picker by hand leaves input routing to your app.
 
@@ -206,9 +209,11 @@ cancel its pending edit on a change of owner.
 
 For a discarded paste, the loop ignores immediately following unmodified
 Enter events (including CR and LF) only in the same read as the closing
-delimiter. Another event or a new read ends that rule. A paste sent to the
-same owner survives a resize. Tab followed by paste after the layout update
-can still select the next field. In a typed Zig view, a Tab or click can
+delimiter. A private Windows console reads one record at a time to preserve
+typeahead for the next process. There, the read includes the records already
+queued at the delimiter. An intervening event or a fresh read ends that rule.
+A paste sent to the same owner survives a resize. Tab followed by paste
+after the layout update can still select the next field. In a typed Zig view, a Tab or click can
 also select a field in the same read as the start of a paste. A repaint
 between the first and last byte of that opener keeps the new field as its
 owner. The loop can only check input it has read and targets that the view

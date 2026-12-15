@@ -46,6 +46,8 @@ Use two text fields, with the first focused. The following tests exercise the ty
 | `\t\x1b[200` | Repaint after Tab | `~ok\x1b[201~` | The second field receives `ok`. |
 | `\x1b[200` | Resize, keeping the same field focused | `~ok\x1b[201~` | The first field receives `ok`. |
 | `\x1b[200` | Replace the focused field | `~old\x1b[201~\r` | Neither field changes and Enter does not submit. |
+| `\x1b[200` | Send typed focus-out and focus-in with [focused input](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) enabled | `~old\x1b[201~\r\n` | The partial opener is discarded. Neither Enter submits. |
+| `\x1b[200~a` while unfocused | Send typed focus-in | `b\x1b[201~\r` | No paste or submit. A third read with just `\r` submits once. |
 
 Repeat the last case with the opening `~` moved to the first read. The app now receives the end of the paste, but it must still leave the replacement field alone. After the last case, send `\r` in **another** read and check that Enter works. These cases depend on a matching build from this checkout. The examples in [Zig](../src/view_input_test.zig) and [a live PTY](../tests/apps_focus.py) make the redraw explicit. The [terminal guide](TERMINAL.md#keyboard-input-across-reads) describes the limits of input tracking.
 

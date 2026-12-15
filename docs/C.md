@@ -41,6 +41,8 @@ In this checkout, both C starters run the production `tidal_program` on a `tidal
 
 The screen applies the same Ctrl+C and focus rules as `tidal_run`. With `TIDAL_FOCUSED_INPUT`, Enter during focus loss cannot approve a job. Try the [two-Enter test](#test-the-counter) below.
 
+To test a window switch during a paste, [split the opener across reads](TEST-SCREEN.md#split-a-paste-across-a-focus-change) and send focus events with `tidal_test_send`. A custom decoder that accepts out-of-band window events can pass `TIDAL_RETIRE_FOCUS` to `tidal_parser_step` on each focus transition. If the app received a paste begin, cancel its edit and ignore the tail through the matching end. Use read markers to guard against an adjacent Enter.
+
 In this checkout, the queue test also interrupts a paste by hiding the list or losing terminal focus. The queue tracks whether the picker received paste-begin because `tidal_resize` can clear the current focus ID before the next draw. If the list disappears, `cancel_paste` sends focus-out and paste-end directly to the picker. The previous filter survives. Edit it or move the selection before pressing Enter again. A resize that keeps the list visible lets the paste finish normally.
 
 Return to the SDK root for the direct build below.
