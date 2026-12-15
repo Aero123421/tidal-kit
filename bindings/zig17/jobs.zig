@@ -2,7 +2,10 @@ const std = @import("std");
 const t = @import("tidal");
 const c = t.c;
 
+const has_workspace = @hasDecl(c, "tidal_workspace_split");
+
 const Jobs = struct {
+    workspace: bool = false,
     list: t.VirtualList = .init(100_000),
     choice: ?usize = null,
 
@@ -23,6 +26,7 @@ const Jobs = struct {
     }
 
     pub fn draw(self: *Jobs, canvas: t.Canvas) !void {
+        if (self.workspace) return self.drawWorkspace(canvas);
         canvas.clear(0);
         const top: u32 = @intFromBool(canvas.h > 1);
         if (top != 0) {
@@ -31,6 +35,58 @@ const Jobs = struct {
             _ = try canvas.text(0, 0, title, .{ .attrs = c.TIDAL_BOLD });
         }
         try self.list.draw(canvas, .{ .x = 0, .y = top, .w = canvas.w, .h = canvas.h - top }, {}, paint);
+    }
+
+    // The same VirtualList owns navigation and hit testing in both layouts.
+    fn drawWorkspace(self: *Jobs, canvas: t.Canvas) !void {
+        if (!has_workspace) return error.WorkspaceUnavailable;
+        var system = c.tidal_system{ .density = c.TIDAL_SPACIOUS, .flags = c.TIDAL_USE_THEME | c.TIDAL_USE_GAP, .gap_cells = 4 };
+        if (c.tidal_theme_preset(c.TIDAL_PRESET_PAPER, &system.theme) != 1) return error.InvalidTheme;
+        canvas.clear(@intCast(system.theme.bg));
+        const area = c.tidal_rect{ .w = canvas.w, .h = canvas.h };
+        var panes: c.tidal_workspace = undefined;
+        if (c.tidal_workspace_split(&area, &system, null, &panes) != 1) return error.InvalidLayout;
+        try self.list.draw(canvas, panes.list, &system, paintJob);
+        if (panes.has_detail != 0) {
+            var inside: c.tidal_rect = undefined;
+            if (c.tidal_workspace_panel(canvas.ctx, &panes.detail, &system, "Preview", 7, &inside) != 1) return error.InvalidLayout;
+            var buf: [64]u8 = undefined;
+            const label = try jobName(&buf, self.list.selected().?);
+            const title = c.tidal_heading{ .title = label.ptr, .title_len = @intCast(label.len), .inset = 0 };
+            if (c.tidal_workspace_heading(canvas.ctx, &inside, &system, &title) != 1) return error.InvalidLayout;
+            if (inside.h >= 2) {
+                var footer: c.tidal_style = undefined;
+                if (c.tidal_system_style(&system, c.TIDAL_PART_FOOTER, 0, &footer) != 1) return error.InvalidTheme;
+                _ = try canvas.text(inside.x, inside.y + inside.h - 1, "Enter print ID   Esc cancel", .{
+                    .fg = @intCast(footer.fg),
+                    .bg = @intCast(footer.bg),
+                    .attrs = footer.attrs,
+                });
+            }
+        }
+    }
+
+    fn jobName(buf: []u8, index: usize) ![]const u8 {
+        return std.fmt.bufPrint(buf, "notes-東京テ\u{3099}モ-{d}.txt", .{index + 1});
+    }
+
+    fn paintJob(system: *const c.tidal_system, row: t.VirtualList.Row, index: usize, selected: bool) !void {
+        var buf: [64]u8 = undefined;
+        const label = try jobName(&buf, index);
+        const status: []const u8 = if (index % 3 == 0) "running" else "queued";
+        const item = c.tidal_row{
+            .label = label.ptr,
+            .label_len = @intCast(label.len),
+            .meta = status.ptr,
+            .meta_len = @intCast(status.len),
+            .minimum = 12,
+            .state = if (selected) c.TIDAL_STATE_SELECTED | c.TIDAL_STATE_FOCUSED else 0,
+            // End just before the combining dakuten. The painter keeps it with テ.
+            .match_start = "notes-東".len,
+            .match_end = "notes-東京テ".len,
+        };
+        var layout: c.tidal_row_layout = undefined;
+        if (c.tidal_workspace_row(row.canvas.ctx, &row.area, system, &item, &layout) != 1) return error.InvalidLayout;
     }
 
     fn paint(_: void, row: t.VirtualList.Row, index: usize, selected: bool) !void {
@@ -42,6 +98,15 @@ const Jobs = struct {
 
 pub fn main(init: std.process.Init) !void {
     var model = Jobs{};
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
+    if (args.next()) |arg| {
+        if (!std.mem.eql(u8, arg, "--workspace") or args.next() != null) return error.Usage;
+        if (!has_workspace) {
+            std.process.fatal("Jobs --workspace needs a newer Tidal SDK. Pass -Dsdk with matching headers and library.", .{});
+        }
+        model.workspace = true;
+    }
     try t.App.run(.{ .standalone = true, .controlling_tty = true, .mouse = true }, &model);
     if (model.choice) |index| {
         var buf: [32]u8 = undefined;
@@ -110,4 +175,32 @@ test "huge collections, clipping, empty ranges and callback failures" {
     list.setLen(10);
     try list.draw(canvas, .{ .x = std.math.maxInt(u32), .y = 1, .w = 10, .h = 3 }, &recorder, Recorder.paint);
     try std.testing.expectEqual(0, list.visible().end);
+}
+
+test "workspace adds a preview at 80 columns and preserves the clipped Japanese match" {
+    var model = Jobs{ .workspace = true };
+    var canvas = try t.Canvas.init(79, 5);
+    defer canvas.deinit();
+    if (!has_workspace) {
+        try std.testing.expectError(error.WorkspaceUnavailable, model.draw(canvas));
+        return;
+    }
+    try model.draw(canvas);
+    try std.testing.expectEqual(79, model.list.area.w);
+    try canvas.resize(80, 5);
+    try model.draw(canvas);
+    try std.testing.expectEqual(32, model.list.area.w);
+    var cell: [14]u32 = undefined;
+    // The preview follows the 32-cell list and four-cell gap.
+    try std.testing.expect(c.tidal_cell_at(canvas.ctx, 36, 0, &cell) == 1);
+    try std.testing.expectEqual('╭', std.mem.littleToNative(u32, cell[0]));
+    try std.testing.expect(c.tidal_cell_at(canvas.ctx, 37, 1, &cell) == 1);
+    try std.testing.expectEqual('n', std.mem.littleToNative(u32, cell[0]));
+    try canvas.resize(13, 5);
+    try model.draw(canvas);
+    try std.testing.expect(c.tidal_cell_at(canvas.ctx, 7, 0, &cell) == 1);
+    try std.testing.expectEqual('テ', std.mem.littleToNative(u32, cell[0]));
+    try std.testing.expectEqual(0x3099, std.mem.littleToNative(u32, cell[1]));
+    try std.testing.expectEqual(2, std.mem.littleToNative(u32, cell[10]));
+    try std.testing.expect(std.mem.littleToNative(u32, cell[13]) & c.TIDAL_REVERSE != 0);
 }

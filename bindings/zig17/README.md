@@ -269,6 +269,36 @@ End and Enter to emit `#100000` followed by a newline. Esc cancels.
   range for the last viewport. Clicks use the records actually drawn, even
   if keyboard input has already moved the selection.
 
+### Show a preview when the terminal is wide enough
+
+The optional `--workspace` mode in [Jobs](jobs.zig) uses the current
+checkout. At the repository root, run
+`zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1.
+Then switch to Zig 0.17.1 and run the following commands.
+
+```sh
+cd bindings/zig17
+zig build test -Dsdk=../../zig-out
+zig build jobs -Dsdk=../../zig-out -- --workspace
+```
+
+Select a file with the arrow keys. At 79 columns the list fills the
+screen. At 80 the list takes 32 columns, followed by a four-cell gap and
+a 44-column preview. Shrink to 13 columns to see the highlighted `京デ`
+stay visible while the filename is clipped.
+
+`drawWorkspace` passes the Paper theme and spacing to
+`t.c.tidal_workspace_split` on each draw. The same `VirtualList` handles
+clicks within the returned list bounds. `paintJob` gives
+`tidal_workspace_row` a half-open range of UTF-8 bytes. The match ends
+before the combining mark on `テ`, but the painter highlights the whole
+grapheme. The test reads the two Unicode scalars and cell width back
+with `tidal_cell_at`.
+
+The v2.0.0 SDK supports plain `jobs`. If its translated header lacks
+`tidal_workspace_split`, `--workspace` reports the missing feature before
+entering terminal mode.
+
 ## Test an app without a terminal
 
 See the executable tests in [projects.zig](projects.zig),
