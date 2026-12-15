@@ -683,3 +683,36 @@ test("an empty keyboard-only virtual list ignores activation without interceptin
   assert.ok(focus.dispatch(key("tab")));
   assert.equal(focus.id, "continue");
 });
+
+test("row factories and deferred painters cannot change the selection being drawn", async t => {
+  const ui = await screen(t, 12, 3), viewport = new Viewport(), focus = new Focus(), opened = [];
+  const list = render => virtualList({
+    id: "jobs", count: 10, viewport, focusable: true,
+    onActivate: () => opened.push(viewport.activationIndex),
+  }, render);
+  const row = (i, selected) => text((selected ? "*" : "-") + i);
+  const draw = () => ui.draw(list(row), { focus });
+  draw();
+  for (const mutate of [
+    () => viewport.select(9), () => viewport.place(2, 0), () => viewport.fit(1, 1),
+    () => viewport.handle(key("down")), () => ui.draw(list(row)),
+  ]) {
+    assert.throws(() => ui.draw(list((i, selected) => {
+      if (i === 1) mutate();
+      return row(i, selected);
+    }), { focus }), /Cannot change Viewport/);
+    assert.deepEqual([viewport.first, viewport.selected, viewport.count, viewport.rows], [0, 0, 10, 3]);
+    assert.equal(viewport.activationIndex, null);
+    focus.dispatch(key("enter"));
+    assert.deepEqual(opened, []);
+    draw();
+    assert.equal(viewport.activationIndex, 0);
+  }
+  assert.throws(() => ui.draw(list(() => view(() => viewport.select(9))), { focus }), /Cannot change Viewport/);
+  assert.equal(viewport.activationIndex, null);
+  viewport.select(9);
+  draw();
+  assert.match(ui.snapshot(), /\*9/);
+  focus.dispatch(key("enter"));
+  assert.deepEqual(opened, [9]);
+});

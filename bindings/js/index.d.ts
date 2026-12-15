@@ -574,6 +574,7 @@ export declare class Focus {
   next(reverse?: boolean): boolean;
   dispatch(event: InputEvent): boolean;
 }
+/** Keep one viewport per list. Changes during that list's draw throw. */
 export declare class Viewport {
   readonly first: number;
   readonly selected: number;

@@ -2719,6 +2719,17 @@ function noMods(e) { return !e.alt && !e.ctrl; }
 // A viewport can be scrolled or refitted between the draw and the next
 // pointer report. Route clicks using only the last painted row identities.
 const listBindings = new WeakMap();
+const paintingLists = new WeakSet();
+
+function checkListChange(view) {
+  if (paintingLists.has(view)) throw new Error("Cannot change Viewport during a virtualList draw");
+}
+
+function detachList(view) {
+  checkListChange(view);
+  listBindings.set(view, null);
+}
+
 function layoutFrame(ui) {
   return { screen: new WeakRef(ui), revision: inputRevision(ui), painted: false };
 }
@@ -3736,6 +3747,7 @@ export class Viewport {
   }
 
   fit(count, rows) {
+    checkListChange(this);
     uint(count, "count");
     uint(rows, "rows");
     const list = listBindings.get(this);
@@ -3746,6 +3758,7 @@ export class Viewport {
   }
 
   select(index) {
+    checkListChange(this);
     this.#selected = Math.min(uint(index, "index"), Math.max(this.count - 1, 0));
     const page = Math.max(1, this.rows);
     this.#first = Math.max(0, Math.min(this.count - page, this.selected,
@@ -3759,6 +3772,7 @@ export class Viewport {
   }
 
   handle(event) {
+    checkListChange(this);
     let delta;
     const list = listBindings.get(this);
     if (event.type === "mouse" && event.kind === "press") {
@@ -3797,6 +3811,16 @@ function checkPalette(options) {
 }
 
 function paintTree(ui, node, options, trace) {
+  const ctx = { ui, trace };
+  try {
+    paintLayout(ctx, node, options);
+  } finally {
+    if (ctx.viewports) for (const view of ctx.viewports) paintingLists.delete(view);
+  }
+}
+
+function paintLayout(ctx, node, options) {
+  const { ui, trace } = ctx;
   const recorder = trace ? undefined : options.recorder;
   const recording = recorder === undefined ? undefined : beginRecording(ui, recorder);
   let { x = 0, y = 0, width = ui.width, height = ui.height, theme, system, focus } = options;
@@ -3810,7 +3834,7 @@ function paintTree(ui, node, options, trace) {
   if (focus && !(focus instanceof Focus)) throw new TypeError("Expected a Focus controller");
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
-  const ctx = { ui, trace, records: focus && !trace ? [] : null };
+  ctx.records = focus && !trace ? [] : null;
   if (recording) ctx.recording = recording;
   if (ctx.records) ctx.layout = layoutFrame(ui);
   const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
@@ -3976,7 +4000,7 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
   checkPalette(node.options);
   disabled ||= node.options.disabled;
   if (node.kind === "virtual" && !ctx.trace && !ctx.probe && node.options.viewport instanceof Viewport)
-    listBindings.set(node.options.viewport, null);
+    detachList(node.options.viewport);
   if (node.kind === "modal") {
     parent = { node, x: 0, y: 0, w: 0, h: 0, disabled,
       parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
@@ -3997,7 +4021,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
   const o = node.options;
   if (node.kind === "virtual" && !ctx.trace && !ctx.probe && o.viewport instanceof Viewport)
-    listBindings.set(o.viewport, null);
+    detachList(o.viewport);
   if ((node.kind === "button" || node.kind === "view") && o.pointerOnly !== undefined && typeof o.pointerOnly !== "boolean")
     throw new TypeError("pointerOnly must be a boolean");
   if ((node.kind === "button" || (node.kind === "view" && o.pointerOnly)) &&
@@ -4140,6 +4164,10 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         } else if (!ctx.trace && !ctx.probe) {
           const frame = ctx.layout ??= layoutFrame(ctx.ui);
           const list = { view, first, rows, x, y, w, h, frame, routed, blocked: rec.disabled };
+          // Focus defers painting until all rows and siblings are laid out.
+          // Keep the row identities fixed through that second pass too.
+          (ctx.viewports ??= []).push(view);
+          paintingLists.add(view);
           listBindings.set(view, list);
           if (routed) rec.rowList = rec.list = list;
         }
