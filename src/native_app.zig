@@ -41,13 +41,20 @@ pub const Session = struct {
     }
 
     pub fn initManaged(options: app.Options, tick_ms: u32, cancel: ?*Waker) !Session {
-        const clock = try std.time.Timer.start();
-        return .{
-            .tty = try terminal.initManaged(options.terminalOptions(), options.quit_on_ctrl_c, cancel),
-            .clock = clock,
+        var session: Session = undefined;
+        try session.initManagedInto(options, tick_ms, cancel);
+        return session;
+    }
+
+    /// The native caller already owns a slot for the whole session.
+    pub fn initManagedInto(self: *Session, options: app.Options, tick_ms: u32, cancel: ?*Waker) !void {
+        self.* = .{
+            .tty = undefined,
+            .clock = try std.time.Timer.start(),
             .loop = runtime.Loop.init(options, .rgb, app.Capabilities.detect().reduced_motion),
             .tick_ms = tick_ms,
         };
+        try terminal.initManagedInto(&self.tty, options.terminalOptions(), options.quit_on_ctrl_c, cancel);
     }
 
     pub fn tickIntervalMs(self: *const Session) ?u32 {

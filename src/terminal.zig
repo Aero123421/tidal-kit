@@ -443,11 +443,13 @@ const PosixTerminal = struct {
     /// Enter raw mode. Input pending at the mode switch is flushed.
     /// Immediately pair with defer terminal.deinit().
     pub fn init(options: Options) !Self {
-        return open(options, null, null);
+        var self: Self = undefined;
+        try self.openInto(options, null, null);
+        return self;
     }
 
     // null means a manual Terminal owner, without a loop to consume a stop.
-    fn open(options: Options, ctrl_c: ?bool, cancel: ?*Waker) !Self {
+    noinline fn openInto(self: *Self, options: Options, ctrl_c: ?bool, cancel: ?*Waker) !void {
         if (options.inline_rows > @import("core.zig").Grid.max_axis) return error.InvalidSize;
         if (options.inline_rows != 0 and options.mouse) return error.InlineMouseUnsupported;
         const clock = try std.time.Timer.start();
@@ -455,7 +457,7 @@ const PosixTerminal = struct {
         if (!private and (!posix.isatty(posix.STDIN_FILENO) or !posix.isatty(posix.STDOUT_FILENO)))
             return error.NotATerminal;
         const fd = if (private) try openControlling() else posix.STDIN_FILENO;
-        var self = blk: {
+        self.* = blk: {
             errdefer if (private) posix.close(fd);
             // A background tcsetattr can stop the job or, if SIGTTOU is
             // ignored, silently put the foreground shell into raw mode.
@@ -494,7 +496,6 @@ const PosixTerminal = struct {
             self.cancelled = true;
         }
         self.cancel_output = null;
-        return self;
     }
 
     fn enterModes(self: *Self) !void {
@@ -905,8 +906,20 @@ const PosixTerminal = struct {
 /// one-shot picker may supply a cancel waker, borrowed during this call.
 /// Pair with deinit even when stopRequested is already true on return.
 pub fn initManaged(options: Options, ctrl_c: bool, cancel: ?*Waker) !Terminal {
-    if (builtin.os.tag == .windows) return Terminal.init(options);
-    return PosixTerminal.open(options, ctrl_c, cancel);
+    var tty: Terminal = undefined;
+    try initManagedInto(&tty, options, ctrl_c, cancel);
+    return tty;
+}
+
+/// Set up the read-ahead queue in its final location, keeping setup
+/// temporaries off the stack during the event loop. Pass an uninitialized
+/// slot. Only call tty.deinit() after this function succeeds.
+pub fn initManagedInto(tty: *Terminal, options: Options, ctrl_c: bool, cancel: ?*Waker) !void {
+    if (builtin.os.tag == .windows) {
+        tty.* = try Terminal.init(options);
+        return;
+    }
+    try tty.openInto(options, ctrl_c, cancel);
 }
 
 /// A stop during VT setup returns null after restoring the terminal.

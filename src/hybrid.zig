@@ -184,7 +184,8 @@ pub fn run(a: std.mem.Allocator, model: anytype, options: Options) !void {
     opt.fps = @min(opt.fps, options.max_pixel_fps);
     if (options.max_pixel_fps != 0)
         opt.max_redraw_fps = if (opt.max_redraw_fps == 0) options.max_pixel_fps else @min(options.max_pixel_fps, opt.max_redraw_fps);
-    var tty = try terminal.initManaged(opt.terminalOptions(), opt.quit_on_ctrl_c, null);
+    var tty: terminal.Terminal = undefined;
+    try terminal.initManagedInto(&tty, opt.terminalOptions(), opt.quit_on_ctrl_c, null);
     defer tty.deinit();
     if (terminal.stopRequested(&tty)) return tty.restore();
     var backend = PixelBackend{ .a = a, .limit = options.limit, .tiles = options.tiled, .compress = options.compress, .budget = options.bytes_per_second, .toggle_key = options.toggle_key };

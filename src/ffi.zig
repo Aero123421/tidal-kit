@@ -1441,7 +1441,7 @@ fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?
         active_session.store(false, .release);
         return null;
     };
-    session.* = Session.initManaged(options, tick_ms, cancel) catch {
+    session.initManagedInto(options, tick_ms, cancel) catch {
         allocator.destroy(session);
         active_session.store(false, .release);
         return null;

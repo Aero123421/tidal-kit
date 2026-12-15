@@ -149,7 +149,8 @@ pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void
     try validateWaker(@TypeOf(model.*), options);
     const hints = Capabilities.detect();
 
-    var tty = try terminal.initManaged(options.terminalOptions(), options.quit_on_ctrl_c, null);
+    var tty: terminal.Terminal = undefined;
+    try terminal.initManagedInto(&tty, options.terminalOptions(), options.quit_on_ctrl_c, null);
     defer tty.deinit();
     if (terminal.stopRequested(&tty)) return tty.restore();
 

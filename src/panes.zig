@@ -215,7 +215,8 @@ pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void
     const mode = opt.mode orelse hints.mode;
     if (!try enabled(options.protocol, opt.terminal, mode)) return app.run(allocator, model, opt);
     try app.validateWaker(@TypeOf(model.*), opt);
-    var tty = try terminal.initManaged(opt.terminalOptions(), opt.quit_on_ctrl_c, null);
+    var tty: terminal.Terminal = undefined;
+    try terminal.initManagedInto(&tty, opt.terminalOptions(), opt.quit_on_ctrl_c, null);
     defer tty.deinit();
     if (terminal.stopRequested(&tty)) return tty.restore();
     var r = try render.Renderer.init(allocator, 1, 1);
