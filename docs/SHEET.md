@@ -2,7 +2,7 @@
 
 [日本語](SHEET.ja.md) · [Grid API](DATA-GRID.md) · [Application](../examples/sheet.zig) · [Terminal tests](../tests/sheet.py)
 
-Run `zig build sheet` with Zig 0.14.1, or run `sheet` from the **v2.0.0 SDK**'s `bin` directory. Both support keyboard navigation, sorting, inspection and range export. Build **this checkout** for the [clickable shortcuts](HINT_BARS.md), revised column widths, empty and missing field markers, and range breakdown shown below.
+Run `zig build sheet` with Zig 0.14.1, or run `sheet` from the **v2.0.0 SDK**'s `bin` directory. Both support keyboard navigation, sorting, inspection and range export. Build **this checkout** for the [clickable shortcuts](HINT_BARS.md), [cell search](#find-a-note-without-losing-a-selection), revised column widths, empty and missing field markers, and range breakdown shown below.
 
 With no file, the app opens a table of daylight hours. Move between cities and months. The graph follows the active cell. Hold Shift and move to calculate statistics over a rectangle.
 
@@ -30,6 +30,7 @@ zig-out/bin/sheet routes.csv
 | --- | --- |
 | Move | Arrows, wheel, Home, End, Page Up / Down |
 | Select | Shift with navigation, drag through cells or press **g**, type `B1:C3` and press Enter |
+| Find a value | **/** or **Ctrl+F**, type a query and press Enter. **n** moves forward and **N** moves back. |
 | Inspect the full value | Space. Tab toggles the original field spelling. Scroll with arrows, Page Up / Down or the wheel. Esc returns. |
 | Sort | Click a heading or press **s**. Repeat after the marker appears to reverse. **r** restores file order. |
 | Resize | Drag the separator in a heading. **+** and **-** adjust the active column by one cell. |
@@ -42,7 +43,7 @@ Sheet opens the source for reading. The first row supplies the headings. Use `--
 ### Check which stops lack a note · current checkout
 
 ```sh
-cat > stops.csv <<'CSV'
+cat > gaps.csv <<'CSV'
 route,minutes,change,notes,gate
 Bay,26,-2,Closed,D5
 Hill,18,1,,A2
@@ -50,14 +51,52 @@ Harbor,33,0,NULL,B2
 East,120,3
 North,12,-3,Delayed by construction near the main entrance,D6
 CSV
-zig-out/bin/sheet --range D2:D4 stops.csv
+zig-out/bin/sheet --range D2:D4 gaps.csv
 ```
 
 1. At 56 columns all five headings fit. The selection reads `1 empty   1 missing   1 text`. Hill has an empty field (`""`), East ends before the notes column (`—`), and Harbor contains the literal text `NULL`. Only numeric cells contribute to the sum, mean, minimum and maximum.
 2. Press **g**, type `D5` and press **Enter**. North's note ends in an ellipsis in the grid. Press **Space** to read through “main entrance”, then **Esc** to return.
-3. Use **g** again to select `B1:C4`. Even at 36 columns, the summary shows the sum **199.00** and mean **24.88**. **Space** opens the active end, C4. The inspector identifies the `change` column and source record 5. **Esc** returns to the same range.
+3. Use **g** to select `B1:B4`. The four trips take **197 minutes** in total. **Space** opens the active end, B4. The inspector identifies the `minutes` column and source record 5.
 
 Sheet samples up to 64 data rows for column widths and alignment. It right-aligns numeric columns and keeps identifiers with leading zeros left-aligned. A single long note uses spare space when available. After you drag a separator or adjust a width with **+** or **-**, resizing the window preserves your widths.
+
+## Find a note without losing a selection
+
+Build the current source with `zig build apps -Doptimize=ReleaseSafe` for this example. The v2.0.0 SDK predates cell search.
+
+You’re checking boarding counts for Monday and Tuesday. Find the ramp at North without losing the totals for the first four stops.
+
+```sh
+cat > stops.csv <<'CSV'
+stop,Mon,Tue,access
+Port,10,11,Level access
+River,36,15,"Use ""Blue"" gate"
+Hill,22,21,Gate closes at 18:00
+South,44,40,二丁目の入口
+North,8,3,Use the ramp to the right of the main entrance
+CSV
+zig-out/bin/sheet --range B1:C4 stops.csv
+```
+
+1. The eight selected counts add up to **199**. Press **/**, type `entrance` and press **Enter**. The match is in `D5`, even if the end of the note was outside the column.
+2. Press **Space** to read the note at the match. **Tab** switches between the value and the original CSV field. **Esc** returns to the result.
+3. Press **Esc** again to get `B1:C4` back. To keep `D5` instead, press **Enter** on the result. In a `--tty` pipeline, wait for **Enter Export** on the grid before pressing **Enter** to write the chosen value.
+
+| 36 columns · matched text below the table | 24 columns · **Space** opens the field |
+| --- | --- |
+| ![The note is clipped in the table. The line below shows the word entrance in D5.](sheet-find-narrow.png) | ![Full directions to the ramp with entrance underlined.](sheet-find-detail.png) |
+
+Press **?** or **F1** on a result for [the available keys](sheet-find-help.png), even when only **?** and **Esc** fit beside **Enter**. **Esc** closes help and keeps the same match. A question mark typed into the search field stays part of the query.
+
+Try `gate` for two matching cells. **n** and **N** step forward and backward in display order and wrap at the ends. Sort column C in ascending order and search for `entrance` again. The address changes to `D1`. The source record is still 6, counting the header.
+
+Search reads decoded data cells, skipping headings. A literal `"Blue"` matches `"Use ""Blue"" gate"`. ASCII letters ignore case. Other characters, including `入口`, match exactly. A single-line query fits up to 256 UTF-8 bytes. Each matching cell counts once.
+
+### How the example keeps search responsive
+
+The [index](../examples/sheet_find.zig) stores one bit per present field and a checkpoint every 128 rows. It borrows the displayed row order. Above 1,024 data rows or 128 KiB of input, a [single worker](../examples/sheet_worker.zig) runs sorts and searches in sequence. **Esc** cancels a pending search. The [view](../examples/sheet_view.zig) discards late results and keeps the original selection until you accept a match or navigate away.
+
+The [field preview](../examples/sheet_preview.zig) uses a `ui.Document` for both wrapping and highlighting. Resize while reading and it follows the match. After you scroll, it follows the text at the top of the pane. A field decoded into temporary memory gets its own copy.
 
 ## Use it in a script
 
