@@ -24,11 +24,13 @@ python3 tests/vterm.py --prefix dist/linux-x64 \
   --library "$scratch/usr/lib/x86_64-linux-gnu/libvterm.so.0"
 ```
 
-A successful run prints 18 PASS lines. Each case runs with `TERM=xterm-256color`
+A successful run on this source tree prints 28 PASS lines. Each case runs with `TERM=xterm-256color`
 both with and without `NO_COLOR=1`.
 
-- Projects checks eight sizes from 1×1 to 120×36, including both sides of
-  the 60-column layout change. At 84×20 it filters for an invoice, sends a rejected paste followed
+- Projects checks thirteen sizes from 1×1 to 120×36, including both sides of
+  the 60-column layout change. At 36×8 the test selects the second project,
+  opens review, moves to Cancel and returns to the same row. At 84×20 it
+  filters for an invoice, sends a rejected paste followed
   immediately by Tab and Enter, and checks that review stays closed. It then
   navigates to clear the warning, shrinks the window, cancels a review,
   confirms another and restores the window.
@@ -40,8 +42,8 @@ both with and without `NO_COLOR=1`.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
 For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
-The test drives all 24 interactive applications in both color modes, adding
-48 cases plus two burst checks. Each application stays open as the terminal changes size. It starts
+The test drives all 25 interactive applications in both color modes, adding
+50 cases plus two burst checks. Each application stays open as the terminal changes size. It starts
 at 40×10, visits 72×17, 71×17, 60×17, 59×17, 26×6, 16×4, 4×2, 1×1 and
 96×24, then returns to 40×10. It checks compact labels at 16×4 and compares
 the final screen with the original frame.
@@ -74,6 +76,13 @@ libvterm. A one-column screen rejects wide text before the native call.
 The test compares the collapsed and restored views against reference
 screens. It does not infer which intermediate sizes the OS coalesced.
 
+The [Preferences](PREFERENCES.md) test opens the editor’s key guide at 24×6,
+scrolls to the final shortcut and closes the guide. It opens a confirmation
+with Ctrl+S, then its own guide with F1. At 23×5 the controls disappear.
+Enter must have no effect. After resizing back to 24×6, the test compares
+the guide, confirmation and editor with their earlier screens as it returns
+through each layer.
+
 The settings test also toggles the last checkbox and compares the 44×5 and
 16×4 screens with both [layout guides](ARRANGE.md#keep-the-active-field-when-space-runs-out).
 It shrinks the form to 4×2 and 24×1, then checks that the original fields
@@ -94,6 +103,14 @@ The two extra checks draw into a fresh screen, cover the glyph with ASCII,
 then put it back using only the changed cells. They compare the glyph area,
 the columns on both sides and an idle render in fullscreen and inline mode.
 The cases include [spacing vowels, decomposed Hangul, flags and joined emoji](TEXT-WIDTH.md).
+
+To run all 85 Python cases with the matching applications and library, use
+the following commands. Older SDKs have a different set of applications.
+
+```sh
+zig build apps native -j2
+python3 tests/vterm.py --prefix zig-out --resize --stream --live --width
+```
 
 ## Check colors and text styles
 
