@@ -24,6 +24,14 @@ zig build test test-apps -Doptimize=ReleaseSafe --summary all
 
 Skip the interactive command on a headless machine. Use `zig build projects -- --snapshot 60 17` to get a text grid. The [public Zig module](src/root.zig) links to the implementations. [Projects](examples/projects.zig) includes the model, input handling, drawing and tests in one file.
 
+### Install selected applications
+
+```sh
+zig build apps -Dapp=choose -Dapp=plot
+```
+
+Repeat `-Dapp` to install just those application steps in `zig-out/bin`. Use `--prefix DIR` to write to `DIR/bin`. The step name `review` installs `tidal-review`. Omit `-Dapp` to install all standalone applications. The filter affects only `apps` and leaves previously installed files in place. An unknown or non-installable name fails the whole selection before installation. To run Coast, use `zig build coast`.
+
 ### Run a focused test
 
 In this checkout, use a substring of the Zig test name or module name. Use the application step name from `zig build --help`, such as `review` for the `tidal-review` executable.

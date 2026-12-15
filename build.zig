@@ -68,13 +68,8 @@ pub fn build(b: *std.Build) void {
         player.root_module.addImport("tidal", b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = web, .optimize = .ReleaseSafe }));
         b.step(name ++ "-web", "Build the offline " ++ name ++ " player").dependOn(&b.addInstallFile(player.getEmittedBin(), "lib/" ++ name ++ ".wasm").step);
     }
-    const check_apps = b.step("test-apps", "Run standalone application tests");
-    const requested = b.option([]const []const u8, "test-app", "Limit test-apps to these application steps (repeatable)") orelse &.{};
-    const matched = b.allocator.alloc(bool, requested.len) catch @panic("OOM");
-    @memset(matched, false);
-    comptime var choices: []const u8 = "";
-    const apps = b.step("apps", "Build all standalone applications");
-    inline for (.{
+    // Step name, source, installed by apps, help text.
+    const examples = .{
         .{ "hello", "examples/hello.zig", false, "Draw text and a progress bar" },
         .{ "projects", "examples/projects.zig", true, "Search projects and browse a responsive detail view" },
         .{ "coast", "examples/coast.zig", false, "Inspect an animated half-block seascape" },
@@ -109,29 +104,24 @@ pub fn build(b: *std.Build) void {
         .{ "bench-data", "bench/data.zig", false, "Measure virtualized data views on large inputs" },
         .{ "bench-layers", "bench/layers.zig", false, "Compare image resampling with a frozen cell layer" },
         .{ "soak", "bench/soak.zig", false, "Stress test resizing and rendering" },
-    }) |entry| {
+    };
+    const check_apps = b.step("test-apps", "Run standalone application tests");
+    const apps = b.step("apps", "Install standalone applications (all by default)");
+    const run_tests = selectApps(b, check_apps, "test-app", examples);
+    const install_apps = selectApps(b, apps, "app", examples);
+    inline for (examples, 0..) |entry, i| {
         const review = comptime std.mem.eql(u8, entry[0], "review");
         const exe = b.addExecutable(.{ .name = if (review) "tidal-review" else entry[0], .root_source_file = b.path(entry[1]), .target = target, .optimize = opt, .strip = opt != .Debug });
         exe.root_module.addImport("tidal", mod);
         if (macos) exe.linkLibC();
         if (windows) exe.linkSystemLibrary("kernel32");
-        if (entry[2] or comptime std.mem.eql(u8, entry[0], "coast")) {
-            choices = choices ++ " " ++ entry[0];
-            var run_tests = requested.len == 0;
-            for (requested, matched) |name, *found| {
-                if (std.mem.eql(u8, name, entry[0])) {
-                    found.* = true;
-                    run_tests = true;
-                }
-            }
-            if (run_tests) {
-                const cases = b.addTest(.{ .name = "test-" ++ entry[0], .root_module = exe.root_module, .filters = filters });
-                addTestRun(b, check_apps, cases, filters);
-            }
+        if (run_tests[i]) {
+            const cases = b.addTest(.{ .name = "test-" ++ entry[0], .root_module = exe.root_module, .filters = filters });
+            addTestRun(b, check_apps, cases, filters);
         }
         if (entry[2]) {
             const install = b.addInstallArtifact(exe, .{});
-            apps.dependOn(&install.step);
+            if (install_apps[i]) apps.dependOn(&install.step);
             if (review) b.step("install-review", "Install only tidal-review").dependOn(&install.step);
             if (comptime std.mem.eql(u8, entry[0], "demo")) b.getInstallStep().dependOn(&install.step);
         }
@@ -139,12 +129,42 @@ pub fn build(b: *std.Build) void {
         if (b.args) |args| run.addArgs(args);
         b.step(entry[0], entry[3]).dependOn(&run.step);
     }
-    for (requested, matched) |name, found| {
-        if (!found) {
-            const reason = b.fmt("Unknown -Dtest-app={s}. Choose from:" ++ choices, .{name});
-            check_apps.dependOn(&b.addFail(reason).step);
+}
+
+// Validate the whole list before wiring any selected dependencies. An invalid
+// option fails only its own step and cannot leave a partial installation.
+fn selectApps(b: *std.Build, step: *std.Build.Step, comptime option: []const u8, comptime examples: anytype) [examples.len]bool {
+    const testing = comptime std.mem.eql(u8, option, "test-app");
+    const requested = b.option([]const []const u8, option, if (testing)
+        "Limit test-apps to these application steps (repeatable)"
+    else
+        "Limit apps to these application steps (repeatable)") orelse &.{};
+    const matched = b.allocator.alloc(bool, requested.len) catch @panic("OOM");
+    @memset(matched, false);
+    var selected: [examples.len]bool = @splat(false);
+    comptime var choices: []const u8 = "";
+    inline for (examples, 0..) |entry, i| {
+        if (comptime entry[2] or (testing and std.mem.eql(u8, entry[0], "coast"))) {
+            choices = choices ++ " " ++ entry[0];
+            selected[i] = requested.len == 0;
+            for (requested, matched) |name, *found| {
+                if (std.mem.eql(u8, name, entry[0])) {
+                    found.* = true;
+                    selected[i] = true;
+                }
+            }
         }
     }
+    for (requested, matched) |name, found| {
+        if (found) continue;
+        const reason = if (!testing and std.mem.eql(u8, name, "coast"))
+            "-Dapp=coast is not installable. Use zig build coast or zig build test-apps -Dtest-app=coast."
+        else
+            b.fmt("Unknown -D" ++ option ++ "={s}. Choose from:" ++ choices, .{name});
+        step.dependOn(&b.addFail(reason).step);
+        @memset(&selected, false);
+    }
+    return selected;
 }
 
 fn addTestRun(b: *std.Build, suite: *std.Build.Step, artifact: *std.Build.Step.Compile, filters: []const []const u8) void {

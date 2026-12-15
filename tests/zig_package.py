@@ -227,11 +227,31 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
             if result.returncode == 0 or error not in output:
                 raise RuntimeError(f"Expected {error} for {args}: {output}")
         elif result.returncode != 0:
-            raise RuntimeError(f"Test selection failed for {args}: {output}")
+            raise RuntimeError(f"Step selection failed for {args}: {output}")
         return output
 
+    # Each selector belongs to its step. A bad name must fail before even
+    # the valid member of the request has been installed.
+    for bad, diagnostic in (("plto", "Unknown -Dapp=plto"), ("coast", "zig build coast")):
+        prefix = work / ("invalid " + bad)
+        selection("apps", "-Dapp=choose", "-Dapp=" + bad, "--prefix", prefix, error=diagnostic)
+        if file_set(prefix):
+            raise RuntimeError(f"Partial installation for -Dapp={bad}")
+
+    suffix = ".exe" if os.name == "nt" else ""
+    prefix = work / "selected apps"
+    selection("apps", "-Dapp=choose", "-Dapp=plot", "-Dtest-app=fiels", "-Doptimize=ReleaseSmall", "--prefix", prefix)
+    expected_apps = {Path("bin") / (app + suffix) for app in ("choose", "plot")}
+    if file_set(prefix) != expected_apps:
+        raise RuntimeError(f"Unexpected selected applications: {file_set(prefix)}")
+    prefix = work / "selected review"
+    selection("apps", "-Dapp=review", "-Doptimize=ReleaseSafe", "--prefix", prefix)
+    if file_set(prefix) != {Path("bin") / ("tidal-review" + suffix)}:
+        raise RuntimeError(f"Unexpected review installation: {file_set(prefix)}")
+    print("PASS Zig application selection, review name and invalid requests", flush=True)
+
     for _ in range(2):
-        summary = selection("test-apps", "-Dtest-app=files", "-Dtest-filter=reload")
+        summary = selection("test-apps", "-Dtest-app=files", "-Dtest-filter=reload", "-Dapp=coast")
         if "run test-files" not in summary or "run test-logs" in summary:
             raise RuntimeError(f"Expected only the Files test runner: {summary}")
     summary = selection("test-apps", "-Dtest-app=files", "-Dtest-app=logs",
@@ -247,14 +267,14 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     subprocess.run([*zig, "build", "-Doptimize=ReleaseSafe", "test", "test-apps", "--summary", "all"],
                    cwd=dep, timeout=2 * 420, check=True)
     prefix = work / "review only"
-    subprocess.run([*zig, "build", "install-review", "-Doptimize=ReleaseSafe", "--prefix", prefix],
+    subprocess.run([*zig, "build", "install-review", "-Dapp=choose", "-Doptimize=ReleaseSafe", "--prefix", prefix],
                    cwd=dep, timeout=420, check=True)
     review_exe = prefix / "bin" / ("tidal-review.exe" if os.name == "nt" else "tidal-review")
     if {p for p in prefix.rglob("*") if p.is_file()} != {review_exe}:
         raise RuntimeError("install-review must install only the tidal-review executable")
     help_text = subprocess.check_output([review_exe, "--help"], cwd=work, stdin=subprocess.DEVNULL,
                                         timeout=10, env=dict(os.environ, PATH=str(prefix / "bin")))
-    forwarded = subprocess.check_output([*zig, "build", "review", "-Doptimize=ReleaseSafe", "--", "--help"],
+    forwarded = subprocess.check_output([*zig, "build", "review", "-Dapp=coast", "-Doptimize=ReleaseSafe", "--", "--help"],
                                         cwd=dep, stdin=subprocess.DEVNULL, timeout=180)
     if b"--repo" not in help_text or forwarded != help_text:
         raise RuntimeError("zig build review did not forward --help")
