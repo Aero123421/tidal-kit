@@ -193,6 +193,13 @@ func (p *Parser) RetirePointer() {
 	}
 }
 
+// TIDAL_RETIRE_FOCUS also retires a paste split across terminal reads.
+func (p *Parser) retireFocus() {
+	if p.buf != nil {
+		C.tidal_parser_step(unsafe.Pointer(unsafe.SliceData(p.buf)), 260, &p.raw[0])
+	}
+}
+
 // Feed emits events synchronously without retaining input.
 func (p *Parser) Feed(data []byte, emit func(Event)) {
 	for _, b := range data {

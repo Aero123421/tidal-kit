@@ -429,6 +429,64 @@ fn focused_input_keeps_wakes_focus_and_builtin_exit() -> Result<()> {
 }
 
 #[test]
+fn focus_change_retires_a_split_paste_and_its_submit() -> Result<()> {
+    use Event::{Focus, PasteBegin, PasteByte, PasteEnd};
+    let enter = Event::Key {
+        key: Key::Enter,
+        mods: Modifiers::default(),
+    };
+    for split_opener in [false, true] {
+        let mut app = FocusProbe::default();
+        let mut s = TestScreen::new(&mut app, 10, 2, Options::default())?;
+        if split_opener {
+            s.feed(b"\x1b[200");
+            s.dispatch(Focus(false));
+            s.dispatch(Focus(true));
+            s.feed(b"~abc\x1b[201~\r\n");
+        } else {
+            s.dispatch(Focus(false));
+            s.feed(b"\x1b[200~abc");
+            s.dispatch(Focus(true));
+            s.feed(b"def\x1b[201~\r\n");
+        }
+        assert_eq!(s.app().probe.events, [Focus(false), Focus(true)]);
+        s.feed(b"\r");
+        assert_eq!(s.app().probe.events, [Focus(false), Focus(true), enter]);
+
+        // A duplicate focus report leaves the opener intact.
+        s.feed(b"\x1b[200");
+        s.dispatch(Focus(true));
+        s.feed(b"~x\x1b[201~\r");
+        assert_eq!(
+            &s.app().probe.events[3..],
+            &[Focus(true), PasteBegin, PasteByte(b'x'), PasteEnd, enter]
+        );
+    }
+
+    // With the default policy even a paste begun while blurred reaches the app.
+    let mut app = Probe::default();
+    let mut s = TestScreen::new(&mut app, 10, 2, Options::default())?;
+    s.dispatch(Focus(false));
+    s.feed(b"\x1b[200~a");
+    s.dispatch(Focus(true));
+    s.feed(b"b\x1b[201~\r\n");
+    assert_eq!(
+        s.app().events,
+        [
+            Focus(false),
+            PasteBegin,
+            PasteByte(b'a'),
+            Focus(true),
+            PasteByte(b'b'),
+            PasteEnd,
+            enter,
+            enter
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn focus_loss_cancels_gestures() -> Result<()> {
     use tidal_kit::{Button, MouseKind::*};
     use Event::{Focus, PasteBegin, PasteByte, PasteEnd};

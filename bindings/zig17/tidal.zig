@@ -265,6 +265,8 @@ pub const App = struct {
         tick_ms: u32 = 0,
         /// Set false to deliver Ctrl+C to update. Offer another way to quit.
         quit_on_ctrl_c: bool = true,
+        /// Ignore input while the terminal reports focus loss.
+        focused_input: bool = false,
         /// Use the foreground terminal or attached Windows console.
         controlling_tty: bool = false,
         /// Reserve up to 8192 rows below the prompt. Requires mouse off.
@@ -322,6 +324,10 @@ pub const App = struct {
         var flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
         if (options.standalone) flags |= c.TIDAL_STANDALONE;
         if (!options.quit_on_ctrl_c) flags |= c.TIDAL_HANDLE_CTRL_C;
+        if (options.focused_input) {
+            if (!@hasDecl(c, "TIDAL_FOCUSED_INPUT")) return error.FocusedInputUnavailable;
+            flags |= c.TIDAL_FOCUSED_INPUT;
+        }
         const handle = c.tidal_app_open_ex(@intFromBool(options.mouse), options.tick_ms, flags, options.inline_rows) orelse return error.OpenFailed;
         return .{ .handle = handle };
     }
@@ -457,6 +463,9 @@ pub fn TestScreen(comptime Model: type) type {
         finished: bool = false,
         quit_on_ctrl_c: bool = true,
         focused: bool = true,
+        focused_input: bool = false,
+        pasting: bool = false,
+        pressed: u3 = 0,
         inline_rows: u32 = 0,
         physical_height: u32 = 0,
 
@@ -471,7 +480,7 @@ pub fn TestScreen(comptime Model: type) type {
         }
 
         /// Use physical terminal dimensions and the app's layout, mode and
-        /// Ctrl+C policy. Auto stays RGB. No terminal setup or automatic ticks.
+        /// input policy. Auto stays RGB. No terminal setup or automatic ticks.
         pub fn initWithOptions(model: *Model, w: u32, h: u32, options: App.Options) !Self {
             try options.validate();
             if (h > 8192) return error.CreateFailed;
@@ -483,6 +492,7 @@ pub fn TestScreen(comptime Model: type) type {
                 screen.parserControl(c.TIDAL_INLINE_INPUT);
             if (options.mode != .auto) try screen.canvas.setMode(options.mode);
             screen.quit_on_ctrl_c = options.quit_on_ctrl_c;
+            screen.focused_input = options.focused_input;
             screen.inline_rows = options.inline_rows;
             screen.physical_height = h;
             return screen;
@@ -510,11 +520,18 @@ pub fn TestScreen(comptime Model: type) type {
                 }
                 if (e.kind == c.TIDAL_FOCUS) {
                     const focused = e.cp != 0;
-                    if (focused != self.focused) self.retirePointer();
+                    if (focused != self.focused) {
+                        if (self.focused_input and @hasDecl(c, "TIDAL_RETIRE_FOCUS"))
+                            self.parserControl(c.TIDAL_RETIRE_FOCUS)
+                        else
+                            self.retirePointer();
+                        self.pasting = false;
+                        self.pressed = 0;
+                    }
                     self.focused = focused;
                     self.dirty = true;
                     if (focused) self.canvas.invalidate();
-                }
+                } else if (self.focused_input and !self.acceptsInput(e)) return;
             }
             errdefer self.finished = true;
             switch (try self.model.update(input)) {
@@ -522,6 +539,41 @@ pub fn TestScreen(comptime Model: type) type {
                 .redraw => self.dirty = true,
                 .quit => self.finished = true,
             }
+        }
+
+        // Paste tails and drags need an opener delivered during this focus.
+        fn acceptsInput(self: *Self, e: Event) bool {
+            if (!self.focused) return false;
+            switch (e.kind) {
+                c.TIDAL_PASTE_BEGIN => self.pasting = true,
+                c.TIDAL_PASTE_BYTE => return self.pasting,
+                c.TIDAL_PASTE_END => {
+                    const active = self.pasting;
+                    self.pasting = false;
+                    return active;
+                },
+                c.TIDAL_MOUSE => {
+                    const mask: u3 = switch (e.code) {
+                        c.TIDAL_MOUSE_LEFT => 1,
+                        c.TIDAL_MOUSE_MIDDLE => 2,
+                        c.TIDAL_MOUSE_RIGHT => 4,
+                        c.TIDAL_MOUSE_NONE => if (e.cp == c.TIDAL_MOUSE_RELEASE) 7 else {
+                            if (e.cp == c.TIDAL_MOUSE_MOVE) self.pressed = 0;
+                            return true;
+                        },
+                        else => return true,
+                    };
+                    if (e.cp == c.TIDAL_MOUSE_PRESS) {
+                        self.pressed |= mask;
+                    } else {
+                        const owned = self.pressed & mask != 0;
+                        if (e.cp == c.TIDAL_MOUSE_RELEASE) self.pressed &= ~mask;
+                        return owned;
+                    }
+                },
+                else => {},
+            }
+            return true;
         }
 
         /// Decode one terminal read, retaining split sequences between calls.

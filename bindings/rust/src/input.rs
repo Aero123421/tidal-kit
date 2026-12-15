@@ -285,6 +285,10 @@ impl Parser {
         const TIDAL_RETIRE_POINTER: u32 = 258;
         let _ = self.step(TIDAL_RETIRE_POINTER);
     }
+    pub(super) fn retire_focus(&mut self) {
+        const TIDAL_RETIRE_FOCUS: u32 = 260;
+        let _ = self.step(TIDAL_RETIRE_FOCUS);
+    }
     fn step(&mut self, action: u32) -> Option<Event> {
         let mut out = [0u32; 6];
         // SAFETY: storage is initialized by reset and never edited by Rust.

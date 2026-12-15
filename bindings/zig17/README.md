@@ -418,6 +418,14 @@ mouse events. Enabling the mouse with a row limit returns `error.InvalidOptions`
 Headless tests can simulate a prompt on Windows too. They honor
 `quit_on_ctrl_c` and explicit color modes. Auto uses RGB.
 
+Set `.focused_input = true` in `App.run` or `TestScreen.initWithOptions`
+to ignore keys, mouse and paste while the window reports focus loss.
+Focus notifications and built-in Ctrl+C exit still work. Cancel local
+previews on blur. Drags and pastes need a fresh start after focus returns.
+For split paste openers and adjacent Enter in the closing read, use a
+matching SDK with `TIDAL_RETIRE_FOCUS`. The default is false. Live sessions
+return `error.FocusedInputUnavailable` if the header lacks `TIDAL_FOCUSED_INPUT`.
+
 If your model calls `tidal_focus_sync` during draw, a paste that starts
 before a resize can continue when the same control keeps focus. If focus
 changes while the opening escape sequence is incomplete, the screen

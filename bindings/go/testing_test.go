@@ -328,6 +328,63 @@ func TestScreenFocusedInput(t *testing.T) {
 	}
 }
 
+func TestScreenFocusChangeRetiresSplitPasteAndSubmit(t *testing.T) {
+	lost, back := Event{Kind: Focus}, Event{Kind: Focus, Focused: true}
+	enter := Event{Kind: Key, Code: Enter}
+	send := func(s *TestScreen, e Event) {
+		t.Helper()
+		_, err := s.Dispatch(e)
+		check(t, err)
+	}
+	for _, splitOpener := range []bool{false, true} {
+		p := new(focusProbe)
+		s, err := NewTestScreen(p, 10, 2, Options{})
+		check(t, err)
+		if splitOpener {
+			check(t, s.Feed([]byte("\x1b[200")))
+			send(s, lost)
+			send(s, back)
+			check(t, s.Feed([]byte("~abc\x1b[201~\r\n")))
+		} else {
+			send(s, lost)
+			check(t, s.Feed([]byte("\x1b[200~abc")))
+			send(s, back)
+			check(t, s.Feed([]byte("def\x1b[201~\r\n")))
+		}
+		if !reflect.DeepEqual(p.events, []Event{lost, back}) {
+			t.Fatalf("split opener=%v: %+v", splitOpener, p.events)
+		}
+		check(t, s.Feed([]byte("\r")))
+		if !reflect.DeepEqual(p.events, []Event{lost, back, enter}) {
+			t.Fatal(p.events)
+		}
+
+		// A duplicate focus report leaves the opener intact.
+		p.events = nil
+		check(t, s.Feed([]byte("\x1b[200")))
+		send(s, back)
+		check(t, s.Feed([]byte("~x\x1b[201~\r")))
+		want := []Event{back, {Kind: PasteBegin}, {Kind: PasteByte, Byte: 'x'}, {Kind: PasteEnd}, enter}
+		if !reflect.DeepEqual(p.events, want) {
+			t.Fatal(p.events)
+		}
+		check(t, s.Close())
+	}
+
+	// With the default policy even a paste begun while blurred reaches the app.
+	p := new(screenProbe)
+	s := newProbe(t, p, 0)
+	send(s, lost)
+	check(t, s.Feed([]byte("\x1b[200~a")))
+	send(s, back)
+	check(t, s.Feed([]byte("b\x1b[201~\r\n")))
+	want := []Event{lost, {Kind: PasteBegin}, {Kind: PasteByte, Byte: 'a'}, back,
+		{Kind: PasteByte, Byte: 'b'}, {Kind: PasteEnd}, enter, enter}
+	if !reflect.DeepEqual(p.events, want) {
+		t.Fatal(p.events)
+	}
+}
+
 func TestScreenFocusCancelsGestures(t *testing.T) {
 	p := new(focusProbe)
 	s, err := NewTestScreen(p, 10, 2, Options{})

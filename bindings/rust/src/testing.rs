@@ -238,7 +238,11 @@ impl<'a, A: App> TestScreen<'a, A> {
     pub fn dispatch(&mut self, event: Event) -> Action {
         // A synthetic focus change can interrupt a report split across feed calls.
         if !self.finished() && matches!(event, Event::Focus(f) if f != self.session.focused) {
+            // Older libraries ignore retire_focus, so keep the pointer action.
             self.parser.retire_pointer();
+            if self.session.focused_input {
+                self.parser.retire_focus();
+            }
         }
         self.session.dispatch(event, None)
     }

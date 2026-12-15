@@ -114,9 +114,13 @@ func (s *TestScreen) accept(action Action) error {
 // With FocusedInput enabled, unowned drag and paste continuations are
 // ignored as in Run. Dispatch and Feed use cell coordinates only.
 func (s *TestScreen) Dispatch(e Event) (Action, error) {
-	// A manually dispatched focus change can interrupt an SGR report.
+	// A manually dispatched focus change can interrupt a report between reads.
 	if !s.Finished() && e.Kind == Focus && s.focused != e.Focused {
+		// Older libraries ignore retireFocus, so keep the pointer action.
 		s.parser.RetirePointer()
+		if s.focusedInput {
+			s.parser.retireFocus()
+		}
 	}
 	return s.dispatch(e, MousePixels{})
 }

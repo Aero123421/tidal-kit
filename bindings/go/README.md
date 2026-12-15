@@ -2393,7 +2393,7 @@ In your own `TestScreen` test, draw once with `screen.Step(0)`, then call `scree
 
 In this checkout, an inline test screen ignores mouse reports from `Feed`, `Dispatch` and `DispatchMouse`. The outer terminal can report a click without telling the app where the prompt begins.
 
-**Checkout only.** Use the matching native build. Each `screen.Feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. Send Enter in a separate call to test a fresh submission.
+**Checkout only.** Use the matching native build. Each `screen.Feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `FocusedInput` enabled, changing window focus via `Dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
 
 `TestScreen` drops partial mouse presses and moves across a changed hit map, resize or window focus change sent with `Dispatch`. With a standalone `Parser`, call `RetirePointer()` between `Feed` calls when input targets change. Keys, pasted text and releases of existing drags still arrive. Older ABI 1 libraries ignore action 258.
 

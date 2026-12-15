@@ -400,6 +400,77 @@ test "a retired click blocks adjacent Enter only on a full screen" {
     }
 }
 
+test "focus changes discard incomplete paste openers and adjacent Enter only with focused input" {
+    const c = t.c;
+    const Model = struct {
+        events: usize = 0,
+        submits: usize = 0,
+        focus: usize = 0,
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            const e = input.event;
+            if (e.kind == c.TIDAL_FOCUS) {
+                self.focus += 1;
+            } else if (e.kind == c.TIDAL_KEY and e.code == c.TIDAL_KEY_ENTER) {
+                self.submits += 1;
+            } else self.events += 1;
+            return .keep;
+        }
+    };
+    const blur = t.App.Input{ .event = .{ .kind = c.TIDAL_FOCUS } };
+    const focus = t.App.Input{ .event = .{ .kind = c.TIDAL_FOCUS, .cp = 1 } };
+    for ([_]bool{ false, true }) |guard| {
+        if (guard and !@hasDecl(c, "TIDAL_RETIRE_FOCUS")) continue;
+        for ([_]bool{ false, true }) |split| {
+            var model = Model{};
+            var screen = try t.TestScreen(Model).initWithOptions(&model, 8, 2, .{ .focused_input = guard });
+            defer screen.deinit();
+            if (split) try screen.feed("\x1b[200");
+            try screen.dispatch(blur);
+            if (!split) try screen.feed("\x1b[200~abc");
+            try screen.dispatch(focus);
+            try screen.feed(if (split) "~abc\x1b[201~\r\n" else "def\x1b[201~\r\n");
+            try std.testing.expectEqual(2, model.focus);
+            const raw_events: usize = if (split) 5 else 8; // Begin, bytes, end.
+            try std.testing.expectEqual(if (guard) 0 else raw_events, model.events);
+            try std.testing.expectEqual(@as(usize, if (guard) 0 else 2), model.submits);
+            const before = model.submits;
+            try screen.feed("\r");
+            try std.testing.expectEqual(before + 1, model.submits);
+        }
+    }
+}
+
+test "focused input keeps shortcuts and requires a fresh mouse press or paste after blur" {
+    const c = t.c;
+    const Model = struct {
+        received: usize = 0,
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            if (input.event.kind != c.TIDAL_FOCUS) self.received += 1;
+            return .keep;
+        }
+    };
+    if (!@hasDecl(c, "TIDAL_FOCUSED_INPUT"))
+        try std.testing.expectError(error.FocusedInputUnavailable, t.App.open(.{ .focused_input = true }));
+    var model = Model{};
+    var screen = try t.TestScreen(Model).initWithOptions(&model, 8, 2, .{ .focused_input = true });
+    defer screen.deinit();
+    try screen.feed("\x1b[<0;1;1M\x1b[Oa\x1b[I\x1b[<32;2;1M\x1b[<0;2;1m");
+    try std.testing.expectEqual(1, model.received);
+    try screen.feed("\x1b[<0;2;1M\x1b[<0;2;1m\x1b[200");
+    try screen.dispatch(.{ .event = .{ .kind = c.TIDAL_FOCUS, .cp = 1 } });
+    try screen.feed("~x\x1b[201~");
+    try std.testing.expectEqual(6, model.received);
+    screen.quit_on_ctrl_c = false;
+    try screen.feed("\x1b[O\x03");
+    try std.testing.expect(!screen.finished);
+    try std.testing.expectEqual(6, model.received);
+    screen.quit_on_ctrl_c = true;
+    try screen.feed("\x03");
+    try std.testing.expect(screen.finished);
+}
+
 test "resize and focus changes retire partial mouse reports without resetting keyboard or paste input" {
     const Model = struct {
         button: u32 = 0,

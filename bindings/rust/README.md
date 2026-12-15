@@ -1665,7 +1665,7 @@ From `bindings/rust` in the full SDK, run `cargo test --offline --features stati
 
 In your own `TestScreen` test, draw once with `screen.step(Duration::ZERO)?`, then call `screen.resize(32, 8)?` and step again. Check `screen.snapshot()?` for the visible rows. Repeat at the original size to check that the selection returns.
 
-**Checkout only.** Use the matching native library. Each `screen.feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. Send Enter in a separate call to test a fresh submission.
+**Checkout only.** Use the matching native library. Each `screen.feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `App::focused_input` enabled, changing window focus via `dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
 
 A changed hit map, resize or window focus change via `screen.dispatch(Event::Focus(...))` retires a mouse press or move split across reads. With a standalone parser, call `Parser::retire_pointer()` when targets change. This preserves partial keys, UTF-8 and bracketed paste. Older ABI 1 libraries ignore this action.
 
