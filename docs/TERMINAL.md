@@ -203,8 +203,11 @@ For a discarded paste, the loop ignores immediately following unmodified
 Enter events (including CR and LF) only in the same read as the closing
 delimiter. Another event or a new read ends that rule. A paste sent to the
 same owner survives a resize. Tab followed by paste after the layout update
-can still select the next field. The loop can only check input it has read
-and targets that the view or focus router tracks.
+can still select the next field. In a typed Zig view, a Tab or click can
+also select a field in the same read as the start of a paste. A repaint
+between the first and last byte of that opener keeps the new field as its
+owner. The loop can only check input it has read and targets that the view
+or focus router tracks. See [the two-field test](TEST-SCREEN.md#split-a-paste-across-a-focus-change).
 
 The native terminal loops decode UTF-8, CSI and SS3 keys across reads,
 including the Linux console's F1–F5 sequences. In application keypad mode,

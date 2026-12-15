@@ -30,6 +30,20 @@ For a custom decoder loop, finish draining each byte. After a resize or a change
 
 This requires a library built from the same checkout. Older ABI 1 libraries ignore this action. A host is still responsible for cancelling its own active gesture if its target disappears.
 
+## Split a paste across a focus change
+
+Use two text fields, with the first focused. The following tests exercise the typed Zig view and the native focus router. Each line of bytes is a separate read. Draw between reads. In Python, the test screen draws automatically on a redraw request.
+
+| First read | Between reads | Second read | Expected result |
+| --- | --- | --- | --- |
+| `\t\x1b[200` | Repaint after Tab | `~ok\x1b[201~` | The second field receives `ok`. |
+| `\x1b[200` | Resize, keeping the same field focused | `~ok\x1b[201~` | The first field receives `ok`. |
+| `\x1b[200` | Replace the focused field | `~old\x1b[201~\r` | Neither field changes and Enter does not submit. |
+
+After the last case, send `\r` in **another** read and check that Enter works. These cases depend on a matching build from this checkout. The examples in [Zig](../src/view_input_test.zig) and [a live PTY](../tests/apps_focus.py) make the redraw explicit. The [terminal guide](TERMINAL.md#keyboard-input-across-reads) describes the limits of input tracking.
+
+For a native C host that uses `tidal_focus`, create the parser once with `tidal_parser_size()` and `tidal_parser_reset()`. Use the same parser and surface throughout the stream. For each nonempty read, call `tidal_parser_begin_read(parser, ctx)`, dispatch events and drain each byte, then call `tidal_parser_end_read(parser, ctx)` **before** a wake or redraw. The second call records focus changes made during dispatch, such as Tab. See [the complete C test](../tests/native_focus.c). Standalone byte decoders have no view or focus router.
+
 ## Zig
 
 Add these tests to an app with the [tidal module](EMBED.md) and run
