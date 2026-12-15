@@ -192,7 +192,7 @@ async function init(args) {
     dependencies: { [pkg.name]: dependency },
   };
   if (dashboard) {
-    project.scripts.test = "node main.js --check";
+    project.scripts.test = "node main.js --check && node --test viewer.test.js";
     files.set("viewer.test.js", String.raw`import test from "node:test";
 import assert from "node:assert/strict";
 import { TestScreen } from "tidal-kit/testing";
@@ -304,7 +304,8 @@ Run node main.js --snapshot for JSON render statistics. The checkViewer test use
 
 ## Test keyboard input
 
-Run \`node --test viewer.test.js\` to replay a terminal read without opening a terminal.
+Run \`npm test\` to check both the million-row data source and keyboard behavior.
+Run \`node --test viewer.test.js\` for the keyboard test alone.
 [viewer.test.js](viewer.test.js) imports \`createViewer\` from [main.js](main.js), opens
 help, sends Escape, resizes the screen and sends End. At four bytes per row,
 the last row of the 1,024-byte sample starts at hexadecimal offset \`000003fc\`.

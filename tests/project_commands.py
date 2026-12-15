@@ -87,6 +87,13 @@ def exercise(language, template, default, prefix, sizes):
         invoke(base, "new", language, moved, *options, status=1)
         assert source.read_bytes() == before
         invoke(base, "test", "moved")
+        if language == "js" and template == "dashboard":
+            # A green preview must not mask failures in the generated input tests.
+            replay = moved / "viewer.test.js"
+            saved = replay.read_bytes()
+            replay.write_bytes(saved + b'\nthrow new Error("viewer-replay-failed");\n')
+            invoke(base, "test", "moved", status=1, diagnostic=b"viewer-replay-failed")
+            replay.write_bytes(saved)
         plain = invoke(base, "inspect", moved)
         assert plain == frame, (language, template, len(plain), len(frame), plain[-40:], frame[-40:])
         assert frame.endswith(b"\n")

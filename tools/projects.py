@@ -179,7 +179,7 @@ class Project:
         # Some Node starters write a rendered ANSI frame as their test.
         result = run(command, self.path, env=self.environment(), capture=lang in NODE)
         if result is not None:
-            print(f"Passed npm test ({len(result)} bytes of output).", file=sys.stderr)
+            print("npm test passed.", file=sys.stderr)
 
     def build(self, tmp, release=False):
         """Return an argv for the app itself. Keep build tools out of the timed path."""
