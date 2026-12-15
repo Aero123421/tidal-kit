@@ -334,7 +334,8 @@ def reduced_motion():
         (["bindings/js/demo.js"], "", "", b"LIVE", b"HOLD"),
     ):
         def run(size, wait, send, append, output):
-            first = wait(b"quit")
+            # The key and its label can use separate SGR styles.
+            first = re.sub(rb"\x1b\[[0-9;:]*m", b"", wait(b"quit"))
             assert initial in first, (script, primary, alias, first[-180:])
             send(b" ")
             wait(toggled)
