@@ -74,22 +74,22 @@ Bash には組み込みコマンドの `jobs` があるため、実行ファイ�
 
 Node.js 20 以降と npm を用意し、フル SDK または `bindings/js` に両方の Wasm ファイルがあるソースツリーを使います。パッケージは `vendor/tidal-kit` にコピーされます。このディレクトリと生成された `.gitignore` を一緒にバージョン管理してください。
 
-**JavaScript のファイルビューア**（`dashboard`）
+### JavaScript のファイルビューア
 
 ```sh
 node bindings/js/cli.js init my-viewer
 (cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
 ```
 
-`my-viewer` で `npm start` を実行するとアプリ自身のソースが開きます。`node main.js FILE` では 4 GiB までのローカルファイルを開けます。End で最終行へ移動し、? でヘルプを開き、q で終了します。
+`my-viewer` で `npm start` を実行すると`dashboard` テンプレート自身のソースが開きます。`node main.js FILE` では 4 GiB までのローカルファイルを開けます。End で最終行へ移動し、? でヘルプを開き、q で終了します。
 
 このチェックアウトでは、24 列 × 6 行で Home、↓ の順に押して `00000004` の行を選んでみてください。80 列まで広げると、そのバイトを含む行の先頭は `00000000` になります。24 列に戻すと、選択マークは `00000004` に戻ります。読み込むのは表示中の行だけです。明るい背景を試すには `main.js` の `name: basename(path)` の横に `preset: "paper"` を追加します。
 
 別のひな形を選ぶには、新しいディレクトリ名の後に `--pixels`（描画）、`--agent`（スクリーンショットの確認）、`--session`（会話履歴）、`--embed`（画像へのメモ）のいずれかを付けます。
 
-**TypeScript のカラーピッカー**（`palette`）
+### TypeScript のカラーピッカー
 
-型の除去が有効な Node.js 22.18 以降、または PATH 上で `tsc` として実行できる TypeScript 5.5 以降を用意します。
+`palette` テンプレートには、型の除去が有効な Node.js 22.18 以降を使います。Node.js 20 以降と PATH 上の TypeScript 5.5 以降（`tsc`）の組み合わせでも実行できます。
 
 ```sh
 node bindings/js/cli.js init my-palette --typescript

@@ -11,7 +11,7 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。文
 
 **境界線をまたぐと、赤い遊歩道が内陸に移ります。** 線をドラッグして[新旧の地図](examples/inspect_map.zig)を見比べ、**d** で[色が変わった 16,735 ピクセル](docs/inspect-difference.png)を表示します。**]** で次の変更箇所へ移動し、**q** で終了します。[自分の PNG を CI で比較する](docs/INSPECT.ja.md#ci-で判定する)
 
-この [Inspect](docs/INSPECT.ja.md) の画面は Kitty で撮影しました。[文字セル](docs/inspect-cells.png)や [xterm の SIXEL](docs/inspect-sixel.png) でも同じ座標から色を読み取れます。下の[キーガイド](docs/HINT_BARS.ja.md)は画面幅に応じて項目を絞ります。**d Changes** をクリックした後も、矢印キーで地図を操作できます。
+この [Inspect](docs/INSPECT.ja.md) の画面は Kitty で撮影しました。[文字セル](docs/inspect-cells.png)や [xterm の SIXEL](docs/inspect-sixel.png) でも同じ座標から色を読み取れます。下の[キーガイド](docs/HINT_BARS.ja.md)は画面幅に応じて項目を絞ります。ソース版では **d Changes** をクリックして変更箇所を強調できます。そのまま矢印キーで隣のピクセルを調べられます。
 
 ## Inspect を起動する
 
@@ -58,7 +58,7 @@ printf '%s\n' London 東京 Lima |
 | [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) |
 | [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) |
 | [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
-| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
+| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#typescript-のカラーピッカー) |
 
 [開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
 

@@ -11,7 +11,7 @@ Tidal Kit is a **Zig framework for terminal user interfaces**. Combine text, con
 
 **The trail moves inland at the divider.** Drag it across [the two maps](examples/inspect_map.zig), then press **d** to see [all 16,735 changed pixels](docs/inspect-difference.png). Press **]** to jump to the next change or **q** to quit. [Compare your own PNGs in CI](docs/INSPECT.md#use-the-result-in-ci).
 
-[Inspect](docs/INSPECT.md) uses Kitty graphics here. [Terminal cells](docs/inspect-cells.png) and [SIXEL in xterm](docs/inspect-sixel.png) read the same source pixels. The [shortcut bar](docs/HINT_BARS.md) adapts to the width. Click **d Changes** and the arrow keys still control the map.
+[Inspect](docs/INSPECT.md) uses Kitty graphics here. [Terminal cells](docs/inspect-cells.png) and [SIXEL in xterm](docs/inspect-sixel.png) read the same source pixels. The [shortcut bar](docs/HINT_BARS.md) adapts to the width. In a source build, click **d Changes** to highlight the edits. Use the arrow keys to inspect neighboring pixels.
 
 ## Run Inspect
 
@@ -58,7 +58,7 @@ Use a [starter with tests](docs/STARTERS.md) or [compare the APIs](docs/API.en.m
 | [C11](docs/C.md) | [Run a counter](docs/STARTERS.md#start-with-c-or-python) |
 | [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#edit-a-draft-in-python) |
 | [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) |
-| [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#start-with-javascript-or-typescript) |
+| [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#typescript-color-picker) |
 
 [Check your setup](docs/DOCTOR.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) · [Zig 0.17.1 adapter and limits](bindings/zig17/README.md)
 

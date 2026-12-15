@@ -78,22 +78,22 @@ Use the explicit path because Bash has a built-in `jobs` command. To run the pic
 
 Use Node.js 20+ and npm in the full SDK or a checkout containing both Wasm files in `bindings/js`. The generator copies the package into `vendor/tidal-kit`. Keep that directory and the generated `.gitignore` in version control.
 
-**JavaScript file viewer** (`dashboard`)
+### JavaScript file viewer
 
 ```sh
 node bindings/js/cli.js init my-viewer
 (cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
 ```
 
-Run `npm start` in `my-viewer` to inspect its source, or `node main.js FILE` to open a local file up to 4 GiB. Press End to jump to the last row, ? for help and q to quit.
+Run `npm start` in `my-viewer` to inspect the `dashboard` template’s source, or `node main.js FILE` to open a local file up to 4 GiB. Press End to jump to the last row, ? for help and q to quit.
 
 Try a resize in the current checkout. At 24 columns by 6 rows, press Home and then ↓ to select the row at `00000004`. Widen the terminal to 80 columns. That byte now belongs to the row at `00000000`. Shrink back to 24 columns and the marker returns to `00000004`. The list only reads the rows on screen. To try a light background, add `preset: "paper"` beside `name: basename(path)` in `main.js`.
 
 For a different starter, add `--pixels` (drawing), `--agent` (screenshot review), `--session` (transcript) or `--embed` (image notes) after the new directory name.
 
-**TypeScript color picker** (`palette`)
+### TypeScript color picker
 
-Use Node.js 22.18+ with type stripping enabled or have TypeScript 5.5+ available as `tsc` on PATH.
+The `palette` template needs Node.js 22.18+ with type stripping enabled or Node.js 20+ with TypeScript 5.5+ available as `tsc` on PATH.
 
 ```sh
 node bindings/js/cli.js init my-palette --typescript
