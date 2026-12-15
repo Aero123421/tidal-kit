@@ -2897,3 +2897,61 @@ test("explicit invalidation retires split presses with no change of pixels, boun
     await session;
   }
 });
+
+test("live and manual reads retire the same split clicks before and after a repaint", async t => {
+  const { TestScreen } = await import("./testing.js");
+  const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);
+  const live = [], manual = [];
+  const options = seen => ({
+    width: host.stdout.columns, height: host.stdout.rows, focusedInput: true,
+    draw(grid) { grid.text(0, 0, "Run"); },
+    onEvent(e) { seen.push(e.code ?? e.focused ?? (e.cancelled ? "cancelled" : e.kind)); },
+  });
+  const s = await TestScreen.create(options(manual));
+  const session = runSession(ui, wasm, { ...options(live), mouse: true }, host);
+  const send = data => {
+    const bytes = Buffer.from(data);
+    host.stdin.emit("data", bytes);
+    s.feed(bytes);
+  };
+  const resize = () => {
+    s.resize(++host.stdout.columns, host.stdout.rows);
+    host.stdout.emit("resize");
+  };
+  const paint = async () => { await tick(); await s.render(); };
+  const expect = (...events) => {
+    assert.deepEqual(live.splice(0), events);
+    assert.deepEqual(manual.splice(0), events);
+  };
+  const down = "\x1b[<0;1;1M", up = "\x1b[<0;1;1m", blur = "\x1b[O", gain = "\x1b[I";
+  try {
+    await paint();
+    for (const late of [false, true]) {
+      send(down.slice(0, -1));
+      resize();
+      send("M");
+      if (late) await paint();
+      send(up + "\r\n");
+      if (!late) send("\r"); // Another read while the new layout is pending.
+      await paint();
+      expect();
+      send("\r");
+      expect("enter");
+    }
+    send(gain + gain + down.slice(0, -1));
+    await paint(); // Focus gain requests a full repaint even with the same cells.
+    send("M" + up + "\r");
+    expect(true, true);
+    send(down + blur + blur + gain + gain + up);
+    resize();
+    await paint();
+    expect("press", false, false, true, true);
+    send(down + up);
+    expect("press", "release");
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+    await s.close();
+  }
+  clock.idle();
+});

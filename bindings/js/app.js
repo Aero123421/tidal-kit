@@ -134,6 +134,84 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   };
 }
 
+// Focus can reject a paste only when it reaches the owner. Pair plain
+// Enter reports with that result, without carrying it across reads.
+export function adjacentPaste(read, event) {
+  if (!read) return;
+  if (event.type === "key" && event.code === "enter" && !event.ctrl && !event.alt && !event.shift)
+    return read.paste;
+  read.paste = event.type === "paste" ? inputStarts.get(event) : undefined;
+}
+
+// Shared by the terminal and the manually stepped host. Each host knows
+// when a read ends and when its new grid has actually been presented.
+export function terminalGestures(gate, onCancel) {
+  let held, discard, stalePress = false;
+  const release = event => event.kind === "release" && (event.button === "left" || event.button === "none");
+  function cancelHold() {
+    if (!held) return;
+    const event = { ...held, kind: "release", cancelled: true };
+    delete event.pixel;
+    held = undefined;
+    onCancel(event);
+  }
+  return {
+    cancel(reset = false) {
+      gate?.cancel();
+      if (reset) stalePress = false;
+      if (reset || !discard) discard = "cancelled";
+      cancelHold();
+    },
+    ready() { stalePress = false; },
+    acceptsInput(event, focused, raw = true) {
+      const accepted = !gate || gate.accepts(event, focused);
+      // A resize may already have cleared the held buttons. Even
+      // an ignored release from an unseen click blocks Enter in this read.
+      if (raw && discard === "unseen" && event.type === "mouse" && release(event)) {
+        stalePress = true;
+        discard = "cancelled";
+        return false;
+      }
+      return accepted;
+    },
+    acceptsFrame(event, staleLayout, staleFrame, paste) {
+      if (event.type === "key") return event.code !== "enter" || !(stalePress || paste?.stale);
+      if (event.type !== "mouse") return true;
+      const left = event.button === "left";
+      const press = left && event.kind === "press";
+      if (press) {
+        stalePress = staleLayout || staleFrame;
+        discard = stalePress ? "unseen" : undefined;
+        if (discard) cancelHold();
+      }
+      // With focusedInput an unmarked release can belong to a fresh
+      // middle or right press even after a left drag was cancelled.
+      if (staleLayout) gate?.cancel();
+      if (staleLayout || (discard && (left || (!gate && release(event))))) return false;
+      if (left && !release(event) && (press || held)) held = event;
+      return true;
+    },
+    // Directly injected releases and blur can also end a raw drag.
+    beforeDispatch(event) {
+      if (!held) return;
+      if (event.type === "mouse" && release(event)) held = undefined;
+      else if ((event.type === "focus" && !event.focused) ||
+          (event.type === "mouse" && event.kind === "move" && event.button === "none")) {
+        held = undefined;
+        discard = "cancelled";
+      }
+    },
+    afterDispatch(event) {
+      // Identical pixels can belong to a replacement editor or dialog.
+      if (event.type === "mouse" && inputStarts.get(event)?.stale) {
+        held = undefined;
+        stalePress = true;
+        discard = "unseen";
+      }
+    },
+  };
+}
+
 function modes(motion, focus, on, inlineRows) {
   const set = n => "\x1b[?" + n + (on ? "h" : "l");
   // Stop motion before turning off SGR coordinates to avoid legacy reports.
@@ -308,7 +386,7 @@ export async function runSession(ui, wasm, {
   // At a stable size the hit map can change before its ANSI diff drains.
   // Guard only new left clicks while that write is outstanding.
   let writingGrid = false, writes = 0;
-  let layout = 0, painted = -1, stalePress = false, discardDrag, held;
+  let layout = 0, painted = -1;
   let queued = [], pasteUnits = 0;
   // A queued paste may only be rejected once Focus sees the next layout.
   // Link adjacent plain Enter events to its result without retaining the read.
@@ -316,15 +394,10 @@ export async function runSession(ui, wasm, {
   // A resize can reflow the prompt even when both heights exceed the cap.
   let physicalRows = ui.height;
   const wrongSize = () => ui.width !== stdout.columns || (inlineRows ? physicalRows : ui.height) !== stdout.rows;
-  // Cancel only a delivered hold, in the old layout at its last known cell.
-  function cancelHold() {
-    if (!held) return;
-    const cancel = { ...held, kind: "release", cancelled: true };
-    delete cancel.pixel;
-    held = undefined;
-    sync(onEvent(cancel, controls));
+  const gestures = terminalGestures(inputGate, event => {
+    sync(onEvent(event, controls));
     redraw();
-  }
+  });
   function resize() {
     if (done || suspended) return;
     if (probe !== undefined) {
@@ -334,10 +407,7 @@ export async function runSession(ui, wasm, {
     }
     if (wrongSize() || probe !== undefined) {
       layout++;
-      inputGate?.cancel();
-      discardDrag ??= "cancelled";
-      // A fixed pane may retain its capture even as the screen changes.
-      try { cancelHold(); } catch (err) { return fail(err); }
+      try { gestures.cancel(); } catch (err) { return fail(err); }
     }
     invalidate();
   }
@@ -346,41 +416,9 @@ export async function runSession(ui, wasm, {
     if (!onEvent) return redraw();
     if (painted === layout && wrongSize()) resize();
     if (done) return;
-    if (event.type === "mouse") {
-      const staleLayout = painted !== layout || reportLayout !== layout;
-      // Never reinterpret an old coordinate on a new control. In particular
-      // do not let a stale click followed by Enter submit its replacement.
-      if (event.kind === "press" && event.button === "left") {
-        // A read may span several turns. A press from its tail must not
-        // activate a replacement drawn while earlier keys were running.
-        stalePress = staleLayout || writingGrid || reportWrite !== writes;
-        discardDrag = stalePress ? "unseen" : undefined;
-        // A new press may replace a hold whose release was lost.
-        if (discardDrag) cancelHold();
-      }
-      const release = event.kind === "release" && (event.button === "left" || event.button === "none");
-      // With focusedInput an unmarked release after cancellation can
-      // still belong to a fresh middle or right press.
-      const otherRelease = inputGate && discardDrag === "cancelled" && event.button === "none";
-      // A resize can cancel an already delivered press. Only a gesture
-      // that started on an unseen frame also suppresses a following Enter.
-      if (discardDrag === "unseen" && release) {
-        stalePress = true;
-        discardDrag = "cancelled";
-      }
-      if (staleLayout) inputGate?.cancel();
-      if (staleLayout || (discardDrag && (event.button === "left" || (release && !otherRelease)))) return;
-      if (release) held = undefined;
-      else if (event.button === "left" && (event.kind === "press" || held)) held = event;
-    }
-    // Deliver hover or blur itself, then ignore the stale drag tail until
-    // a fresh left press. A later resize must not cancel this hold again.
-    if (held && ((event.type === "focus" && !event.focused) ||
-        (event.type === "mouse" && event.kind === "move" && event.button === "none"))) {
-      held = undefined;
-      discardDrag = "cancelled";
-    }
-    if (event.type === "key" && event.code === "enter" && (stalePress || afterPaste.get(event)?.stale)) return;
+    if (!gestures.acceptsFrame(event, painted !== layout || reportLayout !== layout,
+        writingGrid || reportWrite !== writes, afterPaste.get(event))) return;
+    gestures.beforeDispatch(event);
     if (painted !== layout) {
       if (event.type === "paste") pasteUnits += event.text.length;
       if (queued.length >= 4096 || pasteUnits > 1048576)
@@ -392,12 +430,7 @@ export async function runSession(ui, wasm, {
     } else {
       if (!count) deadline = performance.now() + 8;
       sync(onEvent(event, controls));
-      if (event.type === "mouse" && inputStarts.get(event)?.stale) {
-        // An identical-looking editor can replace the original without a write.
-        held = undefined;
-        stalePress = true;
-        discardDrag = "unseen";
-      }
+      gestures.afterDispatch(event);
       spent = ++count >= 1024 || performance.now() >= deadline;
     }
     redraw();
@@ -405,7 +438,7 @@ export async function runSession(ui, wasm, {
   function publish(revision) {
     if (done || suspended || revision !== layout) return;
     if (wrongSize()) return resize();
-    if (!reads[0]?.offset) stalePress = false;
+    if (!reads[0]?.offset) gestures.ready();
     if (painted === layout) return;
     painted = revision;
     pump();
@@ -497,15 +530,13 @@ export async function runSession(ui, wasm, {
       stop();
       return;
     }
-    if (inputGate && !inputGate.accepts(event, focused)) return;
+    if (!gestures.acceptsInput(event, focused)) return;
     if (event.type === "focus") {
       focused = event.focused;
       if (focused) invalidate();
     }
-    const read = reads[0];
-    if (read?.paste && event.type === "key" && event.code === "enter" && !event.ctrl && !event.alt && !event.shift)
-      afterPaste.set(event, read.paste);
-    else if (read) read.paste = event.type === "paste" ? inputStarts.get(event) : undefined;
+    const paste = adjacentPaste(reads[0], event);
+    if (paste) afterPaste.set(event, paste);
     deliver(event, reportLayout, reportWrite);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
   let parser = createParser();
@@ -580,7 +611,7 @@ export async function runSession(ui, wasm, {
         reads.shift();
         lastChunk = performance.now();
         // Suppress Enter after a discarded click for the whole read.
-        if (!writingGrid && painted === layout) stalePress = false;
+        if (!writingGrid && painted === layout) gestures.ready();
         if (!reads.length && !done && !parser.pasting) {
           const last = chunk.at(-1);
           idle = last === 0x1b ? setTimeout(expireEscape, 35)
@@ -637,12 +668,10 @@ export async function runSession(ui, wasm, {
   async function switchJob() {
     clearWork();
     stdin.pause();
-    inputGate?.cancel();
-    cancelHold();
+    gestures.cancel(true);
     // No queued keys, stale release or split sequence crosses a shell turn.
     reads.length = queued.length = pasteUnits = 0;
-    expired = escapeDue = pollOnResume = paused = stalePress = false;
-    discardDrag = "cancelled";
+    expired = escapeDue = pollOnResume = paused = false;
     layout++;
     if (drawing) await drawing;
     if (done) return;

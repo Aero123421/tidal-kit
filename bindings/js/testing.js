@@ -1,9 +1,9 @@
 // A manually stepped Node host. No process state, TTY or timers.
 import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
-import { decoder } from "./app.js";
+import { adjacentPaste, decoder, terminalGestures } from "./app.js";
 import { codes, createDecoder, disposeScreen, drawFrame, rowLimit, syncResult, focusedInputGate,
-  inputSequence, inputStarts } from "./input.js";
+  inputSequence } from "./input.js";
 
 const token = Symbol();
 function heightWithin(height, maxRows) {
@@ -21,14 +21,12 @@ export class TestScreen {
   #stopped = false;
   #dirty = true;
   #focused = true;
-  #gate;
   #parser;
   // The decoder carries the frame at ESC through a partial mouse report.
   // A repaint with identical output and ownership keeps the report valid.
   #painted;
   #visible = 0;
-  #held;
-  #discard;
+  #gestures;
   #read;
   #time = 0;
   #running = () => !this.stopped;
@@ -64,7 +62,7 @@ export class TestScreen {
     if (t !== token) throw new TypeError("Use TestScreen.create()");
     this.#ui = ui;
     this.#app = app;
-    this.#gate = gate;
+    this.#gestures = terminalGestures(gate, event => this.#notify(event));
   }
   get stopped() { return this.#stopped || this.#closed; }
   get pending() { return !this.stopped && this.#dirty; }
@@ -90,10 +88,10 @@ export class TestScreen {
     const revision = this.#ui.sizeRevision;
     this.#ui.resize(width, heightWithin(height, this.#app.maxRows));
     if (this.#ui.sizeRevision === revision) return this.#invalidate();
-    this.#discard ??= "cancelled";
-    try { this.#cancelHold(); }
+    this.#busy = true;
+    try { this.#gestures.cancel(); }
     finally {
-      this.#gate?.cancel();
+      this.#busy = false;
       this.#invalidate();
     }
   }
@@ -108,73 +106,28 @@ export class TestScreen {
     try { this.#deliver(event); }
     finally { this.#busy = false; }
   }
-  #deliver(event) {
+  #deliver(event, layout, visible) {
+    if (this.stopped) return;
     if (this.#app.inlineRows && event.type === "mouse") return;
     if ((this.#app.quitOnCtrlC ?? true) && event.type === "key" && event.ctrl &&
         !event.alt && !event.shift && event.text === "c") return this.#controls.stop();
-    if (this.#gate && !this.#gate.accepts(event, this.#focused)) return;
-    if (this.#held && event.type === "mouse" && event.kind === "release" &&
-        (event.button === "left" || event.button === "none")) this.#held = undefined;
+    const paste = adjacentPaste(this.#read, event);
+    if (!this.#gestures.acceptsInput(event, this.#focused, !!this.#read)) return;
+    if (this.#read && !this.#gestures.acceptsFrame(event, layout === undefined || layout !== this.#ui.sizeRevision,
+        visible !== this.#visible, paste)) return;
+    this.#gestures.beforeDispatch(event);
     if (event.type === "focus") {
       if (!this.#read && event.focused !== this.#focused) this.#visible++;
       this.#focused = event.focused;
       if (event.focused) this.#invalidate();
-      else if (this.#held) {
-        this.#held = undefined;
-        this.#discard = "cancelled";
-      }
     }
+    this.#notify(event);
+    if (this.#read) this.#gestures.afterDispatch(event);
+  }
+  #notify(event) {
     this.#dirty = true;
     const { onEvent } = this.#app;
     sync(onEvent?.(event, this.#controls));
-  }
-  #cancelHold() {
-    const held = this.#held;
-    this.#held = undefined;
-    if (!held) return;
-    const event = { ...held, kind: "release", cancelled: true };
-    if (this.#read) this.#deliver(event);
-    else this.dispatch(event);
-  }
-  #decoded(event, layout, visible) {
-    if (this.stopped) return;
-    const read = this.#read, origin = inputStarts.get(event);
-    // Focus marks a paste stale during dispatch. Suppress only immediately
-    // adjacent plain Enter reports from this same terminal read.
-    if (event.type === "key" && event.code === "enter") {
-      if (read.stale || (read.paste?.stale && !event.ctrl && !event.alt && !event.shift)) return;
-    }
-    read.paste = event.type === "paste" ? origin : undefined;
-    if (event.type !== "mouse") return this.#deliver(event);
-    if (this.#app.inlineRows) return;
-
-    const left = event.button === "left";
-    const press = left && event.kind === "press";
-    const release = event.kind === "release" && (left || event.button === "none");
-    const stale = layout === undefined || layout !== this.#ui.sizeRevision;
-    if (press) {
-      read.stale = stale || visible !== this.#visible;
-      this.#discard = read.stale ? "unseen" : undefined;
-      if (read.stale) this.#cancelHold();
-    }
-    if (release && this.#discard === "unseen") {
-      read.stale = true;
-      this.#discard = "cancelled";
-      return;
-    }
-    if (stale || (this.#discard && (left || (release && !this.#gate)))) return;
-    if (this.#held && event.kind === "move" && event.button === "none") {
-      this.#held = undefined;
-      this.#discard = "cancelled";
-    }
-    if (left && !release && (press || this.#held) && (!this.#gate || this.#focused)) this.#held = { ...event };
-    this.#deliver(event);
-    // The same cells can now belong to another editor or dialog.
-    if (origin?.stale) {
-      this.#held = undefined;
-      read.stale = true;
-      this.#discard = "unseen";
-    }
   }
   feed(bytes) {
     this.#check();
@@ -188,11 +141,12 @@ export class TestScreen {
   #decode(bytes) {
     this.#busy = true;
     try {
-      this.#parser ??= this.#ui[createDecoder](decoder, this.#decoded.bind(this), this.#app.maxPasteBytes);
+      this.#parser ??= this.#ui[createDecoder](decoder, this.#deliver.bind(this), this.#app.maxPasteBytes);
       this.#read = { layout: this.#painted, visible: this.#visible, received: inputSequence() };
       if (bytes) this.#parser.feedPart(bytes, 0, () => this.stopped, this.#read);
       else this.#parser.timeout();
     } finally {
+      if (this.#painted === this.#ui.sizeRevision) this.#gestures.ready();
       this.#read = undefined;
       this.#busy = false;
     }
@@ -226,6 +180,7 @@ export class TestScreen {
       const text = ui.snapshot();
       let imageBytes = 0;
       if (!this.stopped) await overlay?.present(async bytes => { imageBytes += bytes.byteLength; });
+      this.#gestures.ready();
       this.#painted = ui.sizeRevision;
       if (ansi.length) this.#visible++;
       this.#time = time;

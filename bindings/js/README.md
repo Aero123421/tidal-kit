@@ -166,7 +166,7 @@ screen.feed(Uint8Array.of(27));
 screen.timeout(); // Resolve a lone Escape without advancing frame time.
 ```
 
-No timer runs. Render again after resizing before clicking. Inline prompts ignore mouse input. Bracketed paste uses `maxPasteBytes` (default 65,536, range 0–1,048,576). Direct `paste(text, truncated)` supplies its own truncation flag.
+No timer runs. Render again after resizing before clicking. A discarded left press blocks Enter until that render. Its late release also blocks Enter in the same read. Inline prompts ignore mouse input. Bracketed paste uses `maxPasteBytes` (default 65,536, range 0–1,048,576). Direct `paste(text, truncated)` supplies its own truncation flag.
 
 ## Show progress without reading stdin
 
