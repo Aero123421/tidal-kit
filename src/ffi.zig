@@ -1157,6 +1157,7 @@ comptime {
     _ = @import("interaction_ffi.zig");
     _ = @import("motion_ffi.zig");
     _ = @import("grid_ffi.zig");
+    _ = @import("diff_ffi.zig");
     _ = @import("textarea_ffi.zig");
     _ = @import("picker_ffi.zig");
     _ = @import("document_ffi.zig");

@@ -1241,6 +1241,69 @@ uint32_t tidal_picker_set_checked(tidal_picker *picker, uint32_t index, uint32_t
 uint32_t tidal_picker_set_review_enabled(tidal_picker *picker, uint32_t enabled);
 uint32_t tidal_picker_reviewing(const tidal_picker *picker);
 
+/* Read-only unified text patch. create copies the UTF-8 bytes and returns
+ * NULL for invalid input, allocation failure, more than 8 MiB, 100000 rows
+ * or 10000 hunks. An empty patch is valid. Destroy once on the owning thread.
+ * set_split accepts 0 (unified, default) or 1 (request paired lines).
+ * Split falls back to unified below 72 columns. Read split after drawing.
+ * selected is the original unified row index + 1, hunk is the hunk index
+ * + 1. Zero means no selection. rows includes headers and notes. offset
+ * counts display columns. Counters are native endian. Events use the same
+ * six little-endian input words as picker_event. event returns 1 when a
+ * redraw is needed, 0 when unchanged or UINT32_MAX for an invalid call.
+ * set_split, draw and get_info return 1 on success, 0 on failure. */
+typedef struct tidal_diff tidal_diff;
+typedef struct tidal_diff_info {
+    uint32_t files, hunks, additions, deletions, rows, selected, hunk, split, offset;
+} tidal_diff_info;
+enum tidal_diff_kind {
+    TIDAL_DIFF_HEADER = 1, TIDAL_DIFF_CONTEXT = 2, TIDAL_DIFF_ADDED = 3,
+    TIDAL_DIFF_REMOVED = 4, TIDAL_DIFF_NOTE = 5
+};
+typedef struct tidal_diff_row {
+    const uint8_t *text, *path;
+    uint32_t text_len, path_len, kind, hunk, old_line, new_line;
+} tidal_diff_row;
+tidal_diff *tidal_diff_create(const uint8_t *patch, uint32_t length);
+void tidal_diff_destroy(tidal_diff *diff);
+uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
+/* Pass a one-based unified row, as returned by info.selected. A valid
+ * selection resets the horizontal offset and highlight and returns 1.
+ * Zero or an out-of-range row returns 0 without changing the view. */
+uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
+/* Use absolute zero-based grid coordinates after either draw call. Returns
+ * 1 for a row or Dusk overview hit (redraw), 0 before drawing or on a miss.
+ * Clicks follow the last painted layout, even after a search. In a split
+ * pair the right pane selects the addition. The divider and missing sides
+ * are inert. A failed draw, grid size change or destruction retires hits. */
+uint32_t tidal_diff_select_at(tidal_diff *diff, uint32_t x, uint32_t y);
+/* Borrow a UTF-8 literal for this call. Search context and changed lines
+ * after (backwards=0) or before (1) the selection, wrapping once, with
+ * Unicode simple case folding. Returns 1 to select and highlight a hit,
+ * 0 for a miss (including empty input), UINT32_MAX for an invalid call.
+ * A miss and clear_match remove the highlight without moving. Redraw
+ * after either result. Invalid calls leave the view unchanged. */
+uint32_t tidal_diff_find(tidal_diff *diff, const uint8_t *query, uint32_t length,
+                         uint32_t backwards);
+void tidal_diff_clear_match(tidal_diff *diff);
+uint32_t tidal_diff_event(tidal_diff *diff, const uint32_t words[6]);
+uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area,
+                         const tidal_theme *theme);
+/* Paint syntax colors, inline changes and a hunk overview without changing
+ * the requested layout. Returns 1 on success, 0 on invalid arguments or
+ * failure to allocate the alignment index. */
+uint32_t tidal_diff_draw_dusk(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area);
+uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
+/* Read a one-based unified row (such as info.selected) without moving.
+ * Returns 1 on success or 0 for invalid arguments without writing to out.
+ * hunk and line numbers are one-based. An absent line is 0. kind is a
+ * tidal_diff_kind. Both UTF-8 slices are borrowed until tidal_diff_destroy.
+ * Use byte lengths, not strlen. Either slice may contain controls or NUL.
+ * Text omits line endings and the source marker, preserving @@ and backslash
+ * prefixes on headers and notes. Path is the patch label, not a trusted
+ * filesystem path. Neither slice is escaped for terminal output. */
+uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_diff_row *out);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
@@ -1449,69 +1512,6 @@ uint32_t tidal_palette_query(const tidal_palette *palette, uint8_t *out, uint32_
 uint32_t tidal_palette_event(tidal_palette *palette, const uint32_t words[6]);
 uint32_t tidal_palette_draw(tidal_palette *palette, tidal_ctx *ctx, const tidal_rect *area,
                             const tidal_theme *theme);
-
-/* Read-only unified text patch. create copies the UTF-8 bytes and returns
- * NULL for invalid input, allocation failure, more than 8 MiB, 100000 rows
- * or 10000 hunks. An empty patch is valid. Destroy once on the owning thread.
- * set_split accepts 0 (unified, default) or 1 (request paired lines).
- * Split falls back to unified below 72 columns. Read split after drawing.
- * selected is the original unified row index + 1, hunk is the hunk index
- * + 1. Zero means no selection. rows includes headers and notes. offset
- * counts display columns. Counters are native endian. Events use the same
- * six little-endian input words as picker_event. event returns 1 when a
- * redraw is needed, 0 when unchanged or UINT32_MAX for an invalid call.
- * set_split, draw and get_info return 1 on success, 0 on failure. */
-typedef struct tidal_diff tidal_diff;
-typedef struct tidal_diff_info {
-    uint32_t files, hunks, additions, deletions, rows, selected, hunk, split, offset;
-} tidal_diff_info;
-enum tidal_diff_kind {
-    TIDAL_DIFF_HEADER = 1, TIDAL_DIFF_CONTEXT = 2, TIDAL_DIFF_ADDED = 3,
-    TIDAL_DIFF_REMOVED = 4, TIDAL_DIFF_NOTE = 5
-};
-typedef struct tidal_diff_row {
-    const uint8_t *text, *path;
-    uint32_t text_len, path_len, kind, hunk, old_line, new_line;
-} tidal_diff_row;
-tidal_diff *tidal_diff_create(const uint8_t *patch, uint32_t length);
-void tidal_diff_destroy(tidal_diff *diff);
-uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
-/* Pass a one-based unified row, as returned by info.selected. A valid
- * selection resets the horizontal offset and highlight and returns 1.
- * Zero or an out-of-range row returns 0 without changing the view. */
-uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
-/* Use absolute zero-based grid coordinates after either draw call. Returns
- * 1 for a row or Dusk overview hit (redraw), 0 before drawing or on a miss.
- * Clicks follow the last painted layout, even after a search. In a split
- * pair the right pane selects the addition. The divider and missing sides
- * are inert. A failed draw, grid size change or destruction retires hits. */
-uint32_t tidal_diff_select_at(tidal_diff *diff, uint32_t x, uint32_t y);
-/* Borrow a UTF-8 literal for this call. Search context and changed lines
- * after (backwards=0) or before (1) the selection, wrapping once, with
- * Unicode simple case folding. Returns 1 to select and highlight a hit,
- * 0 for a miss (including empty input), UINT32_MAX for an invalid call.
- * A miss and clear_match remove the highlight without moving. Redraw
- * after either result. Invalid calls leave the view unchanged. */
-uint32_t tidal_diff_find(tidal_diff *diff, const uint8_t *query, uint32_t length,
-                         uint32_t backwards);
-void tidal_diff_clear_match(tidal_diff *diff);
-uint32_t tidal_diff_event(tidal_diff *diff, const uint32_t words[6]);
-uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area,
-                         const tidal_theme *theme);
-/* Paint syntax colors, inline changes and a hunk overview without changing
- * the requested layout. Returns 1 on success, 0 on invalid arguments or
- * failure to allocate the alignment index. */
-uint32_t tidal_diff_draw_dusk(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area);
-uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
-/* Read a one-based unified row (such as info.selected) without moving.
- * Returns 1 on success or 0 for invalid arguments without writing to out.
- * hunk and line numbers are one-based. An absent line is 0. kind is a
- * tidal_diff_kind. Both UTF-8 slices are borrowed until tidal_diff_destroy.
- * Use byte lengths, not strlen. Either slice may contain controls or NUL.
- * Text omits line endings and the source marker, preserving @@ and backslash
- * prefixes on headers and notes. Path is the patch label, not a trusted
- * filesystem path. Neither slice is escaped for terminal output. */
-uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_diff_row *out);
 
 /* Single-line UTF-8 with atomic paste and pointer selection. Owns a copy,
  * with max_bytes in 1..65536. Rejects terminal controls including Tab and
