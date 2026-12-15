@@ -228,10 +228,11 @@ def c_design_docs(work, prefix):
 
 
 def native_docs(work, prefix):
-    c_design_docs(work, prefix)
-    (c,) = blocks("docs/TERMINAL.md", "c")
+    # Go inspects every C source in its package directory during go test.
     directory = work / "c"
     directory.mkdir()
+    c_design_docs(directory, prefix)
+    (c,) = blocks("docs/TERMINAL.md", "c")
     (directory / "terminal.c").write_text(c, encoding="utf-8")
     command(directory, ["cc", "-Wall", "-Werror", "-std=c11", "-I", prefix / "include",
                    "-fsyntax-only", "terminal.c"])
