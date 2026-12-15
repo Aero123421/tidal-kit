@@ -36,6 +36,18 @@ function colorMode(mode) {
   return value;
 }
 
+function ansiColors(colors) {
+  const mode = ["all", "foreground", "plain"].indexOf(colors);
+  if (mode < 0) throw new RangeError("Expected all, foreground or plain");
+  return mode;
+}
+
+function ansiOptions(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options))
+    throw new TypeError("Expected ANSI line options");
+  return options;
+}
+
 function imageBounds(bounds = {}) {
   if (!bounds || typeof bounds !== "object" || Array.isArray(bounds))
     throw new TypeError("Expected image bounds");
@@ -200,6 +212,21 @@ export class Tidal {
     return value.length;
   }
 
+  get supportsIndexedAnsiLine() {
+    const w = this.#wasm;
+    return !!(w?.tidal_ansi_index_create && w.tidal_ansi_index_destroy && w.tidal_ansi_index_width &&
+      w.tidal_ansi_index_find && w.tidal_ansi_index_draw);
+  }
+
+  indexAnsiLine(value, options = {}) {
+    const { tabStop = 4 } = ansiOptions(options);
+    this.#open();
+    if (!this.supportsIndexedAnsiLine) throw new Error("indexAnsiLine requires a matching tidal.wasm");
+    uint(tabStop, "tabStop", 255);
+    const length = this.#ansiBytes(value);
+    return new IndexedAnsiLine(key, this.#controlOwner("IndexedAnsiLine"), this.#scratch, length, tabStop);
+  }
+
   ansiWidth(value, { tabStop = 4 } = {}) {
     this.#open();
     if (!this.#wasm.tidal_ansi_width) throw new Error("ansiWidth requires a matching tidal.wasm");
@@ -213,8 +240,7 @@ export class Tidal {
     scroll = 0, tabStop = 4, colors = "all" } = {}) {
     this.#open();
     if (!this.#wasm.tidal_ansi_line) throw new Error("ansiLine requires a matching tidal.wasm");
-    const mode = ["all", "foreground", "plain"].indexOf(colors);
-    if (mode < 0) throw new RangeError("Expected all, foreground or plain");
+    const mode = ansiColors(colors);
     const length = this.#ansiBytes(value);
     const width = this.#wasm.tidal_ansi_line(this.#ptr, uint(x, "x"), uint(y, "y"),
       uint(maxWidth, "maxWidth"), this.#scratch, length, rgb(fg), rgb(bg), flags(attrs),
@@ -434,6 +460,7 @@ export class Tidal {
       wasm: this.#wasm, ctx: this.#ptr, owned: this.#owned, eventWords, syncResult,
       inputSequence, inputStarts,
       revision: () => this.#revision,
+      coverEditor: (x, y, width, height) => this.#coverEditor(x, y, width, height),
       words: values => {
         this.#open();
         const ptr = this.#words(values.length);
@@ -1370,6 +1397,8 @@ export class Region {
     return this.#ui.wrappedText(value, { ...options, ...cellRect(this, options) });
   }
   find(label, query) { return this.#ui.find(label, query); }
+  get supportsIndexedAnsiLine() { return this.#ui.supportsIndexedAnsiLine; }
+  indexAnsiLine(value, options) { return this.#ui.indexAnsiLine(value, options); }
   ansiWidth(value, options) { return this.#ui.ansiWidth(value, options); }
   ansiLine(x, y, value, { maxWidth = this.width, ...options } = {}) {
     const r = cellRect(this, { x, y, width: maxWidth, height: 1 });
@@ -1475,11 +1504,88 @@ function writeSearch(bytes, at, value, limit) {
 function searchHit(w, bytes, scratch, label, length, query) {
   const n = writeSearch(bytes, scratch, query, searchSize(query, QUERY_BYTES));
   const out = scratch + QUERY_BYTES;
-  const result = w.tidal_find(label, length, scratch, n, out);
+  return readHit(w, out, w.tidal_find(label, length, scratch, n, out));
+}
+
+function readHit(w, out, result) {
   if (result === -1) throw new RangeError("Invalid UTF-8 query");
   if (!result) return null;
-  const hit = new DataView(bytes.buffer, out, 8);
+  const hit = new DataView(w.memory.buffer, out, 8);
   return { start: hit.getUint32(0, true), end: hit.getUint32(4, true) };
+}
+
+// The immutable line and its checkpoints stay in the screen's Wasm instance.
+// Public positions are terminal columns, including tabs and wide glyphs.
+export class IndexedAnsiLine {
+  #owner;
+  #ptr;
+  #width;
+
+  constructor(token, owner, input, length, tabStop) {
+    if (token !== key) throw new TypeError("Use ui.indexAnsiLine(value)");
+    const { wasm } = owner;
+    this.#ptr = wasm.tidal_ansi_index_create(input, length, tabStop) >>> 0;
+    if (!this.#ptr) throw new Error("Cannot create indexed ANSI line");
+    this.#width = wasm.tidal_ansi_index_width(this.#ptr);
+    if (this.#width === -1) {
+      wasm.tidal_ansi_index_destroy(this.#ptr);
+      throw new Error("Cannot measure indexed ANSI line");
+    }
+    this.#owner = owner;
+    owner.owned.add(this.#release);
+  }
+
+  #release = () => {
+    if (!this.#owner) return;
+    this.#owner.owned.delete(this.#release);
+    this.#owner.wasm.tidal_ansi_index_destroy(this.#ptr);
+    this.#owner = undefined;
+    this.#ptr = 0;
+  };
+  destroy() { this.#release(); }
+  #open() {
+    if (!this.#owner) throw new Error("IndexedAnsiLine is closed");
+    return this.#owner;
+  }
+
+  get width() { this.#open(); return this.#width; }
+
+  find(query) {
+    const { wasm, scratch } = this.#open();
+    const limit = searchSize(query, QUERY_BYTES);
+    const ptr = scratch(SEARCH_HEADER / 4);
+    const n = writeSearch(new Uint8Array(wasm.memory.buffer), ptr, query, limit);
+    const out = ptr + QUERY_BYTES;
+    this.#open();
+    return readHit(wasm, out, wasm.tidal_ansi_index_find(this.#ptr, ptr, n, out));
+  }
+
+  draw(area, options = {}) {
+    const { x, y, width, height, maxWidth, style, fg = style?.fg ?? FG,
+      bg = style?.bg ?? BG, attrs = style?.attrs ?? 0, scroll = 0, colors = "all",
+      ellipsis = false, highlight, tabStop } = ansiOptions(options);
+    if (tabStop !== undefined) throw new TypeError("Set tabStop when indexing the ANSI line");
+    if (typeof ellipsis !== "boolean") throw new TypeError("Expected boolean ellipsis");
+    const mode = ansiColors(colors);
+    rgb(fg); rgb(bg); flags(attrs);
+    uint(scroll, "scroll", 0xffffffff);
+    let mark;
+    if (highlight != null) {
+      const { start, end, fg: ink = bg, bg: paper = fg, attrs: bits = 0 } = highlight;
+      mark = [uint(start, "start", this.#width), uint(end, "end", this.#width), rgb(ink), rgb(paper), flags(bits)];
+      if (start > end) throw new RangeError("Invalid ANSI highlight range");
+    }
+    const owner = this.#open();
+    const r = owner.bounds(area, { x, y, width, height });
+    const cells = Math.min(r.height ? r.width : 0, maxWidth === undefined ? r.width : uint(maxWidth, "maxWidth"));
+    this.#open();
+    const ptr = mark ? owner.words(mark) : 0;
+    const n = owner.wasm.tidal_ansi_index_draw(owner.ctx, this.#ptr, r.x, r.y, cells,
+      fg, bg, attrs, scroll, mode, Number(ellipsis), ptr);
+    if (n === -1) throw new RangeError("Invalid indexed ANSI line draw");
+    owner.coverEditor(r.x, r.y, n, 1);
+    return n;
+  }
 }
 
 const docOps = ["create", "destroy", "data", "rows", "reflow", "row", "locate", "hit",

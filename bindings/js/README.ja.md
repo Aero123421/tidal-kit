@@ -975,6 +975,28 @@ pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
 
 `scroll` と `maxWidth` はセル単位です。全角文字が端で半分だけ見えるときは、同じ書式の空白を描きます。書式を変更できるのは SGR だけです。リンク先の URI やクリップボード操作など、他の端末命令は読み飛ばします。色や装飾で文字を隠すことはできるため、信頼できないログには `colors: "plain"` を指定し、アプリ側で `fg`、`bg`、`attrs` を決めてください。`"foreground"` は背景色と反転属性を保ち、既定の `"all"` は色と属性の変更を許可します。通常の `ui.text` は SGR を解釈しません。
 
+#### 長いログ行を横スクロールして検索する
+
+同じ行を繰り返し横スクロールする場合は、`ui.indexAnsiLine` で一度だけ索引を作り、フレームをまたいで使います。最初の LF までの内容がコピーされ、タブ幅が決まります。次の例では、行の先頭を表示し、次の段に検索結果の周辺を表示します。
+
+```js
+const entry = ui.indexAnsiLine("deploy\tregion=東\x1b[1m京\x1b[0m done", { tabStop: 8 });
+try {
+  const preview = ui.region({ width: 14, height: 2 });
+  const hit = entry.find("東京");
+  entry.draw(preview, { ellipsis: true, colors: "plain" });
+  if (hit) entry.draw(preview, {
+    y: 1, scroll: Math.max(0, hit.start - 2), highlight: hit, colors: "plain",
+  });
+} finally {
+  entry.destroy();
+}
+```
+
+`entry.width` と `find` が返す範囲は、スクロール前の表示列で数えます。終端の列は含みません。検索では装飾や非表示の制御命令を読み飛ばし、展開したタブを空白として扱います。大文字と小文字の照合には Unicode の単純ケースフォールディングを使います。検索語は UTF-8 で 512 バイトまでです。空の検索語や一致しない場合は `null` が返ります。
+
+一致範囲をそのまま `highlight` に渡すと、基本の文字色と背景色を入れ替えて属性を解除します。範囲に `fg`、`bg`、`attrs` を追加して変更できます。`ellipsis: true` では右に続きがあるときに末尾のセルに … を描きます。描画先は作成元の画面とその領域です。画面を破棄すると索引も解放されます。旧版の Wasm を使う場合は `ui.supportsIndexedAnsiLine` で対応を確認してください。単発の描画には `ansiLine` を使えます。
+
 ### セルと入力位置を確認する
 
 `ui.graphemes("क्षि👩‍💻\r\n")` は Unicode 17 の拡張書記素クラスタ（UAX #29）に分割し、`["क्षि", "👩‍💻", "\r\n"]` を返します。画面でも領域でも先頭の U+FEFF を含め、元の文字列を保持します。単独の UTF-16 サロゲートや UTF-8 で 1 MiB を超える入力では `RangeError` になります。1 クラスタが複数の表示文字になることもあります。セル数の計算には `ui.measure` を使います。

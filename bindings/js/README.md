@@ -978,6 +978,28 @@ pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
 
 `scroll` and `maxWidth` count cells. A partly clipped wide glyph becomes a styled space. Only SGR can change styling. Other terminal commands, including link destinations and clipboard commands, are skipped. Styles can still disguise text. Use `colors: "plain"` with trusted `fg`, `bg` and `attrs` for untrusted logs. `"foreground"` protects the background and reverse attribute. The default `"all"` accepts colors and attributes. Ordinary `ui.text` never interprets SGR.
 
+#### Pan and search a long log line
+
+When a user scrolls the same line repeatedly, call `ui.indexAnsiLine` once and keep the result across frames. The index copies the line up to the first LF and fixes the tab spacing. This example draws the start of a line, then shows a search hit on the next row.
+
+```js
+const entry = ui.indexAnsiLine("deploy\tregion=東\x1b[1m京\x1b[0m done", { tabStop: 8 });
+try {
+  const preview = ui.region({ width: 14, height: 2 });
+  const hit = entry.find("東京");
+  entry.draw(preview, { ellipsis: true, colors: "plain" });
+  if (hit) entry.draw(preview, {
+    y: 1, scroll: Math.max(0, hit.start - 2), highlight: hit, colors: "plain",
+  });
+} finally {
+  entry.destroy();
+}
+```
+
+`entry.width` and the range returned by `find` count terminal cells before scrolling. The end is exclusive. A search ignores styling and hidden commands, treats expanded tabs as spaces and uses Unicode simple case folding. Pass a UTF-8 query of at most 512 bytes. Empty queries and misses return `null`.
+
+`highlight` accepts the range directly. By default it swaps the base foreground and background and clears attributes. Supply `fg`, `bg` or `attrs` on the range to customize it. `ellipsis: true` puts … in the last cell when more text follows. Use the original screen or any region of it. Destroying the screen releases its indexes. On older Wasm check `ui.supportsIndexedAnsiLine` and use `ansiLine` for one-off draws.
+
 ### Inspect cells and position the caret
 
 Use `ui.graphemes("क्षि👩‍💻\r\n")` to split text into editing units. It returns `["क्षि", "👩‍💻", "\r\n"]` using Unicode 17 extended grapheme clusters (UAX #29). Screens and regions preserve the original text, including a leading U+FEFF. Lone UTF-16 surrogates and inputs over 1 MiB of UTF-8 raise `RangeError`. A cluster may span multiple display glyphs. Use `ui.measure` for cell widths.

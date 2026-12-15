@@ -37,6 +37,29 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+/** Zero-based terminal columns before scrolling. The end is exclusive. */
+export interface AnsiColumns { start: number; end: number }
+export interface IndexedAnsiLineDrawOptions extends Bounds, Omit<AnsiLineOptions, "tabStop"> {
+  /** Base style inherited by view(line). Explicit fg, bg and attrs take priority. */
+  style?: Style;
+  /** Replace the final cell with … when text extends beyond the right edge. */
+  ellipsis?: boolean;
+  /** Defaults to swapped base foreground and background with no attributes. */
+  highlight?: (AnsiColumns & Style) | null;
+}
+/** A snapshot owned by its original screen. Tab spacing is fixed at creation. */
+export declare class IndexedAnsiLine {
+  private constructor();
+  /** Full width in terminal cells up to the first LF. */
+  readonly width: number;
+  /** First visible literal match, using Unicode simple case folding. The query
+   * must be valid UTF-8, at most 512 bytes. Empty queries and misses return null. */
+  find(query: string | Uint8Array): AnsiColumns | null;
+  /** Draw at most one row, clipped to the bounds and maxWidth. Returns cells painted. */
+  draw(area: Tidal | Region, options?: IndexedAnsiLineDrawOptions): number;
+  /** Idempotent. Destroying the screen also releases the line. */
+  destroy(): void;
+}
 export type FormStatus = "normal" | "pending" | "valid" | "invalid";
 export interface FormOptions {
   message?: string;
@@ -787,6 +810,9 @@ export declare class Tidal {
   ink(bg: Color, dark?: Color, light?: Color, mode?: Mode): Color;
   /** First Unicode simple case-insensitive hit, without normalization. */
   find(label: string | Uint8Array, query: string | Uint8Array): MatchRange | null;
+  readonly supportsIndexedAnsiLine: boolean;
+  /** Index a copy of one line for repeated draws. The entire input is limited to 1 MiB. */
+  indexAnsiLine(value: string | Uint8Array, options?: Pick<AnsiLineOptions, "tabStop">): IndexedAnsiLine;
   /** Width up to the first LF, with SGR skipped and tabs expanded. */
   ansiWidth(value: string | Uint8Array, options?: Pick<AnsiLineOptions, "tabStop">): number;
   /** Draw one line with SGR styling. Other terminal commands are skipped.
@@ -904,7 +930,7 @@ export interface Region extends Pick<Tidal,
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
-  "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
+  "supportsIndexedAnsiLine" | "indexAnsiLine" | "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
 
 export interface SeriesPoint {

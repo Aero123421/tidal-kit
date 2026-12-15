@@ -199,3 +199,23 @@ nameField.draw(target, optionalStyle);
 nameField.draw(textSurface, styled);
 // @ts-expect-error The options might contain a system.
 nameField.draw(textSurface, optionalStyle);
+
+import type { AnsiColumns, IndexedAnsiLine, IndexedAnsiLineDrawOptions } from "tidal-kit";
+const logPane = ui.region({ y: 1, height: 1 });
+if (logPane.supportsIndexedAnsiLine) {
+  const log: IndexedAnsiLine = logPane.indexAnsiLine("\x1b[1m東京", { tabStop: 8 });
+  const hit: AnsiColumns | null = log.find(Uint8Array.of(97));
+  const paint: IndexedAnsiLineDrawOptions = { scroll: 1, colors: "plain", highlight: hit, ellipsis: true };
+  const columns: number = log.draw(ui, paint);
+  log.draw(logPane, { highlight: hit && { ...hit, attrs: 1 } });
+  view(log, { width: 10 });
+  // @ts-expect-error Tab spacing belongs to the index.
+  log.draw(ui, { tabStop: 4 });
+  // @ts-expect-error A highlight needs both bounds.
+  log.draw(ui, { highlight: { start: 2 } });
+  // @ts-expect-error Ellipsis is a boolean.
+  log.draw(ui, { ellipsis: 1 });
+  // @ts-expect-error An index is immutable.
+  log.width = 5;
+  log.destroy();
+}
