@@ -133,6 +133,78 @@ class StageTest(unittest.TestCase):
             self.assertFalse(app.confirmed)
         self.assertEqual(before, self.state())
 
+    def test_pan_both_replacements_before_staging(self):
+        self.addCleanup(setattr, sys, "path", sys.path.copy())
+        sys.path.insert(0, str(APP.parent))
+        import git_review_stage as stage
+
+        edits = [("en.json", "Your next appointment", "Next visit"),
+                 ("ja.json", "次回のご予約日時", "次回の予約")]
+
+        def calendar(heading):
+            return ('{\n  "calendar": {\n    "title": "Visits",\n'
+                    f'    "heading": "{heading}",\n'
+                    '    "format": "HH:mm"\n  }\n}\n').encode()
+
+        for name, old, new in edits:
+            self.write(name, calendar(old))
+            self.git("add", name)
+            self.write(name, calendar(new))
+        before = self.state()
+        with ExitStack() as stack, stage.Tidal(36, 9) as ui:
+            changes = stage.Changes(stage.snapshot(self.repo, [name for name, _, _ in edits]))
+            app = stage.Review(changes, stack)
+            app.draw(ui)
+
+            def press(key):
+                app.event(stage.KeyEvent("char", key) if len(key) == 1 else stage.KeyEvent(key))
+                if app.proposal:
+                    app.event(stage.KeyEvent("char", "Y"))  # No confirmation before repaint.
+                    self.assertFalse(app.confirmed)
+                app.draw(ui)
+
+            for key in (" ", "n", " ", "enter"):
+                press(key)
+            patch = app.proposal
+            for hunk, (_, old, new) in enumerate(edits):
+                if hunk:
+                    press("n")
+                selected = app.view.info.selected
+                start = ui.snapshot()
+                detail, footer = start.splitlines()[-2:]
+                for hint in ("Esc Back", "Y Stage", "←→ Pan", "q Quit"):
+                    self.assertIn(hint, footer)
+                for hint in ("2 files", "n/p Hunk", "Worktree unchanged"):
+                    self.assertIn(hint, detail)
+                self.assertIn(new, start)
+                self.assertNotIn(old, start)
+                self.assertIn("…", start)
+                steps = 2 if hunk == 0 else 1
+                for _ in range(steps):
+                    press("right")
+                self.assertIn(old + '",', ui.snapshot())
+                self.assertIn("←→ Pan", ui.snapshot().splitlines()[-1])
+                self.assertTrue(all(ui.measure(line) == 36 for line in ui.snapshot().splitlines()))
+                for _ in range(steps):
+                    press("left")
+                self.assertEqual(start, ui.snapshot())
+                self.assertEqual((app.view.info.hunk, app.view.info.selected), (hunk, selected))
+            for width, height in ((36, 8), (40, 9), (46, 9), (82, 13)):
+                ui.resize(width, height)
+                app.draw(ui)
+                footer = ui.snapshot().splitlines()[-1]
+                self.assertIn("←→ Pan", footer)
+                self.assertIn("n/p", footer)
+                self.assertEqual(app.view.info.selected, selected)
+            self.assertTrue(app.view.info.split)
+            self.assertIn("次回のご予約日時", ui.snapshot())
+            self.assertEqual(ui.snapshot().count("n/p Hunk"), 1)
+            self.assertIn("n/p Hunk", ui.snapshot().splitlines()[-1])
+            self.assertEqual(app.marked, {0, 1})
+            self.assertEqual(app.proposal, patch)
+            self.assertFalse(app.confirmed)
+        self.assertEqual(before, self.state())
+
     def test_layout_action_matches_the_first_redraw_after_resize(self):
         self.addCleanup(setattr, sys, "path", sys.path.copy())
         sys.path.insert(0, str(APP.parent))

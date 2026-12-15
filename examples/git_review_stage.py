@@ -159,7 +159,7 @@ class Review:
             title = "Stage in index?"
             status = quantity(info.hunks, "hunk")
             files = quantity(info.files, "file")
-            detail = files + "   Worktree unchanged"
+            detail = files
             if h == 8 and len(title + status + files) + 6 <= w:
                 status = files + "  " + status
                 detail = ""
@@ -203,14 +203,16 @@ class Review:
         ui.fill(0, 0, w, 1, bg=theme.selected)
         ui.text(1, 0, title, fg=theme.accent, bg=theme.selected)
         ui.text(w - len(status) - 1, 0, status, fg=theme.fg, bg=theme.selected)
-        if detail:
-            ui.text(1, h - 2, detail, fg=theme.accent if self.proposal or marked else theme.muted, bg=theme.bg)
         if w >= 72:
             # The draw above resolves the effective layout at this width.
             actions.append(Shortcut("split", KeyEvent("char", "s"), "Unified" if self.view.info.split else "Split"))
+        hunk_slot = len(actions)
         if info.hunks > 1:
-            actions.append(Shortcut(caption="n/p", label="Hunk", priority=5))
-        actions.extend([Shortcut(caption="↑↓", label="Move"), Shortcut(caption="←→", label="Pan"),
+            actions.append(Shortcut(caption="n/p", label="Hunk", priority=5,
+                                    compact="" if self.proposal and not detail else None))
+        # Keep panning discoverable before Y, even when only one side is clipped.
+        actions.extend([Shortcut(caption="↑↓", label="Move"),
+                        Shortcut(caption="←→", label="Pan", priority=6 if self.proposal else 0),
                         Shortcut("quit", KeyEvent("char", "q"), "Quit", priority=9)])
         if self.shortcuts is None or self.shortcuts.entries != tuple(actions):
             self.pressed = None
@@ -218,6 +220,15 @@ class Review:
         self.bottom = h - 1
         options = HintBarOptions(theme=theme, primary=0, trailing=len(actions) - 1)
         self.bar = self.shortcuts.draw(ui, 0, self.bottom, w, 1, options)
+        if detail:
+            if self.proposal:
+                if info.hunks > 1 and not self.bar.slots[hunk_slot].bounds.width:
+                    detail += " n/p Hunk"
+                note = "Worktree unchanged"
+                gap = w - 1 - len(detail) - len(note)
+                if gap > 0:
+                    detail += " " * min(gap, 3) + note
+            ui.text(1, h - 2, detail, fg=theme.accent if self.proposal or marked else theme.muted, bg=theme.bg)
 
     def event(self, event):
         pressed, self.pressed = self.pressed, None
