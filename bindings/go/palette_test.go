@@ -120,3 +120,30 @@ func TestPaletteValidation(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestPaletteResizeBeforeRepaint(t *testing.T) {
+	p, err := NewCommandPalette([]PaletteCommand{{Title: "Open"}, {Title: "Close"}})
+	check(t, err)
+	defer p.Close()
+	a := &paletteApp{palette: p}
+	s, err := NewTestScreen(a, 30, 6, Options{})
+	check(t, err)
+	defer s.Close()
+	_, _, err = s.Step(0)
+	check(t, err)
+	check(t, s.Resize(10, 1))
+	check(t, s.Resize(30, 6))
+	// Both events arrive before the new grid has been painted.
+	check(t, s.Feed([]byte("\x1b[<0;3;3M\r")))
+	i, ok, err := p.Selected()
+	check(t, err)
+	if s.Finished() || a.last.Kind != CommandIgnored || !ok || i != 0 {
+		t.Fatalf("stale choice: preview %d, result %+v, err %v", i, a.last, a.err)
+	}
+	_, _, err = s.Step(0)
+	check(t, err)
+	check(t, s.Feed([]byte("\x1b[<0;3;3M\r")))
+	if !s.Finished() || a.last != (CommandResult{CommandChosen, 1}) {
+		t.Fatal(a.last, a.err)
+	}
+}

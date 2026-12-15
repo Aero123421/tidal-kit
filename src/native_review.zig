@@ -58,10 +58,17 @@ const OwnedPalette = struct {
     arena: std.heap.ArenaAllocator,
     palette: Palette,
     scratch: [2048]u8,
+    surface: @import("ffi.zig").SurfaceRef,
+
+    fn invalidateView(self: *OwnedPalette) void {
+        self.palette.picker.invalidateView();
+        self.surface.bind(null);
+    }
 
     fn init(backing: std.mem.Allocator, records: Text) !*OwnedPalette {
         const self = try backing.create(OwnedPalette);
         errdefer backing.destroy(self);
+        self.surface = .{};
         self.arena = std.heap.ArenaAllocator.init(backing);
         errdefer self.arena.deinit();
         const mem = self.arena.allocator();
@@ -86,6 +93,7 @@ export fn tidal_palette_create(raw: ?[*]const u8, len: u32) ?*OwnedPalette {
 
 export fn tidal_palette_destroy(handle: ?*OwnedPalette) void {
     const self = handle orelse return;
+    self.surface.bind(null);
     const backing = self.arena.child_allocator;
     self.arena.deinit();
     backing.destroy(self);
@@ -118,6 +126,7 @@ export fn tidal_palette_query(handle: ?*const OwnedPalette, out: ?[*]u8, capacit
 export fn tidal_palette_event(handle: ?*OwnedPalette, raw: ?*const [6]u32) u32 {
     const self = handle orelse return failed;
     const event = native.eventFromWords(raw) orelse return failed;
+    if (!self.surface.current()) self.invalidateView();
     return switch (self.palette.handle(event)) {
         .ignored => 0,
         .changed => 1,
@@ -130,7 +139,10 @@ export fn tidal_palette_event(handle: ?*OwnedPalette, raw: ?*const [6]u32) u32 {
 
 export fn tidal_palette_draw(handle: ?*OwnedPalette, ctx: ?*Context, area: ?*const Rect, colors: ?*const Theme) u32 {
     const self = handle orelse return 0;
-    self.palette.draw(native.canvas(ctx, area) orelse return 0, native.theme(colors));
+    const c = native.canvas(ctx, area) orelse return 0;
+    if (self.surface.life != null and !self.surface.matches(ctx)) self.invalidateView();
+    self.surface.bind(ctx);
+    self.palette.draw(c, native.theme(colors));
     return 1;
 }
 
@@ -195,4 +207,44 @@ fn exerciseAllocations(a: std.mem.Allocator) !void {
 
 test "a failed allocation while copying commands leaves no live palette" {
     try t.checkAllAllocationFailures(t.allocator, exerciseAllocations, .{});
+}
+
+test "command confirmation follows the last drawn surface across resize and destruction" {
+    const api = struct {
+        extern fn tidal_create(w: u32, h: u32) ?*Context;
+        extern fn tidal_destroy(ctx: ?*Context) void;
+        extern fn tidal_resize(ctx: ?*Context, w: u32, h: u32) u32;
+    };
+    const p = tidal_palette_create(registry, registry.len).?;
+    defer tidal_palette_destroy(p);
+    const enter = words(1, 1, 0);
+    var click = words(2, 0, 0);
+    click[4] = std.mem.nativeToLittle(u32, 2);
+    click[5] = std.mem.nativeToLittle(u32, 2);
+    try t.expectEqual(4, tidal_palette_event(p, &enter)); // keyboard-only
+    const area = Rect{ .x = 0, .y = 0, .w = 30, .h = 6 };
+    const a = api.tidal_create(30, 6).?;
+    defer api.tidal_destroy(a);
+    try t.expectEqual(1, tidal_palette_draw(p, a, &area, null));
+    try t.expectEqual(1, api.tidal_resize(a, 30, 6));
+    try t.expectEqual(4, tidal_palette_event(p, &enter));
+    try t.expectEqual(1, api.tidal_resize(a, 10, 1));
+    try t.expectEqual(1, api.tidal_resize(a, 30, 6));
+    try t.expectEqual(0, tidal_palette_event(p, &click));
+    try t.expectEqual(1, tidal_palette_selected(p));
+    try t.expectEqual(0, tidal_palette_event(p, &enter));
+    try t.expectEqual(1, tidal_palette_draw(p, a, &area, null));
+    {
+        const b = api.tidal_create(30, 6).?;
+        defer api.tidal_destroy(b);
+        try t.expectEqual(1, tidal_palette_draw(p, b, &area, null));
+        try t.expectEqual(1, api.tidal_resize(a, 10, 1));
+        try t.expectEqual(1, tidal_palette_event(p, &click));
+        try t.expectEqual(2, tidal_palette_selected(p));
+    }
+    try t.expectEqual(0, tidal_palette_event(p, &enter));
+    try t.expectEqual(1, api.tidal_resize(a, 30, 6));
+    try t.expectEqual(1, tidal_palette_draw(p, a, &area, null));
+    try t.expectEqual(4, tidal_palette_event(p, &enter));
+    try t.expectEqual(2, tidal_palette_selected(p));
 }

@@ -80,6 +80,30 @@ fn palette_copies_registry_and_never_activates_disabled_or_stale_entries() -> Re
 }
 
 #[test]
+fn palette_preserves_query_but_waits_for_a_new_surface() -> Result<()> {
+    use CommandResult::*;
+    let mut menu = CommandPalette::new(&[Command::new("Open"), Command::new("Close")])?;
+    let enter = key(Key::Enter);
+    assert_eq!(menu.handle(enter), Chosen(0)); // Keyboard-only use.
+    let area = Rect::new(0, 0, 30, 6);
+    {
+        let mut ui = Tidal::new(30, 6)?;
+        menu.draw(&mut ui, area, Theme::default())?;
+        menu.handle(Event::PasteBegin);
+        menu.handle(Event::PasteByte(b'c'));
+    }
+    menu.handle(Event::PasteByte(b'l'));
+    assert_eq!(menu.handle(Event::PasteEnd), Changed);
+    assert_eq!(menu.query(), "cl");
+    assert_eq!(menu.selected(), Some(1));
+    assert_eq!(menu.handle(enter), Ignored);
+    let mut ui = Tidal::new(30, 6)?;
+    menu.draw(&mut ui, area, Theme::default())?;
+    assert_eq!(menu.handle(enter), Chosen(1));
+    Ok(())
+}
+
+#[test]
 fn registry_field_and_capacity_boundaries() -> Result<()> {
     let mut menu = CommandPalette::new(&[])?;
     assert_eq!(menu.count(), 0);
