@@ -3,7 +3,41 @@ import assert from "node:assert/strict";
 import { Attr, Tidal } from "./index.js";
 import { TestScreen } from "./testing.js";
 import { createViewer } from "./starter.js";
-import { drawControls } from "./pixel-starter.js";
+import { createPlayer, drawControls } from "./pixel-starter.js";
+import { PixelSurface } from "./pixels.js";
+
+test("a hidden image stops painting and scheduling frames without resetting the player", async t => {
+  const surface = await PixelSurface.create(640, 360);
+  t.after(() => surface.destroy());
+  const original = Buffer.from(surface.rgb());
+  const app = createPlayer(surface);
+  const screen = await TestScreen.create({ ...app, width: 42, height: 2 });
+  t.after(() => screen.close());
+  await screen.render();
+  assert.equal(app.animating(), false);
+  screen.resize(42, 1);
+  screen.press("3");
+  assert.match((await screen.render(1)).text, /color 3.*Space pause/);
+  assert.equal(app.animating(), false);
+  assert.ok(original.equals(surface.rgb()));
+
+  screen.resize(42, 12);
+  assert.match((await screen.render()).text, /color 3.*Space pause/);
+  assert.equal(app.animating(), true);
+  const painted = Buffer.from(surface.rgb());
+  assert.ok(!original.equals(painted));
+  screen.resize(42, 2);
+  await screen.render();
+  assert.equal(app.animating(), false);
+  screen.press(" ");
+  screen.press("1");
+  assert.match((await screen.render()).text, /color 1.*Space play/);
+  assert.ok(painted.equals(surface.rgb()));
+  screen.resize(42, 12);
+  assert.match((await screen.render()).text, /color 1.*Space play/);
+  assert.equal(app.animating(), false);
+  assert.ok(!painted.equals(surface.rgb()));
+});
 
 test("pixel controls keep complete keys in place when playback changes", async t => {
   const ui = await Tidal.create(1, 1);

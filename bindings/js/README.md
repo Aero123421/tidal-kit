@@ -578,6 +578,7 @@ Use the CLI and package from the same build. In the current checkout, `init` che
 | `tidal init art --pixels` | Render pixels interactively or export with `node main.js --frame > halo.ppm` in a POSIX shell. |
 | `tidal init review --agent` | Adapt the screenshot reviewer and its log reader. |
 | `tidal init history --session` | Embed the transcript viewer and sample replay. |
+| `tidal init notebook --embed` | Attach a note to a PNG and print the note with its image digest. |
 | `tidal inspect 80 24` | Inspect the starter’s visible geometry as JSON. |
 | `tidal bench` | Time in-memory rendering without terminal I/O. |
 | `tidal dev main.js` | Restart trusted local code on changes. Application state resets on restart. |
@@ -585,6 +586,8 @@ Use the CLI and package from the same build. In the current checkout, `init` che
 Run local commands with `npx --no-install tidal` when the project’s `node_modules/.bin` directory is outside your shell’s search path. Use `tidal help` for the command list or `tidal session --help` for one command. Both `session` and `review` accept `--snapshot` for one ANSI frame without a terminal. Place `--` before image filenames that start with a dash.
 
 The default JS starter opens its own source. Run `node main.js FILE` to inspect a local regular file up to 4 GiB. It reads visible rows on demand. A narrower terminal shows eight or four bytes per row and keeps the selected offset in view. The built-in `npm test` browses a million rows using a generated data source and checks how many rows were read, including in monochrome.
+
+In the current checkout, try the pixel starter at 42 columns. Press **3** to change the color. If the rings are moving, press **Space** to pause. Shrink the window to two rows and expand it again. The controls keep their state while the image is hidden. In `main.js`, `createPlayer` skips `paint` when the image has no room and returns `false` from `animating()` to stop the timer. A resize wakes the app. Press **Q** to quit.
 
 ## Follow a local session
 

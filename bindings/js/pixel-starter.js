@@ -34,17 +34,35 @@ export function drawControls(ui, theme, paused) {
   ui.hints(items, { x: wide ? 9 : 0, y, key: { fg: tones[theme], bg }, label });
 }
 
+export function createPlayer(s) {
+  let theme = 0, time = 0, paused, visible = false;
+  return {
+    images: "auto", interruptPaste: true, focusedInput: true, focus: true,
+    fps: 18, animating: () => visible && !paused,
+    draw(ui, { delta, focused, reducedMotion = false }) {
+      paused ??= reducedMotion;
+      // Stop the frame timer while only the controls fit. Resize wakes the app.
+      visible = ui.height > 2;
+      ui.clear(0x071226);
+      if (visible) {
+        if (focused && !paused) time += Math.min(delta, 0.1);
+        paint(s, time, theme);
+        s.drawTo(ui, { height: ui.height - 2, monochrome: !!process.env.NO_COLOR });
+      }
+      drawControls(ui, theme, paused);
+    },
+    onEvent(event, { stop }) {
+      if (event.type !== "key" || event.ctrl || event.alt) return;
+      if (event.text?.toLowerCase() === "q" || event.code === "escape") stop();
+      else if (event.text === " ") paused = !paused;
+      else if (/^[123]$/.test(event.text)) theme = Number(event.text) - 1;
+    },
+  };
+}
+
 export async function start() {
   const s = await PixelSurface.create(640, 360);
-  let theme = 0, time = 0, paused;
-  function draw(ui, { delta, focused, reducedMotion = false }) {
-    paused ??= reducedMotion;
-    if (focused && !paused) time += Math.min(delta, 0.1);
-    paint(s, time, theme);
-    ui.clear(0x071226);
-    if (ui.height > 2) s.drawTo(ui, { height: ui.height - 2, monochrome: !!process.env.NO_COLOR });
-    drawControls(ui, theme, paused);
-  }
+  const app = createPlayer(s);
   try {
     if (process.argv.includes("--frame")) {
       if (process.stdout.isTTY) throw new Error("Redirect the RGB frame to a file");
@@ -54,20 +72,11 @@ export async function start() {
     } else if (process.argv.includes("--snapshot")) {
       const ui = await Tidal.create(96, 30);
       try {
-        draw(ui, { delta: 0, focused: true });
+        app.draw(ui, { delta: 0, focused: true });
         const bytes = ui.render().length;
         if (!bytes || ui.render().length) throw new Error("Invalid frame");
         console.log(JSON.stringify({ bytes, width: s.width, height: s.height }));
       } finally { ui.destroy(); }
-    } else await runApp({
-      images: "auto", interruptPaste: true, focusedInput: true,
-      fps: 18, focus: true, draw, animating: () => !paused,
-      onEvent(event, { stop }) {
-        if (event.type !== "key" || event.ctrl || event.alt) return;
-        if (event.text?.toLowerCase() === "q" || event.code === "escape") stop();
-        else if (event.text === " ") paused = !paused;
-        else if (/^[123]$/.test(event.text)) theme = Number(event.text) - 1;
-      },
-    });
+    } else await runApp(app);
   } finally { s.destroy(); }
 }

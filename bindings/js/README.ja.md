@@ -616,8 +616,12 @@ CLI とパッケージには同じビルドのものを使ってください。�
 | `tidal doctor` | Node、端末、Wasm、日本語の表示幅、無変更時のバイト数を JSON で確認 |
 | `tidal inspect 80 24` | サンプルの可視ノードと配置を JSON で確認 |
 | `tidal bench` | 120 × 40 の Node + Wasm の処理時間を端末出力なしで測定 |
-| `tidal init my-app` | 新しいフォルダを作成 |
+| `tidal init my-app` | ファイルを 16 進数と ASCII で表示するビューアーを作成 |
 | `tidal init palette --typescript` | TypeScript 製のカラーピッカーを作成 |
+| `tidal init art --pixels` | 動く画像を表示し、先頭フレームを保存できる作例を作成 |
+| `tidal init review --agent` | PNG と操作履歴を並べるビューアーを作成 |
+| `tidal init history --session` | 会話やツール実行の履歴を読み込むアプリを作成 |
+| `tidal init notebook --embed` | 画像にメモを付け、画像の SHA-256 とともに出力するアプリを作成 |
 | `tidal demo` | 波形のデモを実行 |
 | `tidal dev main.js` | 信頼するローカルアプリを Node の watch モードで再起動 |
 
@@ -1749,7 +1753,9 @@ SIXEL は最大 8 枚、1 枚あたり最大 256 色です。画像の下端と�
 
 ## ピクセルで描く
 
-ピクセル用の雛形は `node cli.js init art --pixels` で作れます。生成したディレクトリで `npm install --offline --ignore-scripts --no-audit --no-fund` を実行します。npm start では端末に描き、POSIX シェルなら `node main.js --frame > halo.ppm` で 640 × 360 の画像を保存できます。main.js の paint が毎フレーム呼ばれる関数です。画面は使い回し、終了時に destroy します。
+ピクセル用の雛形は `node cli.js init art --pixels` で作れます。生成したディレクトリで `npm install --offline --ignore-scripts --no-audit --no-fund` を実行します。`npm start` で端末に描き、POSIX シェルなら `node main.js --frame > halo.ppm` で 640 × 360 の画像を保存できます。
+
+ソース版では幅 42 列で **3** を押して色を変えます。輪が動いていたら **Space** で一時停止します。高さを 2 行に縮めてから元に戻すと、色と再生状態が保たれます。`main.js` の `createPlayer` は画像が隠れている間、`paint` を呼ばず、`animating()` が `false` を返してタイマーを止めます。リサイズで再描画し、**Q** で終了すると描画面を解放します。
 
 既存の ESM アプリでは次のように画像を作れます。
 
