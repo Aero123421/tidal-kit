@@ -27,7 +27,9 @@ export function catalog() {
         for (const paragraph of note.split(/\n{2,}/))
           append(paragraph.replaceAll("\n", " ") + "\n\n", { fg: ink });
       } else {
-        const prototype = /^(?:[a-z0-9_]+[ \t*]+)+(tidal_\w+)\s*\(([^;]*)\);/gm;
+        // An inline helper may start with a return expression ending in
+        // ");". Never cross into its body when scanning a declaration.
+        const prototype = /^(?:[a-z0-9_]+[ \t*]+)+(tidal_\w+)\s*\(([^;{}]*)\);/gm;
         for (const m of chunk.matchAll(prototype)) {
           const line = source.slice(0, offset + m.index).split("\n").length;
           const args = m[2].split(",").map(arg => arg.trim());
