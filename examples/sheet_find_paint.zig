@@ -11,15 +11,6 @@ const label = ui.widgets.label;
 // At smaller widths the heading carries n/N, leaving room for Help.
 const step_buttons = 70;
 
-fn hitIn(self: *const View, value: Text) ?Match {
-    const hits = &(self.search.hits orelse return null);
-    const m = hits.query.find(value) orelse return null;
-    return .{
-        .start = ui.unicode.snap(value, m.start, false),
-        .end = ui.unicode.snap(value, m.end, true),
-    };
-}
-
 fn muted(t: ui.widgets.Theme) ui.Style {
     return .{ .fg = t.muted, .bg = t.bg };
 }
@@ -48,90 +39,25 @@ pub fn heading(self: *View, c: Canvas, t: ui.widgets.Theme) void {
     if (right > x) label(c.view(.{ .x = x, .w = right - x, .h = 1 }), hits.query.text(), .left, t.normal());
 }
 
-// Measure the same units we paint. Both bytes of CRLF become one ↵.
-fn unit(s: Text) struct { len: usize, width: usize } {
-    if (std.mem.startsWith(u8, s, "\r\n")) return .{ .len = 2, .width = 1 };
-    const g = ui.unicode.next(s).?;
-    return .{ .len = g.len, .width = g.width };
-}
-
-// Find the longest whole suffix that fits alongside its leading ellipsis.
-// Walking backward one flag at a time would repeatedly scan the same run
-// of regional indicators. Snap once, then slide the window forward.
-fn contextStart(prefix: Text, room: usize) usize {
-    if (room == 0) return prefix.len;
-    const bound = prefix.len -| room *| ui.unicode.max_glyph_bytes;
-    var first = ui.unicode.snap(prefix, bound, false);
-    if (first > 0 and prefix[first] == '\n' and prefix[first - 1] == '\r') first -= 1;
-    var i = first;
-    var cells: usize = 0;
-    while (i < prefix.len) {
-        const add = unit(prefix[i..]);
-        cells += add.width;
-        i += add.len;
-        while (cells + @as(usize, @intFromBool(first > 0)) > room) {
-            const drop = unit(prefix[first..]);
-            cells -= drop.width;
-            first += drop.len;
-        }
-    }
-    return first;
-}
-
-// Allocate context on both sides, reclaiming unused space at the end.
-// Newlines and tabs occupy one visible cell each, as in the table.
+// Match offsets refer to the decoded field, never the quoted CSV spelling.
+// Use the same one-cell line and tab symbols as the grid. An ellipsis alone
+// must not unlock Enter when even the first matching glyph cannot fit.
 fn snippet(c: Canvas, text: Text, hit: Match, t: ui.widgets.Theme) bool {
-    if (c.w == 0) return false;
-    var used = ui.width(text[hit.start..hit.end]);
-    const limit = used + (c.w -| (used + 2)) / 2;
-    var after = hit.end;
-    while (after < text.len and used < limit) {
-        const glyph = unit(text[after..]);
-        if (used + glyph.width > limit) break;
-        used += glyph.width;
-        after += glyph.len;
-    }
-    used += @intFromBool(after < text.len);
-    var start = contextStart(text[0..hit.start], c.w -| used);
-    // Prefer a complete word over a short fragment in prose. Never skip
-    // data on the strength of punctuation alone (identifiers, URLs).
-    if (start > 0 and text[start - 1] != ' ') {
-        if (std.mem.indexOfScalar(u8, text[start..hit.start], ' ')) |space| {
-            const next = start + space + 1;
-            if (next < hit.start and next - start <= c.w / 3 and ui.unicode.snap(text, next, false) == next) start = next;
-        }
-    }
-    var x: usize = 0;
-    if (start > 0) x = c.text(0, 0, "…", muted(t));
-    var shown = false;
-    while (start < text.len and x < c.w) {
-        const tail = text[start..];
-        const g = unit(tail);
-        const len = g.len;
-        if (g.width > c.w - x or (g.width == c.w - x and len < tail.len)) {
-            c.put(x, 0, '…', muted(t));
-            break;
-        }
-        const mark = start >= hit.start and start < hit.end;
-        const glyph = switch (tail[0]) {
-            '\n', '\r' => "↵",
-            '\t' => "⇥",
-            else => tail[0..len],
-        };
-        x += c.text(x, 0, glyph, if (mark) .{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true, .underline = true } } else t.normal());
-        shown = shown or mark;
-        start += len;
-    }
-    return shown;
+    const accent = ui.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true, .underline = true } };
+    const part = ui.widgets.excerpt(c, text, hit, t.normal(), accent) catch return false;
+    return part.hit_start != part.hit_end;
 }
 
 pub fn result(self: *View, c: Canvas, t: ui.widgets.Theme) void {
     const at = self.grid.cursor;
     var addr: [16]u8 = undefined;
     const address = Table.address(at, &addr);
+    const query = &self.search.hits.?.query;
+    // Give the complete query first claim on the available cells.
+    const query_width = ui.width(query.text());
     const name = self.table.heading(at.column, &self.storage.cell);
     var x = c.text(0, 0, address, .{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } }) + 2;
-    if (c.w >= 44 and x + 26 < c.w) {
+    if (c.w >= 44 and x + @min(20, c.w / 5) + 2 + query_width <= c.w) {
         const slot = c.view(.{ .x = x, .w = @min(20, c.w / 5), .h = 1 });
         label(slot, name, .left, muted(t));
         x += @min(slot.w, ui.width(name)) + 2;
@@ -139,12 +65,12 @@ pub fn result(self: *View, c: Canvas, t: ui.widgets.Theme) void {
     var buf: [32]u8 = undefined;
     const record = std.fmt.bufPrint(&buf, "record {d}", .{self.table.order.source(at.row) + 1}) catch unreachable;
     var end = c.w;
-    if (end >= x + record.len + 30) {
+    if (end >= x + record.len + 2 + @max(28, query_width)) {
         label(c, record, .right, muted(t));
         end -= record.len + 2;
     }
     const text = self.table.value(at.row, at.column, &self.storage.cell) orelse return;
-    const m = hitIn(self, text) orelse return;
+    const m = query.find(text) orelse return;
     if (end > x) self.search.shown = snippet(c.view(.{ .x = x, .w = end - x, .h = 1 }), text, m, t);
 }
 
@@ -243,7 +169,10 @@ test "a narrow excerpt shows a trailing match and highlights both cells of a wid
     try std.testing.expectEqual(@as(u21, '…'), c.get(0, 0).cp);
     try std.testing.expectEqual(@as(u21, '↵'), c.get(5, 0).cp);
     for (6..10) |x| try std.testing.expect(c.get(x, 0).style.attrs.underline);
-    try std.testing.expect(!snippet(c.view(.{ .w = 2, .h = 1 }), text, m, .{}));
+    c.clear(.{});
+    try std.testing.expect(snippet(c.view(.{ .w = 2, .h = 1 }), text, m, .{}));
+    try std.testing.expectEqual(@as(u21, '東'), c.get(0, 0).cp);
+    try std.testing.expect(!snippet(c.view(.{ .w = 1, .h = 1 }), text, m, .{}));
 }
 
 test "search layout follows a resized match until the reader scrolls away" {
@@ -282,27 +211,35 @@ test "search layout follows a resized match until the reader scrolls away" {
     try screen.resize(24, 6);
     _ = screen.step(0);
     try t.expectEqual(anchor / 23, v.scroll.first);
+    try screen.expectContains("m Match");
+    try screen.clickId(&v.footer, .match);
+    _ = screen.step(0);
+    try t.expect(v.preview.top_byte == null and v.mode == .details);
+    try screen.expectContains("Cafe\u{301}");
+    _ = screen.press(.home);
+    _ = screen.step(0);
+    try t.expectEqual(@as(usize, 0), v.scroll.first);
+    screen.feed("m");
+    _ = screen.step(0);
+    try screen.expectContains("Cafe\u{301}");
+    try t.expect(!v.accepted and !v.export_visible and v.mode == .details);
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try t.expect(v.raw and v.footer.bounds(.match) == null);
 }
 
-test "context is the longest whole suffix, even inside a long run of paired flags" {
+test "one-line matches keep the final flag, visible controls and a whole combining cluster" {
     const t = std.testing;
-    // Construct the reference by walking from the true start of the field.
-    for ([_]Text{ "👨‍👩‍👧‍👦e\u{301}\t漢字\r\nend", "🇯🇵" ** 125 ++ "🇯", "a\r\n" ** 257, "a" ** 720 ++ "京" }) |value| {
-        for (0..33) |room| {
-            var expected = value.len;
-            var first: usize = 0;
-            var cells = ui.width(value) - std.mem.count(u8, value, "\r\n");
-            while (first < value.len) {
-                if (cells + @as(usize, @intFromBool(first != 0)) <= room) {
-                    expected = first;
-                    break;
-                }
-                const crlf = std.mem.startsWith(u8, value[first..], "\r\n");
-                const g = ui.unicode.next(value[first..]).?;
-                first += if (crlf) 2 else g.len;
-                cells -= if (crlf) 1 else g.width;
-            }
-            try t.expectEqual(expected, contextStart(value, room));
-        }
-    }
+    const text = "🇯🇵" ** 125 ++ "\r\n\t" ++ "e\u{301}";
+    const hit = Match{ .start = text.len - 3, .end = text.len - 2 };
+    var grid = try ui.Grid.init(t.allocator, 6, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    try t.expect(snippet(c, text, hit, .{}));
+    try t.expectEqual(@as(u21, '…'), c.get(0, 0).cp);
+    try t.expectEqual(@as(u21, '↵'), c.get(3, 0).cp);
+    try t.expectEqual(@as(u21, '⇥'), c.get(4, 0).cp);
+    try t.expectEqual(@as(u21, 'e'), c.get(5, 0).cp);
+    try t.expectEqual(0x301, c.get(5, 0).tail.a);
+    try t.expect(c.get(5, 0).style.attrs.underline and !c.get(4, 0).style.attrs.underline);
 }

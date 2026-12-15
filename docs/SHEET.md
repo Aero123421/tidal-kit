@@ -82,6 +82,8 @@ zig-out/bin/sheet --range B1:C4 stops.csv
 2. Press **Space** to read the note at the match. **Tab** switches between the value and the original CSV field. **Esc** returns to the result.
 3. Press **Esc** again to get `B1:C4` back. To keep `D5` instead, press **Enter** on the result. In a `--tty` pipeline, wait for **Enter Export** on the grid before pressing **Enter** to write the chosen value.
 
+In a long value, press **m** or click **m Match** after scrolling to return to the highlighted text. Subsequent resizes follow the match again. This shortcut applies to the decoded value only.
+
 | 36 columns · matched text below the table | 24 columns · **Space** opens the field |
 | --- | --- |
 | ![The note is clipped in the table. The line below shows the word entrance in D5.](sheet-find-narrow.png) | ![Full directions to the ramp with entrance underlined.](sheet-find-detail.png) |
@@ -93,6 +95,8 @@ Try `gate` for two matching cells. **n** and **N** step forward and backward in 
 Search reads decoded data cells, skipping headings. A literal `"Blue"` matches `"Use ""Blue"" gate"`. ASCII letters ignore case. Other characters, including `入口`, match exactly. A single-line query fits up to 256 UTF-8 bytes. Each matching cell counts once.
 
 ### How the example keeps search responsive
+
+The [result row](../examples/sheet_find_paint.zig) gives the matching text priority over the column heading and record number. It passes the decoded field and the query’s UTF-8 byte range to `ui.search.excerpt(text, hit, cells)`. The returned source offsets keep whole graphemes together. The painter shows a line break as ↵ and a tab as ⇥. A CRLF pair occupies one cell. These symbols never enter the exported data.
 
 The [index](../examples/sheet_find.zig) stores one bit per present field and a checkpoint every 128 rows. It borrows the displayed row order. Above 1,024 data rows or 128 KiB of input, a [single worker](../examples/sheet_worker.zig) runs sorts and searches in sequence. **Esc** cancels a pending search. The [view](../examples/sheet_view.zig) discards late results and keeps the original selection until you accept a match or navigate away.
 

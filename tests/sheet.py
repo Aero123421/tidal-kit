@@ -224,6 +224,17 @@ class Browse(TerminalTest):
         self.command(b"\r\r", "Export")
         self.exported(note + b"\n")
 
+    def test_preview_returns_to_match_without_changing_the_export(self):
+        note = b'"' + b"line\r\n" * 45 + b'End\tGate"'
+        self.launch_pipe("-", data=b"id,note\n1," + note + b"\n")
+        self.command(b"/Gate\r", "1/1")
+        self.command(b" ", "Value")
+        self.command(b"\x1b[H", "Match")
+        self.command(b"m", "Gate")
+        self.command(b"\x1b", "1/1")
+        self.command(b"\r", "Export")
+        self.exported(note + b"\n")
+
     def test_find_skips_headings_and_recovers_from_rejected_paste(self):
         self.launch_pipe("-", data="stop,note\nRiver,Gate\nSouth,入口\n".encode())
         self.command(b"/note\r", "No matches")

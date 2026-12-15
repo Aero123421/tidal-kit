@@ -476,3 +476,26 @@ test "result help describes selection only and returns to the exact match" {
     try t.expect(v.mode == .grid and !screen.finished());
     try t.expectEqual(Cell{}, v.grid.cursor);
 }
+
+test "a long match keeps its cells before the heading and source record" {
+    const needle = "012345678901234567890123456789012345";
+    var table = try Table.init(t.allocator, "a_long_heading\nleft " ++ needle ++ " right", ',', true, null);
+    defer table.deinit();
+    var storage = View.Storage{};
+    var v = try View.init(t.allocator, &table, &storage, null, .{ .emit = true });
+    defer v.deinit();
+    var screen = try ui.testing.init(t.allocator, &v, 44, 8, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("/" ++ needle ++ "\r");
+    for (44..91) |width| {
+        try screen.resize(width, 8);
+        _ = screen.step(0);
+        const c = screen.renderer.grid.canvas();
+        var highlighted: usize = 0;
+        for (0..width) |x| highlighted += @intFromBool(c.get(x, 6).style.attrs.underline);
+        try t.expectEqual(needle.len, highlighted);
+        try t.expect(v.search.shown and !v.export_visible);
+    }
+    try screen.expectContains("record 2");
+}

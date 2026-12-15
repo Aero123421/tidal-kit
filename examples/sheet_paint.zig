@@ -353,6 +353,10 @@ fn legend(self: *View, c: Canvas) void {
             n += 1;
         }
         if (self.line_count > self.screen_rows) {
+            if (self.preview.hit != null and self.preview.top_byte != null) {
+                items[n] = .{ .id = .match, .key = "m", .label = "Match", .priority = 8 };
+                n += 1;
+            }
             items[n] = .{ .key = "↑↓", .label = "Scroll" };
             items[n + 1] = .{ .key = "PgUp/PgDn", .label = "Page" };
             n += 2;
@@ -502,6 +506,7 @@ fn helpText(self: *const View) Text {
         \\q      Quit
         \\
         \\Move to another cell to leave the results.
+        \\In a long value, press m to return to the match.
     ;
     if (self.search.hits != null) return results;
     const enter = "Enter              Inspect the cell\n";

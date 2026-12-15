@@ -17,6 +17,7 @@ const Text = []const u8;
 pub const Command = enum {
     enter,
     inspect,
+    match,
     go,
     find,
     next,
@@ -37,6 +38,7 @@ pub const Command = enum {
             .toggle => .{ .code = .tab },
             else => .{ .code = .char, .cp = switch (self) {
                 .inspect => ' ',
+                .match => 'm',
                 .go => 'g',
                 .find => '/',
                 .next => 'n',
@@ -402,6 +404,13 @@ fn modalEvent(self: *View, ev: Event) Action {
         return .redraw;
     }
     if (ev != .key) return .ignore;
+    if (self.mode == .details and self.preview.hit != null and ev.key.code == .char and
+        ev.key.cp == 'm' and !ev.key.mods.ctrl and !ev.key.mods.alt)
+    {
+        // Resume following the match on this draw and future reflows.
+        self.preview.top_byte = null;
+        return .redraw;
+    }
     if (self.mode == .details and ev.key.code == .tab) {
         self.raw = !self.raw;
         self.preview.clear();
