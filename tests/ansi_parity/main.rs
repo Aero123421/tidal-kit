@@ -1,6 +1,16 @@
-use tidal_kit::{AnsiColors, Attrs, IndexedAnsiLine, IndexedAnsiOptions, Style, Tidal};
+use tidal_kit::{
+    AnsiColors, AnsiFindOptions, Attrs, IndexedAnsiLine, IndexedAnsiOptions, Style, Tidal,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let overlap = IndexedAnsiLine::new("aba\x1b[31mba ABA", 4)?;
+    let mut options = AnsiFindOptions::default();
+    assert_eq!(overlap.find_with_options("aba", options)?, Some(0..3));
+    options.backward = true;
+    assert_eq!(overlap.find_with_options("aba", options)?, Some(6..9));
+    options.case_sensitive = true;
+    assert_eq!(overlap.find_with_options("aba", options)?, Some(2..5));
+
     let mut ui = Tidal::new(14, 2)?;
     let first = IndexedAnsiLine::new(
         "!\t\x1b]0;hidden\x07\x1b[31mX\0E\x1b[32mRR\x1b[0mOR海 details\nskip",

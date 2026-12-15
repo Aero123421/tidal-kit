@@ -1,6 +1,6 @@
 use tidal_kit::{
-    AnsiColors, AnsiOptions, Attrs, Error, IndexedAnsiLine, IndexedAnsiOptions, Rect, Result,
-    Style, Tidal, MAX_TEXT_BYTES,
+    AnsiColors, AnsiFindOptions, AnsiOptions, Attrs, Error, IndexedAnsiLine, IndexedAnsiOptions,
+    Rect, Result, Style, Tidal, MAX_TEXT_BYTES,
 };
 
 #[test]
@@ -59,6 +59,30 @@ fn matches_use_visible_columns_and_survive_the_source() -> Result<()> {
     assert_eq!(ui.indexed_ansi_line(7, 0, 8, &line, &opts)?, 1);
     drop(line);
     assert_eq!(ui.cell_at(7, 0).unwrap().text(), "…");
+    Ok(())
+}
+
+#[test]
+fn find_options_select_visible_columns_without_changing_defaults() -> Result<()> {
+    let line = IndexedAnsiLine::new("海K\tK\x1b[31mK\nK", 4)?;
+    let exact = AnsiFindOptions {
+        case_sensitive: true,
+        backward: false,
+    };
+    let last = AnsiFindOptions {
+        backward: true,
+        ..Default::default()
+    };
+    assert_eq!(line.find_with_options("k", exact)?, None);
+    assert_eq!(line.find_with_options("K", exact)?, Some(4..5));
+    assert_eq!(line.find_with_options("kk", last)?, Some(4..6));
+    assert_eq!(line.find_with_options("K", last)?, Some(5..6));
+    assert_eq!(line.find_with_options("", last)?, None);
+    assert_eq!(
+        line.find_with_options("k", Default::default())?,
+        line.find("k")?
+    );
+    assert_eq!(line.find("k")?, Some(2..3));
     Ok(())
 }
 

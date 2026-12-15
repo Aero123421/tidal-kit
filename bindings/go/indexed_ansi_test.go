@@ -79,6 +79,31 @@ func TestIndexedANSIVisibleColumns(t *testing.T) {
 	}
 }
 
+func TestIndexedANSIFindOptions(t *testing.T) {
+	line, err := NewIndexedANSILine("海K\tK\x1b[31mK\nK", 4)
+	check(t, err)
+	defer line.Close()
+	exact := ANSIFindOptions{CaseSensitive: true}
+	last := ANSIFindOptions{Backward: true}
+	for _, tc := range []struct {
+		q          string
+		opts       ANSIFindOptions
+		start, end int
+	}{
+		{"k", exact, 0, 0},
+		{"K", exact, 4, 5},
+		{"kk", last, 4, 6},
+		{"K", last, 5, 6},
+		{"", last, 0, 0},
+		{"k", ANSIFindOptions{}, 2, 3},
+	} {
+		start, end, ok, err := line.FindWithOptions(tc.q, tc.opts)
+		if err != nil || ok != (tc.end != 0) || start != tc.start || end != tc.end {
+			t.Fatalf("%+v: got [%d,%d), ok=%t, err=%v", tc, start, end, ok, err)
+		}
+	}
+}
+
 func TestIndexedANSIPan(t *testing.T) {
 	const columns = 10
 	text := "\x1b[1;7;32;41m" + strings.Repeat("a", 9000) + "\t海\x1b[m!"

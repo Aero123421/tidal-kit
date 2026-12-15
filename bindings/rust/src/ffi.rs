@@ -1104,10 +1104,11 @@ extern "C" {
     pub fn tidal_ansi_index_create(bytes: *const u8, len: u32, tab_stop: u32) -> Context;
     pub fn tidal_ansi_index_destroy(line: Context);
     pub fn tidal_ansi_index_width(line: *const c_void) -> u32;
-    pub fn tidal_ansi_index_find(
+    pub fn tidal_ansi_index_find_ex(
         line: *const c_void,
         query: *const u8,
         len: u32,
+        options: u32,
         out: *mut [u32; 2],
     ) -> u32;
     pub fn tidal_ansi_index_draw(

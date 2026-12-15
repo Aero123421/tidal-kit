@@ -89,6 +89,18 @@ func (l *IndexedANSILine) Width() (int, error) {
 // Tabs match spaces and partial glyphs include all their cells. An empty
 // query returns ok=false. Use valid UTF-8 up to MaxQueryBytes.
 func (l *IndexedANSILine) Find(query string) (start, end int, ok bool, err error) {
+	return l.FindWithOptions(query, ANSIFindOptions{})
+}
+
+// ANSIFindOptions controls IndexedANSILine.FindWithOptions. The zero value matches Find.
+type ANSIFindOptions struct {
+	CaseSensitive bool // Match exact text without Unicode simple case folding.
+	Backward      bool // Return the last match, including overlapping matches.
+}
+
+// FindWithOptions works like Find with optional case sensitivity and last-match
+// selection. The result always runs left to right in unscrolled columns [start, end).
+func (l *IndexedANSILine) FindWithOptions(query string, opts ANSIFindOptions) (start, end int, ok bool, err error) {
 	if len(query) > MaxQueryBytes || !utf8.ValidString(query) {
 		return 0, 0, false, ErrRange
 	}
@@ -97,8 +109,15 @@ func (l *IndexedANSILine) Find(query string) (start, end int, ok bool, err error
 		return 0, 0, false, err
 	}
 	defer st.mu.Unlock()
-	switch C.tidal_ansi_index_find(st.ptr, (*C.char)(unsafe.Pointer(unsafe.StringData(query))),
-		C.uint32_t(len(query)), &st.words[0]) {
+	var flags C.uint32_t
+	if opts.Backward {
+		flags |= C.TIDAL_SEARCH_BACKWARD
+	}
+	if !opts.CaseSensitive {
+		flags |= C.TIDAL_SEARCH_IGNORE_CASE
+	}
+	switch C.tidal_ansi_index_find_ex(st.ptr, (*C.char)(unsafe.Pointer(unsafe.StringData(query))),
+		C.uint32_t(len(query)), flags, &st.words[0]) {
 	case 0:
 		return 0, 0, false, nil
 	case 1:

@@ -287,16 +287,28 @@ impl IndexedAnsiLine {
     /// spaces, and a partial glyph match includes the whole glyph.
     /// An empty query returns None. The limit is 512 UTF-8 bytes.
     pub fn find(&self, query: &str) -> Result<Option<Range<u32>>> {
+        self.find_with_options(query, AnsiFindOptions::default())
+    }
+
+    /// Like [Self::find], with optional case sensitivity and last-match selection.
+    /// The result always runs from the left column to the exclusive right edge.
+    pub fn find_with_options(
+        &self,
+        query: &str,
+        options: AnsiFindOptions,
+    ) -> Result<Option<Range<u32>>> {
         if query.len() > FilterIndex::MAX_QUERY_BYTES {
             return Err(Error::InvalidFilter);
         }
+        let flags = u32::from(options.backward) | (u32::from(!options.case_sensitive) << 1);
         let mut hit = [0; 2];
         // SAFETY: live handle, bounded query and two distinct writable words.
         let status = unsafe {
-            ffi::tidal_ansi_index_find(
+            ffi::tidal_ansi_index_find_ex(
                 self.handle.as_ptr(),
                 query.as_ptr(),
                 query.len() as u32,
+                flags,
                 &mut hit,
             )
         };
@@ -313,6 +325,15 @@ impl Drop for IndexedAnsiLine {
         // SAFETY: only this owner releases the index and its copy of the line.
         unsafe { ffi::tidal_ansi_index_destroy(self.handle.as_ptr()) }
     }
+}
+
+/// Settings for [IndexedAnsiLine::find_with_options]. Defaults match [IndexedAnsiLine::find].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AnsiFindOptions {
+    /// Match exact text without Unicode simple case folding.
+    pub case_sensitive: bool,
+    /// Return the last match, including overlapping matches.
+    pub backward: bool,
 }
 
 /// Draw settings for [Tidal::indexed_ansi_line]. The tab stop is fixed

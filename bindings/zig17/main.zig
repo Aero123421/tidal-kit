@@ -137,6 +137,29 @@ test "an indexed ANSI line finds visible text and highlights source columns afte
     }
 }
 
+test "indexed ANSI search selects visible overlapping matches by case and direction" {
+    const Line = t.IndexedAnsiLine;
+    if (!Line.available) return error.SkipZigTest;
+    const line = try Line.init("aba\x1b[31mba ABA", 4);
+    defer line.deinit();
+    const first = Line.Match{ .start = 0, .end = 3 };
+    const last = Line.Match{ .start = 6, .end = 9 };
+    try std.testing.expectEqual(first, (try line.find("aba")).?);
+    try std.testing.expectEqual(first, (try line.findWithOptions("ABA", .{})).?);
+    if (!@hasDecl(t.c, "tidal_ansi_index_find_ex")) {
+        try std.testing.expectError(error.SearchOptionsUnavailable, line.findWithOptions("aba", .{ .backward = true }));
+        try std.testing.expectError(error.SearchOptionsUnavailable, line.findWithOptions("ABA", .{ .case_sensitive = true }));
+        return;
+    }
+    const exact_last = Line.FindOptions{ .case_sensitive = true, .backward = true };
+    try std.testing.expectEqual(Line.Match{ .start = 2, .end = 5 }, (try line.findWithOptions("aba", exact_last)).?);
+    try std.testing.expectEqual(last, (try line.findWithOptions("aba", .{ .backward = true })).?);
+    try std.testing.expectEqual(last, (try line.findWithOptions("ABA", .{ .case_sensitive = true })).?);
+    try std.testing.expect(try line.findWithOptions("Aba", exact_last) == null);
+    try std.testing.expect(try line.findWithOptions("", exact_last) == null);
+    try std.testing.expectError(error.InvalidQuery, line.findWithOptions("\xff", exact_last));
+}
+
 test "pan to the end of a 1 MiB indexed ANSI line" {
     if (!t.IndexedAnsiLine.available) return error.SkipZigTest;
     const limit = 1 << 20;

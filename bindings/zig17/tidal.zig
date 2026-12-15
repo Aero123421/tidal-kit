@@ -149,6 +149,7 @@ pub const IndexedAnsiLine = struct {
     handle: *Handle,
 
     pub const Match = struct { start: u32, end: u32 };
+    pub const FindOptions = struct { case_sensitive: bool = false, backward: bool = false };
     pub const Highlight = struct { match: Match, style: Canvas.Style };
     pub const Options = struct {
         style: Canvas.Style = .{},
@@ -189,7 +190,26 @@ pub const IndexedAnsiLine = struct {
         if (!available) return error.IndexedAnsiUnavailable;
         if (query.len > 512) return error.InvalidQuery;
         var columns: [2]u32 = undefined;
-        return switch (c.tidal_ansi_index_find(self.handle, query.ptr, @intCast(query.len), &columns)) {
+        const result = c.tidal_ansi_index_find(self.handle, query.ptr, @intCast(query.len), &columns);
+        return decodeMatch(result, &columns);
+    }
+
+    /// Optionally match case or find the last occurrence, including overlaps.
+    /// Older indexed-line SDKs support only the default search.
+    pub fn findWithOptions(self: IndexedAnsiLine, query: []const u8, options: FindOptions) !?Match {
+        if (!available) return error.IndexedAnsiUnavailable;
+        if (!options.case_sensitive and !options.backward) return self.find(query);
+        if (!@hasDecl(c, "tidal_ansi_index_find_ex")) return error.SearchOptionsUnavailable;
+        if (query.len > 512) return error.InvalidQuery;
+        var flags: u32 = if (options.backward) c.TIDAL_SEARCH_BACKWARD else 0;
+        if (!options.case_sensitive) flags |= c.TIDAL_SEARCH_IGNORE_CASE;
+        var columns: [2]u32 = undefined;
+        const result = c.tidal_ansi_index_find_ex(self.handle, query.ptr, @intCast(query.len), flags, &columns);
+        return decodeMatch(result, &columns);
+    }
+
+    fn decodeMatch(result: u32, columns: *const [2]u32) !?Match {
+        return switch (result) {
             0 => null,
             1 => .{ .start = columns[0], .end = columns[1] },
             else => error.InvalidQuery,

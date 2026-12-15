@@ -60,7 +60,8 @@ pub use app::{
 pub use canvas::{Canvas, StylePatch};
 pub use cells::{
     ansi_width, color_scale, contrast_ratio, indexed_color, ink, wrapped_height, AnsiColors,
-    AnsiOptions, Cell, IndexedAnsiLine, IndexedAnsiOptions, IndexedColor, Oklch, Wrap,
+    AnsiFindOptions, AnsiOptions, Cell, IndexedAnsiLine, IndexedAnsiOptions, IndexedColor, Oklch,
+    Wrap,
 };
 pub use design::{
     Density, DesignPart, DesignRole, DesignState, DesignSystem, RowLayout, ThemePreset, Workspace,

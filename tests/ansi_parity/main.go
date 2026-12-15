@@ -15,6 +15,19 @@ func must[T any](v T, err error) T {
 }
 
 func main() {
+	overlap := must(ui.NewIndexedANSILine("aba\x1b[31mba ABA", 4))
+	defer overlap.Close()
+	for opts, want := range map[ui.ANSIFindOptions]int{
+		{}:                                    0,
+		{Backward: true}:                      6,
+		{Backward: true, CaseSensitive: true}: 2,
+	} {
+		start, end, ok, err := overlap.FindWithOptions("aba", opts)
+		if err != nil || !ok || start != want || end != want+3 {
+			panic(fmt.Sprintf("%+v: got [%d,%d), ok=%t, err=%v", opts, start, end, ok, err))
+		}
+	}
+
 	screen := must(ui.New(14, 2))
 	defer screen.Close()
 	first := must(ui.NewIndexedANSILine("!\t\x1b]0;hidden\x07\x1b[31mX\x00E\x1b[32mRR\x1b[0mOR海 details\nskip", 4))
