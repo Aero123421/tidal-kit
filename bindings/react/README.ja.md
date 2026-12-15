@@ -8,7 +8,14 @@ React 19.2 用のオプションパッケージです。React の state や effe
 
 ## 体験する
 
-ソース一式のルートから実行します。対話可能な端末と Node.js 20 以上が必要です。初回の npm ci は npm レジストリから依存パッケージを取得します。
+対話可能な端末と Node.js 20 以上が必要です。v2.0.0 のデモは、SDK の `dist/npm/` から下記の 2 ファイルをアプリのフォルダにコピーし、そこで実行します。依存パッケージは npm キャッシュまたはレジストリから取得します。
+
+```sh
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+node node_modules/tidal-kit-react/demo.mjs
+```
+
+ソースからデモを試す場合は、リポジトリのルートで次を実行します。
 
 ```sh
 cd bindings/react
@@ -27,14 +34,15 @@ node .verify/counter.js
 
 ## 他のアプリに組み込む
 
-本体の peer 範囲は `tidal-kit@^2.0.0` です。手元のソースで配布用ファイルを作る場合は `bindings/react` で次を実行します。
+本体の peer 範囲は `tidal-kit@^2.0.0` です。現在の API を使う場合は、`bindings/js` に `tidal.wasm` と `pixel.wasm` があることを確認し、リポジトリのルートから両パッケージを作ります。
 
 ```sh
+cd bindings/react
 npm pack ../js --ignore-scripts
 npm pack --ignore-scripts
 ```
 
-生成した 2 つの tgz をアプリ側のディレクトリに置きます。ESM のアプリで次を実行します。
+生成した 2 つの tgz は SDK 同梱版と同名です。両方とも新しく作ったファイルを ESM アプリのフォルダに置き、そこで次を実行します。
 
 ```sh
 npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
@@ -315,6 +323,8 @@ try {
 ```
 
 独自ループからは `root.dispatch(event)`、`root.draw(frame)`、`ui.render()` の順で呼びます。別の画面サイズを使う場合は ui.resize の後に root.draw を実行します。非同期の state 更新は createRoot の第 2 引数の redraw コールバックで次の描画を予約できます。画面は呼び出し側が所有し、root.unmount 後に ui.destroy が必要です。
+
+描画を記録するには、[本体とアダプターを同じチェックアウトから導入](#他のアプリに組み込む)してください。v2.0.0 の本体には `ViewRecorder` がなく、本体だけを更新しても v2.0.0 のアダプターは `recorder` を無視します。
 
 `tidal-kit` の `ViewRecorder` を使うと実際の描画を調べられます。`const recorder = new ViewRecorder()` を一度作り、`createRoot(ui, { recorder })` または `render(element, { recorder })` に渡します。再描画を省略した場合は直前の記録が残ります。`recorder.hit(x, y)` で入力先の添字、`recorder.records.find(r => r.focusSuspended)` で領域不足によりフォーカスが保留された部品を確認できます。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
 

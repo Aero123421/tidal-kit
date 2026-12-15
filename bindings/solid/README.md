@@ -267,10 +267,22 @@ try {
 
 `mount` draws the first frame on a caller-owned surface. Use `root.dispatch(event)` for input and `root.draw(frame)` to repaint. Call `ui.render()` to commit each ANSI diff. An optional third argument to `mount` accepts a `redraw` callback for an external scheduler. Dispose the root before destroying the surface.
 
+For layout inspection, [install both packages from the current checkout](#from-a-source-checkout). The v2.0.0 core lacks `ViewRecorder`, and the v2.0.0 adapter ignores `recorder` even with a newer core.
+
 Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `mount(ui, setup, { recorder })` or `render(setup, { recorder })`. Skipped paints leave the last snapshot intact. Use `recorder.hit(x, y)` for the pointer target index and `recorder.records.find(r => r.focusSuspended)` to find a clipped control awaiting keyboard focus. IDs are recorded, so use fixed names without sensitive data.
 
 `root.dispose()` cancels any active pointer capture before Solid cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
 
 ## From a source checkout
 
-With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test`, `npm run check` and `npm run demo` from `bindings/solid`. Run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from there to produce both local tarballs.
+Check that `bindings/js` contains both `tidal.wasm` and `pixel.wasm`. Run these commands from the repository root to package the core and adapter together.
+
+```sh
+cd bindings/solid
+npm pack ../js --ignore-scripts
+npm pack --ignore-scripts
+```
+
+Copy both new tarballs into your app and run the [demo installation command](#try-the-packaged-demo) there. The filenames match those in the v2.0.0 SDK, so keep the two sets separate.
+
+To test the adapter itself, run `npm ci --ignore-scripts`, `npm test`, `npm run check` and `npm run demo` from `bindings/solid`.

@@ -299,10 +299,22 @@ try {
 
 `createRoot(ui, { redraw })` works with a caller-owned surface. For an external event loop, call `root.dispatch(event)`, `root.draw(frame)` and `ui.render()` in order. After `ui.resize`, call `root.draw` again. Unmount the root before destroying the surface.
 
+For layout inspection, [install both packages from the current checkout](#from-a-source-checkout). The v2.0.0 core lacks `ViewRecorder`, and the v2.0.0 adapter ignores `recorder` even with a newer core.
+
 Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `createRoot(ui, { recorder })` or `render(element, { recorder })`. Skipped paints leave the last snapshot intact. Use `recorder.hit(x, y)` for the pointer target index and `recorder.records.find(r => r.focusSuspended)` to find a clipped control awaiting keyboard focus. IDs are recorded, so use fixed names without sensitive data.
 
 `root.unmount()` cancels any active pointer capture before component cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
 
 ## From a source checkout
 
-With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test` and `npm run check` in `bindings/react`. Use `npm run demo` for the interactive list or `npm run build:example` followed by `node .verify/counter.js`. On POSIX, `python3 test-session.py` checks input, resizing and terminal restoration. To produce local tarballs, run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from that directory.
+Check that `bindings/js` contains both `tidal.wasm` and `pixel.wasm`. Run these commands from the repository root to package the core and adapter together.
+
+```sh
+cd bindings/react
+npm pack ../js --ignore-scripts
+npm pack --ignore-scripts
+```
+
+Copy both new tarballs into your app and run the [demo installation command](#try-the-packaged-demo) there. The filenames match those in the v2.0.0 SDK, so keep the two sets separate.
+
+To test the adapter itself, run `npm ci --ignore-scripts`, `npm test` and `npm run check` in `bindings/react`. Use `npm run demo` for the interactive list or `npm run build:example` followed by `node .verify/counter.js`. On POSIX, `python3 test-session.py` checks input, resizing and terminal restoration.

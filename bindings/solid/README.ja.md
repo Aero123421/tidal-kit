@@ -265,13 +265,25 @@ try {
 
 `mount(ui, setup, controls?)` は初回の描画まで行います。以降の描画は `root.draw(frame?)`、入力は `root.dispatch(event)` で駆動します。`controls.redraw` は次の描画を予約するコールバックです。`root.dispose()` は Solid の購読を解除します。Wasm の解放は呼び出し側で行ってください。
 
+描画を記録するには、[本体とアダプターを同じチェックアウトから導入](#リポジトリから検証する)してください。v2.0.0 の本体には `ViewRecorder` がなく、本体だけを更新しても v2.0.0 のアダプターは `recorder` を無視します。
+
 `tidal-kit` の `ViewRecorder` を使うと実際の描画を調べられます。`const recorder = new ViewRecorder()` を一度作り、`mount(ui, setup, { recorder })` または `render(setup, { recorder })` に渡します。再描画を省略した場合は直前の記録が残ります。`recorder.hit(x, y)` で入力先の添字、`recorder.records.find(r => r.focusSuspended)` で領域不足によりフォーカスが保留された部品を確認できます。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
 
 `root.dispose()` は Solid の後処理の前にドラッグを取り消します。スライダーは確定前の値に戻り、別のルートで再利用できます。呼び出し側の画面は消去しません。
 
 ## リポジトリから検証する
 
-`bindings/js/tidal.wasm` がある状態で、`bindings/solid` から実行します。
+現在の API をアプリで使うには、`bindings/js` に `tidal.wasm` と `pixel.wasm` があることを確認し、リポジトリのルートから両パッケージを作ります。
+
+```sh
+cd bindings/solid
+npm pack ../js --ignore-scripts
+npm pack --ignore-scripts
+```
+
+生成した 2 つの tgz は SDK 同梱版と同名です。両方とも新しく作ったファイルをアプリのフォルダに置き、そこで[冒頭のインストール手順](#動かす)を実行します。
+
+アダプター自体の検証は `bindings/solid` で実行します。
 
 ```sh
 npm ci --ignore-scripts
