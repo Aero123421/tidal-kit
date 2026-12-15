@@ -233,6 +233,19 @@ impl Canvas<'_> {
             .draw_rgb(self.absolute(area), rgb, width, height, options)
     }
 
+    /// Draw a search result using [Tidal::draw_excerpt] in local coordinates.
+    pub fn draw_excerpt(
+        &mut self,
+        area: Rect,
+        text: &str,
+        hit: std::ops::Range<usize>,
+        normal: Style,
+        highlight: Style,
+    ) -> Result<crate::Excerpt> {
+        self.ui
+            .draw_excerpt(self.absolute(area), text, hit, normal, highlight)
+    }
+
     /// Apply [Tidal::restyle] to complete glyphs within a local rectangle.
     pub fn restyle(&mut self, area: Rect, patch: StylePatch) -> Result<()> {
         self.ui.restyle(self.absolute(area), patch)

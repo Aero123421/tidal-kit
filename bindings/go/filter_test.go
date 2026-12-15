@@ -45,6 +45,135 @@ func TestFindLabelByteOffsets(t *testing.T) {
 	}
 }
 
+func ExampleExcerpt() {
+	text := "abcde\tKſ\r\nuvwxy"
+	start, end, ok, err := Find(text, "ks")
+	if err != nil {
+		panic(err)
+	}
+	if !ok {
+		return
+	}
+	s, err := New(8, 1)
+	if err != nil {
+		panic(err)
+	}
+	defer s.Close()
+	normal := Style{FG: 0xffffff}
+	highlight := Style{FG: 0xffdd88, Attrs: Bold}
+	row, err := s.DrawExcerpt(Rect{0, 0, 8, 1}, text, start, end, normal, highlight)
+	if err != nil {
+		panic(err)
+	}
+	snapshot, err := s.Snapshot()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(snapshot, text[row.HitStart:row.HitEnd], row.HighlightStart, row.HighlightEnd)
+	// Output: …e⇥Kſ↵u… Kſ 3 5
+}
+
+func TestExcerpt(t *testing.T) {
+	text := "abcde\tKſ\r\nuvwxy"
+	row, err := Excerpt(text, 6, 11, 8)
+	check(t, err)
+	want := ExcerptResult{
+		Start: 4, End: 14, HitStart: 6, HitEnd: 11,
+		HighlightStart: 3, HighlightEnd: 5, Cells: 8, Leading: true, Trailing: true, FullHit: true,
+	}
+	if row != want {
+		t.Fatal(row)
+	}
+	text = "海e\u0301"
+	row, err = Excerpt(text, 4, len(text), MaxAxis)
+	check(t, err)
+	if text[row.HitStart:row.HitEnd] != "e\u0301" || row.HighlightStart != 2 || row.HighlightEnd != 3 {
+		t.Fatal(row)
+	}
+	for limit := 0; limit <= 1; limit++ {
+		row, err = Excerpt(text, 0, 3, limit)
+		check(t, err)
+		if row != (ExcerptResult{HighlightEnd: limit, Cells: limit, Trailing: limit == 1}) {
+			t.Fatal(row)
+		}
+	}
+	row, err = Excerpt(text, 0, len(text), 2)
+	check(t, err)
+	if row.HitStart != 0 || row.HitEnd != 3 || row.FullHit || row.Trailing {
+		t.Fatal(row)
+	}
+}
+
+func TestDrawExcerpt(t *testing.T) {
+	s, err := New(8, 2)
+	check(t, err)
+	defer s.Close()
+	normal, accent := Style{FG: 0xffffff}, Style{FG: 0xffdd88, Attrs: Bold}
+	area := Rect{0, 0, 8, 2}
+	check(t, s.Fill(0, 0, 8, 2, '.', normal))
+	text := "a\r\nb\t"
+	row, err := s.DrawExcerpt(area, text, 2, 3, normal, accent)
+	check(t, err)
+	want, err := Excerpt(text, 2, 3, 8)
+	check(t, err)
+	if row != want || row.HitStart != 1 || row.HitEnd != 3 {
+		t.Fatal(row)
+	}
+	checkStyle := func(x, y int, expected Style) {
+		t.Helper()
+		cell, ok, err := s.CellAt(x, y)
+		if err != nil || !ok || cell.Style != expected {
+			t.Fatal(x, y, cell, err)
+		}
+	}
+	checkStyle(1, 0, accent)
+	checkStyle(2, 0, normal)
+	view, err := s.View(Rect{2, 1, 3, 1})
+	check(t, err)
+	for _, x := range []int{0, 2, 3} {
+		row, err := view.DrawExcerpt(Rect{x, 0, 8, 2}, "a東京b", 1, 7, normal, accent)
+		check(t, err)
+		want, err := Excerpt("a東京b", 1, 7, 3-x)
+		check(t, err)
+		if row != want {
+			t.Fatal(row)
+		}
+		if x == 0 {
+			checkStyle(4, 1, normal)
+		}
+	}
+	checkStyle(4, 1, accent)
+	if _, err := s.DrawExcerpt(area, "海", 1, 3, normal, accent); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := s.DrawExcerpt(area, "海", 0, 3, normal, Style{FG: 1 << 24}); err != ErrRange {
+		t.Fatal(err)
+	}
+	if got, err := s.Snapshot(); err != nil || got != "a↵b⇥....\n..東…..." {
+		t.Fatal(got, err)
+	}
+	check(t, s.Resize(9, 2))
+	if _, err := view.DrawExcerpt(area, text, 2, 3, normal, accent); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestExcerptInvalid(t *testing.T) {
+	for _, args := range [][3]int{
+		{0, 0, 1}, {0, 2, 1}, {1, 3, 1}, {3, 0, 1}, {-1, 3, 1},
+		{0, math.MaxInt, 1}, {0, 3, -1}, {0, 3, MaxAxis + 1},
+	} {
+		if _, err := Excerpt("海", args[0], args[1], args[2]); err != ErrRange {
+			t.Fatal(args, err)
+		}
+	}
+	for _, text := range []string{"a\xff", strings.Repeat("a", MaxText+1)} {
+		if _, err := Excerpt(text, 0, 1, 1); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestFilterIndexUpdates(t *testing.T) {
 	var idx FilterIndex
 	if rows, err := idx.Filter("", nil); len(rows) != 0 || err != nil {

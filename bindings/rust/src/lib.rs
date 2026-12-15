@@ -72,7 +72,7 @@ pub use document::{
     Document, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
 };
 pub use field::{Field, FieldResult, FieldState};
-pub use filter::{find, FilterIndex};
+pub use filter::{excerpt, find, Excerpt, FilterIndex};
 pub use focus::{
     place_popup, Caption, FocusRegion, FocusResult, FocusRouter, Popup, PopupAlign, PopupOptions,
     PopupPolicy, PopupSide,
@@ -159,6 +159,7 @@ pub enum Error {
     InvalidDocument,
     InvalidLabels,
     InvalidFilter,
+    InvalidExcerpt,
     Field,
     InvalidLayout,
     InvalidTiles,
@@ -214,6 +215,9 @@ impl fmt::Display for Error {
             Self::Field => "field operation failed (check single-line text and byte limit)",
             Self::InvalidFilter => {
                 "filter requires at most 1,048,576 labels, 64 MiB of data and a 512-byte query"
+            }
+            Self::InvalidExcerpt => {
+                "expected a nonempty UTF-8 byte range, 0..8192 columns and valid excerpt styles"
             }
             Self::InvalidTrace => "invalid trace size, extent, style, sample range or brush input",
             Self::InvalidScale => "invalid axis endpoints, scale buffers or series ordering",

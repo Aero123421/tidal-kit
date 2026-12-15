@@ -25,6 +25,35 @@ export interface Cell extends Required<Style> {
 export interface TextCursor { x: number; y: number }
 /** Offsets in the original label's UTF-8 bytes, end exclusive. */
 export interface MatchRange { start: number; end: number }
+/** start and end delimit the visible UTF-8 source, excluding markers. */
+export interface SearchExcerpt extends MatchRange {
+  /** Visible highlight in absolute UTF-8 bytes, end exclusive. */
+  hitStart: number;
+  hitEnd: number;
+  /** Highlight in relative display cells, end exclusive. Includes the leading marker offset.
+   * If only an ellipsis fits, that marker is highlighted and match is empty. */
+  highlightStart: number;
+  highlightEnd: number;
+  /** Total display width including both markers. */
+  cells: number;
+  /** Whether the display includes a leading or trailing ellipsis. */
+  leading: boolean;
+  trailing: boolean;
+  /** Whether the entire match is visible. */
+  fullHit: boolean;
+  /** Exact visible source segments without markers or substitutions. The match
+   * expands to whole graphemes and display glyphs, then clips to fit. */
+  before: string;
+  match: string;
+  after: string;
+  /** One-line preview with ellipses. CRLF, CR and LF each become one ↵ and tab becomes ⇥.
+   * Use drawExcerpt to keep isolated combining marks separate from inserted symbols. */
+  text: string;
+}
+export interface DrawExcerptOptions extends Bounds, Style {
+  /** Defaults to swapped foreground and background and the normal attributes plus bold. */
+  highlight?: Style;
+}
 export interface AnsiLineOptions extends Style {
   /** Visible columns. Partially visible wide glyphs become styled spaces. */
   maxWidth?: number;
@@ -856,6 +885,18 @@ export declare class Tidal {
   ink(bg: Color, dark?: Color, light?: Color, mode?: Mode): Color;
   /** First Unicode simple case-insensitive hit, without normalization. */
   find(label: string | Uint8Array, query: string | Uint8Array): MatchRange | null;
+  /** Show context around a nonempty UTF-8 byte range. The label must be valid UTF-8
+   * up to 1 MiB. The limit defaults to this area's width and accepts 0..8192 cells.
+   * Use drawExcerpt to paint the result with its highlight. */
+  excerpt(label: string | Uint8Array, hit: MatchRange, limit?: number): SearchExcerpt;
+  /** Paint the highlighted excerpt on the first clipped row and return its layout.
+   * Keeps markers, tabs and line breaks separate from adjacent combining marks.
+   * @example
+   * const label = "build\n保存しました";
+   * const hit = ui.find(label, "保存");
+   * if (hit) ui.drawExcerpt(label, hit, { y: 1, highlight: { fg: 0xffffff, bg: 0x275691 } });
+   */
+  drawExcerpt(label: string | Uint8Array, hit: MatchRange, options?: DrawExcerptOptions): SearchExcerpt;
   readonly supportsIndexedAnsiLine: boolean;
   /** Index a copy of one line for repeated draws. The entire input is limited to 1 MiB. */
   indexAnsiLine(value: string | Uint8Array, options?: Pick<AnsiLineOptions, "tabStop">): IndexedAnsiLine;
@@ -971,7 +1012,7 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fitText" | "fittedWidth" | "find" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fitText" | "fittedWidth" | "find" | "excerpt" | "drawExcerpt" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "supportsHintGuide" | "hintGuide" | "measureHintGuide" |
   "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |

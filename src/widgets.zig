@@ -6,6 +6,7 @@ const design = @import("design.zig");
 const motion = @import("edit_motion.zig");
 const palette = @import("palette.zig");
 const uni = @import("unicode.zig");
+const search = @import("casefold.zig");
 const flow = @import("text_flow.zig");
 const input = @import("input.zig");
 const Canvas = core.Canvas;
@@ -110,6 +111,35 @@ pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
     const run = fitLabel(str, c.w, alignment);
     _ = c.text(run.x, 0, run.text, style);
     if (run.clipped) c.put(run.x + run.cells, 0, '…', style);
+}
+
+// Draw substitutions separately. A combining mark after a tab or newline
+// must remain an orphan, not become part of the replacement arrow.
+fn excerptRun(c: Canvas, origin: usize, text: Text, style: Style) usize {
+    var x = origin;
+    var rest = text;
+    while (std.mem.indexOfAny(u8, rest, "\r\n\t")) |at| {
+        x += c.text(x, 0, rest[0..at], style);
+        c.put(x, 0, if (rest[at] == '\t') '⇥' else '↵', style);
+        x += 1;
+        rest = rest[at..];
+        const skip: usize = if (std.mem.startsWith(u8, rest, "\r\n")) 2 else 1;
+        rest = rest[skip..];
+    }
+    return x + c.text(x, 0, rest, style);
+}
+
+/// Draw a single result on row zero, using the visible width. The returned
+/// layout is relative to that row. Empty views use a zero-cell budget.
+/// Invalid input leaves the canvas untouched. No padding or clearing.
+pub fn excerpt(c: Canvas, text: Text, hit: search.Match, normal: Style, highlight: Style) !search.Excerpt {
+    const part = try search.excerpt(text, hit, if (c.h == 0) 0 else c.w);
+    if (part.leading) c.put(0, 0, '…', normal);
+    var x = excerptRun(c, @intFromBool(part.leading), text[part.start..part.hit_start], normal);
+    x = excerptRun(c, x, text[part.hit_start..part.hit_end], highlight);
+    x = excerptRun(c, x, text[part.hit_end..part.end], normal);
+    if (part.trailing) c.put(x, 0, '…', if (part.hit_start == part.hit_end) highlight else normal);
+    return part;
 }
 
 /// Draw a literal slash-separated path on row 0. Keep whole trailing
@@ -1288,4 +1318,31 @@ test "list labels retain all five cells when a marker appears" {
             try std.testing.expectEqual(5, listLabelWidth(width + @intFromBool(scroll), scroll));
         }
     }
+}
+
+test "excerpt paints controls separately from orphan marks and highlights wide cells" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 11, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    c.put(8, 0, '#', .{});
+    c.put(1, 1, '#', .{});
+    const text = "a\r\n\u{301}\t海b";
+    const hit = search.Match{ .start = 6, .end = 9 };
+    const accent = Style{ .attrs = .{ .underline = true } };
+    const area = c.view(.{ .x = 1, .w = 10, .h = 2 });
+    const part = try excerpt(area, text, hit, .{}, accent);
+    try t.expectEqual(try search.excerpt(text, hit, 10), part);
+    try t.expectEqual(7, part.cells);
+    for ([_]u21{ 'a', '↵', 0xfffd, '⇥', '海', 0, 'b', '#' }, 0..) |cp, i| {
+        try t.expectEqual(cp, area.get(i, 0).cp);
+        try t.expectEqual(i >= 4 and i < 6, area.get(i, 0).style.attrs.underline);
+    }
+    try t.expectEqual('#', area.get(0, 1).cp);
+    const tiny = try excerpt(area.view(.{ .w = 1, .h = 1 }), text, hit, .{}, accent);
+    try t.expectEqual(1, tiny.highlight_end);
+    try t.expectEqual('…', area.get(0, 0).cp);
+    try t.expect(area.get(0, 0).style.attrs.underline);
+    const hidden = try excerpt(area.view(.{ .w = 10 }), text, hit, .{}, accent);
+    try t.expect(hidden.cells == 0 and !hidden.full_hit);
 }

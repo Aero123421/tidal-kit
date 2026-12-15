@@ -164,6 +164,8 @@ fn ascii(bytes: []const u8) bool {
 
 /// Half-open UTF-8 byte range in the original label.
 pub const Match = struct { start: usize, end: usize };
+pub const Excerpt = @import("excerpt.zig").Excerpt;
+pub const excerpt = @import("excerpt.zig").excerpt;
 
 /// Borrow once and look up repeatedly across short labels and names.
 pub const Query = struct {

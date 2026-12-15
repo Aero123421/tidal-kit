@@ -1,5 +1,5 @@
 //! Unicode substring matching over caller-owned labels.
-use super::{check_abi, ffi, Error, Result};
+use super::{check_abi, ffi, Error, Rect, Result, Style, Tidal};
 use std::ops::Range;
 
 /// First case-insensitive substring as a half-open byte range in the original
@@ -41,6 +41,116 @@ pub fn find(label: impl AsRef<[u8]>, query: &str) -> Result<Option<Range<usize>>
         1 => Ok(Some(out[0] as usize..out[1] as usize)),
         _ => Err(Error::InvalidFilter),
     }
+}
+
+/// A single search result row. All ranges are half-open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Excerpt {
+    /// Visible bytes in the original text, excluding markers.
+    pub source: Range<usize>,
+    /// Visible part of the expanded match, also in original bytes.
+    pub hit: Range<usize>,
+    /// Cells relative to the row. If no cluster fits, highlight the marker alone.
+    pub highlight: Range<u32>,
+    /// Total width including any markers.
+    pub cells: u32,
+    /// Draw a leading ellipsis.
+    pub leading: bool,
+    /// Draw a trailing ellipsis.
+    pub trailing: bool,
+    /// The entire match fits, including its surrounding grapheme boundaries.
+    pub full_hit: bool,
+}
+
+/// Fit a nonempty UTF-8 byte range from [find] into 0..=8192 cells.
+/// Text is limited to 1 MiB. The match takes priority over omission markers.
+/// Render CRLF, CR and LF as one ↵ each and tab as ⇥.
+///
+/// ```
+/// use tidal_kit::{find, Attrs, Style, Tidal};
+/// let text = "abcde\tKſ\r\nuvwxy";
+/// let mut ui = Tidal::new(8, 1)?;
+/// if let Some(hit) = find(text, "ks")? {
+///     let normal = Style::default();
+///     let row = ui.draw_excerpt(ui.area(), text, hit, normal, normal.with(Attrs::BOLD))?;
+///     assert_eq!(&text[row.hit], "Kſ");
+///     assert_eq!(row.highlight, 3..5);
+///     assert_eq!(ui.snapshot()?, "…e⇥Kſ↵u…");
+/// }
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn excerpt(text: &str, hit: Range<usize>, limit: u32) -> Result<Excerpt> {
+    check_abi()?;
+    let len = excerpt_len(text, &hit)?;
+    let mut out = ffi::ExcerptResult::default();
+    // SAFETY: the bounded input and exclusive output live through the call.
+    let ok = unsafe {
+        ffi::tidal_excerpt(
+            text.as_ptr(),
+            len,
+            hit.start as u32,
+            hit.end as u32,
+            limit,
+            &mut out,
+        )
+    };
+    excerpt_result(ok, out)
+}
+
+impl Tidal {
+    /// Draw an [excerpt] on the first clipped row, leaving unused cells alone.
+    /// An empty area returns the zero-column layout. Invalid styles or matches
+    /// leave the screen unchanged.
+    pub fn draw_excerpt(
+        &mut self,
+        area: Rect,
+        text: &str,
+        hit: Range<usize>,
+        normal: Style,
+        highlight: Style,
+    ) -> Result<Excerpt> {
+        let len = excerpt_len(text, &hit)?;
+        let mut out = ffi::ExcerptResult::default();
+        // SAFETY: exclusive context and output. All borrowed inputs live
+        // through the call and no pointers are retained.
+        let ok = unsafe {
+            ffi::tidal_draw_excerpt(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                len,
+                hit.start as u32,
+                hit.end as u32,
+                &normal,
+                &highlight,
+                &mut out,
+            )
+        };
+        excerpt_result(ok, out)
+    }
+}
+
+fn excerpt_len(text: &str, hit: &Range<usize>) -> Result<u32> {
+    let len = super::size(text)?;
+    if hit.is_empty() || hit.end > text.len() {
+        return Err(Error::InvalidExcerpt);
+    }
+    Ok(len)
+}
+
+fn excerpt_result(ok: u32, out: ffi::ExcerptResult) -> Result<Excerpt> {
+    if ok != 1 {
+        return Err(Error::InvalidExcerpt);
+    }
+    Ok(Excerpt {
+        source: out.start as usize..out.end as usize,
+        hit: out.hit_start as usize..out.hit_end as usize,
+        highlight: out.highlight_start..out.highlight_end,
+        cells: out.cells,
+        leading: out.leading != 0,
+        trailing: out.trailing != 0,
+        full_hit: out.full_hit != 0,
+    })
 }
 
 /// Append-only labels packed once for repeated searches. A full query

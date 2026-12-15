@@ -83,6 +83,19 @@ const unchecked: string = draft.submission();
 const rows: number = draft.heightForWidth(ui.width, ui.height);
 draft.wrap = "glyph";
 draft.wrap = "prose";
+import type { DrawExcerptOptions, SearchExcerpt } from "tidal-kit";
+const label = "build\n保存しました";
+const found = ui.find(label, "保存");
+if (found) {
+  const options: DrawExcerptOptions = { y: 1, highlight: { fg: 0xffffff, bg: 0x275691 } };
+  const row: SearchExcerpt = ui.region().drawExcerpt(label, found, options);
+  const measured: SearchExcerpt = ui.excerpt(label, found, row.cells);
+  // @ts-expect-error A highlight takes a style.
+  ui.drawExcerpt(label, found, { highlight: true });
+}
+// @ts-expect-error Check the find result before requesting an excerpt.
+ui.excerpt(label, found);
+
 import type { TextFit } from "tidal-kit";
 const fit: TextFit = ui.region().fitText("保存", undefined, { ellipsis: true });
 ui.text(0, 0, fit.prefix + (fit.clipped && fit.cells < ui.width ? "…" : ""));

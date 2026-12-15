@@ -123,6 +123,24 @@ uint32_t tidal_ansi_index_draw(tidal_ctx *ctx, const tidal_ansi_index *line,
  * returns 0 on a miss with out unchanged. Label limit 64 MiB. */
 uint32_t tidal_find(const uint8_t *label, uint32_t len, const uint8_t *query,
                     uint32_t query_len, uint32_t out[2]);
+/* Fit a nonempty search match into one row. Input and output ranges
+ * are half-open absolute UTF-8 byte offsets. Expand the match to whole
+ * graphemes and display glyphs. The output gives the visible source range
+ * and the part of the expanded hit inside it. Draw CRLF, CR and LF as one
+ * ↵ each and tab as ⇥. Draw … on the indicated edges only. The hit takes
+ * priority over markers, so some omissions have no marker. full_hit is 1
+ * if the entire expanded hit fits. cells includes markers. highlight_start
+ * and highlight_end are half-open cell offsets in that row. If no whole
+ * hit cluster fits, highlight a single … instead (empty at limit zero).
+ * Returns 1 on success. Returns 0 with out unchanged on NULL, invalid UTF-8,
+ * len over 1 MiB, limit over 8192, or an empty, reversed, out-of-range or
+ * non-scalar-aligned match. */
+typedef struct tidal_excerpt_result {
+    uint32_t start, end, hit_start, hit_end, highlight_start, highlight_end;
+    uint32_t cells, leading, trailing, full_hit;
+} tidal_excerpt_result;
+uint32_t tidal_excerpt(const uint8_t *text, uint32_t len, uint32_t start,
+                       uint32_t end, uint32_t limit, tidal_excerpt_result *out);
 /* Concatenate up to 1,048,576 labels (64 MiB total) with no delimiters.
  * Pass count+1 nondecreasing byte offsets from 0 to len inclusive, even
  * for an empty collection. Returns the total number of matches and writes
@@ -634,6 +652,13 @@ enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
  * A NULL theme selects the default. Returns 1 on success, 0 on invalid
  * arguments with the output untouched. */
 typedef struct tidal_style { uint32_t fg, bg, attrs; } tidal_style;
+/* As tidal_excerpt, painting on the first clipped row without padding.
+ * An empty view uses a zero-cell limit. Styles require RGB colors and
+ * valid attribute bits. All pointers required. Returns 1 on success or
+ * 0 without drawing or writing out for any invalid input. */
+uint32_t tidal_draw_excerpt(tidal_ctx *ctx, const tidal_rect *area, const uint8_t *text,
+                            uint32_t len, uint32_t start, uint32_t end, const tidal_style *normal,
+                            const tidal_style *highlight, tidal_excerpt_result *out);
 enum tidal_preset {
     TIDAL_PRESET_DEFAULT, TIDAL_PRESET_DUSK, TIDAL_PRESET_HIGH_CONTRAST_DARK,
     TIDAL_PRESET_HIGH_CONTRAST_LIGHT, TIDAL_PRESET_PAPER, TIDAL_PRESET_HARBOR

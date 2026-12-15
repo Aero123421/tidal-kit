@@ -23,6 +23,21 @@ pub struct TextFit {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct ExcerptResult {
+    pub start: u32,
+    pub end: u32,
+    pub hit_start: u32,
+    pub hit_end: u32,
+    pub highlight_start: u32,
+    pub highlight_end: u32,
+    pub cells: u32,
+    pub leading: u32,
+    pub trailing: u32,
+    pub full_hit: u32,
+}
+
+#[repr(C)]
 pub struct Track {
     pub kind: u32,
     pub value: u32,
@@ -908,6 +923,25 @@ extern "C" {
         query: *const u8,
         query_len: u32,
         out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_excerpt(
+        text: *const u8,
+        len: u32,
+        start: u32,
+        end: u32,
+        limit: u32,
+        out: *mut ExcerptResult,
+    ) -> u32;
+    pub fn tidal_draw_excerpt(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        start: u32,
+        end: u32,
+        normal: *const Style,
+        highlight: *const Style,
+        out: *mut ExcerptResult,
     ) -> u32;
     pub fn tidal_filter_from(
         data: *const u8,

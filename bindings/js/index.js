@@ -447,6 +447,46 @@ export class Tidal {
     }
   }
 
+  excerpt(label, hit, limit = this.width) {
+    return this.#excerpt(label, hit, uint(limit, "limit", 8192));
+  }
+
+  drawExcerpt(label, hit, { x, y, width, height, fg = FG, bg = BG, attrs = 0, highlight = {} } = {}) {
+    if (!highlight || typeof highlight !== "object" || Array.isArray(highlight))
+      throw new TypeError("Expected a highlight style");
+    flags(attrs);
+    const { fg: ink = bg, bg: paper = fg, attrs: emphasis = attrs | Attr.bold } = highlight;
+    const r = cellRect(this, { x, y, width, height });
+    const styles = [r.x, r.y, r.width, r.height,
+      rgb(fg), rgb(bg), attrs, rgb(ink), rgb(paper), flags(emphasis)];
+    const result = this.#excerpt(label, hit, r.width, styles);
+    if (r.height) this.#coverEditor(r.x, r.y, result.cells, 1);
+    return result;
+  }
+
+  #excerpt(label, { start, end }, limit, paint) {
+    this.#open();
+    const w = this.#wasm;
+    if (paint ? !w.tidal_draw_excerpt : !w.tidal_excerpt)
+      throw new Error((paint ? "drawExcerpt" : "excerpt") + " requires a matching tidal.wasm");
+    uint(start, "start", MAX);
+    uint(end, "end", MAX);
+    const capacity = searchSize(label, MAX);
+    // Optional rectangle and two styles, ten output words, then the source.
+    this.#open();
+    const extra = paint ? paint.length : 0;
+    const ptr = this.#words(extra + 10 + Math.ceil(capacity / 4));
+    if (paint) writeWords(new DataView(w.memory.buffer), ptr, paint);
+    const out = ptr + 4 * extra;
+    const input = out + 40;
+    const length = writeSearch(new Uint8Array(w.memory.buffer), input, label, capacity);
+    const ok = paint
+      ? w.tidal_draw_excerpt(this.#ptr, ptr, input, length, start, end, ptr + 16, ptr + 28, out)
+      : w.tidal_excerpt(input, length, start, end, limit, out);
+    if (!ok) throw new RangeError("Expected valid UTF-8 and a nonempty byte range in the label");
+    return readExcerpt(w.memory.buffer, out, new Uint8Array(w.memory.buffer, input, length));
+  }
+
   resize(width, height) {
     this.#open();
     checkSize(width, height);
@@ -1457,6 +1497,11 @@ export class Region {
   wrappedText(value, options = {}) {
     return this.#ui.wrappedText(value, { ...options, ...cellRect(this, options) });
   }
+  drawExcerpt(label, hit, options = {}) {
+    const { fg, bg, attrs, highlight } = options;
+    return this.#ui.drawExcerpt(label, hit, { fg, bg, attrs, highlight, ...cellRect(this, options) });
+  }
+  excerpt(label, hit, limit = this.width) { return this.#ui.excerpt(label, hit, limit); }
   find(label, query) { return this.#ui.find(label, query); }
   get supportsIndexedAnsiLine() { return this.#ui.supportsIndexedAnsiLine; }
   indexAnsiLine(value, options) { return this.#ui.indexAnsiLine(value, options); }
@@ -1566,6 +1611,23 @@ function searchHit(w, bytes, scratch, label, length, query) {
   const n = writeSearch(bytes, scratch, query, searchSize(query, QUERY_BYTES));
   const out = scratch + QUERY_BYTES;
   return readHit(w, out, w.tidal_find(label, length, scratch, n, out));
+}
+
+function readExcerpt(buffer, out, source) {
+  const data = new DataView(buffer, out, 40);
+  const start = data.getUint32(0, true), end = data.getUint32(4, true);
+  const hitStart = data.getUint32(8, true), hitEnd = data.getUint32(12, true);
+  const highlightStart = data.getUint32(16, true), highlightEnd = data.getUint32(20, true);
+  const cells = data.getUint32(24, true);
+  const leading = !!data.getUint32(28, true), trailing = !!data.getUint32(32, true);
+  const fullHit = !!data.getUint32(36, true);
+  const before = snapshotDecoder.decode(source.subarray(start, hitStart));
+  const match = snapshotDecoder.decode(source.subarray(hitStart, hitEnd));
+  const after = snapshotDecoder.decode(source.subarray(hitEnd, end));
+  const line = (before + match + after).replace(/\r\n?|\n/g, "↵").replace(/\t/g, "⇥");
+  const text = (leading ? "…" : "") + line + (trailing ? "…" : "");
+  return { start, end, hitStart, hitEnd, highlightStart, highlightEnd, cells,
+    leading, trailing, fullHit, before, match, after, text };
 }
 
 function readHit(w, out, result) {

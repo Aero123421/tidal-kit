@@ -314,6 +314,55 @@ export fn tidal_fit_text(ptr: ?[*]const u8, len: u32, limit: u32, reserve_ellips
     return 1;
 }
 
+const ExcerptResult = extern struct {
+    start: u32,
+    end: u32,
+    hit_start: u32,
+    hit_end: u32,
+    highlight_start: u32,
+    highlight_end: u32,
+    cells: u32,
+    leading: u32,
+    trailing: u32,
+    full_hit: u32,
+};
+
+export fn tidal_excerpt(ptr: ?[*]const u8, len: u32, start: u32, end: u32, limit: u32, out: ?*ExcerptResult) u32 {
+    const result = out orelse return 0;
+    if (len > max_text) return 0;
+    const bytes = (ptr orelse return 0)[0..len];
+    const part = @import("casefold.zig").excerpt(bytes, .{ .start = start, .end = end }, limit) catch return 0;
+    storeExcerpt(result, part);
+    return 1;
+}
+
+export fn tidal_draw_excerpt(ctx: ?*Context, area: ?*const draw_abi.Rect, ptr: ?[*]const u8, len: u32, start: u32, end: u32, normal: ?*const draw_abi.Style, highlight: ?*const draw_abi.Style, out: ?*ExcerptResult) u32 {
+    const result = out orelse return 0;
+    if (len > max_text) return 0;
+    const bytes = (ptr orelse return 0)[0..len];
+    const c = draw_abi.canvas(ctx, area) orelse return 0;
+    const base = (normal orelse return 0).read() orelse return 0;
+    const accent = (highlight orelse return 0).read() orelse return 0;
+    const part = widgets.excerpt(c, bytes, .{ .start = start, .end = end }, base, accent) catch return 0;
+    storeExcerpt(result, part);
+    return 1;
+}
+
+fn storeExcerpt(result: *ExcerptResult, part: @import("casefold.zig").Excerpt) void {
+    result.* = .{
+        .start = @intCast(part.start),
+        .end = @intCast(part.end),
+        .hit_start = @intCast(part.hit_start),
+        .hit_end = @intCast(part.hit_end),
+        .highlight_start = @intCast(part.highlight_start),
+        .highlight_end = @intCast(part.highlight_end),
+        .cells = @intCast(part.cells),
+        .leading = @intFromBool(part.leading),
+        .trailing = @intFromBool(part.trailing),
+        .full_hit = @intFromBool(part.full_hit),
+    };
+}
+
 fn ansiBytes(ptr: ?[*]const u8, len: u32, tab_stop: u32) ?[]const u8 {
     if (len > max_text or tab_stop > 255) return null;
     if (len == 0) return "";
@@ -2053,6 +2102,54 @@ test "whole glyph fit predicts Canvas.text at every right edge" {
     }
     try t.expectEqual(0, tidal_fitted_width(null, 1, 3));
     try t.expectEqual(0, tidal_fitted_width("x", max_text + 1, 1));
+}
+
+test "excerpt drawing clips before measuring and rejects invalid styles without writing" {
+    const t = std.testing;
+    const ctx = tidal_create(5, 2) orelse return error.OutOfMemory;
+    defer tidal_destroy(ctx);
+    const c = ctx.renderer.canvas();
+    c.put(3, 1, '#', .{});
+    const area = draw_abi.Rect{ .x = 3, .y = 1, .w = 20, .h = 2 };
+    const base = draw_abi.Style{ .fg = 0x123456, .bg = 0, .attrs = 0 };
+    const accent = draw_abi.Style{ .fg = 0xffba44, .bg = 0, .attrs = 1 };
+    var bad = accent;
+    bad.attrs = 64;
+    var out = std.mem.zeroes(ExcerptResult);
+    out.cells = 99;
+    const sentinel = out;
+    try t.expectEqual(0, tidal_draw_excerpt(ctx, &area, "a海", 4, 1, 4, &base, &bad, &out));
+    try t.expectEqual(0, tidal_draw_excerpt(ctx, &area, "a海", 4, 1, 4, null, &accent, &out));
+    try t.expectEqual(0, tidal_draw_excerpt(ctx, &area, "a海", 4, 2, 4, &base, &accent, &out));
+    try t.expectEqual(0, tidal_draw_excerpt(ctx, &area, "a海", 4, 1, 4, &base, &accent, null));
+    try t.expectEqualDeep(sentinel, out);
+    try t.expectEqual('#', c.get(3, 1).cp);
+    try t.expectEqual(1, tidal_draw_excerpt(ctx, &area, "a海", 4, 1, 4, &base, &accent, &out));
+    var expected: ExcerptResult = undefined;
+    try t.expectEqual(1, tidal_excerpt("a海", 4, 1, 4, 2, &expected));
+    try t.expectEqualDeep(expected, out);
+    try t.expectEqual('海', c.get(3, 1).cp);
+    try t.expectEqual(accent.fg, c.get(4, 1).style.fg);
+}
+
+test "excerpt validates the full source and byte boundaries before writing" {
+    const t = std.testing;
+    var out = std.mem.zeroes(ExcerptResult);
+    out.cells = 77;
+    const sentinel = out;
+    try t.expectEqual(0, tidal_excerpt("a", 1, 0, 1, 1, null));
+    try t.expectEqual(0, tidal_excerpt(null, 1, 0, 1, 1, &out));
+    try t.expectEqual(0, tidal_excerpt("a", max_text + 1, 0, 1, 1, &out));
+    try t.expectEqual(0, tidal_excerpt("a", 1, 0, 1, 8193, &out));
+    try t.expectEqual(0, tidal_excerpt("a\xff", 2, 0, 1, 1, &out));
+    for ([_][2]u32{ .{ 0, 0 }, .{ 3, 0 }, .{ 0, 4 }, .{ 1, 3 }, .{ 0, 2 } }) |pair| {
+        try t.expectEqual(0, tidal_excerpt("海", 3, pair[0], pair[1], 0, &out));
+    }
+    try t.expectEqualDeep(sentinel, out);
+    try t.expectEqual(1, tidal_excerpt("海", 3, 0, 3, 8192, &out));
+    try t.expectEqual(3, out.hit_end);
+    try t.expectEqual(2, out.highlight_end);
+    try t.expectEqual(1, out.full_hit);
 }
 
 test "grapheme fit ABI preserves invalid outputs and measures malformed bytes" {

@@ -11,8 +11,8 @@ import tidal
 from tidal import (
     Action, Attr, Cell, DataGrid, DiffInfo, DiffRow, DiffView, Document, DocumentHit, DocumentPosition,
     DocumentRange, DocumentRow, DocumentSpan, FilterIndex, Focus, FocusEvent, GridEffect,
-    GridRect, GridSpan, KeyEvent, Mode, MouseEvent, PasteEvent, Region, TestScreen, Theme,
-    Tidal, VirtualList, contrast_ratio, find, ink,
+    GridRect, GridSpan, KeyEvent, Mode, MouseEvent, PasteEvent, Region, SearchExcerpt, Style, TestScreen, Theme,
+    Tidal, VirtualList, contrast_ratio, excerpt, find, ink,
 )
 
 
@@ -393,6 +393,114 @@ class TestSearch(unittest.TestCase):
                 self.assertEqual(find(label, query), expected)
                 index = FilterIndex([label])
                 self.assertEqual(list(index.filter(query)), [] if expected is None else [0])
+
+    def test_excerpt_context_markers_and_partial_hits(self):
+        label = "abcDEFghi"
+        hit = find(label, "def")
+        row = excerpt(label, hit, 7)
+        self.assertEqual(row, SearchExcerpt(2, 7, 3, 6, 2, 5, 7, True, True, True,
+                                            "c", "DEF", "g", "…cDEFg…"))
+        with self.assertRaises(AttributeError):
+            row.text = "changed"
+        for width, preview in ((9, label), (6, "…cDEF…"), (5, "…DEF…"), (4, "…DEF"), (3, "DEF"), (2, "DE")):
+            self.assertEqual(excerpt(label, hit, width).text, preview)
+        self.assertEqual(excerpt("a東京b", (1, 7), 3), SearchExcerpt(
+            1, 4, 1, 4, 0, 2, 3, False, True, False, "", "東", "", "東…"))
+        for width in (0, 1):
+            self.assertEqual(excerpt("a東京b", (1, 7), width), SearchExcerpt(
+                1, 1, 1, 1, 0, width, width, False, bool(width), False, "", "", "", "…" * width))
+
+    def test_excerpt_expands_clusters_and_keeps_source_parts(self):
+        for cluster, part in (("e\u0301", "\u0301"), ("क्षि", "ष"), ("👩🏾‍💻", "💻"), ("\r\n", "\n")):
+            label = "a" + cluster + "b"
+            hit = find(label, part)
+            row = excerpt(label, hit, 20)
+            self.assertEqual((row.before, row.match, row.after), ("a", cluster, "b"))
+            self.assertEqual((row.hit_start, row.hit_end), (1, 1 + len(cluster.encode())))
+            self.assertEqual(excerpt(label.encode(), hit, 20), row)
+        label = "海\r\nabc\tDEF\rx\nz"
+        self.assertEqual(excerpt(label, find(label, "ABC"), 14), SearchExcerpt(
+            0, len(label.encode()), 5, 8, 3, 6, 14, False, False, True,
+            "海\r\n", "abc", "\tDEF\rx\nz", "海↵abc⇥DEF↵x↵z"))
+        self.assertEqual(excerpt(b"\0x", (1, 2), 2).before, "\0")
+
+    def test_excerpt_validation_and_legacy_library(self):
+        for hit in ((0, 0), (0, 1), (1, 3), (3, 0), (0, 4), (-1, 3)):
+            with self.assertRaises(ValueError):
+                excerpt("海", hit, 3)
+        for hit in (None, (), (0,), (0, 1, 2), [0, 3], (True, 3), (0, "3")):
+            with self.assertRaises(TypeError):
+                excerpt("海", hit, 3)
+        for limit in (-1, 8193):
+            with self.assertRaises(ValueError):
+                excerpt("abc", (0, 1), limit)
+        with self.assertRaises(TypeError):
+            excerpt("abc", (0, 1), False)
+        for text in (b"abc\xff", "abc\udfff", "海" + "x" * ((1 << 20) - 2)):
+            with self.assertRaises(ValueError):
+                excerpt(text, (0, 3), 3)
+        lib = tidal._library(None)
+        self.assertEqual(excerpt("海" + "x" * ((1 << 20) - 3), (0, 3), 8192, library=lib._name).cells, 8192)
+        with patch("tidal._library") as load:
+            legacy = load.return_value
+            del legacy.tidal_excerpt, legacy.tidal_draw_excerpt
+            legacy.tidal_find = lib.tidal_find
+            hit = find("海", "海")
+            self.assertEqual(hit, (0, 3))
+            with self.assertRaisesRegex(NotImplementedError, "excerpt"):
+                excerpt("海", hit, 2)
+            with Tidal(3, 1) as ui, self.assertRaisesRegex(NotImplementedError, "draw_excerpt"):
+                ui.draw_excerpt(0, 0, "海", hit)
+
+    def test_draw_excerpt_clips_locally_and_styles_visible_hit(self):
+        label = "abcDEFghi"
+        hit = find(label, "def")
+        with Tidal(12, 2) as ui:
+            pane = ui.view(1, 1, 8, 1)
+            ui.text(0, 1, "............")
+            row = pane.draw_excerpt(1, 0, label.encode(), hit, fg=0x123, bg=0x456, attrs=Attr.ITALIC)
+            self.assertEqual(row, excerpt(label, hit, 7))
+            self.assertEqual(ui.snapshot().splitlines()[1], "..…cDEFg…...")
+            self.assertEqual(ui.cell_at(2, 1), Cell("…", 1, 0x123, 0x456, Attr.ITALIC))
+            self.assertEqual(ui.cell_at(4, 1), Cell("D", 1, 0x456, 0x123, Attr.ITALIC | Attr.BOLD))
+            style = Style(0x445566, 0x112233, Attr.DIM)
+            row = ui.draw_excerpt(0, 0, "a東京b", (1, 7), max_width=1, highlight_style=style)
+            self.assertEqual(row, excerpt("a東京b", (1, 7), 1))
+            self.assertEqual(ui.cell_at(0, 0), Cell("…", 1, *style))
+            snapshot = ui.snapshot()
+            for x, y in ((8, 0), (0, 1)):
+                self.assertEqual(pane.draw_excerpt(x, y, label, hit), excerpt(label, hit, 0))
+            self.assertEqual(ui.snapshot(), snapshot)
+            ui.resize(4, 1)
+            with self.assertRaises(RuntimeError):
+                pane.draw_excerpt(0, 0, label, hit)
+        with self.assertRaises(RuntimeError):
+            ui.draw_excerpt(0, 0, label, hit)
+
+    def test_draw_excerpt_keeps_combining_marks_separate_from_substitutions(self):
+        with Tidal(3, 1) as ui:
+            for source, marker in (("\n", "↵"), ("\r", "↵"), ("\r\n", "↵"), ("\t", "⇥"), ("x\n", "…")):
+                label = source + "\u0301a"
+                row = ui.draw_excerpt(0, 0, label, find(label, "a"))
+                self.assertEqual(row.text, marker + "\u0301a")
+                self.assertEqual((row.cells, row.highlight_start, row.highlight_end), (3, 2, 3))
+                self.assertEqual(ui.cell_at(0, 0).text, marker)
+                self.assertEqual(ui.cell_at(2, 0).text, "a")
+                self.assertTrue(ui.cell_at(2, 0).attrs & Attr.BOLD)
+
+    def test_draw_excerpt_rejects_bad_input_without_mutating_screen(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for options in (dict(fg=-1), dict(bg=1 << 24), dict(attrs=64), dict(max_width=-1),
+                            dict(highlight_style=Style(1, 2, 64))):
+                with self.assertRaises(ValueError):
+                    ui.draw_excerpt(0, 0, "abc", (0, 1), **options)
+            with self.assertRaises(TypeError):
+                ui.draw_excerpt(0, 0, "abc", (0, 1), highlight_style=(1, 2, 0))
+            for text in (b"abc\xff", "海"):
+                with self.assertRaises(ValueError):
+                    ui.draw_excerpt(0, 0, text, (0, 1))
+            self.assertEqual(ui.snapshot(), "original")
 
     def test_stable_indices_append_and_rebuild(self):
         index = FilterIndex(iter(["", "Kſ", b"KS\0", "k", "s", "Kſ", b"\xff"]))

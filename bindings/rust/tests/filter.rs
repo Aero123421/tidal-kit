@@ -1,4 +1,81 @@
-use tidal_kit::{find, Error, FilterIndex, Result};
+use tidal_kit::{excerpt, find, Attrs, Error, Excerpt, FilterIndex, Rect, Result, Style, Tidal};
+
+#[test]
+fn excerpt_keeps_source_and_display_coordinates_separate() -> Result<()> {
+    let text = "abcde\tKſ\r\nuvwxy";
+    assert_eq!(
+        excerpt(text, find(text, "ks")?.unwrap(), 8)?,
+        Excerpt {
+            source: 4..14,
+            hit: 6..11,
+            highlight: 3..5,
+            cells: 8,
+            leading: true,
+            trailing: true,
+            full_hit: true,
+        }
+    );
+    let text = "海e\u{301}";
+    let row = excerpt(text, find(text, "\u{301}")?.unwrap(), 8192)?;
+    assert_eq!(&text[row.hit], "e\u{301}");
+    assert_eq!(row.highlight, 2..3);
+    for limit in 0..=1 {
+        let row = excerpt(text, 0..3, limit)?;
+        assert_eq!((row.source, row.hit), (0..0, 0..0));
+        assert_eq!((row.highlight, row.cells), (0..limit, limit));
+        assert_eq!(row.trailing, limit == 1);
+        assert!(!row.leading && !row.full_hit);
+    }
+    let row = excerpt(text, 0..text.len(), 2)?;
+    assert_eq!(row.hit, 0..3);
+    assert!(!row.full_hit && !row.trailing);
+    Ok(())
+}
+
+#[test]
+fn draw_excerpt_clips_and_styles_only_the_visible_hit() -> Result<()> {
+    let mut ui = Tidal::new(8, 2)?;
+    let base = Style::default();
+    let accent = Style::new(0xffdd88, 0).with(Attrs::BOLD);
+    let area = ui.area();
+    ui.fill(area, '.', base);
+    let text = "a\r\nb\t";
+    let row = ui.draw_excerpt(area, text, 2..3, base, accent)?;
+    assert_eq!(row, excerpt(text, 2..3, 8)?);
+    assert_eq!(row.hit, 1..3);
+    assert_eq!(ui.cell_at(1, 0).unwrap().style, accent);
+    assert_eq!(ui.cell_at(2, 0).unwrap().style, base);
+
+    let mut view = ui.view(Rect::new(2, 1, 3, 1));
+    for (x, width) in [(0, 3), (2, 1), (3, 0)] {
+        let row = view.draw_excerpt(Rect::new(x, 0, 8, 2), "a東京b", 1..7, base, accent)?;
+        assert_eq!(row, excerpt("a東京b", 1..7, width)?);
+        if width == 3 {
+            assert_eq!(view.cell_at(2, 0).unwrap().style, base);
+        }
+    }
+    assert_eq!(ui.cell_at(4, 1).unwrap().style, accent);
+    let expected = "a↵b⇥....\n..東…...";
+    assert_eq!(ui.snapshot()?, expected);
+    for (hit, style) in [(1..3, accent), (0..3, Style::new(1 << 24, 0))] {
+        assert_eq!(
+            ui.draw_excerpt(area, "海", hit, base, style),
+            Err(Error::InvalidExcerpt)
+        );
+    }
+    assert_eq!(ui.snapshot()?, expected);
+    Ok(())
+}
+
+#[test]
+fn excerpt_rejects_invalid_byte_ranges_and_sizes() {
+    for (start, end) in [(0, 0), (0, 2), (1, 3), (3, 0), (0, usize::MAX)] {
+        assert_eq!(excerpt("海", start..end, 1), Err(Error::InvalidExcerpt));
+    }
+    assert_eq!(excerpt("a", 0..1, 8193), Err(Error::InvalidExcerpt));
+    let long = "a".repeat(tidal_kit::MAX_TEXT_BYTES + 1);
+    assert_eq!(excerpt(&long, 0..1, 1), Err(Error::TextTooLong));
+}
 
 #[test]
 fn original_byte_ranges_with_simple_unicode_folding() -> Result<()> {

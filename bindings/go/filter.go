@@ -14,6 +14,24 @@ static go_find_result go_find(const uint8_t *label, uint32_t length,
     r.status = tidal_find(label, length, query, query_len, r.bounds);
     return r;
 }
+
+// Keep per-row structs on the C stack for both layout and painting.
+typedef struct { tidal_excerpt_result row; uint32_t ok; } go_excerpt_result;
+
+static go_excerpt_result go_excerpt(const uint8_t *text, uint32_t len, uint32_t start,
+                                    uint32_t end, uint32_t limit) {
+    go_excerpt_result r = {0};
+    r.ok = tidal_excerpt(text, len, start, end, limit, &r.row);
+    return r;
+}
+
+static go_excerpt_result go_draw_excerpt(tidal_ctx *ctx, tidal_rect area, const uint8_t *text,
+                                         uint32_t len, uint32_t start, uint32_t end,
+                                         tidal_style normal, tidal_style highlight) {
+    go_excerpt_result r = {0};
+    r.ok = tidal_draw_excerpt(ctx, &area, text, len, start, end, &normal, &highlight, &r.row);
+    return r;
+}
 */
 import "C"
 
@@ -48,6 +66,69 @@ func Find(label, query string) (start, end int, ok bool, err error) {
 	default:
 		return 0, 0, false, ErrRange
 	}
+}
+
+// ExcerptResult describes one search result row. All ranges are half-open.
+type ExcerptResult struct {
+	Start, End                   int  // Visible bytes in the original text, excluding markers.
+	HitStart, HitEnd             int  // Visible part of the expanded match in original bytes.
+	HighlightStart, HighlightEnd int  // Cells relative to the row, possibly just the marker.
+	Cells                        int  // Total width including any markers.
+	Leading, Trailing            bool // Draw an ellipsis at each indicated edge.
+	FullHit                      bool // The entire expanded match fits.
+}
+
+// Excerpt fits a nonempty byte range from Find into 0..MaxAxis cells.
+// Text must be valid UTF-8 up to MaxText bytes. The match expands to whole
+// graphemes and takes priority over omission markers. Render CRLF, CR and LF
+// as one ↵ each and tab as ⇥. Invalid input returns ErrRange.
+func Excerpt(text string, start, end, limit int) (ExcerptResult, error) {
+	if !validExcerpt(text, start, end) || limit < 0 || limit > MaxAxis {
+		return ExcerptResult{}, ErrRange
+	}
+	return excerptResult(C.go_excerpt((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))),
+		C.uint32_t(len(text)), C.uint32_t(start), C.uint32_t(end), C.uint32_t(limit)))
+}
+
+// DrawExcerpt paints an [Excerpt] on the first clipped row without padding.
+// An empty area uses a zero-cell limit. Invalid input leaves the screen unchanged.
+func (s *Surface) DrawExcerpt(area Rect, text string, start, end int, normal, highlight Style) (ExcerptResult, error) {
+	if !area.valid() || !validExcerpt(text, start, end) || !normal.valid() || !highlight.valid() {
+		return ExcerptResult{}, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return ExcerptResult{}, err
+	}
+	defer st.mu.Unlock()
+	return excerptResult(C.go_draw_excerpt(st.ptr, area.native(), (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))),
+		C.uint32_t(len(text)), C.uint32_t(start), C.uint32_t(end), normal.native(), highlight.native()))
+}
+
+// DrawExcerpt applies [Surface.DrawExcerpt] in local coordinates.
+func (c Canvas) DrawExcerpt(area Rect, text string, start, end int, normal, highlight Style) (ExcerptResult, error) {
+	return c.surface.DrawExcerpt(c.absolute(area), text, start, end, normal, highlight)
+}
+
+func (s Style) native() C.tidal_style {
+	return C.tidal_style{fg: C.uint32_t(s.FG), bg: C.uint32_t(s.BG), attrs: C.uint32_t(s.Attrs)}
+}
+
+func validExcerpt(text string, start, end int) bool {
+	return len(text) <= MaxText && start >= 0 && start < end && end <= len(text)
+}
+
+func excerptResult(out C.go_excerpt_result) (ExcerptResult, error) {
+	if out.ok != 1 {
+		return ExcerptResult{}, ErrRange
+	}
+	r := out.row
+	return ExcerptResult{
+		Start: int(r.start), End: int(r.end),
+		HitStart: int(r.hit_start), HitEnd: int(r.hit_end),
+		HighlightStart: int(r.highlight_start), HighlightEnd: int(r.highlight_end),
+		Cells: int(r.cells), Leading: r.leading != 0, Trailing: r.trailing != 0, FullHit: r.full_hit != 0,
+	}, nil
 }
 
 // FilterIndex packs searchable labels while the app owns the records.

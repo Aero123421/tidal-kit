@@ -44,7 +44,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "TextFit", "Attr", "Mode", "Batch
            "DiffView", "DiffInfo", "DiffRow",
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
-           "Field", "FieldResult", "FieldState", "FilterIndex", "find",
+           "Field", "FieldResult", "FieldState", "FilterIndex", "find", "SearchExcerpt", "excerpt",
            "TextArea", "TextAreaState", "SubmissionState", "Edit",
            "Picker", "MultiPicker", "pick", "pick_many", "Choice", "PickConfirmation",
            "Command", "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -1296,6 +1296,31 @@ class _Controls:
         if not self._lib.tidal_restyle(self._ctx, rect, ink, paper, _uint(opacity, 255),
                                        _attrs(add), _attrs(remove)):
             raise ValueError("Tidal rejected style patch")
+
+    def draw_excerpt(self, x: int, y: int, text: _Text, hit: tuple[int, int], *,
+                     max_width: Optional[int] = None, fg: int = _FG, bg: int = _BG, attrs: int = 0,
+                     highlight_style: Optional[Style] = None) -> "SearchExcerpt":
+        """Draw one search result in local cells, clipped to this screen or canvas.
+
+        Pass a nonempty byte range from find(). The default highlight swaps
+        the base colors and adds bold to attrs. Highlight offsets start at x.
+        """
+        data, start, end = _excerpt_input(text, hit)
+        fg, bg = _rgb(fg), _rgb(bg)
+        normal = (C.c_uint32 * 3)(fg, bg, _attrs(attrs))
+        if highlight_style is None:
+            highlight_style = Style(bg, fg, attrs | Attr.BOLD)
+        if not isinstance(highlight_style, Style):
+            raise TypeError("Expected a Style")
+        mark = (C.c_uint32 * 3)(_rgb(highlight_style.fg), _rgb(highlight_style.bg), _attrs(highlight_style.attrs))
+        area = self._clipped_rect(x, y, max_width, 1)
+        lib = _search_api(self._lib)
+        if not hasattr(lib, "tidal_draw_excerpt"):
+            raise NotImplementedError("Rebuild Tidal for draw_excerpt")
+        out = (C.c_uint32 * 10)()
+        if not lib.tidal_draw_excerpt(self._ctx, area, data, len(data), start, end, normal, mark, out):
+            raise ValueError("Expected valid UTF-8 text and a nonempty hit on UTF-8 boundaries")
+        return _read_excerpt(data, out)
 
     def fit_text(self, text: _Prefix, limit: int, *, ellipsis: bool = False) -> TextFit[_Prefix]:
         """Fit whole grapheme clusters and display glyphs in a cell budget.
@@ -6838,6 +6863,11 @@ def _search_api(lib: C.CDLL) -> C.CDLL:
     try:
         lib.tidal_find.argtypes, lib.tidal_find.restype = (b, u, b, u, p), u
         lib.tidal_filter.argtypes, lib.tidal_filter.restype = (p, u, p, u, b, u, p, u), u
+        if hasattr(lib, "tidal_excerpt"):
+            lib.tidal_excerpt.argtypes, lib.tidal_excerpt.restype = (b, u, u, u, u, p), u
+        if hasattr(lib, "tidal_draw_excerpt"):
+            lib.tidal_draw_excerpt.argtypes = (p, p, b, u, u, u, p, p, p)
+            lib.tidal_draw_excerpt.restype = u
         if hasattr(lib, "tidal_filter_from"):
             lib.tidal_filter_from.argtypes = (p, u, p, u, u, b, u, p, u)
             lib.tidal_filter_from.restype = u
@@ -6855,6 +6885,70 @@ def find(label: Union[str, bytes], query: Union[str, bytes], *,
     if found == 0xFFFFFFFF:
         raise ValueError("Expected a valid UTF-8 query")
     return (span[0], span[1]) if found else None
+
+
+@dataclass(frozen=True)
+class SearchExcerpt:
+    """One row around a search hit. All ranges are half-open.
+
+    start/end and hit_start/hit_end are absolute UTF-8 byte offsets in
+    the source. before, match and after are the exact visible substrings.
+    highlight_start/highlight_end are row-relative cells including any
+    leading marker offset. When no hit cluster fits, a single highlighted
+    ellipsis may stand in for the empty match.
+
+    text is a preview with ellipses, ↵ for CRLF, CR or LF and ⇥ for tab.
+    A combining mark can join a substituted character or marker in that
+    string. Use draw_excerpt() to preserve the reported cell positions.
+    """
+    start: int
+    end: int
+    hit_start: int
+    hit_end: int
+    highlight_start: int
+    highlight_end: int
+    cells: int
+    leading: bool
+    trailing: bool
+    full_hit: bool
+    before: str
+    match: str
+    after: str
+    text: str
+
+
+def _excerpt_input(text: _Text, hit: tuple[int, int]) -> tuple[bytes, int, int]:
+    data = _encode(text)
+    if not isinstance(hit, tuple) or len(hit) != 2:
+        raise TypeError("Expected a (start, end) byte range")
+    return data, _uint(hit[0], len(data)), _uint(hit[1], len(data))
+
+
+def _read_excerpt(data: bytes, out: _Words) -> SearchExcerpt:
+    start, end, hit_start, hit_end, left, right, cells, leading, trailing, full = out
+    before = data[start:hit_start].decode("utf-8")
+    match = data[hit_start:hit_end].decode("utf-8")
+    after = data[hit_end:end].decode("utf-8")
+    line = (before + match + after).replace("\r\n", "↵").replace("\r", "↵").replace("\n", "↵").replace("\t", "⇥")
+    preview = ("…" if leading else "") + line + ("…" if trailing else "")
+    return SearchExcerpt(start, end, hit_start, hit_end, left, right, cells, bool(leading),
+                         bool(trailing), bool(full), before, match, after, preview)
+
+
+def excerpt(text: _Text, hit: tuple[int, int], limit: int, *, library: _Library = None) -> SearchExcerpt:
+    """Fit a nonempty find() byte range into 0..8192 cells of context.
+
+    Supply valid UTF-8 up to 1 MiB. Expand the hit to whole graphemes
+    and display glyphs, prioritizing the hit over omission markers.
+    """
+    data, start, end = _excerpt_input(text, hit)
+    lib = _search_api(_library(library))
+    if not hasattr(lib, "tidal_excerpt"):
+        raise NotImplementedError("Rebuild Tidal for search excerpts")
+    out = (C.c_uint32 * 10)()
+    if not lib.tidal_excerpt(data, len(data), start, end, _uint(limit, 8192), out):
+        raise ValueError("Expected valid UTF-8 text and a nonempty hit on UTF-8 boundaries")
+    return _read_excerpt(data, out)
 
 
 def _append_label(data: bytearray, offsets: _Indices, label: _Text) -> None:
