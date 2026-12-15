@@ -25,20 +25,28 @@ const sample =
 ;
 
 const Model = struct {
-    const Footer = ui.hints.Controller(enum { reset, layout, quit });
+    const Footer = ui.hints.Controller(enum { reset, layout, other, quit });
     view: ui.diff.View,
     footer: Footer = .{},
+    painted_row: ?usize = null,
+    focused: bool = true,
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
         const bar = self.footer.handle(ev);
-        if (bar.activated) |action| return self.dispatch(.{ .key = .{
-            .code = .char,
-            .cp = switch (action) {
-                .reset => '0',
-                .layout => 's',
-                .quit => 'q',
-            },
-        } });
+        if (ev == .focus) self.focused = ev.focus;
+        if (!self.focused) return if (bar.redraw) .redraw else .ignore;
+        if (bar.activated) |action| {
+            if (action == .other and self.painted_row != self.view.selectedRow()) return .redraw;
+            return self.dispatch(.{ .key = .{
+                .code = .char,
+                .cp = switch (action) {
+                    .reset => '0',
+                    .layout => 's',
+                    .other => 't',
+                    .quit => 'q',
+                },
+            } });
+        }
         if (bar.consumed) return .redraw;
         const result = self.dispatch(ev);
         return if (result == .ignore and bar.redraw) .redraw else result;
@@ -115,6 +123,12 @@ const Model = struct {
         const footer: usize = @intFromBool(c.h >= 2);
         if (header != 0) self.heading(chrome.line(c, 0));
         self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), chrome.palette);
+        self.focused = frame.focused;
+        const row = self.view.selectedRow();
+        // Consecutive replacements can have identical button labels.
+        // Retire holds and partial mouse input when the target row changes.
+        if (self.painted_row != row) self.footer.invalidate();
+        self.painted_row = row;
         if (footer == 0) return self.footer.invalidate();
         self.shortcuts(chrome.line(c, c.h - 1), frame.mode == .mono);
     }
@@ -131,13 +145,23 @@ const Model = struct {
         // Keep the shorter shortcut visible while making room for Page.
         const ends = Action{ .key = "g/G", .label = "Ends", .priority = 1 };
         const movement = if (self.view.offset == 0) move else reset;
+        const side = self.view.pairedSide();
+        const other = Action{
+            .id = .other,
+            .key = if (side == null) "" else "t",
+            .label = if (side == .old) "New" else "Old",
+            .priority = 3,
+        };
         // Keep Move (or Reset) ahead of Pan even one cell below its minimum.
         const actions: []const Action = if (bar.w < 15)
             &.{ movement, quit }
         else if (bar.w < ui.diff.View.split_min_width)
             &.{ hunk, movement, pan, page, ends, quit }
+        else if (side != null and bar.w < 79)
+            // Use the last hint slot until both Ends and the new target fit.
+            &.{ hunk, movement, pan, layout, page, other, quit }
         else
-            &.{ hunk, movement, pan, layout, page, ends, quit };
+            &.{ hunk, movement, pan, layout, page, ends, other, quit };
 
         const surface = chrome.ink(chrome.theme.muted, chrome.rail);
         bar.clear(surface);
@@ -163,6 +187,7 @@ const usage =
     \\  --width     Set the column count for --snapshot or --svg (default 96)
     \\  --height    Set the row count for --snapshot or --svg (default 16)
     \\At 72 columns or wider, press s to switch between unified and split views.
+    \\In a split replacement, press t to switch sides. Arrows move and pan.
     \\
 ;
 
@@ -374,4 +399,43 @@ test "narrow pan, reset and hunk navigation survive the split threshold" {
     }
     try screen.clickId(&model.footer, .quit);
     try t.expect(screen.finished());
+}
+
+test "side action stays on a visible pair and cannot follow the pointer to another row" {
+    const t = std.testing;
+    var patch = try ui.diff.Patch.parse(t.allocator, "@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d", .{});
+    defer patch.deinit();
+    var m = Model{ .view = try patch.splitView() };
+    var s = try ui.testing.init(t.allocator, &m, 72, 10, .{});
+    defer s.deinit();
+    for ([_]usize{ 72, 73, 78, 79, 80, 96, 120 }) |w| {
+        try s.resize(w, 10);
+        s.feed("g");
+        _ = s.step(0);
+        const layout = m.footer.bounds(.layout).?;
+        const quit = m.footer.bounds(.quit).?;
+        try t.expect(m.footer.bounds(.other) == null);
+        s.feed("j");
+        _ = s.step(0);
+        try s.expectContains("t New");
+        try t.expectEqual(layout, m.footer.bounds(.layout).?);
+        try t.expectEqual(quit, m.footer.bounds(.quit).?);
+        const button = m.footer.bounds(.other).?;
+        try s.clickId(&m.footer, .other);
+        _ = s.step(0);
+        try s.expectContains("t Old");
+        try t.expectEqual(button, m.footer.bounds(.other).?);
+        try t.expectEqual(3, m.view.selectedRow().?);
+        _ = s.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = button.x, .y = button.y } });
+        try t.expect(m.view.selectRow(4));
+        _ = s.step(0);
+        _ = s.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = button.x, .y = button.y } });
+        try t.expectEqual(4, m.view.selectedRow().?);
+        s.feed("t");
+        _ = s.step(0);
+        try t.expectEqual(2, m.view.selectedRow().?);
+    }
+    try s.resize(71, 10);
+    _ = s.step(0);
+    try t.expect(m.footer.bounds(.other) == null);
 }
