@@ -826,3 +826,49 @@ test "a reload retires the pressed Pick button even at the same file and row" {
     _ = screen.press(.enter);
     try t.expect(screen.finished() and view.pick.?.accepted == 19);
 }
+
+test "status preserves the active severity and position while the pane shrinks" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 56, 12, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    _ = screen.step(0);
+    const first = view.list.selection.index;
+    for ([_]usize{ 56, 36, 20, 12, 20, 56 }) |width| {
+        try screen.resize(width, 12);
+        _ = screen.step(0);
+        try t.expectEqual(first, view.list.selection.index);
+        if (width >= 36) {
+            try screen.expectContains("Error 1 of 4");
+            try screen.expectContains("4 errors");
+        } else {
+            try screen.expectContains("E 1/4");
+            try screen.expectContains(if (width == 12) "E 4" else "4 errors");
+        }
+    }
+}
+
+test "a search term and the first key never run together" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    for (8..129) |width| {
+        try screen.resize(width, 8);
+        _ = screen.step(0);
+        const c = screen.renderer.canvas();
+        var first = width;
+        for (view.footer.regions[0..view.footer.len]) |r| {
+            if (!r.hidden) first = @min(r.bounds.x, first);
+        }
+        if (first > 0 and first < width) {
+            try t.expectEqual(@as(u21, ' '), c.get(first - 1, 7).cp);
+        }
+    }
+}

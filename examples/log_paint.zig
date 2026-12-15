@@ -185,33 +185,48 @@ fn levels(v: *const View, c: Canvas, chart: bool) void {
     const w = v.document.?.warnings.count();
     var err_buf: [32]u8 = undefined;
     var warn_buf: [32]u8 = undefined;
-    var pos_buf: [48]u8 = undefined;
-    var position = if (marks.has(current))
-        std.fmt.bufPrint(&pos_buf, "{s} {d} of {d}", .{ if (v.level == .errors) @as(Text, "Error") else "Warning", marks.rank(current + 1), marks.count() }) catch unreachable
-    else
-        "";
-    var errors = std.fmt.bufPrint(&err_buf, "{d} error{s}{s}", .{
-        e, if (e == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↑") else "",
-    }) catch unreachable;
-    var warnings = std.fmt.bufPrint(&warn_buf, "{d} warning{s}{s}", .{
-        w, if (w == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↓") else "",
-    }) catch unreachable;
-    if (ui.width(errors) + ui.width(warnings) + 4 > c.w) {
-        errors = std.fmt.bufPrint(&err_buf, "E {d}", .{e}) catch unreachable;
-        warnings = std.fmt.bufPrint(&warn_buf, "W {d}", .{w}) catch unreachable;
+    var err_short: [24]u8 = undefined;
+    var warn_short: [24]u8 = undefined;
+    var pos_buf: [56]u8 = undefined;
+    var pos_short: [48]u8 = undefined;
+    const err = v.level == .errors;
+    const system = ui.design.System{ .theme = graph, .styles = .{
+        .danger = .{ .fg = coral, .remove = .{ .bold = !err, .underline = true } },
+        .warning = .{ .fg = gold, .remove = .{ .bold = err } },
+        .secondary = .{ .fg = if (v.focus == .lines) teal else dim },
+    } };
+    var facts = [_]ui.workspace.Fact{
+        .{
+            .text = std.fmt.bufPrint(&err_buf, "{d} error{s}{s}", .{
+                e, if (e == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↑") else "",
+            }) catch unreachable,
+            .short = std.fmt.bufPrint(&err_short, "E {d}", .{e}) catch unreachable,
+            .priority = if (err) 2 else 1,
+            .part = .danger,
+        },
+        .{
+            .text = std.fmt.bufPrint(&warn_buf, "{d} warning{s}{s}", .{
+                w, if (w == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↓") else "",
+            }) catch unreachable,
+            .short = std.fmt.bufPrint(&warn_short, "W {d}", .{w}) catch unreachable,
+            .priority = if (err) 1 else 2,
+            .part = .warning,
+        },
+        .{ .text = "", .trailing = true, .priority = 3 },
+    };
+    const here = marks.has(current);
+    if (here) {
+        const rank = marks.rank(current + 1);
+        const count = marks.count();
+        facts[2].text = std.fmt.bufPrint(&pos_buf, "{s} {d} of {d}", .{
+            if (err) @as(Text, "Error") else "Warning", rank, count,
+        }) catch unreachable;
+        facts[2].short = std.fmt.bufPrint(&pos_short, "{s} {d}/{d}", .{
+            if (err) @as(Text, "E") else "W", rank, count,
+        }) catch unreachable;
     }
-    const ends = ui.width(errors) + ui.width(warnings) + 4;
-    if (ends > c.w) {
-        const err = v.level == .errors;
-        _ = c.text(1, 0, if (err) errors else warnings, style(if (err) coral else gold, ink, true));
-        return;
-    }
-    _ = c.text(1, 0, errors, style(coral, ink, v.level == .errors));
-    _ = c.text(3 + ui.width(errors), 0, warnings, style(gold, ink, v.level == .warnings));
-    if (position.len != 0 and c.w < ends + 2 + position.len)
-        position = std.fmt.bufPrint(&pos_buf, "{s} {d}/{d}", .{ if (v.level == .errors) @as(Text, "Error") else "Warn", marks.rank(current + 1), marks.count() }) catch unreachable;
-    if (c.w >= ends + 2 + position.len)
-        _ = c.text(c.w - 1 - position.len, 0, position, style(if (v.focus == .lines) teal else dim, ink, false));
+    const inner = c.view(c.bounds().inset(1, 0));
+    _ = ui.workspace.paintStatus(inner, system, facts[0..if (here) @as(usize, 3) else 2]) catch unreachable;
 }
 
 fn detail(v: *View, c: Canvas) void {
@@ -289,10 +304,14 @@ const Bar = struct {
         self.actions[self.n - 1].compact = null;
     }
 
+    fn inset(width: usize) usize {
+        return @intFromBool(width >= 13 and width < 78);
+    }
+
     fn draw(self: *Bar, v: *View, c: Canvas) void {
         if (self.n == 0 or c.w == 0 or c.h == 0) return v.footer.invalidate();
         const tight = c.w < 78;
-        const spare: usize = @intFromBool(tight and c.w >= 13);
+        const spare = inset(c.w);
         const bar = c.view(.{ .x = spare, .w = c.w - 2 * spare, .h = 1 });
         _ = v.footer.draw(bar, self.actions[0..self.n], .{
             .theme = theme,
@@ -355,7 +374,9 @@ fn results(v: *View, c: Canvas) void {
         ui.widgets.label(c.view(.{ .x = x, .w = query_w, .h = 1 }), v.query.value(), .left, style(white, rail, true));
         x += query_w;
     }
-    const origin = if (x > start) x + gap - 1 else 0;
+    // Count the bar's leading cell only when that inset really exists.
+    // Otherwise the first key can read as part of the search term.
+    const origin = if (x > start) x + gap - Bar.inset(c.w -| (x + gap - 1)) else 0;
     const space = c.w -| origin;
     var bar = Bar{};
     if (ready) bar.named(.enter, "Enter", "Pick", 11);
