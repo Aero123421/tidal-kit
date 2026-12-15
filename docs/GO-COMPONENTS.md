@@ -6,14 +6,15 @@ Type to filter, use the arrow keys or click to select, then press Enter to
 print the original label after terminal restoration. Esc cancels. To check
 your selection before printing, press Tab and Enter or click **Review**.
 Tab or Shift+Tab switches between Print and Cancel. Escape closes the
-dialog and restores focus to Review. Tab again to edit the filter.
+dialog. If Review still fits, focus returns to it. Otherwise focus pauses
+until you enlarge the window or press Tab to edit the filter.
 
 The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample additions and deletions for the selected file. The bars and totals update when the selection changes. At small sizes Markdown takes priority. Below 24 columns or 10 rows the picker fills the screen.
 
 ## Run the example offline
 
 Use Go 1.20+ with cgo and a C compiler. Keep the Go package, header and
-library from the same 2.0.0 SDK. Start in the full SDK root for Linux x86-64,
+library from the same SDK build. Start in the full SDK root for Linux x86-64,
 Linux ARM64 ([QEMU coverage](ARM64.md)) or the macOS ARM64 preview. For the
 [Windows x64 preview](../bindings/go/README.md#windows-x64-preview), follow
 the PowerShell instructions to build and preview Projects. From a checkout,
@@ -192,8 +193,9 @@ and its widgets on the app goroutine.
 3. Set `modal` to true when showing a dialog and mark its regions
    `Modal: true`. You may omit the background regions. Even a dialog
    with zero targets blocks the background. Sync the root controls with
-   `modal` false to restore the previous ID, falling back to the first
-   eligible control. Several events can arrive before the next draw.
+   `modal` false to restore the previous ID. A disabled or removed target
+   gives focus to the first eligible control. An enabled target clipped
+   to zero cells suspends focus. Several events can arrive before the next draw.
    [Projects](../bindings/go/cmd/projects/main.go) ignores further input
    while waiting for the new layer to be painted.
 

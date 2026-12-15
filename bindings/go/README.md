@@ -2,7 +2,7 @@
 
 Use [`tidal.PickCLI`](#cancel-a-prompt-during-shutdown) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same build. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. The [v2.0.0 downloads](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) work without Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same build. Before switching SDKs, remove paths to older copies from `CGO_CFLAGS` and `CGO_LDFLAGS`. An old `-L` path can override even a generated app’s bundled archive. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. The [v2.0.0 downloads](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) work without Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
 [Add a local module](#add-tidal-to-an-existing-module) · [Run the SDK examples](#explore-the-full-sdk) · [Find a task](#go-task-guide)
 
@@ -20,8 +20,8 @@ export CGO_ENABLED=1
 python3 tools/doctor.py go --template jobs
 python3 tools/new.py go go-jobs --template jobs
 cd go-jobs
-go test ./...
-go run . --snapshot
+GOWORK=off go test ./...
+GOWORK=off go run . --snapshot
 ```
 
 Remove `--snapshot` to use the terminal. To start from another template, replace `jobs` in both `--template` arguments. Edit `main.go` and `main_test.go`. Keep `sdk/` with the app, including the archive for your target. The generated module can move independently of the full SDK. For an app-local vendor directory, run `GOWORK=off go mod vendor` and `GOWORK=off go test -mod=vendor ./...` from the app. The header and static archive live inside `sdk/bindings/go/` and travel with the module. The original examples live under `bindings/go/cmd/` in the full SDK. Inside a parent workspace, keep `GOWORK=off` for independent builds. To join the workspace, add the app to `go.work`. To vendor the whole workspace with Go 1.22+, use `go work vendor` at its root and leave workspace mode enabled for tests.
@@ -125,7 +125,14 @@ Start on a fresh line and reserve the display below it. Use one writer and send 
 
 Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4. Tests under Wine covered headless rendering plus Compose, Jobs, Projects, Choose and Worker in an isolated Win32 console. The [Windows Server 2025 job](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) ran both static and shared cgo tests and built the vendored starter offline.
 
-Start in the full SDK root in PowerShell. In a source checkout first run `zig build native pixels native-static -Doptimize=ReleaseSafe` from the root.
+Start in the SDK root in PowerShell. **Source checkout only:** run these two commands first. Windows gives `dist/windows-x64/lib` priority over `zig-out/lib` unless you specify the local build.
+
+```powershell
+zig build native pixels native-static -Doptimize=ReleaseSafe
+$env:CGO_LDFLAGS = '"-L' + (Resolve-Path ./zig-out/lib).Path + '"'
+```
+
+For either SDK, run the following commands. If you replaced native libraries in place, use `-a` with the Go commands to force a rebuild.
 
 ```powershell
 $env:CGO_ENABLED = '1'
@@ -144,9 +151,7 @@ Copy-Item ../../dist/windows-x64/bin/tidal.dll,../../dist/windows-x64/bin/tidal_
 .\tide.exe --snapshot
 ```
 
-If both `dist/windows-x64/lib` and `zig-out/lib` exist, Windows builds prefer the packaged SDK. To test a fresh local build instead, set `$env:CGO_LDFLAGS = '"-L' + (Resolve-Path ../../zig-out/lib).Path + '"'` before building. Use the matching `zig-out/bin` for DLLs.
-
-To generate a self-contained project, run `python tools/new.py go go-projects --template projects` at the SDK root with the same compiler settings. Run `go test ./...` and `go run . --snapshot` inside `go-projects`. Generated projects link statically by default.
+To generate a self-contained project, restore any previous `CGO_LDFLAGS` setting so the linker uses the bundled archive. Run `python tools/new.py go go-projects --template projects` at the SDK root with the same compiler settings. Append `--prefix zig-out` for a local build. Run `go test ./...` and `go run . --snapshot` inside `go-projects`. Generated projects link statically by default.
 
 By default `Run` and `Pick` require interactive console input and output. To keep stdin and stdout free for pipelines, set `TerminalOptions{ControllingTTY: true}`. This opens `CONIN$` and `CONOUT$` on the process’s existing console. A detached process cannot open a session. From `bindings/go` in PowerShell, pipe two records into Jobs, select a row and press Enter. Only its ID goes to stdout.
 
@@ -172,7 +177,7 @@ sha256sum -c "$file.sha256" &&
 
 For Linux ARM64 or macOS ARM64, use the matching `linux-arm64` or `macos-arm64` suffix. On macOS, verify with `shasum -a 256 -c "$file.sha256"`. The full SDK guide `docs/INSTALL-NATIVE.md` covers package selection.
 
-**Full SDK or checkout.** With Python 3.9+ and the SDK alongside your app in `../tidal-kit`, generate the dependency.
+**Full SDK or checkout.** With Python 3.9+ and the SDK alongside your app in `../tidal-kit`, generate the dependency. For a local build, append `--prefix ../tidal-kit/zig-out` to select it even if `dist/` contains an older SDK.
 
 ```sh
 mkdir -p third_party
@@ -593,7 +598,7 @@ Forward left drags and releases outside the divider too. Middle-click resets the
 
 ## Route focus between controls
 
-In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter prints the chosen result. On one row, the query and result share the line. Wait for the new result to appear before confirming. Fewer than six columns require a wider terminal.
+In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review if it still fits. Tab back to the picker to edit the same query. With the picker focused, Enter prints the chosen result. On one row, the query and result share the line. Wait for the new result to appear before confirming. Fewer than six columns require a wider terminal.
 
 If a resize hides the focused Review button, focus pauses. Enter cannot
 suddenly print a result. Press Tab to focus the filter, or grow the screen
@@ -859,7 +864,7 @@ python3 tools/new.py go queue-go --prefix zig-out
 cd queue-go
 ```
 
-Create `cmd/queue`, save the code as `cmd/queue/main.go` and run `go run ./cmd/queue`. It prints two previews without opening a terminal.
+Create `cmd/queue`, save the code as `cmd/queue/main.go` and run `GOWORK=off go run ./cmd/queue`. It prints two previews without opening a terminal.
 
 ```go
 package main

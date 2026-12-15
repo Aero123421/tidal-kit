@@ -1,25 +1,27 @@
 # Go で Tidal Kit 2.0.0 を使う
 
-Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux、macOS、[Windows x64 プレビュー](#windows-x64-プレビュー) です。対象環境用の C コンパイラと同じ版のネイティブライブラリが必要です。Wasm と `CGO_ENABLED=0` のビルドには対応していません。
+Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux、macOS、[Windows x64 プレビュー](#windows-x64-プレビュー) です。対象環境用の C コンパイラと、Go パッケージと同じビルドのヘッダーとネイティブライブラリが必要です。Wasm と `CGO_ENABLED=0` のビルドには対応していません。
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。SDK を切り替えるときは `CGO_CFLAGS` と `CGO_LDFLAGS` から旧版へのパスを外してください。`-L` が旧版を指していると、生成したアプリでも同梱のライブラリより旧版が優先されます。
+
+ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
 このチェックアウトでは、[画面幅に合わせて詳細や操作名を表示する例](#画面が狭くても再試行と終了を残す)も試せます。これは v2.0.0 より後に追加した機能です。
 
 ## 新しいアプリを作る
 
-Python 3.9 以上を使い、SDK のルートで実行します。作成先にはまだ存在しないディレクトリを指定します。
+Python 3.9 以上を使い、SDK のルートで実行します。作成先にはまだ存在しないディレクトリを指定します。ソースからビルドした場合は、配布版の `dist/` を参照しないように次の Python コマンド両方に `--prefix zig-out` を追加してください。
 
 ```sh
 export CGO_ENABLED=1
 python3 tools/doctor.py go --template jobs
 python3 tools/new.py go go-jobs --template jobs
 cd go-jobs
-go test ./...
-go run . --snapshot
+GOWORK=off go test ./...
+GOWORK=off go run . --snapshot
 ```
 
-生成したアプリは常に Tidal を静的リンクするため、ビルドタグは不要です。対話操作を試すには `go run .` を実行します。`main.go` と `main_test.go` を編集し、対象環境のライブラリを含む `sdk/` も一緒に保存してください。生成後はフル SDK から切り離してビルドできます。親に `go.work` があっても、アプリ単位で依存をまとめるには生成先で `GOWORK=off go mod vendor` と `GOWORK=off go test -mod=vendor ./...` を実行します。ワークスペース全体で一つの `vendor/` を使う場合は、Go 1.22 以降でアプリを `go.work` に追加し、親のルートで `go work vendor` を実行します。その場合はテストでもワークスペースを有効にします。`sdk/bindings/go/` 内のヘッダーと静的ライブラリもモジュールと一緒にコピーされます。
+生成したアプリは常に Tidal を静的リンクするため、ビルドタグは不要です。対話操作を試すには `GOWORK=off go run .` を実行します。`main.go` と `main_test.go` を編集し、対象環境のライブラリを含む `sdk/` も一緒に保存してください。生成後はフル SDK から切り離してビルドできます。親に `go.work` があっても、アプリ単位で依存をまとめるには生成先で `GOWORK=off go mod vendor` と `GOWORK=off go test -mod=vendor ./...` を実行します。ワークスペース全体で一つの `vendor/` を使う場合は、Go 1.22 以降でアプリを `go.work` に追加し、親のルートで `go work vendor` を実行します。その場合はテストでもワークスペースを有効にします。`sdk/bindings/go/` 内のヘッダーと静的ライブラリもモジュールと一緒にコピーされます。
 
 `go build .` が `error obtaining VCS status` で止まったら、作成先で `git status` が動くか確認してください。親の Git 情報を読み取れない展開先では、リビジョン情報を省いて `go build -buildvcs=false .` でローカルビルドできます。
 
@@ -36,7 +38,14 @@ go run . --snapshot
 
 Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を使わない描画テストを実行しました。独立した Win32 コンソールでは Compose、Jobs、Projects、Choose、Worker の操作と終了時の復元を確認しました。[Windows Server 2025 の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) では静的・共有の両方でテストし、依存先を同梱したひな形をオフラインでビルドしました。
 
-64 ビット版の Go を使い、フル SDK のルートから PowerShell で実行します。ソースから試す場合は、その前にルートで `zig build native pixels native-static -Doptimize=ReleaseSafe` を実行してください。
+64 ビット版の Go を使い、フル SDK のルートから PowerShell で実行します。**ソースから試す場合だけ**、次の 2 行を先に実行します。Windows では指定しない限り `dist/windows-x64/lib` が `zig-out/lib` よりも優先されます。
+
+```powershell
+zig build native pixels native-static -Doptimize=ReleaseSafe
+$env:CGO_LDFLAGS = '"-L' + (Resolve-Path ./zig-out/lib).Path + '"'
+```
+
+次の手順は共通です。同じ場所でライブラリを入れ替えた場合は Go コマンドに `-a` を追加し、再ビルドしてください。
 
 ```powershell
 $env:CGO_ENABLED = '1'
@@ -49,7 +58,7 @@ go run -tags 'tidal_static,tidal_pixels' ./cmd/pixels --png tide.png
 
 Windows の静的リンクでは `tidal_static.lib` 1 本を使います。`tidal_pixels` タグが有効な場合は同じファイルから画像用のオブジェクトも取り込めます。[共有リンクの手順](../bindings/go/README.md#windows-x64-preview)では `tidal_static` タグを外し、対応する DLL を実行ファイルと同じ場所に置きます。
 
-`dist/windows-x64/lib` と `zig-out/lib` の両方がある場合は前者を優先します。ローカルビルドの指定方法は [Windows x64 の手順](../bindings/go/README.md#windows-x64-preview)を参照してください。プロジェクトを生成するには、同じコンパイラ設定で SDK のルートから `python tools/new.py go go-projects --template projects` を実行します。`go-projects` に移動して `go test ./...` と `go run . --snapshot` を試せます。
+生成したプロジェクトで同梱のライブラリを使うには、上で変更した `CGO_LDFLAGS` を元に戻します。同じコンパイラ設定で SDK のルートから `python tools/new.py go go-projects --template projects` を実行してください。ローカルビルドを使う場合は `--prefix zig-out` を追加します。`go-projects` に移動して `go test ./...` と `go run . --snapshot` を試せます。
 
 既定では標準入出力をコンソールにつなぎます。`TerminalOptions{ControllingTTY: true}` を指定すると、接続済みのコンソールの `CONIN$` と `CONOUT$` を開くため、標準入出力にパイプを使えます。コンソールに接続していないプロセスでは失敗します。
 
@@ -69,7 +78,7 @@ CGO_ENABLED=1 go test -tags tidal_static ./...
 
 [Projects](../bindings/go/cmd/projects/main.go) は `NewPicker` と `Markdown`、`Columns` と `Rows` を組み合わせます。`HighContrastDark()` と `HighContrastLight()` も選べます。端末なしで試すには `./cmd/projects` の後に `--snapshot` を付けます。
 
-[Projects の操作例](../bindings/go/cmd/projects/main.go)では、Tab を押してから Enter を押すか、Review をクリックすると確認画面が開きます。Tab と Shift+Tab で Print と Cancel を切り替えます。Esc で閉じると Review にフォーカスが戻り、もう一度 Tab を押すと元の検索語を編集できます。
+[Projects の操作例](../bindings/go/cmd/projects/main.go)では、Tab を押してから Enter を押すか、Review をクリックすると確認画面が開きます。Tab と Shift+Tab で Print と Cancel を切り替えます。Esc で閉じると、表示できる場合は Review にフォーカスが戻ります。画面を縮めて Review が隠れた場合は Enter を押しても確定しません。画面を広げるか、Tab で検索欄に移動してください。
 
 [Split](../bindings/go/split.go) を使うと、2 つの領域の境界をキーやマウスで動かせます。モデルに `ui.Split` を値として保持し、描画のたびに `p, err := split.Layout(s.Area(), ui.SplitOptions{MinFirst: 8, MinSecond: 12, KeepSecond: true})` を呼びます。エラーを確認し、`p.First`、`p.Divider`、`p.Second` を描画します。この例では幅が 21 列未満になると後者だけを表示し、広げると以前の比率に戻ります。[キー操作とドラッグの例](GO-COMPONENTS.md#resize-panes-with-a-divider)も参照してください。
 
@@ -101,7 +110,7 @@ sha256sum -c "$file.sha256" &&
 
 Linux ARM64 と macOS ARM64 では、ファイル名の `linux-x64` をそれぞれ `linux-arm64` と `macos-arm64` に置き換えます。macOS での検証には `shasum -a 256 -c "$file.sha256"` を使います。
 
-**フル SDK から生成する場合**は、アプリと同じ親ディレクトリに `tidal-kit` を置き、Python 3.9 以上で実行します。
+**フル SDK から生成する場合**は、アプリと同じ親ディレクトリに `tidal-kit` を置き、Python 3.9 以上で実行します。ローカルビルドを使う場合は、次の Python コマンドに `--prefix ../tidal-kit/zig-out` を追加してください。
 
 ```sh
 mkdir -p third_party
@@ -141,7 +150,9 @@ func main() {
         log.Fatal(err)
     }
     if ok {
-        fmt.Println(labels[i])
+        if _, err := fmt.Println(labels[i]); err != nil {
+            log.Fatal(err)
+        }
     }
 }
 ```
@@ -270,7 +281,7 @@ python3 tools/new.py go queue-go --prefix zig-out
 cd queue-go
 ```
 
-`cmd/queue` ディレクトリを作り、次のコードを `cmd/queue/main.go` に保存して `go run ./cmd/queue` を実行します。対話画面を開かずに、幅の違う 2 つの表示を比較できます。
+`cmd/queue` ディレクトリを作り、次のコードを `cmd/queue/main.go` に保存して `GOWORK=off go run ./cmd/queue` を実行します。対話画面を開かずに、幅の違う 2 つの表示を比較できます。
 
 ```go
 package main

@@ -22,7 +22,7 @@ To capture a selection in a POSIX shell, run `project=$(cargo run --quiet --offl
 
 On a single row the picker shares space between the query and the selected label. Enter waits until the current result is visible. Widen the terminal if the label cannot fit.
 
-When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
+When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review if it still fits. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
 
 If the focused **Review** button no longer fits, Enter and Space pause until you choose another target. Press Tab to focus the filter, or enlarge the window to restore Review. When the filter already has focus, Enter still prints the visible selection.
 
@@ -69,6 +69,8 @@ cargo run --offline -- --snapshot
 ```
 
 The generated app already enables the `static` feature in its manifest. Edit `src/main.rs` and run `cargo run --offline` to interact. Keep the generated `sdk/` directory with the app, including its target archive and notices.
+
+Inside a parent Cargo workspace, see [how to keep the starter independent](../../docs/STARTERS.md#try-a-starter-inside-a-parent-workspace). This checkout adds `[workspace]` to the app. The v2.0.0 starter omits it.
 
 | Template | Try it |
 | --- | --- |
@@ -326,6 +328,7 @@ Keep the returned layout for pointer events. Check the row and use `x.checked_su
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
+unset TIDAL_LIB_DIR
 python3 tools/new.py rust queue-rust --prefix zig-out
 cd queue-rust
 ```
@@ -1105,7 +1108,7 @@ sha256sum -c "$file.sha256" &&
 
 For ARM64 use the `linux-arm64` or `macos-arm64` package. On macOS, replace `sha256sum -c` with `shasum -a 256 -c`.
 
-**Full SDK.** With Python 3.9+ and the SDK in `../tidal-kit` beside your app, generate the same dependency.
+**Full SDK or checkout.** With Python 3.9+ and the SDK in `../tidal-kit` beside your app, generate the dependency. For a local build, append `--prefix ../tidal-kit/zig-out` to select it even if `dist/` contains an older SDK.
 
 ```sh
 mkdir -p third_party
@@ -1130,7 +1133,7 @@ Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` 
 
 **Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
 
-**Package the dependency for offline use.** From a clean `--library` directory on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, the target’s static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.0.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.0.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
+**Package the dependency for offline use.** From a clean `--library` directory outside any Cargo workspace on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, the target’s static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.0.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.0.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
 
 Keep the extracted dependency's `.gitignore`. It lets Git track the bundled archives even if the project ignores `*.a` or `*.lib`. If Git ignores an entire parent directory such as `vendor/`, use a tracked location such as `third_party/tidal` instead. Check that `git ls-files third_party/tidal` lists all bundled native files before sharing the project.
 
@@ -1155,7 +1158,7 @@ unset TIDAL_LIB_DIR
 cargo build --locked --offline --features static --target aarch64-unknown-linux-gnu --example jobs
 ```
 
-The generator prefers the host archive under `dist` and falls back to `zig-out`. To force a checkout build, pass `--prefix zig-out` from the checkout root or an absolute path to that build prefix from your app. Standalone archives, generated apps and `--library` dependencies each contain a single target. To switch targets, unpack the matching archive or generate a fresh dependency with the corresponding SDK flag, such as `--target linux-arm64`, and update your Cargo path.
+The generator uses `zig-out` automatically only when the host core archive is absent from `dist`. To force a checkout build, pass `--prefix zig-out` from the checkout root or an absolute path to that build prefix from your app. Standalone archives, generated apps and `--library` dependencies each contain a single target. To switch targets, unpack the matching archive or generate a fresh dependency with the corresponding SDK flag, such as `--target linux-arm64`, and update your Cargo path.
 
 For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable. With `pixels`, also link `tidal_pixels.lib` and place `tidal_pixels.dll` alongside it.
 

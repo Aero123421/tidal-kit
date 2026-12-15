@@ -17,7 +17,7 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 
 [Projects](../bindings/rust/examples/projects.rs) は `Picker` を左に、選択中の説明を `markdown` で右に描きます。小さい画面では `columns` を `rows` に切り替えます。`Theme::HIGH_CONTRAST_LIGHT` と `Theme::HIGH_CONTRAST_DARK` も選べます。`--example projects -- --snapshot` なら対話端末が不要です。
 
-一覧で文字を入力して候補を絞り、↑↓ で移動します。Enter で確定すると、端末を復元してから選択した項目を標準出力に書き出します。**Review** が表示されているときは、クリックまたは Tab → Enter で確認画面を開けます。Tab で **Print** と **Cancel** を切り替え、Enter で実行します。Esc で確認画面を閉じると、**Review** にフォーカスが戻ります。
+一覧で文字を入力して候補を絞り、↑↓ で移動します。Enter で確定すると、端末を復元してから選択した項目を標準出力に書き出します。**Review** が表示されているときは、クリックまたは Tab → Enter で確認画面を開けます。Tab で **Print** と **Cancel** を切り替え、Enter で実行します。Esc で閉じると、表示できる場合は **Review** にフォーカスが戻ります。画面を縮めて **Review** が隠れた場合は Enter を押しても確定しません。画面を広げるか、Tab で検索欄に移動してください。
 
 複数の部品を扱う場合は `FocusRouter` をアプリに保持します。描画ごとに各部品の固定 ID と描画範囲を `FocusRegion` にまとめて `sync` に渡し、`current()` でフォーカスのある部品を確認します。入力は `route(event)` で振り分けます。`consumed` が真でも `target` の部品には元のイベントを渡し、アプリ全体のショートカットだけを抑止します。[モーダル画面やドラッグの実装例](RUST-COMPONENTS.md#route-input-to-multiple-controls) も参照してください。
 
@@ -37,9 +37,10 @@ Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ 
 
 ## 新しいアプリを作る
 
-静的リンク用のひな形を使います。Python 3.9 以降で [環境を確認](DOCTOR.ja.md) し、SDK のルートから未作成のディレクトリを指定します。
+静的リンク用のひな形を使います。Python 3.9 以降で [環境を確認](DOCTOR.ja.md) し、SDK のルートから未作成のディレクトリを指定します。ソースからビルドした場合は、配布版の `dist/` を参照しないように次の Python コマンド両方に `--prefix zig-out` を追加してください。
 
 ```sh
+unset TIDAL_LIB_DIR
 python3 tools/doctor.py rust --template projects
 python3 tools/new.py rust my-rust-app --template projects
 cd my-rust-app
@@ -47,7 +48,7 @@ cargo test --offline
 cargo run --offline -- --snapshot
 ```
 
-ひな形の `Cargo.toml` では `static` が有効です。`src/main.rs` を編集し、`cargo run --offline` で対話画面を開きます。生成された `sdk/` には対象機種の静的ライブラリとライセンスが入っているので、アプリと一緒に管理します。
+ひな形の `Cargo.toml` では `static` が有効です。`src/main.rs` を編集し、`cargo run --offline` で対話画面を開きます。生成された `sdk/` には対象機種の静的ライブラリとライセンスが入っているので、アプリと一緒に管理します。[親のワークスペース内で試す](STARTERS.ja.md#親のワークスペース内で試す)場合は、親の `members` と、生成先の `[workspace]` の有無を確認してください。
 
 | テンプレート | 試せる操作 |
 | --- | --- |
@@ -101,7 +102,9 @@ API の説明は `target/doc/tidal_kit/index.html` で読めます。Rust では
 
 CLI を配布する場合は、対象機種ごとに静的リンクした実行ファイルを用意するか、`Cargo.lock` と生成した依存先を含めてソース一式を配布します。対応する機種なら、アプリのルートで `cargo install --path . --locked` を実行できます。ライセンスと NOTICE、ピクセル描画を使う場合は Inter のライセンスも同梱してください。
 
-このローカル依存はパス指定でのビルド用です。バージョンのないパス依存は `cargo package` でエラーになります。バージョンを追記しても公開時にパス指定が取り除かれるため、レジストリに対応するクレートが必要です。バインディング自体を `cargo package` で梱包しても、静的ライブラリと `tidal-target.txt` は入りません。これらは Rust 単体の配布アーカイブに含まれます。
+このローカル依存はパス指定でのビルド用です。バージョンのないパス依存は `cargo package` でエラーになります。バージョンを追記しても公開時にパス指定が取り除かれるため、レジストリに対応するクレートが必要です。
+
+依存先だけを梱包するには、ほかの Cargo ワークスペースの外に `--library` で依存先を生成し、対象機種でそのディレクトリから `cargo package --offline` を実行します。静的ライブラリと `tidal-target.txt` も入ります。完全版 SDK の `bindings/rust` ディレクトリ単体にはこれらのファイルがありません。
 
 完全版 SDK の `bindings/rust` を直接参照する場合は共有リンクが既定です。静的リンクにするには、上の依存関係の代わりに次の行を使います。
 
@@ -338,6 +341,7 @@ fn main() -> tidal_kit::Result<()> {
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
+unset TIDAL_LIB_DIR
 python3 tools/new.py rust queue-rust --prefix zig-out
 cd queue-rust
 ```
