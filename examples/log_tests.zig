@@ -872,3 +872,66 @@ test "a search term and the first key never run together" {
         }
     }
 }
+
+test "short panes reveal the end of a clipped search result without moving other rows" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    _ = screen.step(0);
+    try screen.expectContains("L20 Stop S19 absent from stops.txt");
+    try screen.expectContains("08:47:01  ERROR  Stop S19");
+    try t.expectEqual(0, view.scroll);
+    try screen.resize(96, 24);
+    _ = screen.step(0);
+    try screen.expectContains("Error 1 of 4");
+    try t.expect(view.plot.area.w != 0);
+    try screen.resize(36, 8);
+    _ = screen.step(0);
+    try screen.expectContains("L20 Stop S19 absent from stops.txt");
+    screen.feed("n");
+    _ = screen.step(0);
+    try screen.expectContains("S18 → S19");
+    _ = screen.press(.escape);
+    _ = screen.step(0);
+    try screen.expectContains("4 errors");
+    screen.feed("\x0608:47:01\r");
+    _ = screen.step(0);
+    try screen.expectContains("08:47:01");
+    try screen.expectContains("4 errors");
+}
+
+test "short search context follows display columns through tabs, color and a late CJK hit" {
+    const input = "top\n" ++ "京都\t" ** 3200 ++ "停止 \x1b[31m大阪\x1b[0m の時刻表ファイルがありません\nend";
+    var storage = Model.Storage{};
+    var view = try Model.init(&storage, data.Source.demo, null);
+    defer view.deinit();
+    const doc = try t.allocator.create(data.Document);
+    doc.* = data.Document.init(t.allocator, input, false) catch |err| {
+        t.allocator.destroy(doc);
+        return err;
+    };
+    view.receive(.{ .index = 0, .generation = view.generation, .report = doc.report(), .document = doc });
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06大阪\r");
+    _ = screen.step(0);
+    try t.expect(view.scroll > 25000);
+    try screen.expectContains("L2 停止 大阪");
+    const start = view.scroll;
+    try screen.resize(20, 8);
+    _ = screen.step(0);
+    try screen.expectContains("大阪");
+    try screen.resize(36, 8);
+    _ = screen.step(0);
+    try t.expectEqual(start, view.scroll);
+    try screen.expectContains("L2 停止 大阪");
+    _ = screen.press(.escape);
+    _ = screen.step(0);
+    try t.expectEqual(0, view.scroll);
+    try screen.expectContains("0 errors");
+}

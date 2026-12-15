@@ -229,6 +229,36 @@ fn levels(v: *const View, c: Canvas, chart: bool) void {
     _ = ui.workspace.paintStatus(inner, system, facts[0..if (here) @as(usize, 3) else 2]) catch unreachable;
 }
 
+// In a short pane the selected row often ends just after the hit. Give
+// its continuation the status row, keeping adjacent timestamps aligned.
+// Both views use ANSI cell offsets, including tabs and indexed long lines.
+fn matchDetail(v: *const View, c: Canvas, width: usize) bool {
+    if (v.finding or v.searching or v.search_error != null or v.focus != .lines) return false;
+    const hits = if (v.hits) |*hits| hits else return false;
+    const i = v.list.selected() orelse return false;
+    if (!hits.marks.has(i)) return false;
+    const line = v.document.?.line(i).?;
+    const hit = hits.range(i, line.bytes) orelse return false;
+    const edge = v.scroll + width;
+    if (hit.start < v.scroll or hit.end > edge or line.widthAtMost(edge + 1) <= edge) return false;
+    const x = std.fmt.count(" L{d} ", .{i + 1});
+    const room = c.w -| x -| 1;
+    if (room <= hit.end - hit.start) return false;
+    // Keep a little context before the hit and reclaim any unused space at EOF.
+    const start = hit.start -| @min(5, (room - (hit.end - hit.start)) / 2);
+    const offset = line.widthAtMost(start + room) -| room;
+    if (offset + room <= edge) return false;
+    _ = c.print(0, 0, " L{d}", .{i + 1}, style(teal, ink, true));
+    line.draw(c.view(.{ .x = x, .w = room, .h = 1 }), .{
+        .style = style(white, ink, false),
+        .highlight = .{ .start = hit.start, .end = hit.end, .style = style(teal, ink, true) },
+        .scroll = offset,
+        .ellipsis = true,
+        .colors = .plain,
+    });
+    return true;
+}
+
 fn detail(v: *View, c: Canvas) void {
     v.detail_area = ui.data.area(c);
     v.plot = .{};
@@ -250,10 +280,10 @@ fn detail(v: *View, c: Canvas) void {
         return;
     }
 
+    var rows = Rows{ .v = v, .digits = std.fmt.count("{d}", .{doc.lines.len}) };
     var top: usize = 0;
     const chart_visible = v.has_divider and c.h >= 12 and c.w >= 16 and doc.lines.len > 1;
     if (c.h >= 5 and c.w >= 12) {
-        levels(v, row(c, 0), chart_visible);
         top += 1;
     }
     if (chart_visible) {
@@ -273,10 +303,12 @@ fn detail(v: *View, c: Canvas) void {
         v.list.selection.first = v.list.selection.index -| (lines.h / 2);
         v.center = false;
     }
-    var rows = Rows{ .v = v, .digits = std.fmt.count("{d}", .{doc.lines.len}) };
     const scroll = lines.w >= 18 and doc.lines.len > lines.h;
     const w = lines.w - @as(usize, @intFromBool(scroll));
-    v.fitSearch(textWidth(w, rows.digits));
+    const width = textWidth(w, rows.digits);
+    v.fitSearch(width);
+    if (top != 0 and (c.h >= 10 or !matchDetail(v, row(c, 0), width)))
+        levels(v, row(c, 0), chart_visible);
     v.list.draw(lines.view(.{ .w = w, .h = lines.h }), &rows, Rows.paint);
     // A selectable row must have a painted line number, even in mono.
     if (v.pick) |*p| {
