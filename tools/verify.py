@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "files", "editor", "logs", "sheet", "timings", "plot",
+APPS = ("demo", "studio", "hybrid", "inspect", "preferences", "scroll-form", "gallery", "files", "editor", "logs", "sheet", "timings", "plot",
         "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review", "meter")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
@@ -337,7 +337,11 @@ def check_applications(directory, work, runner=()):
     form = run("scroll-form", "--snapshot")
     if b"[x] Direct mentions" not in form or b"Cancel  Esc" not in form:
         raise ValueError("Unexpected scrollable settings")
-    print("PASS Compose, Jobs, Commands, Worker and scrollable form snapshots")
+    profile = run("preferences", "--from", "-", "--snapshot", "--width", "24", "--height", "6", "--ja",
+                  data=b'{"name":"Ari","daily_digest":false}')
+    if not all(text in profile.decode("utf-8") for text in ("通知設定", "Ari", "[ ] 日次メール", "F1 操作")):
+        raise ValueError("Unexpected notification profile")
+    print("PASS Compose, Jobs, Commands, Worker, Preferences and scrollable form snapshots")
 
 
 def check_jobs(frame):

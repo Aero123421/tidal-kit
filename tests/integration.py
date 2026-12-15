@@ -254,21 +254,57 @@ class ReleaseTests(TerminalTest):
         self.command(b"\r1", "Twilight lake")
         self.finish()
 
-    def start_scroll_form(self, cols, rows):
+    def start_form(self, cols, rows, name, *args):
         # Keep stdout separate so a successful save must be pure JSON.
         from tty_session import attached
         self.resize(cols, rows)
         self.color = False
+        self.mouse_mode = 1003 if name == "preferences" else 1002
         self.proc = subprocess.Popen(
-            attached([self.bin_dir / "scroll-form"], fd=2), cwd=self.cwd, start_new_session=True,
+            attached([self.bin_dir / name, *args], fd=2), cwd=self.cwd, start_new_session=True,
             env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.slave,
         )
         self.addCleanup(self.proc.stdout.close)
         self.addCleanup(self.reap)
 
+    def test_preferences_review_help_and_return_to_the_chosen_action(self):
+        source = self.cwd / "profile.json"
+        original = b'{"name":"Mia","daily_digest":false}\n'
+        source.write_bytes(original)
+        self.start_form(56, 12, "preferences", "--from", source.name)
+        self.expect("Mia")
+        self.command(b"\x15" + paste("結衣?") + b"\t ", "[x] Daily")
+        self.command(b"\x13", "Print JSON?")
+        self.resize(24, 6)
+        self.expect("Print JSON?")
+        self.command(b"\033[C\033[C\033OP", "Confirmation keys")
+        self.command(b"\r\x13", "Confirmation keys")
+        self.command(b"\033OP", "Print JSON?")
+        self.assertEqual(self.finish_attached(b"\r"), '{"name":"結衣?","daily_digest":true}\n'.encode())
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_preferences_discard_is_silent_even_when_the_profile_changed(self):
+        self.start_form(24, 6, "preferences", "--ja")
+        self.expect("通知設定")
+        self.command(b"\t ", "[ ] 日次メール")
+        os.write(self.master, b"\033")
+        self.expect("変更を破棄？")
+        self.command(b"\033OP", "確認の操作")
+        self.command(b"\033OP", "変更を破棄？")
+        self.assertEqual(self.finish_attached(b"\033[C\033[C\r"), b"")
+
+    def test_preferences_bad_input_never_starts_a_session(self):
+        for data in [b'{"name":[65],"daily_digest":true}', b"\xf0\x9f", b" " * (16 * 1024 + 1)]:
+            run = subprocess.run([self.bin_dir / "preferences", "--from", "-"], cwd=self.cwd,
+                                 input=data, capture_output=True, timeout=TIMEOUT)
+            self.assertEqual((run.returncode, run.stdout), (1, b""))
+            self.assertTrue(run.stderr.startswith(b"preferences: "))
+            self.assertNotIn(b"\x1b", run.stderr)
+            self.assertNotIn(b"terminal", run.stderr)
+
     def test_scroll_form_resize_and_save(self):
-        self.start_scroll_form(30, 3)
+        self.start_form(30, 3, "scroll-form")
         self.expect("1-2/6")
         self.command(b"\t" * 5 + b" ", "[x] Weekly digest")
         self.expect("5-6/6")
@@ -286,14 +322,14 @@ class ReleaseTests(TerminalTest):
         })
 
     def test_scroll_form_cancel_without_stdout(self):
-        self.start_scroll_form(24, 1)
+        self.start_form(24, 1, "scroll-form")
         self.expect("[x] Direct mentions")
         self.command(b" ", "[ ] Direct mentions")
         self.finish(b"\033")
         self.assertEqual(self.proc.stdout.read(), b"")
 
     def test_scroll_form_abandons_mouse_presses_without_saving_or_cancelling(self):
-        self.start_scroll_form(44, 5)
+        self.start_form(44, 5, "scroll-form")
         self.expect("Notifications")
         for x in (11, 33):
             down = f"\033[<0;{x};5M".encode()

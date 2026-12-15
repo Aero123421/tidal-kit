@@ -80,7 +80,7 @@ def packaged_tests(runner, work, apps):
 
     # The terminal tests open a private PTY per case. Keep separate launchers
     # even for tests that invoke a binary directly, such as redirected logs.
-    for name in ("gallery", "editor", "hybrid", "logs", "scroll-form"):
+    for name in ("gallery", "editor", "hybrid", "logs", "preferences", "scroll-form"):
         launcher(name)
 
     class Emulated(ReleaseTests):

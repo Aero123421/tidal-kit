@@ -414,6 +414,23 @@ def live_output(lib, prefix):
     print("PASS live CLI width at right edge, bottom scroll, partial edit, 12 log records, shrink, finish and clear")
 
 
+def resize_preferences(s):
+    """Stop hidden confirmations from firing and never show two sets of keys."""
+    editor = s.check_resize((24, 6), "Notifications", "Ctrl+S Review", "佐藤 美咲")
+    s.expect("Notification keys", "1–3/5", keys=b"\033OP")
+    s.expect("checkbox", "5/5", keys=b"\033[F")
+    s.expect(exact=editor, keys=b"\033OP")
+    review = s.expect("Print JSON?", "Back", "Print", keys=b"\x13")
+    keys = s.expect("Confirmation keys", "Esc Close", keys=b"\033OP")
+    if "Print JSON?" in keys or "Select" in keys.splitlines()[-1]:
+        raise AssertionError("the inactive dialog is visible through unframed help")
+    s.check_resize((23, 5), "Resize to 24×6")
+    s.expect("Resize to 24×6", keys=b"\r\x1b[I")  # force a frame after the ignored Enter
+    s.check_resize((24, 6), exact=keys)
+    s.expect(exact=review, keys=b"\033OP")
+    s.expect(exact=editor, keys=b"\r")
+
+
 def resize_form(s):
     """Keep the checked item in view and verify the two published frames."""
     s.check_resize((44, 5), "Notifications")
@@ -492,6 +509,7 @@ def resize_screens(lib, prefix, env, mode):
             "palette": ((), "Palette", ("40 × 11", "Quit")),
             "plot": ((), "Blackbody", ("28 × 9", "q Quit")),
             "projects": ((), "Project review", ("30×9", "quit")),
+            "preferences": ((), "Notifications", ("Resize to 24×6",)),
             "scroll-form": ((), "Notifications", ("Ctrl+S save", "Esc", "Save", "Cancel")),
             "sheet": ((), "Reykjavík", ("E3", "q Quit")),
             "stream": ((), "first line", ("Space", "Esc")),
@@ -517,6 +535,8 @@ def resize_screens(lib, prefix, env, mode):
                         s.check_resize(size, *labels, exact=initial if size == (40, 10) else None)
                     if name == "scroll-form":
                         resize_form(s)
+                    elif name == "preferences":
+                        resize_preferences(s)
                     s.finish(b"\x03", b"" if name == "compose" else None)
             except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
                 raise SystemExit(f"FAIL resize {name} {mode} {size}: {exc}") from exc

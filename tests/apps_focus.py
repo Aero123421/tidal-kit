@@ -39,7 +39,7 @@ class Focus(TerminalTest):
 
     def result(self, keys):
         self.assertEqual(os.write(self.master, keys), len(keys))
-        # Choose is inline. All seven apps restore focus reporting, and
+        # Choose is inline. All these apps restore focus reporting, and
         # tty_session checks termios before the session leader exits.
         self.expect("\x1b[?1004l")
         out, err = self.proc.communicate(timeout=TIMEOUT)
@@ -63,6 +63,17 @@ class Focus(TerminalTest):
         self.expect("Compose")
         out = self.result(OUT + paste("bad") + SAVE + IN + paste("new") + SAVE)
         self.assertEqual(out, b"new")
+
+    def test_preferences_takes_input_from_the_foreground_session_only(self):
+        self.launch("preferences", "--from", "-", data=b'{"name":"Ari","daily_digest":false}')
+        self.expect("Ari")
+        self.command(OUT + paste("BAD") + SAVE + b"\r", "Ari")
+        self.command(IN + paste("a") + SAVE, "Print JSON?")
+        self.command(OUT + b"\033[C\033[C\r", "Print JSON?")
+        self.command(IN + b"\r", "Notifications")  # Back is still focused.
+        self.command(SAVE, "Print JSON?")
+        out = self.result(b"\033[C\033[C\r")
+        self.assertEqual(json.loads(out), {"name": "Aria", "daily_digest": False})
 
     def test_scroll_form(self):
         self.launch("scroll-form")
