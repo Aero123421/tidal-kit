@@ -57,11 +57,15 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	if err != nil {
 		return nil, err
 	}
-	return &TestScreen{&testSession{
+	s := &TestScreen{&testSession{
 		app: app, ui: ui, mouse: mouse, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
 		inlineRows: rows, physicalHeight: height,
 		focused: true, redraw: true, quitOnCtrlC: quit, focusedInput: focusedOnly,
-	}}, nil
+	}}
+	if rows > 0 {
+		s.parser.resetInline()
+	}
+	return s, nil
 }
 
 // Leave invalid axes for New or Resize to reject before allocating. The
@@ -227,6 +231,8 @@ func (s *TestScreen) Wake() (Action, error) {
 // Feed decodes one terminal read synchronously. A split paste opener follows
 // its original focus owner. If that owner changed, the paste and an adjacent
 // Enter in the same read as its closing delimiter are discarded.
+// In full-screen mode a discarded left click also drops adjacent plain
+// Enter keys in that read. Inline screens ignore only the mouse report.
 func (s *TestScreen) Feed(data []byte) error {
 	return s.decode(data, false)
 }

@@ -501,6 +501,65 @@ fn focus_loss_cancels_gestures() -> Result<()> {
 }
 
 #[test]
+fn split_click_submit_respects_inline_mode_and_read_boundaries() -> Result<()> {
+    use tidal_kit::{Parser, TerminalOptions};
+    let enter = |ctrl| Event::Key {
+        key: Key::Enter,
+        mods: Modifiers {
+            ctrl,
+            ..Default::default()
+        },
+    };
+    const PREFIX: &[u8] = b"\x1b[<0;1;1";
+    for inline_rows in [0, 2] {
+        let mut app = FocusProbe::default();
+        let options = Options {
+            mouse: inline_rows == 0,
+            terminal: TerminalOptions {
+                inline_rows,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut s = TestScreen::new(&mut app, 16, 4, options)?;
+        s.step(Duration::ZERO)?;
+        s.feed(PREFIX);
+        s.resize(14, 3)?;
+        s.step(Duration::ZERO)?;
+
+        // Inline screens ignore the mouse reports but still receive the CRLF.
+        let mut want = Vec::new();
+        for read in [b"M\r\n".as_slice(), b"\x1b[<0;1;1m\r\n"] {
+            s.feed(read);
+            if inline_rows != 0 {
+                want.extend([enter(false); 2]);
+            }
+            assert_eq!(
+                s.app().probe.events,
+                want,
+                "inline={inline_rows} after {read:?}"
+            );
+        }
+        // A new read and a modified Enter remain intentional.
+        s.feed(b"\r");
+        s.feed(PREFIX);
+        s.resize(16, 4)?;
+        s.feed(b"M\x1b[13;5u");
+        want.extend([enter(false), enter(true)]);
+        assert_eq!(s.app().probe.events, want);
+    }
+
+    // A standalone Parser has no terminal read boundaries.
+    let mut parser = Parser::new()?;
+    let mut events = Vec::new();
+    parser.feed(PREFIX, |e| events.push(e));
+    parser.retire_pointer();
+    parser.feed(b"M\r\n\x1b[<0;1;1m\r\n", |e| events.push(e));
+    assert_eq!(events, [enter(false); 4]);
+    Ok(())
+}
+
+#[test]
 fn resize_retires_a_split_press_and_its_tail_only() -> Result<()> {
     use tidal_kit::{Button, MouseKind};
     let mouse = |button, kind| Event::Mouse {

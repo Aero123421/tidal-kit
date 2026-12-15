@@ -66,13 +66,14 @@ static void run(uint32_t inline_rows) {
     snapshot(&s);
     feed(&s, "\033[");
     feed(&s, "C");
+    feed(&s, "\033[O\r\033[I");
+    feed(&s, "\033[200~\r\033[201~");
     snapshot(&s);
     feed(&s, "\033[<0;2;1");
     CHECK(tidal_test_resize(&s, 14, 3));
     snapshot(&s);
-    feed(&s, "M\033[<0;2;1m");
-    feed(&s, "\033[O\r\033[I");
-    feed(&s, "\033[200~\r\033[201~");
+    feed(&s, "M\r\n");
+    feed(&s, "\033[<0;2;1m\r\n");
     snapshot(&s);
     feed(&s, "\033[<0;2;1M\033[<0;2;1m");
     snapshot(&s);

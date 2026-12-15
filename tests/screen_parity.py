@@ -42,18 +42,20 @@ def chooser(library, inline):
         yield frame(16, 4, "東京.csv")
         screen.feed(b"\x1b[")
         screen.feed(b"C")
+        screen.feed(b"\x1b[O\r\x1b[I")
+        screen.feed(b"\x1b[200~\r\x1b[201~")
         yield frame(16, 4, "東京.json")
         screen.feed(b"\x1b[<0;2;1")
         screen.resize(14, 3)
         yield frame(14, 3, "東京.json")
-        # A stale click, an unfocused Enter and a pasted Enter must all
-        # leave the choice alone.
-        screen.feed(b"M\x1b[<0;2;1m")
-        screen.feed(b"\x1b[O\r\x1b[I")
-        screen.feed(b"\x1b[200~\r\x1b[201~")
-        yield frame(14, 3, "東京.json")
+        # In a prompt mouse reports are inert, so the plain Enter applies.
+        # A full-screen chooser discards the intervening click and its
+        # adjacent submits, including the delayed release in another read.
+        screen.feed(b"M\r\n")
+        screen.feed(b"\x1b[<0;2;1m\r\n")
+        yield frame(14, 3, "Use 東京.json" if inline else "東京.json")
         screen.feed(b"\x1b[<0;2;1M\x1b[<0;2;1m")
-        yield frame(14, 3, "東京.json" if inline else "東京.csv")
+        yield frame(14, 3, "Use 東京.json" if inline else "東京.csv")
         screen.feed(b"\r")
         yield frame(14, 3, "Use 東京.json" if inline else "Use 東京.csv")
         screen.feed(b"\x03\x1b[C")

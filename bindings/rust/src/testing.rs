@@ -153,6 +153,10 @@ impl<'a, A: App> TestScreen<'a, A> {
         mouse.flags(options.mouse)?;
         let inline_rows = u32::from(options.terminal.inline_rows);
         let interval = Duration::from_millis(options.tick_ms()?.into());
+        let mut parser = Parser::new()?;
+        if inline_rows > 0 {
+            parser.set_inline_input();
+        }
         Ok(Self {
             physical_height: height,
             pixels_enabled: mouse.pixels != MousePixelMode::Off,
@@ -175,7 +179,7 @@ impl<'a, A: App> TestScreen<'a, A> {
                 redraw: true,
                 finished: false,
             },
-            parser: Parser::new()?,
+            parser,
         })
     }
 
@@ -261,6 +265,8 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// Decode one terminal read. A split paste opener follows its original focus
     /// owner. If that owner changed, the paste and an adjacent Enter in the same
     /// read as its closing delimiter are discarded.
+    /// In full-screen mode a discarded left click also drops adjacent plain
+    /// Enter keys in that read. Inline screens ignore only the mouse report.
     pub fn feed(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

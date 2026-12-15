@@ -395,6 +395,10 @@ pub fn TestScreen(comptime Model: type) type {
             if (h > 8192) return error.CreateFailed;
             var screen = try init(model, w, canvasHeight(h, options.inline_rows));
             errdefer screen.deinit();
+            // Ignoring mouse events after decoding would still let a stale
+            // click suppress the prompt's next Enter in the same read.
+            if (options.inline_rows != 0 and @hasDecl(c, "TIDAL_INLINE_INPUT"))
+                screen.parserControl(c.TIDAL_INLINE_INPUT);
             if (options.mode != .auto) try screen.canvas.setMode(options.mode);
             screen.quit_on_ctrl_c = options.quit_on_ctrl_c;
             screen.inline_rows = options.inline_rows;
@@ -470,7 +474,10 @@ pub fn TestScreen(comptime Model: type) type {
         // Retire partial mouse input without resetting keys or bracketed paste.
         // Older ABI 1 headers omit the constant and their parsers ignore 258.
         fn retirePointer(self: *Self) void {
-            const action = if (@hasDecl(c, "TIDAL_RETIRE_POINTER")) c.TIDAL_RETIRE_POINTER else 258;
+            self.parserControl(if (@hasDecl(c, "TIDAL_RETIRE_POINTER")) c.TIDAL_RETIRE_POINTER else 258);
+        }
+
+        fn parserControl(self: *Self, action: u32) void {
             var words: [6]u32 = undefined;
             _ = c.tidal_parser_step(self.parser, action, &words);
         }

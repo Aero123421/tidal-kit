@@ -406,6 +406,55 @@ func TestScreenSplitMouse(t *testing.T) {
 	}
 }
 
+func TestScreenSplitClickSubmit(t *testing.T) {
+	const prefix = "\x1b[<0;1;1"
+	enter := Event{Kind: Key, Code: Enter}
+	for _, rows := range []int{0, 2} {
+		app := new(focusProbe)
+		s, err := NewTestScreen(app, 16, 4, Options{
+			Mouse: rows == 0, Terminal: TerminalOptions{InlineRows: rows},
+		})
+		check(t, err)
+		wantStep(t, s, 0, true, true)
+		check(t, s.Feed([]byte(prefix)))
+		check(t, s.Resize(14, 3))
+		wantStep(t, s, 0, true, true)
+
+		// Inline screens ignore all mouse reports, so the CRLF still belongs to the app.
+		var want []Event
+		for _, read := range []string{"M\r\n", prefix + "m\r\n"} {
+			check(t, s.Feed([]byte(read)))
+			if rows != 0 {
+				want = append(want, enter, enter)
+			}
+			if !reflect.DeepEqual(app.events, want) {
+				t.Fatalf("inline=%d after %q: %+v", rows, read, app.events)
+			}
+		}
+		// A new read and a modified Enter are intentional, even after a stale click.
+		check(t, s.Feed([]byte("\r")))
+		check(t, s.Feed([]byte(prefix)))
+		check(t, s.Resize(16, 4))
+		check(t, s.Feed([]byte("M\x1b[13;5u")))
+		want = append(want, enter, Event{Kind: Key, Code: Enter, Mods: Ctrl})
+		if !reflect.DeepEqual(app.events, want) {
+			t.Fatalf("inline=%d intentional keys: %+v", rows, app.events)
+		}
+		check(t, s.Close())
+	}
+
+	// A standalone Parser has no terminal read boundaries.
+	var parser Parser
+	var events []Event
+	emit := func(e Event) { events = append(events, e) }
+	parser.Feed([]byte(prefix), emit)
+	parser.RetirePointer()
+	parser.Feed([]byte("M\r\n"+prefix+"m\r\n"), emit)
+	if !reflect.DeepEqual(events, []Event{enter, enter, enter, enter}) {
+		t.Fatal(events)
+	}
+}
+
 func TestScreenInterruptedMouse(t *testing.T) {
 	p := new(focusProbe)
 	s, err := NewTestScreen(p, 10, 3, Options{Mouse: true})

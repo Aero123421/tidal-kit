@@ -518,6 +518,47 @@ class TestFocus(unittest.TestCase):
                 self.assertEqual(seen, [(PasteEvent(b"new"), 2, None)])
                 seen.clear()
 
+    def test_split_click_submit_follows_read_and_inline_boundaries(self):
+        prefix = b"\x1b[<0;1;1"
+        release = prefix + b"m"
+        enter = (KeyEvent("enter"), 2, 2)
+
+        def draw(ui):
+            owner = 1 if ui.width == 80 else 2
+            focus.sync(ui, [Region(owner, 0, 0, ui.width, 1, capture=True)])
+
+        def receive(event):
+            seen.append((event, focus.route(event).target, focus.confirmed))
+
+        for rows in (0, 2):
+            for guarded in (False, True):
+                seen = []
+                adjacent = [enter, enter] if rows else []
+                with self.subTest(rows=rows, guarded=guarded), Focus() as focus, TestScreen(
+                        80, 24, draw, receive, inline_rows=rows, focused_input=guarded) as screen:
+                    screen.feed(prefix)
+                    screen.resize(40, 5)
+                    screen.feed(b"M\r\n")
+                    self.assertEqual(seen, adjacent)
+                    seen.clear()
+                    screen.feed(b"\r")
+                    self.assertEqual(seen, [enter])
+                    seen.clear()
+                    screen.feed(release + b"\r\n!")
+                    self.assertEqual(seen, adjacent + [(KeyEvent("char", "!"), 2, None)])
+                    seen.clear()
+
+                    screen.feed(prefix)
+                    screen.resize(30, 4)
+                    screen.feed(b"M" + release + b"\r\n")
+                    self.assertEqual(seen, adjacent)
+                    seen.clear()
+                    screen.feed(prefix)
+                    screen.resize(20, 3)
+                    screen.feed(b"M\x1b[13;5u" + release + b"x\r")
+                    self.assertEqual(seen, [(KeyEvent("enter", ctrl=True), 2, None),
+                                            (KeyEvent("char", "x"), 2, None), enter])
+
     def test_split_mouse_across_stable_and_invalidated_redraw(self):
         press, release = b"\x1b[<0;1;1M", b"\x1b[<0;1;1m"
         seen = []

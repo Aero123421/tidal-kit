@@ -1534,7 +1534,9 @@ To test an inline prompt on any platform, pass physical dimensions to `TestScree
 
 With this checkout’s Python and native library, each `TestScreen.feed()` simulates one terminal read. A Tab before a split paste opener selects its owner. If the keyboard owner changes while the opener is incomplete, the decoder discards the stale paste and any adjacent Enter in the same read. Resizing with the same owner preserves the paste.
 
-Resizing, changing window focus or invalidating the hit map discards a split mouse press or move, including the drag and release of a discarded press. A release for an earlier valid press still reaches the decoder. If you drive `Decoder` yourself, call `decoder.retire_pointer()` after input targets change, before feeding more bytes. Older native libraries may lack these checks.
+Resizing, changing window focus or invalidating the hit map discards a split mouse press or move, including the drag and release of a discarded press. A release for an earlier valid press still reaches the decoder. In full screen, a discarded left press or its delayed release also suppresses plain Enter keys immediately following it in that read. A separate `feed(b"\r")` still works. Inline prompts ignore mouse reports and keep those Enter keys.
+
+If you drive `Decoder` yourself, call `decoder.retire_pointer()` after input targets change, before feeding more bytes. The standalone decoder keeps Enter keys. Older native libraries may lack these checks.
 
 - `advance(seconds)` moves time forward and draws at most one due frame. It never triggers ticks. Check `requested_fps` for a pending frame or `None` when idle. Pass `reduced_motion=True` to test that preference independently of the environment.
 - With `on_tick=update`, the first tick now runs automatically before the first draw. If an existing test calls `tick()` to trigger the first update, remove that call. Each `tick()` simulates one **additional** interval and returns `Action.IGNORE` while unfocused.

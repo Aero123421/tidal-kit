@@ -256,6 +256,12 @@ impl Parser {
             Err(Error::Parser)
         }
     }
+    // Ignore pointer reports before the parser associates a trailing Enter
+    // with a stale click. Older ABI 1 libraries ignore this action.
+    pub(super) fn set_inline_input(&mut self) {
+        const TIDAL_INLINE_INPUT: u32 = 259;
+        let _ = self.step(TIDAL_INLINE_INPUT);
+    }
     pub(super) fn begin_read(&mut self, ui: &super::Tidal) {
         // SAFETY: both handles are live. The parser copies the input generations
         // without retaining the surface across application callbacks.

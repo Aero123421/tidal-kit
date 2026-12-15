@@ -29,11 +29,13 @@ A terminal can deliver a click in two reads. In this checkout, test it with a bu
 2. Resize to 40×5 and draw a different button in the first row. Feed `1M\x1b[<0;2;1m` to complete the press and release. Neither button should fire.
 3. Send the full click `\x1b[<0;2;1M\x1b[<0;2;1m`. Only the new button should fire, once.
 
+Now repeat the interrupted press with `1M\r\n` and send `\x1b[<0;2;1m\r\n` in a later read. In full screen, neither the discarded press nor its late release can submit a replacement button. An independent Enter after the repaint still works. In an inline prompt both mouse reports are ignored and the Enter keys reach the app.
+
 All seven hosts accept this byte sequence in their test screens. The [format chooser](../tests/screen_parity.py) checks the same sequence in [Zig](../tests/screen_parity/main.zig), [C](../tests/screen_parity/main.c), [Rust](../tests/screen_parity/main.rs), [Go](../tests/screen_parity/main.go), Python, [JavaScript and TypeScript](../tests/screen_parity/main.mts). Run `python3 -I tests/cross_language.py --only screen --link shared` with the [test prerequisites](../CONTRIBUTING.md). The [PTY check](../tests/resize_input.py) covers a real terminal session.
 
 For a custom decoder loop, finish draining each byte. After a resize or a change of pointer targets call `Parser::retire_pointer()` in Rust, `Parser.RetirePointer()` in Go, `Decoder.retire_pointer()` in Python or `tidal_parser_step(storage, TIDAL_RETIRE_POINTER, words)` in C. A discarded press takes its drag and release with it. A release that ends a valid press still reaches the app. Keys, split UTF-8 and bracketed paste continue through a resize. Resetting the decoder here can turn a fragment of a mouse report into text.
 
-This requires a library built from the same checkout. Older ABI 1 libraries ignore this action. A host is still responsible for cancelling its own active gesture if its target disappears.
+This requires a library built from the same checkout. Older ABI 1 libraries ignore this action. A standalone parser without read boundaries preserves the Enter keys. Use the native `begin_read` and `end_read` calls [below](#split-a-paste-across-a-focus-change) for the full-screen behavior. For an inline prompt, pass `TIDAL_INLINE_INPUT` to `tidal_parser_step` once after reset and before the first byte. A host is still responsible for cancelling its own active gesture if its target disappears.
 
 ## Split a paste across a focus change
 

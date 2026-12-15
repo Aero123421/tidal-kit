@@ -71,13 +71,14 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         snapshot(&mut screen)?;
         screen.feed(b"\x1b[");
         screen.feed(b"C");
+        screen.feed(b"\x1b[O\r\x1b[I");
+        screen.feed(b"\x1b[200~\r\x1b[201~");
         snapshot(&mut screen)?;
         screen.feed(b"\x1b[<0;2;1");
         screen.resize(14, 3)?;
         snapshot(&mut screen)?;
-        screen.feed(b"M\x1b[<0;2;1m");
-        screen.feed(b"\x1b[O\r\x1b[I");
-        screen.feed(b"\x1b[200~\r\x1b[201~");
+        screen.feed(b"M\r\n");
+        screen.feed(b"\x1b[<0;2;1m\r\n");
         snapshot(&mut screen)?;
         screen.feed(b"\x1b[<0;2;1M\x1b[<0;2;1m");
         snapshot(&mut screen)?;

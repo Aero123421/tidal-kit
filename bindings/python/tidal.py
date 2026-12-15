@@ -7229,6 +7229,12 @@ class TestScreen:
         self._foreground = _FocusedInput() if _flag(focused_input) else None
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
+        if self._rows:
+            # Ignore mouse reports before they can suppress an adjacent Enter.
+            # Older libraries ignore TIDAL_INLINE_INPUT. _dispatch also filters
+            # typed mouse events and reports from those older decoders.
+            decoder = self._decoder
+            decoder._lib.tidal_parser_step(decoder._state, 259, decoder._out)
         self._ui = Tidal(width, self._viewport_height(height), mode=mode, library=library)
         self._done = False
         self._focused = True

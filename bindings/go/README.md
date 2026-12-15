@@ -2362,6 +2362,8 @@ In this checkout, an inline test screen ignores mouse reports from `Feed`, `Disp
 
 `TestScreen` drops partial mouse presses and moves across a changed hit map, resize or window focus change sent with `Dispatch`. With a standalone `Parser`, call `RetirePointer()` between `Feed` calls when input targets change. Keys, pasted text and releases of existing drags still arrive. Older ABI 1 libraries ignore action 258.
 
+Each `TestScreen` call to `Feed` represents one terminal read. In full-screen mode, a discarded left press or its late release also drops an immediately following Enter or CRLF in that read. Ctrl+Enter and Enter in a later read still arrive. Inline screens ignore mouse reports and keep the following keys. Use a matching native library for this behavior.
+
 `NewTestScreen` uses physical terminal dimensions. With `InlineRows: 1`, a
 60 × 24 terminal gives the model a 60 × 1 grid. Changing only the physical
 height still requests a full repaint because the prompt can move. Both

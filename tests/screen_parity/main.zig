@@ -48,15 +48,16 @@ pub fn main() !void {
 
         screen.feed("\x1b[");
         screen.feed("C");
+        screen.feed("\x1b[O\r\x1b[I");
+        screen.feed("\x1b[200~\r\x1b[201~");
         try record(&screen, out);
 
         screen.feed("\x1b[<0;2;1");
         try screen.resize(14, 3);
         try record(&screen, out);
 
-        screen.feed("M\x1b[<0;2;1m");
-        screen.feed("\x1b[O\r\x1b[I");
-        screen.feed("\x1b[200~\r\x1b[201~");
+        screen.feed("M\r\n");
+        screen.feed("\x1b[<0;2;1m\r\n");
         try record(&screen, out);
 
         screen.feed("\x1b[<0;2;1M\x1b[<0;2;1m");

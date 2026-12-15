@@ -145,6 +145,13 @@ func (p *Parser) Reset() {
 	C.tidal_parser_reset(unsafe.Pointer(&p.buf[0]))
 }
 
+// Ignore pointer reports before the parser associates a trailing Enter with
+// a stale click. Older ABI 1 libraries ignore TIDAL_INLINE_INPUT (259).
+func (p *Parser) resetInline() {
+	p.Reset()
+	C.tidal_parser_step(unsafe.Pointer(unsafe.SliceData(p.buf)), 259, &p.raw[0])
+}
+
 // Sample the layout on both sides of a read without locking across callbacks.
 func (p *Parser) feedRead(s *Surface, data []byte, emit func(Event)) error {
 	if len(data) == 0 {

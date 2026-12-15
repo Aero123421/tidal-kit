@@ -380,6 +380,12 @@ A split mouse press cannot confirm a replacement control after
 `tidal_parser_begin_read` and `tidal_parser_end_read`. The v2.0.0 SDK
 lacks both and ignores action 258 (`TIDAL_RETIRE_POINTER`).
 
+With the current SDK, a full-screen left press split across a resize
+cannot submit a new selection. Plain Enter keys immediately after the
+discarded press or its release in the same read are ignored. Ctrl+Enter
+and Enter in a later read still reach the model. Inline screens use
+`TIDAL_INLINE_INPUT` to ignore mouse reports without losing adjacent keys.
+
 Headless tests exercise the model, parser and native canvas. Terminal mode
 changes, stream redirection and restoration require a real terminal or PTY.
 

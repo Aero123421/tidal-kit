@@ -269,6 +269,7 @@ class TestApp(unittest.TestCase):
         for start, end, expected in (
                 (b"\x1b[<32;2;", b"1M", []),
                 (b"\x1b[<0;2;", b"1m", [MouseEvent("left", "release", 1, 0)]),
+                (b"\x1b[<0;2;", b"1M\x1b[<0;2;1m\r\n", [KeyEvent("enter")] * 2),
                 (b"\x1b[", b"B", [KeyEvent("down")]),
                 (b"\xe6", b"\xb5\xb7", [KeyEvent("char", "海")]),
                 (b"\x1b[20", b"0~abc\x1b[201~", [PasteEvent(b"abc")]),

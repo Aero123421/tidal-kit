@@ -26,13 +26,14 @@ export async function run(wasm = new Uint8Array()) {
       await snapshot();
       feed("\x1b[");
       feed("C");
+      feed("\x1b[O\r\x1b[I");
+      feed("\x1b[200~\r\x1b[201~");
       await snapshot();
       feed("\x1b[<0;2;1");
       screen.resize(14, 3);
       await snapshot();
-      feed("M\x1b[<0;2;1m");
-      feed("\x1b[O\r\x1b[I");
-      feed("\x1b[200~\r\x1b[201~");
+      feed("M\r\n");
+      feed("\x1b[<0;2;1m\r\n");
       await snapshot();
       feed("\x1b[<0;2;1M\x1b[<0;2;1m");
       await snapshot();

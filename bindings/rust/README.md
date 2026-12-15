@@ -1641,6 +1641,8 @@ In your own `TestScreen` test, draw once with `screen.step(Duration::ZERO)?`, th
 
 A changed hit map, resize or window focus change via `screen.dispatch(Event::Focus(...))` retires a mouse press or move split across reads. With a standalone parser, call `Parser::retire_pointer()` when targets change. This preserves partial keys, UTF-8 and bracketed paste. Older ABI 1 libraries ignore this action.
 
+Each `TestScreen` call to `feed` represents one terminal read. In full-screen mode, a discarded left press or its late release also drops an immediately following Enter or CRLF in that read. Ctrl+Enter and Enter in a later read still arrive. Inline screens ignore mouse reports and keep the following keys. Use a matching native library for this behavior.
+
 ## Test an inline prompt
 
 The headless `TestScreen` can simulate inline prompts on any host. Pass the physical terminal dimensions to `TestScreen::new` and `resize`. With `options.terminal.inline_rows = 3`, a 60 × 20 terminal gives the app a 60 × 3 grid. Resizing to 60 × 10 keeps the grid and forces a repaint because the prompt can move. Resizing to 60 × 2 clears and shrinks the grid. Set `options.mouse = false` for inline mode. In this checkout, both raw and synthetic mouse reports are ignored in an inline prompt because they have no reliable screen origin. The harness counts the grid diff from `Tidal::render` and skips terminal-specific cursor positioning and cleanup.

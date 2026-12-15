@@ -291,6 +291,37 @@ test "inline screens ignore window mouse events and preserve split text and past
     try std.testing.expectEqual(before + 2, model.events);
 }
 
+test "a retired click blocks adjacent Enter only on a full screen" {
+    const c = t.c;
+    if (!@hasDecl(c, "TIDAL_INLINE_INPUT")) return error.SkipZigTest;
+    const Model = struct {
+        submissions: usize = 0,
+        modified: usize = 0,
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            const e = input.event;
+            if (e.kind != c.TIDAL_KEY or e.code != c.TIDAL_KEY_ENTER) return error.UnexpectedInput;
+            if (e.mods == c.TIDAL_CTRL) self.modified += 1 else self.submissions += 1;
+            return .keep;
+        }
+    };
+    for ([_]u32{ 0, 2 }) |rows| {
+        var model = Model{};
+        var screen = try t.TestScreen(Model).initWithOptions(&model, 8, 4, .{ .inline_rows = rows, .mouse = rows == 0 });
+        defer screen.deinit();
+        const adjacent: usize = if (rows == 0) 0 else 2;
+        try screen.feed("\x1b[<0;4;1");
+        try screen.resize(4, 3);
+        try screen.feed("M\r\n");
+        try std.testing.expectEqual(adjacent, model.submissions);
+        try screen.feed("\r"); // An intentional Enter in another read.
+        try std.testing.expectEqual(adjacent + 1, model.submissions);
+        try screen.feed("\x1b[<0;4;1m\r\n\x1b[13;5u\r");
+        try std.testing.expectEqual(1, model.modified);
+        try std.testing.expectEqual(2 * adjacent + 2, model.submissions);
+    }
+}
+
 test "resize and focus changes retire partial mouse reports without resetting keyboard or paste input" {
     const Model = struct {
         button: u32 = 0,
