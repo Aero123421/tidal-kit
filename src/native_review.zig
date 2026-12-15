@@ -171,6 +171,44 @@ const DiffInfo = extern struct {
     offset: u32,
 };
 
+// The patch is immutable and owns its source for the handle's lifetime.
+// Expose a pair of counted slices so embedded NULs survive the C boundary.
+const DiffRow = extern struct {
+    text: [*]const u8,
+    path: [*]const u8,
+    text_len: u32,
+    path_len: u32,
+    kind: u32,
+    hunk: u32,
+    old_line: u32,
+    new_line: u32,
+};
+
+export fn tidal_diff_get_row(handle: ?*const OwnedDiff, selected: u32, out: ?*DiffRow) u32 {
+    const self = handle orelse return 0;
+    const dest = out orelse return 0;
+    if (selected == 0 or selected > self.patch.rows.len) return 0;
+    const row = self.patch.rows[selected - 1];
+    const path = self.patch.hunks[row.hunk].path;
+    dest.* = .{
+        .text = row.text.ptr,
+        .path = path.ptr,
+        .text_len = @intCast(row.text.len),
+        .path_len = @intCast(path.len),
+        .kind = switch (row.kind) {
+            .header => 1,
+            .context => 2,
+            .added => 3,
+            .removed => 4,
+            .note => 5,
+        },
+        .hunk = @intCast(row.hunk + 1),
+        .old_line = row.old,
+        .new_line = row.new,
+    };
+    return 1;
+}
+
 export fn tidal_diff_create(raw: ?[*]const u8, len: u32) ?*OwnedDiff {
     if (len > (diff.Limits{}).max_bytes) return null;
     const bytes = if (len == 0) "" else (raw orelse return null)[0..len];
@@ -390,6 +428,30 @@ test "native diff search borrows the query and rejects invalid calls without cha
     try t.expectEqual(1, view.view.selectedRow().?);
     try t.expectEqual(1, tidal_diff_select_row(view, 6));
     try t.expectEqual(5, view.view.selectedRow().?);
+}
+
+test "diff rows borrow complete UTF-8 fields and never change the selection" {
+    const data = "--- a/old\x00label\tdate\r\n+++ /dev/null\r\n@@ -4294967295 +0,0 @@\r\n-\x1b海\x00\r\n";
+    const view = tidal_diff_create(data, data.len).?;
+    defer tidal_diff_destroy(view);
+    var out: DiffRow = undefined;
+    try t.expectEqual(1, tidal_diff_get_row(view, 2, &out));
+    try t.expectEqualStrings("a/old\x00label", out.path[0..out.path_len]);
+    try t.expectEqualStrings("\x1b海\x00", out.text[0..out.text_len]);
+    try t.expectEqual(std.math.maxInt(u32), out.old_line);
+    try t.expectEqual(0, out.new_line);
+    try t.expectEqual(4, out.kind);
+    try t.expectEqual(0, view.view.selectedRow().?);
+    const saved = out;
+    for ([_]u32{ 0, 3, std.math.maxInt(u32) }) |index| {
+        try t.expectEqual(0, tidal_diff_get_row(view, index, &out));
+        try t.expectEqual(saved, out);
+    }
+    try t.expectEqual(1, tidal_diff_select_row(view, 2));
+    try t.expectEqual(1, tidal_diff_get_row(view, 1, &out));
+    try t.expectEqual(1, view.view.selectedRow().?);
+    try t.expectEqualStrings("@@ -4294967295 +0,0 @@", out.text[0..out.text_len]);
+    try t.expectEqualStrings("\x1b海\x00", saved.text[0..saved.text_len]);
 }
 
 test "invalid native patch input and empty selection" {

@@ -1465,6 +1465,14 @@ typedef struct tidal_diff tidal_diff;
 typedef struct tidal_diff_info {
     uint32_t files, hunks, additions, deletions, rows, selected, hunk, split, offset;
 } tidal_diff_info;
+enum tidal_diff_kind {
+    TIDAL_DIFF_HEADER = 1, TIDAL_DIFF_CONTEXT = 2, TIDAL_DIFF_ADDED = 3,
+    TIDAL_DIFF_REMOVED = 4, TIDAL_DIFF_NOTE = 5
+};
+typedef struct tidal_diff_row {
+    const uint8_t *text, *path;
+    uint32_t text_len, path_len, kind, hunk, old_line, new_line;
+} tidal_diff_row;
 tidal_diff *tidal_diff_create(const uint8_t *patch, uint32_t length);
 void tidal_diff_destroy(tidal_diff *diff);
 uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
@@ -1495,6 +1503,15 @@ uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *are
  * failure to allocate the alignment index. */
 uint32_t tidal_diff_draw_dusk(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area);
 uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
+/* Read a one-based unified row (such as info.selected) without moving.
+ * Returns 1 on success or 0 for invalid arguments without writing to out.
+ * hunk and line numbers are one-based. An absent line is 0. kind is a
+ * tidal_diff_kind. Both UTF-8 slices are borrowed until tidal_diff_destroy.
+ * Use byte lengths, not strlen. Either slice may contain controls or NUL.
+ * Text omits line endings and the source marker, preserving @@ and backslash
+ * prefixes on headers and notes. Path is the patch label, not a trusted
+ * filesystem path. Neither slice is escaped for terminal output. */
+uint32_t tidal_diff_get_row(const tidal_diff *diff, uint32_t selected, tidal_diff_row *out);
 
 /* Single-line UTF-8 with atomic paste and pointer selection. Owns a copy,
  * with max_bytes in 1..65536. Rejects terminal controls including Tab and

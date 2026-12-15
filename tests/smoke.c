@@ -369,10 +369,12 @@ static int check_diff(void) {
     char plain[4096];
     int status = 0;
     tidal_diff_info info;
+    tidal_diff_row row;
     tidal_ctx *ui = tidal_create(71, 11);
     tidal_diff *diff = tidal_diff_create(NULL, 0);
     CHECK(ui && diff && tidal_diff_get_info(diff, &info));
     CHECK(!info.selected && !info.hunk && !info.rows);
+    CHECK(!tidal_diff_get_row(diff, 1, &row));
     tidal_diff_destroy(diff);
     diff = tidal_diff_create(patch, sizeof patch - 1);
     memset(patch, 0, sizeof patch);
@@ -381,6 +383,18 @@ static int check_diff(void) {
     CHECK(diff && tidal_diff_get_info(diff, &info));
     CHECK(info.files == 1 && info.hunks == 2 && info.rows == 9);
     CHECK(info.deletions == 2 && info.additions == 3);
+    CHECK(tidal_diff_get_row(diff, info.selected, &row) && row.kind == TIDAL_DIFF_HEADER);
+    CHECK(row.hunk == 1 && !row.old_line && !row.new_line);
+    CHECK(row.path_len == sizeof("b/海") - 1 && memcmp(row.path, "b/海", row.path_len) == 0);
+    CHECK(tidal_diff_get_row(diff, 2, &row) && row.kind == TIDAL_DIFF_CONTEXT);
+    CHECK(row.old_line == 1 && row.new_line == 1);
+    CHECK(tidal_diff_get_row(diff, 6, &row) && row.kind == TIDAL_DIFF_NOTE);
+    CHECK(row.text_len > 0 && row.text[0] == '\\' && !row.old_line && !row.new_line);
+    CHECK(tidal_diff_get_row(diff, 9, &row) && row.hunk == 2 && row.new_line == 10);
+    CHECK(!tidal_diff_get_row(diff, 0, &row) && !tidal_diff_get_row(diff, UINT32_MAX, &row));
+    CHECK(!tidal_diff_get_row(diff, 10, &row) && !tidal_diff_get_row(NULL, 1, &row));
+    CHECK(!tidal_diff_get_row(diff, 1, NULL) && row.hunk == 2 && row.new_line == 10);
+    CHECK(tidal_diff_get_info(diff, &info) && info.selected == 1);
     CHECK(!tidal_diff_get_info(diff, NULL));
     CHECK(!tidal_diff_set_split(diff, 2));
     CHECK(tidal_diff_event(diff, (uint32_t[6]){0}) == UINT32_MAX);
@@ -454,9 +468,14 @@ static int check_diff(void) {
     }
     CHECK(tidal_diff_select_at(diff, 5, 3));
     CHECK(tidal_diff_get_info(diff, &info) && info.selected == 3);
+    CHECK(tidal_diff_get_row(diff, info.selected, &row) && row.kind == TIDAL_DIFF_REMOVED);
+    CHECK(row.old_line == 2 && !row.new_line);
     CHECK(tidal_diff_select_at(diff, 60, 3));
     CHECK(!tidal_diff_select_at(diff, area.w, 3));
     CHECK(tidal_diff_get_info(diff, &info) && info.selected == 4);
+    CHECK(tidal_diff_get_row(diff, info.selected, &row) && row.kind == TIDAL_DIFF_ADDED);
+    CHECK(!row.old_line && row.new_line == 2);
+    CHECK(row.text_len == sizeof("新しい 🌊") - 1 && memcmp(row.text, "新しい 🌊", row.text_len) == 0);
 done:
     if (diff) tidal_diff_destroy(diff);
     if (ui) tidal_destroy(ui);
