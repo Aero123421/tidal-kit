@@ -14,6 +14,7 @@ pub const Command = enum(u8) {
     find = '/',
     viewed = ' ',
     layout = 's',
+    side = 't',
     zoom = 'z',
     refresh = 'r',
     help = '?',
@@ -66,6 +67,10 @@ pub fn draw(m: *Model, c: ui.Canvas) void {
         if (m.overlay == .files) bar.add(.open, "Enter", "Open", 9);
         return bar.draw(&m.footer, c, null);
     }
+    const side = m.pairedSide();
+    // At 122 cells all shortcuts fit, including both insets and 2-cell
+    // gaps. Otherwise borrow Map's five cells so no other target moves.
+    const share_map = side != null and c.w < 122;
     const narrow = c.w < 30 or (!m.files_focused and m.view() != null and c.w < 40);
     if (m.list.files.len == 0) {
         bar.add(.last, "l", "Last commit", 8);
@@ -84,7 +89,9 @@ pub fn draw(m: *Model, c: ui.Canvas) void {
         }
         if (!m.files_focused or c.w >= 44) bar.add(.files, "f", "Filter", 5);
         if (m.preview != null and m.worker == null) bar.add(.viewed, "Space", "Viewed", 4);
-        if (c.w >= 44) bar.add(.map, "m", "Map", 3);
+        if (share_map) {
+            bar.add(.side, "t", if (side == .old) "New" else "Old", 4);
+        } else if (c.w >= 44) bar.add(.map, "m", "Map", 3);
         if (m.files_focused) {
             if (c.w >= 44) bar.add(null, "↑↓", "Move", 2);
         } else {
@@ -94,6 +101,7 @@ pub fn draw(m: *Model, c: ui.Canvas) void {
         }
         bar.add(.refresh, "r", "Refresh", 1);
     }
+    if (side != null and !share_map) bar.add(.side, "t", if (side == .old) "New" else "Old", 4);
     const trailing = bar.n;
     bar.add(.help, "?", if (c.w >= 44) "Help" else "", 7);
     bar.add(.quit, "q", if (narrow) "" else "Quit", 10);

@@ -295,6 +295,7 @@ pub const help_lines = [_][2]Text{
     .{ "PgUp/PgDn", "Move one page" },
     .{ "g / G", "First / last row" },
     .{ "s", "Toggle split when space permits" },
+    .{ "t", "Switch old/new on a paired line" },
     .{ "z", "Hide or restore the file sidebar" },
     .{ "v", "Toggle the harbor illustration" },
     .{ "← / →", "Pan horizontally, 0 resets" },

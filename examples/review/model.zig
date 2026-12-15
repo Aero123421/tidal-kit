@@ -194,6 +194,12 @@ pub fn view(self: *Model) ?*ui.diff.View {
     return if (p.view) |*v| v else null;
 }
 
+pub fn pairedSide(self: *Model) ?ui.diff.View.Side {
+    if (self.overlay != .none or self.files_focused or self.worker != null or !self.split) return null;
+    const v = self.view() orelse return null;
+    return v.pairedSide();
+}
+
 fn find(self: *Model, backwards: bool) void {
     if (self.query_len == 0) return self.startSearch();
     self.files_focused = false;
@@ -340,6 +346,11 @@ fn route(self: *Model, ev: Event) Action {
     if (self.overlay == .map) return self.navigateMap(ev);
     if (self.overlay == .files) return self.filter(ev);
     if (self.overlay == .search) return self.edit(ev);
+    if (ev == .key and ev.key.code == .char and ev.key.cp == 't') {
+        if (self.pairedSide() == null or !self.view().?.handle(ev)) return .ignore;
+        self.notice = "";
+        return .redraw;
+    }
     if (self.overlay == .help) {
         if (ev != .key) return .ignore;
         const k = ev.key;
@@ -608,6 +619,47 @@ test "the same addition survives automatic reflow, layout preference and pointer
     try t.expect(m.view().?.overview_rect.w > 0);
     try screen.expectContains("Tab Files  / Find  f Filter  Space Viewed");
     try t.expectError(error.MissingFooterAction, footerX(&screen, "v Art"));
+    // A header has no counterpart. On split replacements the shortcut
+    // names the destination, and changing rows cancels a held press.
+    const v = m.view().?;
+    screen.feed("t");
+    try t.expectEqual(0, v.selectedRow().?);
+    for ([_]usize{ 79, 96, 100, 120, 121, 122, 140 }) |width| {
+        try screen.resize(width, 24);
+        _ = screen.step(0);
+        const map = try footerX(&screen, "m Map");
+        const help = try footerX(&screen, "? Help");
+        try t.expectError(error.MissingFooterAction, footerX(&screen, "t New"));
+        screen.feed("j");
+        _ = screen.step(0);
+        const side = try footerX(&screen, "t New");
+        if (width < 122) try t.expectEqual(map, side) else try t.expectEqual(map, try footerX(&screen, "m Map"));
+        try t.expectEqual(help, try footerX(&screen, "? Help"));
+        screen.feed("t");
+        _ = screen.step(0);
+        try t.expectEqual(2, v.selectedRow().?);
+        try t.expectEqual(side, try footerX(&screen, "t Old"));
+        screen.click(side, 23);
+        _ = screen.step(0);
+        try t.expectEqual(1, v.selectedRow().?);
+        screen.feed("g");
+    }
+    try screen.resize(120, 24);
+    screen.feed("j");
+    _ = screen.step(0);
+    const side_x = try footerX(&screen, "t New");
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = side_x, .y = 23 } });
+    screen.feed("nj");
+    _ = screen.step(0);
+    try t.expectEqual(4, v.selectedRow().?);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = side_x, .y = 23 } });
+    try t.expectEqual(4, v.selectedRow().?);
+    screen.feed("\tt");
+    _ = screen.step(0);
+    try t.expect(m.files_focused and v.selectedRow().? == 4);
+    try t.expectError(error.MissingFooterAction, footerX(&screen, "t New"));
+    screen.feed("\tg");
+    _ = screen.step(0);
     screen.click(try footerX(&screen, "Filter"), 23);
     _ = screen.step(0);
     try t.expect(m.overlay == .files);
@@ -627,7 +679,6 @@ test "the same addition survives automatic reflow, layout preference and pointer
     screen.feed("/target");
     _ = screen.press(.enter);
     _ = screen.step(0);
-    const v = m.view().?;
     try t.expectEqual(5, v.selectedRow().?);
     for ([_]usize{ 96, 79, 78, 56, 36, 16, 100, 120, 36 }) |w| {
         try screen.resize(w, @min(w / 4, 24));
@@ -638,6 +689,8 @@ test "the same addition survives automatic reflow, layout preference and pointer
         try screen.expectContains(if (w >= 36) "Hunk 2/2" else "2/2");
         try screen.expectContains("target");
     }
+    screen.feed("t");
+    try t.expectEqual(5, v.selectedRow().?);
     screen.feed("s");
     _ = screen.step(0);
     try screen.expectContains("Unified only");
@@ -707,6 +760,7 @@ test "the same addition survives automatic reflow, layout preference and pointer
         try mono.resize(width, 16);
         _ = mono.step(0);
         try mono.expectContains(m.notice);
+        try mono.expectContains("t Old");
         try mono.expectContains("Tab Files");
     }
 }
