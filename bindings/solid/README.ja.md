@@ -172,21 +172,27 @@ RGB24 の配列を signal で扱う場合は `view((ui, bounds) => ui.drawRGB(wi
 
 `setup` から画面 `ui` と `focus` を取得できます。Node の `render` でも、エディターを一度だけ作って終了処理で解放できます。終了処理は `onDispose(ui)` と画面の破棄より先に実行されます。
 
-ブラウザーでは、作成済みの `Tidal`、描画用の canvas、文字入力専用の空の textarea を渡します。IME とポインターの入力先には同じ `root.focus` を使います。各キャンバスに専用の入力欄を用意し、`bindCanvasPointer` の後に `focusDraft` を登録します。これで入力欄をクリックすると、そのキャンバスに対応する textarea にフォーカスが戻ります。
+下書きごとに、入力欄、確定した本文を確認する読み取り専用欄、表示用のキャンバスを用意します。入力欄は変換中の文字だけを保持します。Tab で次の欄に移ると本文を読み上げたりコピーしたりできます。同じ内容のキャンバスは読み上げの対象から外します。
+
+```html
+<div role="group" aria-label="リリースノート">
+  <label>入力欄 <textarea rows="1" autocomplete="off" spellcheck="false"></textarea></label>
+  <label>現在の下書き <textarea rows="4" readonly dir="auto"></textarea></label>
+  <canvas width="400" height="80" aria-hidden="true"></canvas>
+</div>
+```
+
+作成済みの画面と上の要素を `attachDraft(ui, canvas, input, review)` に渡します。本文の確認欄を別に用意している場合は第 4 引数を省略できます。取り付け時に他のフォームからフォーカスを奪いません。Tab で入力欄に移るか、キャンバス上の下書きをクリックして入力します。
 
 ```ts
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
 import type { Tidal } from "tidal-kit";
-import { mount, onCleanup, view, type Setup } from "tidal-kit-solid";
+import { mount, onCleanup, view } from "tidal-kit-solid";
 
-const draft: Setup = ({ ui }) => {
-  const field = ui.textArea({ wrap: "word" });
-  onCleanup(() => field.destroy());
-  return () => view(field, { id: "draft" });
-};
-
-export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement,
+    input: HTMLTextAreaElement, review?: HTMLTextAreaElement) {
+  if (review && (review === input || !review.readOnly)) throw new TypeError("Use a separate read-only draft");
   const screen = new CanvasRenderer(canvas.getContext("2d")!);
   let pending: number | undefined;
   function redraw() {
@@ -196,26 +202,35 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
       screen.present(ui);
     });
   }
-  const root = mount(ui, draft, { redraw });
+  const root = mount(ui, () => {
+    const field = ui.textArea({ wrap: "word" });
+    onCleanup(() => field.destroy());
+    return () => view(field, { id: "draft",
+      onEdit() { if (review) review.value = field.value; } });
+  }, { redraw });
   let keyboard: (() => void) | undefined, pointer: (() => void) | undefined;
   function focusDraft(event: PointerEvent) {
     if (event.isPrimary && event.button === 0 && root.focus.capturedId === "draft" &&
         canvas.hasPointerCapture(event.pointerId)) input.focus({ preventScroll: true });
   }
+  let disposed = false;
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     canvas.removeEventListener("pointerdown", focusDraft);
     if (pending !== undefined) cancelAnimationFrame(pending);
     pending = undefined;
     keyboard?.();
     try { pointer?.(); }
     finally { root.dispose(); }
+    if (pointer) input.blur(); // End an active composition before this element is reused.
   }
   try {
     screen.present(ui);
     keyboard = bindTextInput(input, root.focus, redraw);
     pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
     canvas.addEventListener("pointerdown", focusDraft);
-    input.focus();
+    if (review) review.value = "";
     return dispose;
   } catch (error) {
     dispose();
@@ -224,7 +239,7 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
 }
 ```
 
-`attachDraft` の戻り値を呼んでから `ui.destroy()` で画面を破棄します。ブラウザー用のバインディングはコントロールだけに入力を送ります。未処理のイベントを `onInput` にも渡す場合は、独自に変換したイベントを `root.dispatch(event)` で送ります。同じイベントの二重送信は避けてください。
+要素を再利用する前や `ui.destroy()` で画面を破棄する前に、`attachDraft` が返した関数を呼びます。変換中の入力は破棄され、最後に確定した本文は確認欄に残ります。ブラウザー用のバインディングはコントロールだけに入力を送ります。未処理のイベントを `onInput` にも渡す場合は、独自に変換したイベントを `root.dispatch(event)` で送ります。同じイベントの二重送信は避けてください。
 
 ## 端末を使わずに描画する
 

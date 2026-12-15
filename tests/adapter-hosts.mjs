@@ -31,24 +31,31 @@ class Canvas extends EventTarget {
   }
 }
 
-test("packed drafts restore DOM focus independently, detach and reuse the same canvas", async () => {
+test("packed drafts wait for user focus, expose committed text independently and detach cleanly", async () => {
   const ui = await Tidal.create(32, 4);
   const canvas = new Canvas();
   let active;
   class Input extends EventTarget {
     localName = "textarea";
     value = "";
-    focus() {
+    focus(options) {
+      this.options = options;
       if (active === this) return;
-      active?.dispatchEvent(new Event("blur"));
+      active?.blur();
       active = this;
       this.dispatchEvent(new Event("focus"));
     }
+    blur() {
+      if (active !== this) return;
+      active = undefined;
+      this.dispatchEvent(new Event("blur"));
+    }
   }
-  const input = new Input();
-  const compose = data => {
-    active.dispatchEvent(new Event("compositionstart"));
-    active.dispatchEvent(Object.assign(new Event("compositionend"), { data }));
+  const input = new Input(), search = new Input();
+  const review = () => Object.assign(new Input(), { readOnly: true, value: "old draft" });
+  const compose = (data, target = active) => {
+    target.dispatchEvent(new Event("compositionstart"));
+    target.dispatchEvent(Object.assign(new Event("compositionend"), { data }));
   };
   let frame;
   globalThis.Path2D = class { rect() {} };
@@ -62,9 +69,13 @@ test("packed drafts restore DOM focus independently, detach and reuse the same c
   const other = await Tidal.create(32, 4);
   try {
     const right = new Canvas(), second = new Input();
-    const leftOff = reactDraft(ui, canvas, input), rightOff = solidDraft(other, right, second);
-    assert.equal(active, second);
-    for (const [target, expected, text] of [[canvas, input, "海"], [right, second, "星"]]) {
+    const leftText = review(), rightText = review();
+    search.value = "customers";
+    search.focus();
+    const leftOff = reactDraft(ui, canvas, input, leftText), rightOff = solidDraft(other, right, second, rightText);
+    assert.equal(active, search);
+    assert.equal(search.value, "customers");
+    for (const [target, expected, mirror, text] of [[canvas, input, leftText, "海"], [right, second, rightText, "星"]]) {
       // An unhandled press outside the bitmap keeps the previous DOM owner.
       const previous = active;
       assert.equal(target.pointer("pointerdown", -1), false);
@@ -73,13 +84,26 @@ test("packed drafts restore DOM focus independently, detach and reuse the same c
       target.pointer("pointerup");
       step();
       assert.equal(active, expected);
-      compose(text);
+      assert.deepEqual(expected.options, { preventScroll: true });
+      expected.dispatchEvent(new Event("compositionstart"));
+      expected.value = "preedit";
+      assert.equal(mirror.value, "");
+      expected.dispatchEvent(Object.assign(new Event("compositionend"), { data: text }));
       step();
+      assert.equal(expected.value, "");
+      assert.equal(mirror.value, text);
     }
     assert.equal(ui.snapshot().trim(), "海");
     assert.equal(other.snapshot().trim(), "星");
+    assert.equal(leftText.value, "海");
     leftOff();
+    assert.equal(active, second);
+    second.dispatchEvent(new Event("compositionstart"));
+    second.value = "unfinished";
     rightOff();
+    assert.equal(active, undefined);
+    assert.equal(second.value, "");
+    assert.equal(rightText.value, "星");
 
     for (const attach of [reactDraft, solidDraft]) {
       // A failed second binding must release the already attached keyboard.
@@ -87,8 +111,12 @@ test("packed drafts restore DOM focus independently, detach and reuse the same c
       invalid.setPointerCapture = undefined;
       assert.throws(() => attach(ui, invalid, input), /dedicated HTML canvas/);
       assert.equal(getEventListeners(input, "compositionend").length, 0);
+      assert.throws(() => attach(ui, canvas, input, search), /read-only/);
+      search.focus();
       const detach = attach(ui, canvas, input);
       assert.equal(ui.snapshot().trim(), "");
+      assert.equal(active, search);
+      input.focus(); // Tab to the entry, without a canvas press.
       compose("海");
       step();
       assert.equal(ui.snapshot().trim(), "海");
@@ -99,8 +127,14 @@ test("packed drafts restore DOM focus independently, detach and reuse the same c
       assert.equal(getEventListeners(canvas, "pointerdown").length, 0);
       assert.equal(canvas.held, undefined);
       assert.equal(canvas.pointer("pointerdown"), false);
-      compose("遅");
+      assert.equal(active, undefined);
+      compose("遅", input);
       assert.equal(frame, undefined);
+      const off = attach(ui, canvas, input);
+      input.focus();
+      detach(); // An old cleanup cannot blur a remounted editor.
+      assert.equal(active, input);
+      off();
     }
   } finally {
     ui.destroy();

@@ -200,7 +200,17 @@ A `View` painter can be a synchronous function or a persistent object with `draw
 
 `useApp()` provides the borrowed screen `ui` and `focus`. The same editor setup works in Node with `render`. Component cleanup runs before `onDispose(ui)` and before the host destroys the screen.
 
-In a browser, pass an existing `Tidal`, a sized canvas and a dedicated empty textarea. Route both IME and pointer events through `root.focus`. Use a separate textarea for each canvas. Register `focusDraft` after `bindCanvasPointer` so clicking a draft returns keyboard input to its textarea.
+Give each draft its own input, read-only copy and canvas. The input holds only the current IME composition. Press Tab to review or copy the committed text in the next field. Hide the duplicate canvas preview from screen readers.
+
+```html
+<div role="group" aria-label="Release notes">
+  <label>Draft input <textarea rows="1" autocomplete="off" spellcheck="false"></textarea></label>
+  <label>Current draft <textarea rows="4" readonly dir="auto"></textarea></label>
+  <canvas width="400" height="80" aria-hidden="true"></canvas>
+</div>
+```
+
+Pass the existing screen and these elements to `attachDraft(ui, canvas, input, review)`. Omit the fourth argument if your page already exposes the committed text. Mounting leaves other forms focused. Tab to the input or click the draft on the canvas to type.
 
 ```tsx
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
@@ -209,7 +219,7 @@ import { useLayoutEffect, useState } from "react";
 import type { TextArea, Tidal } from "tidal-kit";
 import { View, createRoot, useApp } from "tidal-kit-react";
 
-function Draft() {
+function Draft({ review }: { review: HTMLTextAreaElement | undefined }) {
   const { ui } = useApp();
   const [field, setField] = useState<TextArea | null>(null);
   useLayoutEffect(() => {
@@ -217,10 +227,13 @@ function Draft() {
     setField(editor);
     return () => editor.destroy();
   }, [ui]);
-  return field && <View id="draft" painter={field} />;
+  return field && <View id="draft" painter={field}
+    onEdit={() => { if (review) review.value = field.value; }} />;
 }
 
-export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTextAreaElement) {
+export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement,
+    input: HTMLTextAreaElement, review?: HTMLTextAreaElement) {
+  if (review && (review === input || !review.readOnly)) throw new TypeError("Use a separate read-only draft");
   const screen = new CanvasRenderer(canvas.getContext("2d")!);
   let pending: number | undefined;
   function redraw() {
@@ -236,21 +249,25 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
     if (event.isPrimary && event.button === 0 && root.focus.capturedId === "draft" &&
         canvas.hasPointerCapture(event.pointerId)) input.focus({ preventScroll: true });
   }
+  let disposed = false;
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     canvas.removeEventListener("pointerdown", focusDraft);
     if (pending !== undefined) cancelAnimationFrame(pending);
     pending = undefined;
     keyboard?.();
     try { pointer?.(); }
     finally { root.unmount(); }
+    if (pointer) input.blur(); // End an active composition before this element is reused.
   }
   try {
-    root.render(<Draft />);
+    root.render(<Draft review={review} />);
     screen.present(ui);
     keyboard = bindTextInput(input, root.focus, redraw);
     pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
     canvas.addEventListener("pointerdown", focusDraft);
-    input.focus();
+    if (review) review.value = "";
     return dispose;
   } catch (error) {
     dispose();
@@ -259,7 +276,7 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
 }
 ```
 
-Call the returned function before `ui.destroy()`. The browser bindings send input to controls only. For a custom event source, `root.dispatch(event)` also forwards unhandled events to `useInput`. Send each event through just one path.
+Call the returned function before reusing the elements or calling `ui.destroy()`. It drops unfinished input and leaves the last committed draft available in the review field. The browser bindings send input to controls only. For a custom event source, `root.dispatch(event)` also forwards unhandled events to `useInput`. Send each event through just one path.
 
 ## Test without a terminal
 
