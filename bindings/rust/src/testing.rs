@@ -63,6 +63,8 @@ struct Session<'a, A> {
     now: Duration,
     clock: ManualClock,
     next_frame: Option<Duration>,
+    redraw_period: Duration,
+    redraw_after: Duration,
     reduced_motion: bool,
     focused: bool,
     redraw: bool,
@@ -73,7 +75,19 @@ struct Session<'a, A> {
     pressed: u8,
 }
 
+fn frame_period(fps: u32) -> Option<Duration> {
+    let hz = std::num::NonZeroU32::new(fps)?;
+    Some(Duration::from_nanos(
+        1_000_000_000_u64.div_ceil(hz.get().into()),
+    ))
+}
+
 impl<A: App> Session<'_, A> {
+    fn force_redraw(&mut self) {
+        self.redraw = true;
+        self.redraw_after = Duration::ZERO;
+    }
+
     fn accept(&mut self, action: Action) {
         match action {
             Action::Ignore => {}
@@ -134,6 +148,9 @@ impl<A: App> Session<'_, A> {
                 return Action::Quit;
             }
             Event::Focus(focused) => {
+                if self.focused != focused {
+                    self.redraw_after = Duration::ZERO;
+                }
                 self.focused = focused;
                 self.redraw = true;
                 if focused {
@@ -182,6 +199,8 @@ impl<'a, A: App> TestScreen<'a, A> {
         mouse.flags(options.mouse)?;
         let inline_rows = u32::from(options.terminal.inline_rows);
         let interval = Duration::from_millis(options.tick_ms()?.into());
+        let limit = app.max_redraw_fps();
+        super::app::validate_redraw_fps(limit)?;
         let mut parser = Parser::new()?;
         if inline_rows > 0 {
             parser.set_inline_input();
@@ -203,6 +222,8 @@ impl<'a, A: App> TestScreen<'a, A> {
                 now: Duration::ZERO,
                 clock: ManualClock::default(),
                 next_frame: None,
+                redraw_period: frame_period(limit.into()).unwrap_or_default(),
+                redraw_after: Duration::ZERO,
                 reduced_motion: false,
                 focused: true,
                 redraw: true,
@@ -221,7 +242,7 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// Use [Mode::Mono] to check the UI without color independently of NO_COLOR.
     pub fn set_mode(&mut self, mode: Mode) -> Result<()> {
         self.session.ui.set_mode(mode)?;
-        self.session.redraw = true;
+        self.session.force_redraw();
         Ok(())
     }
 
@@ -230,7 +251,7 @@ impl<'a, A: App> TestScreen<'a, A> {
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         if self.session.reduced_motion != reduced {
             self.session.reduced_motion = reduced;
-            self.session.redraw = true;
+            self.session.force_redraw();
         }
     }
 
@@ -344,11 +365,11 @@ impl<'a, A: App> TestScreen<'a, A> {
         if (width, rows) != (s.ui.width(), s.ui.height()) {
             s.ui.resize(width, rows)?;
             self.parser.retire_pointer();
-            s.redraw = true;
+            s.force_redraw();
         } else if s.inline_rows != 0 && height != self.physical_height {
             s.ui.invalidate();
             self.parser.retire_pointer();
-            s.redraw = true;
+            s.force_redraw();
         }
         self.physical_height = height;
         Ok(())
@@ -357,7 +378,10 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// Advance by elapsed time. Run at most one tick, then at most one draw.
     /// The frame clock starts at zero and advances even while unfocused.
     /// A due [Tidal::request_frame] causes a draw independently of ticks.
-    /// None means idle or finished. Some(0) means a draw with an empty diff.
+    /// [App::max_redraw_fps] delays pending draws until the interval has
+    /// elapsed, rounded up to nanoseconds. Handlers and ticks keep running.
+    /// None means idle, waiting for that deadline, or finished. Some(0)
+    /// means a draw with an empty diff.
     /// Counts come from [Tidal::render] on the visible grid. Terminal-specific
     /// inline cursor positioning and cleanup are outside the harness.
     pub fn step(&mut self, elapsed: Duration) -> Result<Option<usize>> {
@@ -384,10 +408,13 @@ impl<'a, A: App> TestScreen<'a, A> {
                 s.accept(action);
             }
         }
-        if s.finished || !s.redraw {
+        // Keep the dirty bit until a draw actually runs. New requests
+        // cannot move the deadline, and a late turn starts a fresh interval.
+        if s.finished || !s.redraw || s.now < s.redraw_after {
             return Ok(None);
         }
         s.redraw = false;
+        s.redraw_after = s.now.saturating_add(s.redraw_period);
         // A callback may swap out its Tidal. Detach any retained clock
         // before staging another frame, reusing the allocation normally.
         Rc::make_mut(&mut s.clock).set(Some(ManualFrame {
@@ -408,11 +435,11 @@ impl<'a, A: App> TestScreen<'a, A> {
                 .take()
                 .is_some_and(|clock| Rc::ptr_eq(&clock, &s.clock));
         // Any draw supersedes the previous request. Late turns never catch up.
-        s.next_frame = s.clock.take().filter(|_| presented).and_then(|frame| {
-            let fps = std::num::NonZeroU32::new(frame.fps)?;
-            let nanos = 1_000_000_000_u64.div_ceil(u64::from(fps.get()));
-            s.now.checked_add(Duration::from_nanos(nanos))
-        });
+        s.next_frame = s
+            .clock
+            .take()
+            .filter(|_| presented)
+            .and_then(|frame| s.now.checked_add(frame_period(frame.fps)?));
         let result = match draw {
             Ok(()) => s.ui.render(),
             Err(error) => Err(error),

@@ -189,6 +189,7 @@ static void inline_input(void) {
     p.program.draw = draw;
     p.program.update = update;
     p.program.inline_rows = 2;
+    p.program.flags = TIDAL_MAX_REDRAW_FPS(1);
     assert(tidal_test_init(s, &p.program, &p, 80, 24));
     assert(!tidal_test_resize(s, 10, 8193) && s->screen.w == 80);
     /* Inline mouse coordinates have no reliable origin, even when the
@@ -264,6 +265,51 @@ static void timing(void) {
     tidal_test_deinit(s);
 }
 
+static void capped_redraws(void) {
+    Probe p;
+    tidal_test_screen *s = &p.screen;
+    unsigned fps = 239;
+    assert(TIDAL_MAX_REDRAW_FPS(++fps) == (240u << TIDAL_MAX_REDRAW_FPS_SHIFT));
+    assert(fps == 240 && !TIDAL_MAX_REDRAW_FPS(0));
+    assert(!tidal_test_create(8, 2, 0, 0, TIDAL_MAX_REDRAW_FPS(256), 0));
+    assert(!tidal_test_create(8, 2, 0, 0, TIDAL_MAX_REDRAW_FPS(-1), 0));
+
+    start(&p, TIDAL_MAX_REDRAW_FPS(10) | TIDAL_MOUSE_HOVER, 0);
+    assert(tidal_test_step(s, 0) && s->drawn);
+    for (unsigned x = 1; x <= 9; ++x) {
+        assert(tidal_test_send(s, tidal_mouse_event(TIDAL_MOUSE_NONE, TIDAL_MOUSE_MOVE, x, 0, 0)));
+        assert(tidal_test_step(s, 10) && !s->drawn && !s->bytes);
+    }
+    assert(p.events == 9 && p.last.mouse.x == 9);
+    assert(tidal_test_step(s, 10) && p.draws == 2);
+    assert(tidal_test_step(s, 900) && !s->drawn);
+    assert(tidal_test_signal(s, TIDAL_WAKE) && p.wakes == 1);
+    assert(tidal_test_step(s, 0) && s->drawn);
+    assert(tidal_test_signal(s, TIDAL_WAKE) && p.wakes == 2);
+    assert(tidal_test_step(s, 99) && !s->drawn);
+    assert(tidal_test_step(s, 1) && s->drawn);
+
+    feed(s, "\033[O");
+    assert(tidal_test_step(s, 0) && s->drawn && !p.frame.focused);
+    feed(s, "\033[I");
+    assert(tidal_test_step(s, 0) && s->drawn && p.frame.focused);
+    feed(s, "\033[I");
+    assert(tidal_test_resize(s, 80, 24) && tidal_test_step(s, 0) && !s->drawn);
+    assert(tidal_test_resize(s, 40, 24) && tidal_test_step(s, 0) && s->drawn);
+    feed(s, "x");
+    assert(tidal_test_step(s, 1) && !s->drawn);
+    feed(s, "q");
+    assert(s->finished && !s->error && !tidal_test_step(s, 100));
+    tidal_test_deinit(s);
+
+    start(&p, TIDAL_MAX_REDRAW_FPS(10), 25);
+    assert(tidal_test_step(s, 0) && p.ticks == 1 && s->drawn);
+    assert(tidal_test_step(s, 25) && p.ticks == 2 && !s->drawn);
+    assert(tidal_test_step(s, 975) && p.ticks == 3 && s->drawn);
+    assert(tidal_test_step(s, 25) && p.ticks == 4 && !s->drawn);
+    tidal_test_deinit(s);
+}
+
 static void failures(void) {
     Probe p;
     tidal_test_screen *s = &p.screen;
@@ -331,6 +377,7 @@ int main(void) {
     inline_input();
     read_boundaries();
     timing();
+    capped_redraws();
     failures();
     puts("PASS native test screen");
     return 0;

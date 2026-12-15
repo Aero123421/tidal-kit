@@ -75,6 +75,11 @@ const (
 // between terminal focus loss and regain. The setting is read once at startup.
 // Focus events, Wake and the default Ctrl+C exit still work. Cancel pending
 // gestures on focus loss. Terminals without focus reports cannot gate input.
+//
+// Optional MaxRedrawFPS() int limits draws after the first frame to 1..240
+// per second. Zero keeps redraws immediate. Run and NewTestScreen read it
+// once at startup. Input, ticks, wakes and quit still run between draws.
+// Resize and focus changes bypass the limit. It does not schedule frames.
 type App interface {
 	Draw(*Surface) error
 	Event(Event) Action
@@ -242,6 +247,18 @@ type Options struct {
 	Wake <-chan struct{}
 }
 
+func maxRedrawFPS(app App) (int, error) {
+	source, ok := app.(interface{ MaxRedrawFPS() int })
+	if !ok {
+		return 0, nil
+	}
+	fps := source.MaxRedrawFPS()
+	if fps < 0 || fps > 240 {
+		return 0, ErrRange
+	}
+	return fps, nil
+}
+
 func focusedInput(app App) bool {
 	source, ok := app.(interface{ FocusedInput() bool })
 	return ok && source.FocusedInput()
@@ -385,6 +402,10 @@ func runContext(ctx context.Context, app App, options Options, flags C.uint32_t)
 	if err != nil {
 		return err
 	}
+	fps, err := maxRedrawFPS(app)
+	if err != nil {
+		return err
+	}
 	images, err := term.imageSettings(app)
 	if err != nil {
 		return err
@@ -396,7 +417,7 @@ func runContext(ctx context.Context, app App, options Options, flags C.uint32_t)
 	if err := term.checkPlatform(); err != nil {
 		return err
 	}
-	flags |= term.flags() | input.flags
+	flags |= term.flags() | input.flags | C.uint32_t(fps)<<C.TIDAL_MAX_REDRAW_FPS_SHIFT
 	if focusedInput(app) {
 		flags |= C.TIDAL_FOCUSED_INPUT
 	}

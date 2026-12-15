@@ -144,6 +144,29 @@ A worker panic does not close the UI by itself. For a worker whose exit should a
 
 Sessions and pickers use `Mode::detect()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `ui.set_mode(Mode::detect())?` to preview the terminal palette.
 
+## Limit redraws during bursts of input
+
+Add `fn max_redraw_fps(&self) -> u16 { 30 }` to your `impl App` to
+limit ordinary draws to 30 per second. Each event still updates the
+model immediately. Return `Action::Redraw` after each change. The next
+draw includes the last edit even if typing stops. A late draw starts a
+fresh interval. Idle apps stay idle.
+
+The app runners and `TestScreen` read the limit once at startup. Zero
+(the default) leaves redraws uncapped. Use 1 through 240 with a matching
+native build from this checkout. Larger values return
+`Error::InvalidTerminalOptions` before terminal setup. For a host-driven
+loop, `session_options.open_with_pacing(true, 30)?` also enables
+[focused input](#ignore-input-while-the-terminal-is-unfocused). Use
+`false` as the first argument to keep receiving input while unfocused.
+
+Ticks and wakes keep their own schedule. Their redraws share the limit
+with input and one-shot `ui.request_frame(fps)?` animation requests.
+The first draw, resize and focus changes bypass the limit and start a
+new interval. In `TestScreen`, advance the clock with `step` or
+`step_bytes`. For example, at 60 fps a pending redraw waits 16,666,667
+nanoseconds from the last draw. See the [manual clock tests](tests/pacing.rs).
+
 ## Ignore input while the terminal is unfocused
 
 The `compose` starter protects drafts from stray edits and Ctrl+S when the

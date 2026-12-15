@@ -48,6 +48,15 @@ impl SessionOptions {
     /// Open with the same input policy as [crate::App::focused_input].
     /// Pass true to suppress input while the terminal reports lost focus.
     pub fn open_with_focused_input(self, focused_input: bool) -> Result<Session> {
+        self.open_with_pacing(focused_input, 0)
+    }
+
+    /// Combine [crate::App::focused_input] with [crate::App::max_redraw_fps].
+    /// Set the limit to zero to leave drawing uncapped or 1..=240 to pace
+    /// [Session::request_redraw] and [Tidal::request_frame] together.
+    /// A nonzero limit requires a matching native library.
+    pub fn open_with_pacing(self, focused_input: bool, max_redraw_fps: u16) -> Result<Session> {
+        super::app::validate_redraw_fps(max_redraw_fps)?;
         let term = self.options.terminal;
         term.validate(self.options.mouse, self.image_protocol)?;
         let mut flags =
@@ -58,6 +67,7 @@ impl SessionOptions {
         if focused_input {
             flags |= 0x80; // TIDAL_FOCUSED_INPUT
         }
+        flags |= u32::from(max_redraw_fps) << 16; // TIDAL_MAX_REDRAW_FPS_SHIFT
         let interval = self.options.tick_ms()?;
         let mut ui = Tidal::new(1, 1)?;
         ui.set_mode(Mode::detect())?;

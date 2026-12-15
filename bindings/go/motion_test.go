@@ -254,3 +254,138 @@ func BenchmarkTransition(b *testing.B) {
 		}
 	}
 }
+
+type pacedProbe struct {
+	frameProbe
+	fps, reads, wakes int
+	text              string
+}
+
+func (p *pacedProbe) MaxRedrawFPS() int { p.reads++; return p.fps }
+func (p *pacedProbe) Wake() Action      { p.wakes++; return Redraw }
+
+func (p *pacedProbe) Event(e Event) Action {
+	action := p.frameProbe.Event(e)
+	if action == Redraw && e.Kind == Key && e.Code == Char {
+		p.text += string(e.Rune)
+	}
+	return action
+}
+
+func (p *pacedProbe) Draw(s *Surface) error {
+	if err := p.frameProbe.Draw(s); err != nil {
+		return err
+	}
+	_, err := s.Text(0, 0, p.text, Style{})
+	return err
+}
+
+func TestScreenRedrawLimit(t *testing.T) {
+	p := &pacedProbe{fps: 30}
+	s, err := NewTestScreen(p, 5, 1, Options{TickInterval: time.Millisecond})
+	check(t, err)
+	defer s.Close()
+	p.fps = 0 // The setting is read once.
+	wantStep(t, s, 0, true, true)
+	check(t, s.Feed([]byte("ab")))
+	wantStep(t, s, 33*time.Millisecond, false, false)
+	check(t, s.Feed([]byte("c")))
+	_, err = s.Wake()
+	check(t, err)
+	wantStep(t, s, 333333*time.Nanosecond, false, false)
+	wantGrid(t, s, "     ")
+	if p.text != "abc" || p.wakes != 1 || p.ticks != 2 || p.reads != 1 {
+		t.Fatal(p)
+	}
+	wantStep(t, s, time.Nanosecond, true, true)
+	wantGrid(t, s, "abc  ")
+	wantStep(t, s, time.Second, false, false) // No automatic redraw.
+	check(t, s.Feed([]byte("d")))
+	wantStep(t, s, 0, true, true)
+	check(t, s.Feed([]byte("eq")))
+	if !s.Finished() || p.text != "abcde" {
+		t.Fatal(p)
+	}
+	wantStep(t, s, time.Second, false, false)
+}
+
+type pacedTicker struct{ pacedProbe }
+
+func (p *pacedTicker) Tick() Action { p.ticks++; return Redraw }
+
+func TestScreenRedrawLimitTick(t *testing.T) {
+	p := new(pacedTicker)
+	p.fps = 10
+	s, err := NewTestScreen(p, 5, 1, Options{TickInterval: 10 * time.Millisecond})
+	check(t, err)
+	defer s.Close()
+	wantStep(t, s, 0, true, true)
+	wantStep(t, s, 99*time.Millisecond, false, false)
+	wantStep(t, s, time.Millisecond, true, false)
+	if p.ticks != 2 {
+		t.Fatal(p.ticks)
+	}
+}
+
+func TestScreenRedrawLimitMotion(t *testing.T) {
+	p := &pacedProbe{fps: 10}
+	p.rates = []int{240}
+	s, err := NewTestScreen(p, 5, 1, Options{})
+	check(t, err)
+	defer s.Close()
+	wantStep(t, s, 0, true, true)
+	wantStep(t, s, 99*time.Millisecond, false, false)
+	p.rates = []int{5}
+	wantStep(t, s, time.Millisecond, true, false)
+	wantStep(t, s, 100*time.Millisecond, false, false)
+	// A slower continuation can still be replaced by fresh input.
+	check(t, s.Feed([]byte("z")))
+	p.rates = nil
+	wantStep(t, s, 0, true, true)
+	wantStep(t, s, 100*time.Millisecond, false, false)
+}
+
+func TestRedrawLimitRange(t *testing.T) {
+	for _, fps := range []int{-1, 241, 1 << 30} {
+		p := &pacedProbe{fps: fps}
+		if _, err := NewTestScreen(p, 5, 1, Options{}); err != ErrRange {
+			t.Fatal(fps, err)
+		}
+		if err := Run(p, Options{}); err != ErrRange {
+			t.Fatal(fps, err)
+		}
+	}
+	for _, fps := range []int{0, 240} {
+		s, err := NewTestScreen(&pacedProbe{fps: fps}, 5, 1, Options{})
+		check(t, err)
+		wantStep(t, s, 0, true, true)
+		check(t, s.Feed([]byte("z")))
+		wantStep(t, s, 0, fps == 0, fps == 0)
+		check(t, s.Close())
+	}
+}
+
+func TestScreenRedrawLimitResizeAndFocus(t *testing.T) {
+	p := &pacedProbe{fps: 1, text: "x"}
+	s, err := NewTestScreen(p, 5, 1, Options{})
+	check(t, err)
+	defer s.Close()
+	wantStep(t, s, 0, true, true)
+	check(t, s.Resize(6, 1))
+	wantStep(t, s, 0, true, true)
+	check(t, s.Resize(6, 1))
+	_, err = s.Wake()
+	check(t, err)
+	wantStep(t, s, 0, false, false)
+	check(t, s.Feed([]byte("\x1b[O")))
+	wantStep(t, s, 0, true, false)
+	_, err = s.Dispatch(Event{Kind: Focus})
+	check(t, err)
+	wantStep(t, s, 0, false, false)
+	_, err = s.Dispatch(Event{Kind: Focus, Focused: true})
+	check(t, err)
+	wantStep(t, s, 0, true, true)
+	if len(p.frames) != 4 || p.frames[2].Focused || !p.frames[3].Focused {
+		t.Fatal(p.frames)
+	}
+}

@@ -70,6 +70,13 @@ pub(super) fn duration_ms(duration: Duration) -> Result<u32> {
     u32::try_from(duration.as_nanos().div_ceil(1_000_000)).map_err(|_| Error::InvalidInterval)
 }
 
+pub(super) fn validate_redraw_fps(fps: u16) -> Result<()> {
+    if fps > 240 {
+        return Err(Error::InvalidTerminalOptions);
+    }
+    Ok(())
+}
+
 /// How [run] and [run_with_waker] present images drawn with [Tidal::draw_rgb].
 /// This is available in the core library, including without the `pixels` feature.
 #[repr(u32)]
@@ -159,6 +166,19 @@ pub trait App {
     /// focus reports cannot gate input.
     fn focused_input(&self) -> bool {
         false
+    }
+
+    /// Limit ordinary redraws to 1..=240 per second. Zero (the default)
+    /// leaves redraws uncapped. Read once at startup. Higher values return
+    /// [Error::InvalidTerminalOptions] before opening a terminal.
+    ///
+    /// Input, ticks and wakes still run. Multiple [Action::Redraw] requests
+    /// share the next draw, even if input stops. This also limits animation
+    /// draws from [Tidal::request_frame] but never schedules a frame by itself.
+    /// The first draw, resize and focus changes bypass the limit and restart
+    /// its interval. A nonzero limit requires a matching native library.
+    fn max_redraw_fps(&self) -> u16 {
+        0
     }
 
     /// Choose extra mouse reports once at startup. If either option is
@@ -326,7 +346,7 @@ fn drive(
         standalone,
         waker: waker.cloned(),
     }
-    .open_with_focused_input(app.focused_input())?;
+    .open_with_pacing(app.focused_input(), app.max_redraw_fps())?;
     loop {
         let action = match session.advance(None, Some(app))? {
             SessionStep::Done => break,

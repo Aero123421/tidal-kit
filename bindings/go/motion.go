@@ -168,10 +168,18 @@ func (s *Surface) FrameInfo() (FrameInfo, bool) {
 // ErrNoFrame means RequestFrame was called outside App.Draw.
 var ErrNoFrame = errors.New("tidal: request a frame during Draw")
 
+func frameInterval(fps int) time.Duration {
+	if fps == 0 {
+		return 0
+	}
+	return (time.Second + time.Duration(fps) - 1) / time.Duration(fps)
+}
+
 // RequestFrame schedules one more draw at 1..240 frames per second. The
 // fastest request in this draw wins. An earlier redraw replaces it. Call
 // again only while animating. Without focus or with reduced motion enabled,
-// it returns false and no error. Ticks and wakes are independent.
+// it returns false and no error. An optional MaxRedrawFPS limit applies
+// to this draw too. Ticks and wakes are independent.
 func (s *Surface) RequestFrame(fps int) (bool, error) {
 	if fps < 1 || fps > 240 {
 		return false, ErrRange
@@ -185,7 +193,7 @@ func (s *Surface) RequestFrame(fps int) (bool, error) {
 		if !f.info.Focused || f.info.ReducedMotion {
 			return false, nil
 		}
-		interval := (time.Second + time.Duration(fps) - 1) / time.Duration(fps)
+		interval := frameInterval(fps)
 		if f.remaining == 0 || interval < f.remaining {
 			f.remaining = interval
 		}

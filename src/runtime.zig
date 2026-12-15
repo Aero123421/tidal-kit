@@ -171,6 +171,19 @@ pub const Loop = struct {
         }
     }
 
+    /// Geometry and window focus changes retire stale controls. Skip the
+    /// explicit frame cap, preserving the backend's interactive budget.
+    pub fn refresh(self: *Loop) void {
+        self.redraw = true;
+        self.pacer.input_due = self.pacer.backend_due;
+    }
+
+    /// Pull hosts can ask for a redraw after update returned (e.g. on
+    /// receipt of TICK). Check its deadline without running another tick.
+    pub fn redrawDue(self: *const Loop, now: u64) bool {
+        return self.redraw and now >= self.pacer.input_due;
+    }
+
     /// Handle framework shortcuts and focus before yielding to the model.
     pub fn receive(self: *Loop, backend: anytype, ev: input.Event) enum { deliver, skip, quit } {
         if (self.finished) return .quit;
@@ -181,8 +194,8 @@ pub const Loop = struct {
             },
             .focus => |v| {
                 if (!v) self.last_tick = null;
+                if (v != self.frame.focused) self.refresh() else self.redraw = true;
                 self.frame.focused = v;
-                self.redraw = true;
                 if (v) backend.invalidate();
                 if (!v and self.foreground != null) self.foreground = .{};
                 return .deliver;
@@ -309,6 +322,7 @@ const Pacer = struct {
     period: u64,
     minimum: u64,
     input_due: u64 = 0,
+    backend_due: u64 = 0,
     motion_due: u64 = 0,
 
     fn interval(fps: u16) u64 {
@@ -325,7 +339,8 @@ const Pacer = struct {
         // A large frame may consume a long stretch of a soft bandwidth
         // budget. Let typing wake the next draw within 100 ms unless the
         // caller requests an even lower explicit frame rate.
-        p.input_due = start +| @max(p.minimum, @min(suggested, 100 * std.time.ns_per_ms));
+        p.backend_due = start +| @min(suggested, 100 * std.time.ns_per_ms);
+        p.input_due = @max(start +| p.minimum, p.backend_due);
         p.motion_due = start +| @max(p.minimum, p.period, suggested);
     }
 
@@ -391,4 +406,12 @@ test "backend pacing hints limit automatic motion and keep interactive events re
     try t.expectEqual(200, p.delay(0, false, true));
     p.painted(1, 0);
     try t.expectEqual(250 * ms + 1, p.deadline(false, true));
+
+    for ([_]u16{ 0, 4 }) |cap| {
+        var loop = Loop.init(.{ .max_redraw_fps = cap }, .rgb, false);
+        loop.painted(ms, .{}, 1500 * ms);
+        loop.refresh();
+        try t.expect(!loop.redrawDue(100 * ms));
+        try t.expect(loop.redrawDue(101 * ms));
+    }
 }

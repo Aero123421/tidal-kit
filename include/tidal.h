@@ -1790,6 +1790,26 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 #define TIDAL_MOUSE_PIXELS_AUTO 0x200u
 #define TIDAL_MOUSE_PIXELS_ZERO 0x400u
 #define TIDAL_MOUSE_PIXELS_ONE 0x800u
+/* Optional for app_open_ex, app_open_into and test_create. Set once.
+ * 0 keeps normal scheduling. 1..240 limits redraws (including request_frame)
+ * without starting a timer or delaying input, wakes, ticks or exit. Changes
+ * coalesce until the next eligible draw. Resize and focus transitions draw
+ * immediately. Invalid rates fail at open/create. For a static initializer
+ * on C compilers without __builtin_constant_p, use a known valid constant
+ * such as (30u << TIDAL_MAX_REDRAW_FPS_SHIFT). */
+#define TIDAL_MAX_REDRAW_FPS_SHIFT 16u
+#define TIDAL_MAX_REDRAW_FPS_MASK 0x00ff0000u
+#define TIDAL_ENCODE_REDRAW_FPS_(n) \
+    ((uint32_t)((uint64_t)(n) <= 240u ? (uint64_t)(n) : 255u) << TIDAL_MAX_REDRAW_FPS_SHIFT)
+static inline uint32_t tidal_max_redraw_fps(uint64_t fps) {
+    return TIDAL_ENCODE_REDRAW_FPS_(fps);
+}
+#if defined(__GNUC__) || defined(__clang__)
+#define TIDAL_MAX_REDRAW_FPS(n) \
+    (__builtin_constant_p(n) ? TIDAL_ENCODE_REDRAW_FPS_(n) : tidal_max_redraw_fps((uint64_t)(n)))
+#else
+#define TIDAL_MAX_REDRAW_FPS(n) tidal_max_redraw_fps((uint64_t)(n))
+#endif
 tidal_app *tidal_app_open_ex(uint32_t mouse, uint32_t tick_ms, uint32_t flags, uint32_t inline_rows);
 /* Same options as open_ex. Pass an empty pointer slot (*out == NULL).
  * Set wake_out to NULL or pass a second, distinct empty slot to create a
@@ -1818,7 +1838,8 @@ void tidal_waker_destroy(tidal_waker *waker);
 uint32_t tidal_app_next_with_waker(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker);
 /* As next_with_waker with a time limit on waiting for input. Zero checks
  * immediately. Only poll can return TIDAL_IDLE (out unchanged). It neither
- * forces a repaint nor discards pending key sequences on timeout. */
+ * forces a repaint nor discards pending key sequences on timeout. A
+ * rate-limited redraw stays pending across IDLE even with redraw=0 next. */
 uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker,
                         uint32_t timeout_ms);
 /* Optional embedded graphics. Call once per DRAW, after resizing ctx and
@@ -1875,7 +1896,8 @@ uint32_t tidal_request_frame(tidal_ctx *ctx, uint32_t fps);
  * EVENT delivers, IDLE filters and DONE ends the run. Advance once per
  * turn, calling your tick handler only for TICK. Pass reduced_motion as
  * 0 or 1. Begin a draw with redraw=1 if any handler requested a redraw.
- * IDLE skips the draw. DRAW opens a scope for frame_info and request_frame.
+ * IDLE skips the draw and keeps any rate-limited redraw pending for a
+ * later advance. DRAW opens a scope for frame_info and request_frame.
  * Always end that scope, passing commit=1 for success or 0 to cancel.
  * Returns the ANSI byte count in tidal_output (0 on cancel). Resize with
  * tidal_resize outside a draw, clamping to the inline limit yourself.

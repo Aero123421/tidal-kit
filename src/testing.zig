@@ -136,7 +136,7 @@ pub fn Screen(comptime ModelPtr: type) type {
                 // Even a change below the reserved rows can move the prompt.
                 if (!changed) backend.invalidate();
                 input_boundary.resized(self);
-                self.loop.redraw = true;
+                self.loop.refresh();
             }
             self.physical_height = height;
         }
@@ -560,6 +560,29 @@ test "frame continuation is one-shot, fastest wins and an earlier input replaces
     try t.expect(s.step(0) != null);
     try t.expect(s.step(15) == null);
     try t.expectEqual(4, m.draws);
+}
+
+test "redraw limit yields to actual focus and layout changes, then restarts" {
+    const t = std.testing;
+    var m = FrameProbe{ .hz = 0 };
+    var s = try init(t.allocator, &m, 5, 4, .{ .max_redraw_fps = 1, .terminal = .{ .inline_rows = 2 } });
+    defer s.deinit();
+    try t.expect(s.step(0) != null);
+    _ = s.press(.right);
+    try s.resize(5, 4);
+    try t.expect(s.step(50) == null);
+    try s.resize(5, 3);
+    try t.expect(s.step(0) != null);
+    try s.resize(6, 3);
+    try t.expect(s.step(0) != null);
+    _ = s.dispatch(.{ .focus = false });
+    try t.expect(s.step(0) != null);
+    _ = s.dispatch(.{ .focus = true });
+    try t.expect(s.step(0) != null);
+    _ = s.dispatch(.{ .focus = true });
+    try t.expect(s.step(999) == null);
+    try t.expect(s.step(1) != null);
+    try t.expect(s.step(1000) == null);
 }
 
 test "frame continuation respects the redraw limit, blur and reduced motion" {

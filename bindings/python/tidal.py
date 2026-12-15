@@ -3548,7 +3548,7 @@ class App:
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
-                 mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
+                 mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536, max_redraw_fps: int = 0,
                  quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
                  focused_input: bool = False, controlling_tty: bool = False, inline_rows: int = 0,
                  images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
@@ -3592,6 +3592,7 @@ class App:
         self._termination_signal: Optional[int] = None
         self._resize_pending = False
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
+        self._max_redraw_fps = _uint(max_redraw_fps, 240)
         self._events = _Events(max_paste_bytes)
         self._mode = mode
         self._library = library
@@ -3706,6 +3707,7 @@ class App:
                 flags |= 0x40  # TIDAL_INTERRUPT_PASTE. No native signal handlers.
             if self._focused_input:
                 flags |= 0x80  # TIDAL_FOCUSED_INPUT
+            flags |= self._max_redraw_fps << 16  # TIDAL_MAX_REDRAW_FPS
             args = (self._mouse, self._tick_ms, flags, self._rows)
             open_into = getattr(self._lib, "tidal_app_open_into", None)
             if open_into is not None:
@@ -3930,7 +3932,7 @@ class AsyncUI(Generic[_Update]):
 async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     updates: Optional[AsyncIterable[_Update]] = None, *,
                     mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
-                    mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
+                    mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536, max_redraw_fps: int = 0,
                     quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
                     focused_input: bool = False, controlling_tty: bool = False, inline_rows: int = 0,
                     images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
@@ -3957,7 +3959,8 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
 
     _sync_callback("factory", factory)
     app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
-              max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c, interrupt_paste=interrupt_paste,
+              max_redraw_fps=max_redraw_fps, max_paste_bytes=max_paste_bytes,
+              quit_on_ctrl_c=quit_on_ctrl_c, interrupt_paste=interrupt_paste,
               focused_input=focused_input, controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
               sixel_cell=sixel_cell, handle_signals=handle_signals, library=library)
     if handle_signals is not False:
@@ -7655,6 +7658,8 @@ class VirtualList:
 class TestScreen:
     """Drive App callbacks with a manual clock. Feed raw VT or typed events.
 
+    With max_redraw_fps, events still return their handler's action.
+    Call advance() to present a pending redraw at its deadline.
     As in App, on_tick runs before the first draw and on regaining focus.
     Use tick() for subsequent intervals. Pass physical dimensions to the
     constructor and resize(). Positive inline_rows caps the prompt height,
@@ -7669,7 +7674,7 @@ class TestScreen:
                  on_tick: Optional[_Callback] = None, on_wake: Optional[_Callback] = None,
                  mode: _Mode = Mode.RGB, max_paste_bytes: int = 65536, quit_on_ctrl_c: bool = True,
                  focused_input: bool = False, reduced_motion: bool = False, inline_rows: int = 0,
-                 mouse: bool = False, library: _Library = None) -> None:
+                 mouse: bool = False, max_redraw_fps: int = 0, library: _Library = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
         self._rows = _uint(inline_rows, 8192)
         if _flag(mouse) and self._rows:
@@ -7677,6 +7682,10 @@ class TestScreen:
         self._physical_height = height
         self._draw_failed = False
         self._reduced = bool(_flag(reduced_motion))
+        cap = _uint(max_redraw_fps, 240)
+        self._interval_ns = (1_000_000_000 + cap - 1) // cap if cap else 0
+        self._earliest_ns = 0
+        self._pending_draw = False
         self._clock_ns = self._due_ns = 0
         self._fps: Optional[int] = None
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
@@ -7746,15 +7755,23 @@ class TestScreen:
         if self._clock_ns + delta > int(sys.float_info.max) * 1_000_000_000:
             raise ValueError("Frame clock overflow")
         self._clock_ns += delta
-        if self._fps is not None and self._clock_ns >= self._due_ns:
+        requested = self._fps is not None and self._clock_ns >= self._due_ns
+        if (requested or self._pending_draw) and self._clock_ns >= self._earliest_ns:
             return self._apply(Action.REDRAW)
         return Action.IGNORE
 
-    def _apply(self, action: Action) -> Action:
+    def _apply(self, action: Action, *, force: bool = False) -> Action:
         if action is Action.QUIT:
+            self._pending_draw = False
             self._fps = None
             self._done = True
         elif action is Action.REDRAW:
+            if not force and self._clock_ns < self._earliest_ns:
+                # Return the handler's request now. A single future draw
+                # will see the latest model, even if no more input arrives.
+                self._pending_draw = True
+                return action
+            self._pending_draw = False
             self._fps = None
             try:
                 _paint(self._draw, self._ui, self)
@@ -7763,18 +7780,20 @@ class TestScreen:
                 self._draw_failed = True
                 raise
             self._draw_failed = False
+            self._earliest_ns = self._clock_ns + self._interval_ns
         return action
 
     def _restart(self) -> Action:
         # Startup and refocus already require a frame, even for an ignored tick.
         if self._tick is not None and _action(self._tick()) is Action.QUIT:
             return self._apply(Action.QUIT)
-        return self._apply(Action.REDRAW)
+        return self._apply(Action.REDRAW, force=True)
 
     def _dispatch(self, events: Iterable[Event]) -> Action:
         # Like App, coalesce a burst of input into a single completed draw.
         result = Action.IGNORE
         paused = not self._focused
+        focus_changed = False
         interrupt = KeyEvent("char", "c", ctrl=True)
         for event in events:
             if self._rows and isinstance(event, MouseEvent):
@@ -7788,6 +7807,7 @@ class TestScreen:
                 event = received
             if isinstance(event, FocusEvent):
                 if self._focused != event.focused:
+                    focus_changed = True
                     decoder = self._decoder
                     # Keep 258 for libraries predating TIDAL_RETIRE_FOCUS.
                     decoder.retire_pointer()
@@ -7804,7 +7824,7 @@ class TestScreen:
                 return self._apply(action)
             if action is Action.REDRAW:
                 result = action
-        return self._restart() if paused and self._focused else self._apply(result)
+        return self._restart() if paused and self._focused else self._apply(result, force=focus_changed)
 
     def send(self, event: Event) -> Action:
         self._check()
@@ -7873,7 +7893,7 @@ class TestScreen:
             self._ui.invalidate()
         self._physical_height = height
         self._decoder.retire_pointer()
-        self._apply(Action.REDRAW)
+        self._apply(Action.REDRAW, force=True)
 
     def cell_at(self, x: int, y: int) -> Optional[Cell]:
         return self._ui.cell_at(x, y)

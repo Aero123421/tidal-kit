@@ -1561,6 +1561,72 @@ class TestMotion(unittest.TestCase):
             pool.submit(x.sample, 1).result()
         self.assertEqual(x.sample(0.5), TransitionSample(5, True))
 
+    def test_max_redraw_fps_forwarding(self):
+        import asyncio
+
+        for cap, err in ((-1, ValueError), (241, ValueError), (True, TypeError), (1.5, TypeError)):
+            with self.assertRaises(err):
+                App(max_redraw_fps=cap)
+            with self.assertRaises(err):
+                TestScreen(1, 1, lambda ui: None, lambda e: None, max_redraw_fps=cap)
+        with legacy_app_api() as bind:
+            bind.return_value.tidal_app_poll.return_value = 0
+            asyncio.run(tidal.run_async(lambda stack: tidal.AsyncUI(lambda ui: None, lambda e: None),
+                                        max_redraw_fps=30, quit_on_ctrl_c=False))
+            bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, (30 << 16) | 0x10, 0)
+
+    def test_redraw_limit_delivers_input_and_paints_latest_state_once(self):
+        frames, events = [], []
+
+        def draw(ui):
+            frames.append(len(events))
+            ui.text(0, 0, str(len(events)))
+
+        def changed(event):
+            events.append(event)
+            return Action.REDRAW
+
+        with TestScreen(6, 1, draw, changed, max_redraw_fps=60,
+                        on_wake=lambda: changed("wake"), on_tick=lambda: changed("tick")) as screen:
+            for key in b"abc":
+                self.assertIs(screen.feed(bytes([key])), Action.REDRAW)
+            screen.wake()
+            screen.tick()
+            self.assertEqual(len(events), 6)
+            self.assertEqual(frames, [1])
+            self.assertIs(screen.advance(.016666666), Action.IGNORE)
+            self.assertIs(screen.advance(.000000001), Action.REDRAW)
+            self.assertEqual(frames, [1, 6])
+            self.assertEqual(screen.snapshot(), "6     ")
+            self.assertIs(screen.advance(10), Action.IGNORE)
+            screen.feed(b"d")
+            screen.feed(b"e")
+            self.assertEqual(frames, [1, 6, 7])
+            screen.advance(10)
+            self.assertEqual(frames, [1, 6, 7, 8])
+            screen.feed(b"f")
+            self.assertIs(screen.feed(b"\x03"), Action.QUIT)
+            self.assertEqual(frames, [1, 6, 7, 8])
+
+    def test_redraw_limit_focus_resize_and_scheduled_request(self):
+        frames = []
+
+        def draw(ui):
+            frames.append((ui.width, ui.frame_info().focused))
+            ui.request_frame(240)
+
+        with TestScreen(8, 1, draw, lambda e: Action.REDRAW, max_redraw_fps=2) as screen:
+            self.assertIs(screen.advance(.499), Action.IGNORE)
+            self.assertIs(screen.advance(.001), Action.REDRAW)
+            screen.feed(b"x")
+            screen.resize(6, 1)
+            screen.send(FocusEvent(False))
+            screen.send(FocusEvent(True))
+            self.assertEqual(frames, [(8, True), (8, True), (6, True), (6, False), (6, True)])
+            self.assertIs(screen.advance(.1), Action.IGNORE)
+            self.assertIs(screen.advance(.4), Action.REDRAW)
+            self.assertEqual(len(frames), 6)
+
     def test_clock_and_focus(self):
         frames, ticks = [], []
 

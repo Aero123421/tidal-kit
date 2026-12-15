@@ -83,7 +83,8 @@ pub fn beginDraw(surface: ?*Context, redraw: u32) callconv(.c) u32 {
     const driver = ctx.test_driver orelse return failed;
     if (driver.drawing or redraw > 1) return failed;
     if (driver.loop.finished) return done;
-    if (redraw == 0 and !driver.loop.redraw) return idle;
+    if (redraw != 0) driver.loop.redraw = true;
+    if (!driver.loop.redrawDue(driver.now)) return idle;
     driver.drawing = true;
     ctx.requested_fps = 0;
     ctx.frame_info = .{

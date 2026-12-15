@@ -15,7 +15,8 @@ pub const Options = struct {
     /// Zero for event-driven rendering only. Capped at 240.
     fps: u16 = 0,
     /// Coalesce redraws, including input-triggered ones. Zero keeps input
-    /// redraws immediate. Event dispatch and quit keys never wait for a frame.
+    /// redraws immediate. Resize and focus transitions bypass this limit.
+    /// Event dispatch and quit keys never wait for a frame.
     max_redraw_fps: u16 = 0,
     /// Set false for applications that need to receive Ctrl+C as a key.
     quit_on_ctrl_c: bool = true,
@@ -208,11 +209,8 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
         }
         previous = area.size;
         const resized = try backend.resize(size.w, size.h);
-        if (resized) loop.redraw = true;
-        if (area.invalidate or (changed and !resized)) {
-            backend.invalidate();
-            loop.redraw = true;
-        }
+        if (area.invalidate or (changed and !resized)) backend.invalidate();
+        if (resized or area.invalidate or changed) loop.refresh();
         if (options.waker) |waker| {
             if (try waker.take() and loop.wake(model) == .quit) break;
         }

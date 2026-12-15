@@ -222,7 +222,7 @@ export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
     if (changed) {
         ctx.lifetime.invalidate();
         if (!wasm) {
-            if (ctx.test_driver) |driver| driver.loop.redraw = true;
+            if (ctx.test_driver) |driver| driver.loop.refresh();
         }
         if (ctx.pictures) |q| q.discard();
         ctx.resolve();
@@ -595,7 +595,14 @@ export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr:
 }
 
 export fn tidal_invalidate(handle: ?*Context) void {
-    if (handle) |ctx| ctx.renderer.invalidate();
+    const ctx = handle orelse return;
+    ctx.renderer.invalidate();
+    // An inline resize can move the prompt without changing its cell count.
+    if (!wasm) {
+        if (ctx.test_driver) |driver| {
+            if (driver.inline_output and driver.loop.pacer.minimum != 0) driver.loop.refresh();
+        }
+    }
 }
 
 export fn tidal_render(handle: ?*Context) u32 {
@@ -1473,11 +1480,14 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
 }
 
 const focused_input_flag: u32 = 0x80;
+const max_redraw_fps_mask: u32 = 0xff0000;
 
 // Keep terminal and in-memory programs on one option contract.
 fn appOptions(mouse: u32, flags: u32, inline_rows: u32) ?@import("app.zig").Options {
     if (mouse > 1 or inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
-    if (flags & ~(0xf71 | focused_input_flag) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
+    const max_redraw_fps = (flags & max_redraw_fps_mask) >> 16;
+    if (max_redraw_fps > 240 or flags & ~(max_redraw_fps_mask | 0xf71 | focused_input_flag) != 0) return null;
+    if (flags & 0xf00 != 0 and mouse == 0) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
         0 => .off,
         0x200 => .auto,
@@ -1487,6 +1497,7 @@ fn appOptions(mouse: u32, flags: u32, inline_rows: u32) ?@import("app.zig").Opti
     };
     return .{
         .quit_on_ctrl_c = flags & 0x10 == 0,
+        .max_redraw_fps = @intCast(max_redraw_fps),
         .focused_input = flags & focused_input_flag != 0,
         .terminal = .{
             .focus = true,
@@ -1788,7 +1799,7 @@ fn pickMany(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u
 }
 
 fn prompt(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker, result_indices: ?[]u32) u32 {
-    if (len == 0 or len > max_text or mode > 2 or flags & 0x10 != 0) return failed;
+    if (len == 0 or len > max_text or mode > 2 or flags & (0x10 | max_redraw_fps_mask) != 0) return failed;
     const labels = (bytes orelse return failed)[0..len];
     // A convenience prompt owns every action. There is no raw callback
     // that could legitimately need background keystrokes.
@@ -1839,6 +1850,42 @@ test "manual ABI frames do not own the terminal or share a clock" {
     try t.expectEqual(0, test_screen.endDraw(a, 1));
     try t.expectEqual(ticket, draw_ticket.load(.monotonic));
     try t.expectEqual(active, active_session.load(.acquire));
+}
+
+test "manual ABI keeps a deferred redraw across idle turns without requiring another request" {
+    if (wasm) return;
+    const t = std.testing;
+    for ([_]u32{ 0, 1, 60, 240 }) |fps|
+        try t.expectEqual(fps, appOptions(1, (fps << 16) | 0x100 | focused_input_flag, 0).?.max_redraw_fps);
+    for (241..256) |fps|
+        try t.expect(createTestScreen(8, 2, 0, 0, @as(u32, @intCast(fps)) << 16, 0) == null);
+    try t.expect(appOptions(0, 1 << 15, 0) == null);
+    try t.expect(appOptions(0, 1 << 24, 0) == null);
+
+    const ctx = createTestScreen(8, 2, 0, 0, 60 << 16, 0).?;
+    defer tidal_destroy(ctx);
+    try t.expectEqual(3, test_screen.beginDraw(ctx, 0));
+    try t.expect(test_screen.endDraw(ctx, 1) != failed);
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 1));
+    try t.expectEqual(5, test_screen.advance(ctx, 16, 0));
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 0));
+    try t.expectEqual(5, test_screen.advance(ctx, 1, 0));
+    try t.expectEqual(3, test_screen.beginDraw(ctx, 0));
+    try t.expectEqual(1, requestFrame(ctx, 240));
+    try t.expect(test_screen.endDraw(ctx, 1) != failed);
+    try t.expectEqual(5, test_screen.advance(ctx, 16, 0));
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 0));
+    try t.expectEqual(5, test_screen.advance(ctx, 1000, 0));
+    try t.expectEqual(3, test_screen.beginDraw(ctx, 0));
+    try t.expect(test_screen.endDraw(ctx, 1) != failed);
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 1));
+    try t.expectEqual(5, test_screen.advance(ctx, 16, 0));
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 0));
+    try t.expectEqual(1, tidal_resize(ctx, 7, 2));
+    try t.expectEqual(3, test_screen.beginDraw(ctx, 0));
+    try t.expect(test_screen.endDraw(ctx, 1) != failed);
+    try t.expectEqual(5, test_screen.advance(ctx, 1000, 0));
+    try t.expectEqual(5, test_screen.beginDraw(ctx, 0));
 }
 
 test "manual ABI rejects invalid calls without consuming a frame" {

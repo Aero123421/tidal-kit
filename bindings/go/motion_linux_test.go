@@ -54,3 +54,29 @@ func TestMotionPTY(t *testing.T) {
 		})
 	}
 }
+
+func TestRedrawLimitPTY(t *testing.T) {
+	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--paced-pty" {
+		p := &pacedProbe{fps: 10, text: "ready"}
+		check(t, Run(p, Options{}))
+		if p.text != "readyabc" || p.reads != 1 || len(p.frames) < 2 || p.frames[1].Seconds-p.frames[0].Seconds < 0.099 {
+			t.Fatal(p)
+		}
+		return
+	}
+	sent, done := false, false
+	runPTY(t, "TestRedrawLimitPTY", "--paced-pty", "input", func(_ *os.Process, out string) string {
+		if !sent && strings.Contains(out, "ready") {
+			sent = true
+			return "abc"
+		}
+		if !done && strings.Contains(out, "abc") {
+			done = true
+			return "q"
+		}
+		return ""
+	})
+	if !done {
+		t.Fatal("missing trailing redraw")
+	}
+}

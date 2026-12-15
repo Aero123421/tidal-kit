@@ -66,6 +66,7 @@ type testSession struct {
 	ticker                     appTicker
 	waker                      appWaker
 	interval, remaining        time.Duration
+	redrawInterval, redrawWait time.Duration
 	elapsed                    time.Duration
 	frame                      testFrame
 	inlineRows, physicalHeight int
@@ -85,6 +86,10 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	if err != nil {
 		return nil, err
 	}
+	fps, err := maxRedrawFPS(app)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := options.Terminal.imageSettings(app); err != nil {
 		return nil, err
 	}
@@ -100,7 +105,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	}
 	s := &TestScreen{&testSession{
 		app: app, ui: ui, mouse: mouse, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
-		inlineRows: rows, physicalHeight: height,
+		inlineRows: rows, physicalHeight: height, redrawInterval: frameInterval(fps),
 		focused: true, redraw: true, quitOnCtrlC: quit, focusedInput: focusedOnly,
 	}}
 	if rows > 0 {
@@ -236,6 +241,9 @@ func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 		return Quit, nil
 	}
 	if e.Kind == Focus {
+		if s.focused != e.Focused {
+			s.redrawWait = 0
+		}
 		s.focused, s.redraw = e.Focused, true
 		if !e.Focused {
 			s.remaining = 0
@@ -322,7 +330,7 @@ func (s *TestScreen) Paste(data []byte) error {
 }
 
 // Resize takes physical dimensions. A changed grid starts blank. When only
-// the physical height changes, the inline prompt may move, so the next step
+// the physical height changes, the inline prompt may move, so the next draw
 // repaints the existing grid in full. With a matching native library,
 // resizing also retires partial mouse presses and moves from Feed.
 // Keys, paste data and releases of active drags still arrive.
@@ -345,11 +353,12 @@ func (s *TestScreen) Resize(width, height int) error {
 	}
 	s.parser.RetirePointer()
 	s.physicalHeight = height
+	s.redrawWait = 0
 	s.redraw = true
 	return nil
 }
 
-// SetMode selects the output mode and requests a draw on the next Step.
+// SetMode selects the output mode and requests a redraw.
 // Test screens start in RGB regardless of the environment. Use Mono to
 // exercise the same cell image fallback as a terminal with NO_COLOR.
 func (s *TestScreen) SetMode(mode Mode) error {
@@ -400,6 +409,9 @@ func (s *TestScreen) draw() error {
 // Step advances by elapsed time, running at most one tick and then one draw.
 // The virtual frame clock starts at zero. It advances even while unfocused.
 // A pending RequestFrame also triggers a draw once its interval has elapsed.
+// MaxRedrawFPS defers pending draws until the minimum interval has elapsed
+// since the preceding draw. The first frame, resizes and focus changes
+// bypass this wait.
 // The byte count measures the Surface.Render diff, excluding inline terminal
 // positioning. A draw may produce zero bytes. Draw and render errors stop the app.
 func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err error) {
@@ -432,10 +444,14 @@ func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err erro
 			}
 		}
 	}
-	if s.finished || !s.redraw {
+	if s.redrawWait > 0 {
+		s.redrawWait -= elapsed
+	}
+	if s.finished || !s.redraw || s.redrawWait > 0 {
 		return 0, false, nil
 	}
 	s.redraw = false
+	s.redrawWait = s.redrawInterval
 	if err := s.draw(); err != nil {
 		s.finished = true
 		return 0, false, err

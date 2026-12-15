@@ -746,6 +746,10 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 
 `ui.request_frame(fps=60)` schedules **one** more draw without enabling ticks. The fastest request in a draw wins (1–240 fps). An earlier redraw replaces it. Requests return `False` while unfocused or when either `TIDAL_REDUCED_MOTION` or `REDUCE_MOTION` is `1`, `yes`, `true` or `on`. Time keeps advancing while unfocused. Sampling with reduced motion settles at the target immediately.
 
+For a busy log or pointer stream, pass `max_redraw_fps=30` to `App`, `run_async` or `TestScreen` with a matching source build. The app still handles each event. When several handlers request a redraw, the next eligible frame shows the latest state. The cap also applies to scheduled frames. Idle apps stay idle. Resize and focus transitions draw immediately. Use 1–240 or leave the default 0 for uncapped input.
+
+In a test, `screen.feed(...)` still reports the requested action. Call `screen.advance(0.034)` to cross a 30 fps deadline before checking the snapshot. A single advance draws at most one frame, even after a long pause. See the [manual clock tests](tidal_tests/app.py).
+
 ### Exit a standalone CLI on POSIX signals
 
 On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. The following block uses `App`, `draw` and `on_event` from the [interactive counter](#run-an-interactive-app). They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.

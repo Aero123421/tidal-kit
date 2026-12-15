@@ -95,7 +95,7 @@ pub const Session = struct {
                 if (area.invalidate or w != self.size.w or h != self.size.h) {
                     if (self.size.w != 0) @import("input_boundary.zig").resized(&self.tty);
                     self.invalidate();
-                    self.loop.redraw = true;
+                    self.loop.refresh();
                 }
                 self.size = .{ .w = w, .h = h };
                 self.events.reset();
@@ -111,9 +111,11 @@ pub const Session = struct {
                 }
             },
             .paint => {
-                if (self.loop.redraw) {
+                // As in app.run, held input must see the new layout.
+                const now = self.clock.read();
+                if (self.loop.redrawDue(now) or self.events.held != null) {
                     self.phase = .presenting;
-                    self.frame_start = self.clock.read();
+                    self.frame_start = now;
                     return .{ .draw = self.size };
                 }
                 self.phase = .poll;

@@ -196,7 +196,8 @@ impl Tidal {
 
     /// Request one more draw at 1..=240 fps without changing ticks or wakes.
     /// Request again while motion is active. The fastest request in a draw
-    /// wins. Any earlier redraw replaces it. Returns false while unfocused
+    /// wins. [crate::App::max_redraw_fps] also limits these draws.
+    /// Any earlier redraw replaces this request. Returns false while unfocused
     /// or motion is reduced, and errors outside a draw or for invalid fps.
     pub fn request_frame(&mut self, fps: u32) -> Result<bool> {
         if !(1..=240).contains(&fps) {

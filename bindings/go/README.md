@@ -50,7 +50,7 @@ Jobs takes tab-separated ID, name and status fields without a header. Try `print
 | Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
 | Run a CLI | [Wake the UI from a goroutine](#run-a-worker-without-polling) and [restore the terminal on exit](#restore-the-terminal-on-shutdown). |
 
-**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [scoped shortcuts](#bind-shortcuts-to-one-active-pane), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
+**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [scoped shortcuts](#bind-shortcuts-to-one-active-pane), [redraw limits](#limit-redraws-during-input-bursts), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Save a screen as SVG
 
@@ -510,6 +510,27 @@ The first click arrives immediately. Repeated clicks count up to three with
 a 400 ms window from release to next press. Moving to another cell or more
 than three pixels on either axis starts a drag, even on release alone.
 Use `tidal.NewGesture(0, 0)` for single clicks and exact pixel matching.
+
+## Limit redraws during input bursts
+
+**Checkout only.** With a matching native library, add this method to your
+app to combine frequent redraws during typing, dragging or scrolling.
+
+```go
+func (*model) MaxRedrawFPS() int { return 30 }
+```
+
+The first frame draws immediately. Keep updating your model on each event
+and returning `tidal.Redraw`. The next eligible draw shows the latest state,
+even if input stops. Tick and wake callbacks still run between frames.
+Quitting never waits for a draw.
+Resizing or changing focus bypasses the wait. The limit also applies to
+`RequestFrame`. It never starts an animation.
+
+`Run` and `NewTestScreen` read the method once. Omit it or return zero for
+immediate redraws. Values outside 0..240 return `tidal.ErrRange`. At 30 FPS,
+after an initial `screen.Step(0)` and a redraw request, `screen.Step(33*time.Millisecond)`
+still returns `drew == false`. One more millisecond lets the pending draw run.
 
 ## Animate only while a value changes
 
@@ -2449,5 +2470,7 @@ terminal positioning for the inline session.
 call `action, err := screen.Wake()` and check the error. The manual call works
 without a configured channel. If the model has no handler, it returns
 `tidal.Ignore` and a nil error. Then call `bytes, drew, err := screen.Step(0)`
-to draw any requested changes. See the full SDK’s `bindings/go/cmd/worker/main_test.go`
+to draw any requested changes. With [a redraw limit](#limit-redraws-during-input-bursts),
+advance the clock to the next frame instead. See the full SDK’s
+`bindings/go/cmd/worker/main_test.go`
 for focus loss, read failures and cancellation with a full queue.
