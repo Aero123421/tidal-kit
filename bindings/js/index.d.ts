@@ -260,7 +260,7 @@ export interface HintGuideLayout {
   readonly count: number;
   readonly rows: number;
   readonly totalRows: number;
-  /** Local caption column, or zero when stacked. */
+  /** Aligned caption column. Long keys can stack individually. Zero stacks all keys. */
   readonly labelX: number;
 }
 export interface LayerOptions extends Bounds {

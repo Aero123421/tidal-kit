@@ -42,7 +42,8 @@ pub const Layout = struct {
     count: usize = 0,
     rows: usize = 0,
     total_rows: usize = 0,
-    /// First column of the label. Zero means keys and labels are stacked.
+    /// Column of aligned labels. Longer key names get their own row.
+    /// Zero means all keys and labels are stacked.
     label_x: usize = 0,
 };
 
@@ -50,10 +51,12 @@ const Row = struct {
     key: Wrapped,
     label: Wrapped,
     disabled: bool,
+    stacked: bool = false,
     key_rows: usize = 0,
     height: usize = 0,
 
-    fn measure(self: *Row, width: usize, x: usize) void {
+    fn measure(self: *Row, width: usize, label_x: usize) void {
+        const x = if (self.stacked) 0 else label_x;
         const all = std.math.maxInt(usize);
         self.key_rows = self.key.height(width, all);
         const label_rows = self.label.height(width - x, all);
@@ -61,7 +64,8 @@ const Row = struct {
         self.height = @max(1, rows);
     }
 
-    fn paint(self: Row, c: core.Canvas, x: usize, skip: usize, system: *const design.System) void {
+    fn paint(self: Row, c: core.Canvas, label_x: usize, skip: usize, system: *const design.System) void {
+        const x = if (self.stacked) 0 else label_x;
         const state = design.State{ .disabled = self.disabled };
         const key_area = c.view(.{ .w = if (x == 0) c.w else x, .h = @min(c.h, self.key_rows -| skip) });
         _ = self.key.draw(key_area, skip, system.style(.title, state));
@@ -135,19 +139,14 @@ fn plan(width: usize, height: usize, rows: []Row, options: Options) Layout {
     var layout = Layout{ .count = rows.len };
     if (rows.len == 0 or width == 0) return layout;
     const gap = if (options.gap == 0) 2 else options.gap;
-    const minimum = if (options.min_label == 0) 12 else options.min_label;
-    var column: usize = 0;
-    for (rows) |row| {
-        if (std.mem.indexOfAny(u8, row.key.text, "\r\n") != null) {
-            column = width;
-            break;
-        }
-        column = @max(column, uni.width(row.key.text));
-    }
-    if (column != 0 and column + gap + minimum <= width) {
-        // Even when the requested minimum is one, keep two cells for
-        // a wide glyph. The full width can already display it stacked.
-        if (width - column - gap > 1 or !needsTwoCells(rows)) layout.label_x = column + gap;
+    var minimum = if (options.min_label == 0) 12 else options.min_label;
+    if (minimum == 1 and needsTwoCells(rows)) minimum = 2;
+    // A single long chord should not force every short key onto two rows.
+    const key_limit = width -| (gap + minimum);
+    for (rows) |*row| {
+        const cells = uni.width(row.key.text);
+        row.stacked = cells > key_limit or std.mem.indexOfAny(u8, row.key.text, "\r\n") != null;
+        if (!row.stacked and cells != 0) layout.label_x = @max(layout.label_x, cells + gap);
     }
     for (rows) |*row| {
         row.measure(width, layout.label_x);

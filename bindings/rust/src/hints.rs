@@ -693,7 +693,7 @@ pub struct HintGuideLayout {
     pub rows: u32,
     /// Rows needed to show every item at this width.
     pub total_rows: u32,
-    /// Local caption column, or zero for captions stacked below their keys.
+    /// Aligned caption column. Long keys can stack individually. Zero stacks all keys.
     pub label_x: u32,
 }
 

@@ -24,7 +24,7 @@ type HintGuideLayout struct {
 	First, Previous, Next, PageUp, PageDown, Last GuidePosition
 	End, Count                                    int // Exclusive visible end and total number of inputs.
 	Rows, TotalRows                               int // Occupied rows and full height at this width.
-	LabelX                                        int // Local caption column, or zero for stacked captions.
+	LabelX                                        int // Aligned caption column. Long keys can stack individually. Zero stacks all keys.
 }
 
 // MeasureHintGuide lays out up to MaxHints full captions without drawing.

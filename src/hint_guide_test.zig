@@ -94,8 +94,9 @@ test "all scroll and page positions visit every row without cutting a glyph or l
         for (entries, 0..) |it, i| {
             offsets[i] = rows;
             const key = (Wrapped{ .text = it.key, .wrap = .glyph }).height(w, 500);
-            const label = (Wrapped{ .text = it.label, .wrap = .prose }).height(w - all.label_x, 500);
-            rows += @max(1, if (all.label_x == 0) key + label else @max(key, label));
+            const stacked = @import("unicode.zig").width(it.key) + 2 > all.label_x;
+            const label = (Wrapped{ .text = it.label, .wrap = .prose }).height(if (stacked) w else w - all.label_x, 500);
+            rows += @max(1, if (stacked) key + label else @max(key, label));
         }
         try t.expectEqual(rows, all.total_rows);
         for (1..17) |h| {
@@ -198,4 +199,22 @@ test "unpainted navigation accumulates and a temporarily hidden guide keeps its 
     try t.expectEqual((try hints.measureGuide(24, 4, &keys, .{})).last, opts.first);
     try t.expect(try hints.scrollGuide(&opts, body, &keys, .{ .key = .{ .code = .home } }));
     try t.expectEqual(Pos{}, opts.first);
+}
+
+test "one long key chord stacks without pushing short shortcuts out of two columns" {
+    const entries = [_]Label{
+        .{ .key = "F1", .label = "Help" },
+        .{ .key = "Ctrl+K Ctrl+S", .label = "Keyboard shortcuts" },
+        .{ .key = "Tab", .label = "Next" },
+    };
+    var grid = try core.Grid.init(t.allocator, 24, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const page = try hints.guide(c, &entries, .{});
+    try t.expectEqual(5, page.label_x);
+    try t.expectEqual(4, page.total_rows);
+    try t.expectEqual('H', c.get(5, 0).cp);
+    try t.expectEqual('S', c.get(12, 1).cp);
+    try t.expectEqual('K', c.get(0, 2).cp);
+    try t.expectEqual('N', c.get(5, 3).cp);
 }

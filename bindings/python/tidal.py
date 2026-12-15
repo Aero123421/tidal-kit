@@ -1016,7 +1016,10 @@ class GuidePosition(NamedTuple):
 
 @dataclass(frozen=True)
 class HintGuideLayout:
-    """Visible hints span [first.item, end). Navigation positions stop at the edges."""
+    """Visible hints span [first.item, end). Navigation stops at the edges.
+
+    Long keys can stack above their labels. A zero label_x stacks all keys.
+    """
     first: GuidePosition
     previous: GuidePosition
     next: GuidePosition

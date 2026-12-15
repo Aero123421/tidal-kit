@@ -778,7 +778,7 @@ typedef struct tidal_hint_guide_layout {
     tidal_guide_position first, previous, next, page_up, page_down, last;
     uint32_t end, count; /* Visible items [first.item, end), input count. */
     uint32_t rows, total_rows; /* Visible rows, full height at this width. */
-    uint32_t label_x; /* Local column, or 0 if captions follow keys vertically. */
+    uint32_t label_x; /* Aligned captions. Longer keys stack. Zero stacks all. */
 } tidal_hint_guide_layout;
 /* NULL ctx measures a width and height up to 8192, otherwise clears and
  * paints the clipped area. NULL system and options choose defaults. The
