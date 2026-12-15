@@ -29,6 +29,7 @@ Each row links to the operation and a runnable client or comparison. For backgro
 | --- | --- | --- |
 | [Select records](CHOOSE.md#embed-a-picker) | Keep original indices through filtering and multiple selection | [Picker clients](../tests/picker_parity.py) |
 | [Edit a draft](TEXTAREA.md) | Preserve line breaks, query selection, undo a paste and wrap to the available width | [Editor clients](../tests/editor_parity.py) |
+| [Open a dialog over another](DIALOGS.md) | Restore the previous control and cancel stale presses when a dialog is replaced | [Nested focus tests](../tests/native_focus.c) |
 | [Fit a layout](ARRANGE.md) | Distribute space by weights, bounds and priority | [17 layouts](../tests/arrange_parity.py) |
 | [Browse a table](DATA-GRID.md) | Paint visible rows, scroll to a cell and retain a selection | [Grid clients](../tests/grid_parity.py) |
 | [Track a drag](GESTURES.md) | Capture the press and map movement through the active rectangle | [Gesture clients](../tests/gesture_parity.py) |

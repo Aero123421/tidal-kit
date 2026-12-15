@@ -154,6 +154,8 @@ For multiple controls, follow the queue's layout and routing pattern.
 
 One read can contain several keys. When the queue opens or closes its dialog it calls `tidal_focus_invalidate` and returns `TIDAL_REDRAW`. Until the draw callback registers the new controls, `tidal_focus_event` consumes events without a target. The preferred focus ID survives. A held click or paste does not. Invalidate when replacing a control's record too, even if its position stays the same. The OS can still deliver buffered input after the next draw. For irreversible actions, verify the record ID and revision before committing.
 
+For [nested dialogs](DIALOGS.md), use `tidal_focus_sync_path` with the IDs of all open dialogs. Keep a dialog ID stable until it closes, even when the terminal is too small to show it. The [C tests](../tests/native_focus.c) exercise both return paths and replacement at the same depth.
+
 ### Connect Save to the editor
 
 Check `tidal_field_can_submit(field)` before reading the string for an external action. An empty value is eligible. A rejected edit or unfinished bracketed paste blocks Save, just as it blocks Enter. When a resize hides a field and its router drops the rest of a paste, call `tidal_field_cancel_paste(field)`. This rejects the incomplete value. Ask the user to edit, reset with `tidal_field_set` or acknowledge the previous value with Escape. In a multiline draft, `tidal_textarea_cancel_paste(editor)` discards uncommitted bytes and leaves history alone. Your app still decides which values are valid.

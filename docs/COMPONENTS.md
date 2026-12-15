@@ -226,7 +226,7 @@ const dialog: ?V.Dialog = if (self.confirming) .{
 self.screen.drawModal(self, c, root, dialog);
 ```
 
-Include `.cancel` and `.discard` in your enum. Close on `r.cancelled` or `r.activated == .cancel`. Apply changes only on `r.activated == .discard`. Several events may arrive in a single batch. To block events during transitions, put `if (self.screen.modalActive() != self.confirming) return .redraw;` before `handle`. For nested dialogs and bubbling through ancestors, use `ui.scene.Scene` directly.
+Include `.cancel` and `.discard` in your enum. Close on `r.cancelled` or `r.activated == .cancel`. Apply changes only on `r.activated == .discard`. Several events may arrive in a single batch. To block events during transitions, put `if (self.screen.modalActive() != self.confirming) return .redraw;` before `handle`. For [nested dialogs](DIALOGS.md), pass the full set of open dialogs to `drawDialogs`. Return `self.screen.invalidate()` whenever that set changes. For event bubbling through ancestors use `ui.scene.Scene`.
 
 In a raw `ui.scene.Scene`, register controls in paint order. When two independent pointer regions coincide, only the front one can take focus. Even a disabled overlay blocks the region beneath it. One exposed cell keeps a control reachable, and an exposed child also keeps its ancestors eligible. For intentional keyboard-only targets use `.pointer = false`. They neither cover other regions nor require an exposed cell.
 

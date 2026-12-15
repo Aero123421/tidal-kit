@@ -29,6 +29,7 @@
 | --- | --- | --- |
 | [候補を選ぶ](CHOOSE.ja.md) | 絞り込みや複数選択の後も元の行番号を保持する | [Picker](../tests/picker_parity.py) |
 | [本文を編集する](TEXTAREA.md) | 改行を保持し、貼り付けを取り消し、表示幅に合わせて折り返す | [TextArea](../tests/editor_parity.py) |
+| [ダイアログを重ねる](DIALOGS.ja.md) | 元の操作先に戻り、画面の切り替えで押したままのボタンを解除する | [ネイティブ版のテスト](../tests/native_focus.c) |
 | [画面に収める](ARRANGE.ja.md) | 優先度、最小幅、最大幅、重みで領域を割り当てる | [17 通りの配置](../tests/arrange_parity.py) |
 | [表を移動する](DATA-GRID.md) | 表示中の行を描画し、セルの選択を保ちながらスクロールする | [DataGrid](../tests/grid_parity.py) |
 | [ドラッグを追う](GESTURES.ja.md) | 押した位置と移動量を使って操作を判定する | [Gesture](../tests/gesture_parity.py) |
