@@ -123,7 +123,23 @@ class Review:
         view = stack.enter_context(DiffView(patch, split=self.split))
         if view.info.hunks != count:
             raise ReviewError("Unexpected hunk count. Cannot stage this patch.")
+        self.reveal_change = True
         return view
+
+    def first_edit(self, header):
+        """Start a hunk at its edit. Keep a one-line replacement together."""
+        if header is None:
+            return None
+        i = header + 1
+        row = self.view.row(i)
+        while row and row.kind == "context":
+            i += 1
+            row = self.view.row(i)
+        if row and row.kind == "removed":
+            following = self.view.row(i + 1)
+            if following and following.kind == "added":
+                return i + 1
+        return i if row and row.kind in ("removed", "added") else header
 
     def draw(self, ui):
         theme = Theme.DUSK
@@ -175,7 +191,15 @@ class Review:
             actions = [Shortcut("mark", KeyEvent("char", " "), "Unmark" if marked else "Mark", priority=10)]
             if self.marked:
                 actions.append(Shortcut("review", KeyEvent("enter"), "Review", priority=10))
-        self.view.draw(ui, 0, 1, w, h - (3 if detail else 2), dusk=True)
+        height = h - (3 if detail else 2)
+        self.view.draw(ui, 0, 1, w, height, dusk=True)
+        if self.reveal_change:
+            # Resolve the page height and effective split before selecting.
+            # Subsequent resizes preserve the user's chosen source line.
+            self.reveal_change = False
+            target = self.first_edit(info.selected)
+            if target is not None and target != info.selected and self.view.select_row(target):
+                self.view.draw(ui, 0, 1, w, height, dusk=True)
         ui.fill(0, 0, w, 1, bg=theme.selected)
         ui.text(1, 0, title, fg=theme.accent, bg=theme.selected)
         ui.text(w - len(status) - 1, 0, status, fg=theme.fg, bg=theme.selected)
@@ -209,6 +233,7 @@ class Review:
             if event.kind == "press" and event.button == "left":
                 self.pressed = target
                 if target is None and self.view.select_at(event.x, event.y):
+                    self.ready = False
                     return Action.REDRAW
             if event.kind != "release" or target is None or target != pressed:
                 return
@@ -239,6 +264,8 @@ class Review:
             self.split = not self.split
             self.view.set_split(self.split)
         elif isinstance(event, KeyEvent) and self.view.handle(event):
+            self.reveal_change = event.text in ("n", "p")
+            self.ready = False
             return Action.REDRAW
         else:
             return

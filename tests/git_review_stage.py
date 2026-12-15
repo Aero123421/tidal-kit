@@ -90,8 +90,47 @@ class StageTest(unittest.TestCase):
                                          cwd=self.repo, env=self.env)
         rows = result.splitlines()
         self.assertIn(b"0/1 marked", rows[0])
-        self.assertIn(b"before", rows[-2])
+        self.assertIn(b"before", rows[-3])
+        self.assertIn(b"after", rows[-2])
         self.assertIn(b"Space Mark", rows[-1])
+        self.assertEqual(before, self.state())
+
+    def test_reveal_replacements_on_entry_and_hunk_jumps_but_keep_manual_position(self):
+        self.addCleanup(setattr, sys, "path", sys.path.copy())
+        sys.path.insert(0, str(APP.parent))
+        import git_review_stage as stage
+        for name in ("solo", "three"):
+            self.write(name, b"one\ntwo\nthree\nbefore\nfive\n")
+            self.git("add", name)
+            self.write(name, b"one\ntwo\nthree\nafter\nfive\n")
+        before = self.state()
+        with ExitStack() as stack, stage.Tidal(82, 13) as ui:
+            app = stage.Review(stage.Changes(stage.snapshot(self.repo, ["solo", "three"])), stack)
+            app.draw(ui)
+            for key, hunk in (("n", 1), ("p", 0)):
+                app.event(stage.KeyEvent("char", key))
+                # Keys from the same read cannot mark an unseen hunk.
+                app.event(stage.KeyEvent("char", " "))
+                self.assertFalse(app.marked)
+                for width, height in ((36, 9), (36, 8), (82, 13)):
+                    ui.resize(width, height)
+                    app.draw(ui)
+                    self.assertEqual(app.view.info.hunk, hunk)
+                    self.assertIn("before", ui.snapshot())
+                    self.assertIn("after", ui.snapshot())
+                app.event(stage.KeyEvent("up"))
+                app.draw(ui)
+                selected = app.view.info.selected
+                ui.resize(36, 9)
+                app.draw(ui)
+                self.assertEqual(app.view.info.selected, selected)
+            for key in (stage.KeyEvent("char", " "), stage.KeyEvent("enter")):
+                app.event(key)
+                app.draw(ui)
+            self.assertIn("Stage in index?", ui.snapshot())
+            self.assertIn("before", ui.snapshot())
+            self.assertIn("after", ui.snapshot())
+            self.assertFalse(app.confirmed)
         self.assertEqual(before, self.state())
 
     def test_layout_action_matches_the_first_redraw_after_resize(self):
