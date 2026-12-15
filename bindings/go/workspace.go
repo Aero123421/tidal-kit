@@ -48,10 +48,36 @@ static uint32_t go_workspace_row(tidal_system sys, const tidal_part_patch *style
     };
     return tidal_workspace_row(ctx, &area, &sys, &row, out);
 }
+
+// Pack text once and reconstruct the borrowed slices here, so no array of
+// pointers to Go strings crosses cgo.
+enum { go_max_status = 64 };
+typedef struct { uint32_t len, short_len, part, priority, trailing, reserve; } go_status_fact;
+typedef struct { go_status_fact facts[go_max_status]; } go_status_input;
+typedef struct { tidal_status_slot slots[go_max_status]; uint32_t ok; } go_status_output;
+
+static go_status_output go_workspace_status(tidal_system sys, const tidal_part_patch *styles,
+        tidal_ctx *ctx, tidal_rect area, go_status_input input, _GoString_ text, uint32_t count) {
+    sys.styles = styles;
+    go_status_output out = {0};
+    tidal_status_fact facts[go_max_status];
+    const char *p = _GoStringPtr(text);
+    for (uint32_t i = 0; i < count; i++) {
+        go_status_fact f = input.facts[i];
+        facts[i] = (tidal_status_fact){p, f.len, p + f.len, f.short_len,
+                                       f.part, f.priority, f.trailing, f.reserve};
+        p += f.len + f.short_len;
+    }
+    out.ok = tidal_workspace_status(ctx, &area, &sys, facts, count, out.slots);
+    return out;
+}
 */
 import "C"
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // DesignPart identifies a style within a DesignSystem.
 type DesignPart uint32
@@ -303,4 +329,93 @@ func (d DesignSystem) row(ctx *C.tidal_ctx, area Rect, row WorkspaceRow) (RowLay
 		return RowLayout{}, ErrRange
 	}
 	return RowLayout{Label: rectFrom(out.label), Meta: rectFrom(out.meta), LabelCells: int(out.label_cells), Clipped: out.clipped != 0}, nil
+}
+
+// StatusFact is one whole phrase on a workspace status line. Text and
+// any alternative must be single-line UTF-8 with a visible glyph.
+type StatusFact struct {
+	Text, Short  string      // Empty Short omits the alternative.
+	Part         *DesignPart // Nil selects PartSecondary.
+	Priority     int         // 0..255, higher first.
+	Trailing     bool        // Align with the right edge, in source order.
+	ReserveCells int         // Preferred width (0..MaxAxis), used only when all reservations fit.
+}
+
+// StatusForm identifies which phrase fit.
+type StatusForm uint32
+
+const (
+	StatusHidden StatusForm = C.TIDAL_STATUS_HIDDEN
+	StatusFull   StatusForm = C.TIDAL_STATUS_FULL
+	StatusShort  StatusForm = C.TIDAL_STATUS_SHORT
+)
+
+// StatusSlot gives absolute text bounds, excluding reserved space.
+// A hidden phrase has the zero value.
+type StatusSlot struct {
+	Bounds Rect
+	Form   StatusForm
+}
+
+// MeasureStatus lays out up to 64 phrases without clipping to a surface.
+// Higher priorities fit first, with ties decided by input order. Full phrases
+// return before reservations as the line grows. Slots follow input order.
+// All text and alternatives share a MaxText byte limit.
+func (d DesignSystem) MeasureStatus(area Rect, facts []StatusFact) ([]StatusSlot, error) {
+	return d.status(nil, area, facts)
+}
+
+// WorkspaceStatus paints the first line of the clipped area without an inset.
+// It returns one slot per input, or ErrRange without drawing on invalid input.
+func (s *Surface) WorkspaceStatus(area Rect, facts []StatusFact, d DesignSystem) ([]StatusSlot, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	return d.status(st.ptr, area, facts)
+}
+
+func (d DesignSystem) status(ctx *C.tidal_ctx, area Rect, facts []StatusFact) ([]StatusSlot, error) {
+	if !area.valid() || len(facts) > C.go_max_status {
+		return nil, ErrRange
+	}
+	sys, patches, err := d.native()
+	if err != nil {
+		return nil, err
+	}
+	var input C.go_status_input
+	total := 0
+	for i, f := range facts {
+		if f.Text == "" || len(f.Text) > MaxText-total || len(f.Short) > MaxText-total-len(f.Text) ||
+			f.Priority < 0 || f.Priority > 255 || f.ReserveCells < 0 || f.ReserveCells > MaxAxis {
+			return nil, ErrRange
+		}
+		total += len(f.Text) + len(f.Short)
+		part := PartSecondary
+		if f.Part != nil {
+			part = *f.Part
+		}
+		input.facts[i] = C.go_status_fact{
+			len: C.uint32_t(len(f.Text)), short_len: C.uint32_t(len(f.Short)),
+			part: C.uint32_t(part), priority: C.uint32_t(f.Priority),
+			trailing: flag(f.Trailing), reserve: C.uint32_t(f.ReserveCells),
+		}
+	}
+	var text strings.Builder
+	text.Grow(total)
+	for _, f := range facts {
+		text.WriteString(f.Text)
+		text.WriteString(f.Short)
+	}
+	out := C.go_workspace_status(sys, patches, ctx, area.native(), input, text.String(), C.uint32_t(len(facts)))
+	if out.ok != 1 {
+		return nil, ErrRange
+	}
+	slots := make([]StatusSlot, len(facts))
+	for i := range slots {
+		slot := out.slots[i]
+		slots[i] = StatusSlot{Bounds: rectFrom(slot.bounds), Form: StatusForm(slot.form)}
+	}
+	return slots, nil
 }

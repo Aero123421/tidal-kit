@@ -62,6 +62,14 @@ pub fn panel(c: Canvas, system: System, title: Text) Canvas {
     return @import("widgets.zig").panelStyled(c, title, system.style(.body, .{}), system.style(.rule, .{}), system.style(.title, .{}));
 }
 
+const status = @import("status.zig");
+pub const Fact = status.Fact;
+pub const StatusSlot = status.Slot;
+pub const StatusLayout = status.Layout;
+pub const max_facts = status.max_facts;
+pub const measureStatus = status.measure;
+pub const paintStatus = status.paint;
+
 pub const Heading = struct {
     title: Text,
     /// Prefix, such as a parent directory. Clipped from the left first.

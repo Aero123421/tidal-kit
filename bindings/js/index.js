@@ -1,7 +1,7 @@
 import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect,
   defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge,
   prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
-  workspaceOptions, workspaceHeading, workspaceRow, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
+  workspaceOptions, workspaceHeading, workspaceRow, workspaceStatus, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, createDecoder,
   blurredFrames, retainCaretSpace, editorSystem, restyleField, lineEditors, canvasWheels,
@@ -1178,6 +1178,9 @@ export class Tidal {
   workspaceRow(bounds, row, system) {
     return this.#paintWorkspace(this, bounds, "row", workspaceRow(row), system);
   }
+  workspaceStatus(bounds, facts, system) {
+    return this.#paintWorkspace(this, bounds, "status", workspaceStatus(facts), system);
+  }
   #paintWorkspace(parent, bounds, kind, args, config) {
     const system = this.designSystem(config);
     const area = cellRect(parent, bounds);
@@ -1193,6 +1196,8 @@ export class Tidal {
     } else if (kind === "heading") {
       if (!this.#wasm.tidal_workspace_heading(this.#ptr, box, ptr, options))
         throw new RangeError("Invalid workspace heading");
+    } else if (kind === "status") {
+      result = runWorkspaceStatus(frame, this.#ptr, args.status.length);
     } else {
       result = runWorkspaceRow(frame, this.#ptr);
     }
@@ -1391,6 +1396,17 @@ function runWorkspaceRow({ wasm, system, box, options, out, data }, ctx) {
     labelCells: data.getUint32(out + 32, true), clipped: !!data.getUint32(out + 36, true) };
 }
 
+function runWorkspaceStatus({ wasm, system, box, options, out }, ctx, count) {
+  if (!wasm.tidal_workspace_status) throw new Error("workspaceStatus requires a matching tidal.wasm");
+  if (!wasm.tidal_workspace_status(ctx, box, system, options, count, out))
+    throw new RangeError("Expected visible, single-line workspace status text");
+  const data = new DataView(wasm.memory.buffer, out, count * 20);
+  const forms = ["hidden", "full", "short"];
+  return Array.from({ length: count }, (_, i) => ({
+    bounds: readRect(data, i * 20), form: forms[data.getUint32(i * 20 + 16, true)],
+  }));
+}
+
 export class DesignSystem {
   constructor(token, ui, options) {
     if (token !== key) throw new TypeError("Use ui.designSystem(options)");
@@ -1416,6 +1432,10 @@ export class DesignSystem {
       workspaceFrame(this, workspaceBounds(area), { words: workspaceOptions(options) });
     if (!wasm.tidal_workspace_split(box, system, args, out)) throw new RangeError("Invalid workspace split bounds");
     return { list: readRect(data, out), detail: data.getUint32(out + 32, true) ? readRect(data, out + 16) : null };
+  }
+  measureStatus(area, facts) {
+    const args = workspaceStatus(facts);
+    return runWorkspaceStatus(workspaceFrame(this, workspaceBounds(area), args), 0, args.status.length);
   }
   measureRow(area, row) {
     return runWorkspaceRow(workspaceFrame(this, workspaceBounds(area), workspaceRow(row)), 0);
@@ -1544,6 +1564,9 @@ export class Region {
   }
   workspaceHeading(bounds, heading, system) {
     paintWorkspace(this.#ui, this, bounds, "heading", workspaceHeading(heading), system);
+  }
+  workspaceStatus(bounds, facts, system) {
+    return paintWorkspace(this.#ui, this, bounds, "status", workspaceStatus(facts), system);
   }
   workspaceRow(bounds, row, system) {
     return paintWorkspace(this.#ui, this, bounds, "row", workspaceRow(row), system);

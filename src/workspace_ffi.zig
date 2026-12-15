@@ -184,6 +184,47 @@ export fn tidal_workspace_heading(ctx: ?*Context, area: ?*const Rect, sys: ?*con
     return 1;
 }
 
+const StatusFact = extern struct {
+    text: ?[*]const u8 = null,
+    text_len: u32 = 0,
+    short_text: ?[*]const u8 = null,
+    short_len: u32 = 0,
+    part: u32 = 0,
+    priority: u32 = 0,
+    trailing: u32 = 0,
+    reserve_cells: u32 = 0,
+};
+
+const StatusSlot = extern struct { bounds: Rect, form: u32 };
+
+export fn tidal_workspace_status(ctx: ?*Context, area: ?*const Rect, sys: ?*const System, facts: ?[*]const StatusFact, count: u32, out: ?[*]StatusSlot) u32 {
+    const rect = bounds(area) orelse return 0;
+    const system = System.read(sys) orelse return 0;
+    if (count > workspace.max_facts or (count != 0 and (facts == null or out == null))) return 0;
+    var storage: [workspace.max_facts]workspace.Fact = undefined;
+    const items = storage[0..count];
+    var remaining: usize = max_text;
+    for (items, 0..) |*item, i| {
+        const raw = facts.?[i];
+        if (raw.priority > 255 or raw.trailing > 1) return 0;
+        item.* = .{
+            .text = line(raw.text, raw.text_len, &remaining) orelse return 0,
+            .short = line(raw.short_text, raw.short_len, &remaining) orelse return 0,
+            .part = std.meta.intToEnum(design.Part, raw.part) catch return 0,
+            .priority = @intCast(raw.priority),
+            .trailing = raw.trailing == 1,
+            .reserve_cells = raw.reserve_cells,
+        };
+    }
+    const layout = if (ctx) |surface|
+        workspace.paintStatus(surface.renderer.canvas().view(rect), system, items) catch return 0
+    else
+        workspace.measureStatus(rect, system, items) catch return 0;
+    for (layout.placements(), 0..) |slot, i|
+        out.?[i] = .{ .bounds = Rect.fromRect(slot.bounds), .form = @intFromEnum(slot.form) };
+    return 1;
+}
+
 const Row = extern struct {
     label: ?[*]const u8 = null,
     label_len: u32 = 0,
@@ -325,4 +366,43 @@ test "workspace ABI borrows UTF-8 for one call and invalid rows are atomic" {
     try t.expectEqual(@as(u32, 6), output.label_cells);
     try t.expect(c.get(4, 2).style.attrs.reverse);
     try t.expectEqual(@as(u21, '#'), c.get(1, 2).cp);
+}
+
+test "status ABI rejects a malformed last item before writing any cells or slots" {
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 84, 5), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    defer ctx.output.deinit();
+    const c = ctx.renderer.canvas();
+    c.fill(c.bounds(), '#', .{});
+    const sentinel = [_]StatusSlot{.{ .bounds = frame, .form = 9 }} ** 2;
+    var out = sentinel;
+    const ok = StatusFact{ .text = "海", .text_len = 3, .part = 2 };
+    var items = [_]StatusFact{ ok, ok };
+    try t.expectEqual(0, tidal_workspace_status(&ctx, &frame, null, &items, 65, &out));
+    try t.expectEqual(0, tidal_workspace_status(&ctx, &frame, null, null, 2, &out));
+    try t.expectEqual(0, tidal_workspace_status(&ctx, &frame, null, &items, 2, null));
+    for ([_]StatusFact{
+        .{ .text_len = 1 },
+        .{ .text = "A", .text_len = 1, .priority = 256 },
+        .{ .text = "A", .text_len = 1, .trailing = 2 },
+        .{ .text = "A", .text_len = 1, .part = 17 },
+        .{ .text = "A", .text_len = 1, .reserve_cells = 8193 },
+        .{ .text = "A", .text_len = 1, .short_text = "x\x00", .short_len = 2 },
+        .{ .text = "A", .text_len = max_text },
+    }) |bad| {
+        items[1] = bad;
+        try t.expectEqual(0, tidal_workspace_status(&ctx, &frame, null, &items, 2, &out));
+        try t.expectEqual(0, tidal_workspace_status(null, &frame, null, &items, 2, &out));
+    }
+    try t.expectEqualDeep(sentinel, out);
+    for (ctx.renderer.grid.cells) |cell| try t.expectEqual(@as(u21, '#'), cell.cp);
+    items[1] = ok;
+    items[1].trailing = 1;
+    var plan = sentinel;
+    try t.expectEqual(1, tidal_workspace_status(null, &frame, null, &items, 2, &plan));
+    try t.expectEqual(1, tidal_workspace_status(&ctx, &frame, null, &items, 2, &out));
+    try t.expectEqualDeep(plan, out);
+    try t.expectEqual(@as(u21, '海'), c.get(80, 1).cp);
+    try t.expectEqual(1, tidal_workspace_status(&ctx, &frame, null, null, 0, null));
+    try t.expectEqual(@as(u21, ' '), c.get(80, 1).cp);
 }

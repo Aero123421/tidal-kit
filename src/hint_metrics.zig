@@ -1,4 +1,4 @@
-//! Shared by the single-row hints and the responsive bar.
+//! Shared by hints and status labels.
 const uni = @import("unicode.zig");
 const hints = @import("hints.zig");
 
@@ -10,7 +10,7 @@ pub fn measure(text: []const u8, limit: usize) usize {
 }
 
 /// Stable priority order without moving or copying any borrowed strings.
-pub fn rank(items: []const hints.Item, order: *[hints.max_items]u8) []const u8 {
+pub fn rank(items: anytype, order: *[hints.max_items]u8) []const u8 {
     for (items, 0..) |item, i| {
         var p = i;
         while (p != 0 and items[order[p - 1]].priority < item.priority) : (p -= 1)

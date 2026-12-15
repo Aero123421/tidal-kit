@@ -3,6 +3,7 @@
 package tidal
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -232,5 +233,125 @@ func TestWorkspaceCompactMatchFocus(t *testing.T) {
 	check(t, err)
 	if !ok || before != after || focused.Style.Attrs != Bold|Reverse|Underline {
 		t.Fatal(before, after, focused)
+	}
+}
+
+func TestWorkspaceStatus(t *testing.T) {
+	s := surface(t)
+	check(t, s.Fill(0, 0, 40, 8, '#', Style{}))
+	body := PartBody
+	gap := 1
+	sys := DesignSystem{GapCells: &gap, Styles: map[DesignPart]StylePatch{
+		PartSecondary: {Add: Italic},
+		PartBody:      {Add: Bold},
+	}}
+	facts := []StatusFact{
+		{Text: "東京", Short: "東", Priority: 255},
+		{Text: "Read only", Short: "RO", Trailing: true, Priority: 8, Part: &body},
+		{Text: "notes.txt"},
+	}
+	for _, tc := range []struct {
+		width int
+		want  []StatusSlot
+	}{
+		{1, []StatusSlot{{}, {}, {}}},
+		{2, []StatusSlot{{Rect{3, 2, 2, 1}, StatusShort}, {}, {}}},
+		{5, []StatusSlot{{Rect{3, 2, 2, 1}, StatusShort}, {Rect{6, 2, 2, 1}, StatusShort}, {}}},
+		{30, []StatusSlot{{Rect{3, 2, 4, 1}, StatusFull}, {Rect{24, 2, 9, 1}, StatusFull}, {Rect{8, 2, 9, 1}, StatusFull}}},
+	} {
+		area := Rect{3, 2, tc.width, 2}
+		measured, err := sys.MeasureStatus(area, facts)
+		check(t, err)
+		drawn, err := s.WorkspaceStatus(area, facts, sys)
+		check(t, err)
+		if !reflect.DeepEqual(measured, tc.want) || !reflect.DeepEqual(drawn, measured) {
+			t.Fatalf("width %d: measured %v, drawn %v, want %v", tc.width, measured, drawn, tc.want)
+		}
+	}
+	for x, part := range map[int]DesignPart{3: PartSecondary, 24: PartBody} {
+		cell, ok, err := s.CellAt(x, 2)
+		check(t, err)
+		want, err := sys.Style(part, 0)
+		check(t, err)
+		if !ok || cell.Style != want {
+			t.Fatal(cell, want)
+		}
+	}
+	snap, err := s.Snapshot()
+	check(t, err)
+	if !strings.Contains(snap, "###東京 notes.txt       Read only#######\n"+strings.Repeat("#", 40)) {
+		t.Fatalf("unexpected status line: %q", snap)
+	}
+	clipped, err := s.WorkspaceStatus(Rect{35, 7, 25, 2}, facts, sys)
+	check(t, err)
+	if clipped[0].Bounds != (Rect{35, 7, 2, 1}) || clipped[1].Bounds != (Rect{38, 7, 2, 1}) || clipped[2] != (StatusSlot{}) {
+		t.Fatal(clipped)
+	}
+}
+
+func TestWorkspaceStatusReservations(t *testing.T) {
+	gap := 1
+	sys := DesignSystem{GapCells: &gap}
+	facts := []StatusFact{{Text: "9", ReserveCells: 3}, {Text: "ok"}}
+	for width, x := range map[int]int{4: 2, 6: 4} {
+		slots, err := sys.MeasureStatus(Rect{Width: width, Height: 1}, facts)
+		check(t, err)
+		if slots[0].Bounds.Width != 1 || slots[1].Bounds.X != x {
+			t.Fatal(width, slots)
+		}
+	}
+	facts = make([]StatusFact, 64)
+	for i := range facts {
+		facts[i] = StatusFact{Text: "a"}
+	}
+	facts[63].Priority = 1
+	slots, err := sys.MeasureStatus(Rect{Width: 1, Height: 1}, facts)
+	check(t, err)
+	if len(slots) != 64 || slots[63].Form != StatusFull || slots[0].Form != StatusHidden {
+		t.Fatal(slots)
+	}
+}
+
+func TestWorkspaceStatusValidation(t *testing.T) {
+	s := surface(t)
+	area, sys := s.Area(), DesignSystem{}
+	slots, err := s.WorkspaceStatus(area, nil, sys)
+	check(t, err)
+	if len(slots) != 0 {
+		t.Fatal(slots)
+	}
+	check(t, s.Fill(0, 0, 40, 8, '#', Style{}))
+	before, err := s.Snapshot()
+	check(t, err)
+	badPart := PartFooter + 1
+	for i, bad := range []StatusFact{
+		{}, {Text: " "}, {Text: "\xff"}, {Text: "a", Short: "b\n"}, {Text: "a\u2028b"},
+		{Text: "x", Priority: -1}, {Text: "x", Priority: 256}, {Text: "x", Part: &badPart},
+		{Text: "x", ReserveCells: -1}, {Text: "x", ReserveCells: MaxAxis + 1},
+		{Text: "x", Short: strings.Repeat("a", MaxText-1)},
+	} {
+		facts := []StatusFact{{Text: "ok"}, bad}
+		if _, err := sys.MeasureStatus(area, facts); err != ErrRange {
+			t.Fatal(i, err)
+		}
+		if _, err := s.WorkspaceStatus(area, facts, sys); err != ErrRange {
+			t.Fatal(i, err)
+		}
+	}
+	many := make([]StatusFact, 65)
+	for i := range many {
+		many[i].Text = "ok"
+	}
+	if _, err := sys.MeasureStatus(area, many); err != ErrRange {
+		t.Fatal(err)
+	}
+	after, err := s.Snapshot()
+	check(t, err)
+	if before != after {
+		t.Fatal("invalid input changed surface")
+	}
+	check(t, s.Close())
+	if _, err := s.WorkspaceStatus(area, nil, sys); err != ErrClosed {
+		t.Fatal(err)
 	}
 }

@@ -226,6 +226,19 @@ if (diff.selectedRow) diff.selectedRow.text = "changed";
 
 const note = ui.textArea({ value: "東京" });
 const nameField = new LineEditor();
+import type { WorkspaceStatusFact, WorkspaceStatusSlot } from "tidal-kit";
+const facts: readonly WorkspaceStatusFact[] = [
+  { text: "Connected", short: "On", part: "success", priority: 2 },
+  { text: "8 ms", trailing: true, reserveCells: 6 },
+];
+const statusPane = ui.region({ height: 1 });
+const slots: WorkspaceStatusSlot[] = ui.designSystem().measureStatus(statusPane, facts);
+const paintedStatus: WorkspaceStatusSlot[] = statusPane.workspaceStatus({}, facts, { gapCells: 1 });
+// @ts-expect-error Status facts are text, not keyboard hints.
+ui.workspaceStatus({}, [{ key: "q", label: "Quit" }]);
+// @ts-expect-error Status part must be a design system part.
+ui.workspaceStatus({}, [{ text: "Warning", part: "warn" }]);
+
 const fieldSystem = ui.designSystem({ styles: { field: { add: 1 } } });
 const nativeField: boolean = note.supportsStyled;
 note.draw(ui, { system: fieldSystem, disabled: true });

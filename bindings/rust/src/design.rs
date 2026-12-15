@@ -188,6 +188,65 @@ pub struct WorkspaceHeading<'a> {
     pub inset: Option<u32>,
 }
 
+/// One indivisible phrase on a [status line](Tidal::workspace_status).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusFact<'a> {
+    /// A single line containing at least one visible glyph.
+    pub text: &'a str,
+    /// Optional shorter phrase. An empty string uses only the full text.
+    pub short: &'a str,
+    pub part: DesignPart,
+    /// Higher priorities fit first. Earlier entries win ties.
+    pub priority: u8,
+    /// Align to the right. Each edge retains its original order.
+    pub trailing: bool,
+    /// Minimum width in cells (0..=8192). All reservations drop together
+    /// if they would prevent a phrase from fitting.
+    pub reserve_cells: u32,
+}
+
+impl<'a> StatusFact<'a> {
+    /// A leading phrase in the secondary style.
+    pub const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            short: "",
+            part: DesignPart::Secondary,
+            priority: 0,
+            trailing: false,
+            reserve_cells: 0,
+        }
+    }
+
+    fn raw(self) -> ffi::StatusFact {
+        ffi::StatusFact {
+            text: self.text.as_ptr(),
+            text_len: self.text.len() as u32,
+            short_text: self.short.as_ptr(),
+            short_len: self.short.len() as u32,
+            part: self.part as u32,
+            priority: self.priority.into(),
+            trailing: self.trailing.into(),
+            reserve_cells: self.reserve_cells,
+        }
+    }
+}
+
+/// Which spelling of a [StatusFact] fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusForm {
+    Hidden,
+    Full,
+    Short,
+}
+
+/// Absolute text bounds without reserved padding. Hidden slots have zero bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusSlot {
+    pub bounds: Rect,
+    pub form: StatusForm,
+}
+
 /// A single-line record. Strings are borrowed only for measurement or drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceRow<'a> {
@@ -305,6 +364,68 @@ impl DesignSystem<'_> {
         })
     }
 
+    /// Measure a [status line](Tidal::workspace_status) without a screen.
+    /// Supply the visible area to match a clipped draw.
+    pub fn measure_status(&self, area: Rect, facts: &[StatusFact<'_>]) -> Result<Vec<StatusSlot>> {
+        self.status(None, area, facts)
+    }
+
+    fn status(
+        &self,
+        ui: Option<&mut Tidal>,
+        area: Rect,
+        facts: &[StatusFact<'_>],
+    ) -> Result<Vec<StatusSlot>> {
+        const MAX_FACTS: usize = 64;
+        if facts.len() > MAX_FACTS {
+            return Err(Error::InvalidLayout);
+        }
+        let mut raw = [StatusFact::new("").raw(); MAX_FACTS];
+        let mut remaining = MAX_TEXT_BYTES;
+        for (dest, fact) in raw.iter_mut().zip(facts) {
+            remaining = remaining
+                .checked_sub(fact.text.len())
+                .and_then(|n| n.checked_sub(fact.short.len()))
+                .ok_or(Error::TextTooLong)?;
+            *dest = fact.raw();
+        }
+        self.with_system(|system| {
+            let mut slots = Vec::new();
+            slots
+                .try_reserve_exact(facts.len())
+                .map_err(|_| Error::Allocation)?;
+            let mut out = [ffi::StatusSlot::default(); MAX_FACTS];
+            let ctx = ui.map_or(std::ptr::null_mut(), |ui| ui.ctx.as_ptr());
+            // SAFETY: null measures, otherwise the screen is exclusive. Both arrays
+            // cover count entries and the bounded strings live through the call.
+            let ok = unsafe {
+                ffi::tidal_workspace_status(
+                    ctx,
+                    &area,
+                    system,
+                    raw.as_ptr(),
+                    facts.len() as u32,
+                    out.as_mut_ptr(),
+                )
+            };
+            if ok != 1 {
+                return Err(Error::InvalidLayout);
+            }
+            for slot in &out[..facts.len()] {
+                slots.push(StatusSlot {
+                    bounds: slot.bounds,
+                    form: match slot.form {
+                        0 => StatusForm::Hidden,
+                        1 => StatusForm::Full,
+                        2 => StatusForm::Short,
+                        _ => return Err(Error::WrongAbi),
+                    },
+                });
+            }
+            Ok(slots)
+        })
+    }
+
     /// Measure one row without a screen. Pass the visible area to match a clipped draw.
     pub fn measure_row(&self, area: Rect, row: &WorkspaceRow<'_>) -> Result<RowLayout> {
         self.row(None, area, row)
@@ -410,6 +531,33 @@ impl Tidal {
                 unsafe { ffi::tidal_workspace_heading(self.ctx.as_ptr(), &area, raw, &heading) };
             (ok == 1).then_some(()).ok_or(Error::InvalidLayout)
         })
+    }
+
+    /// Replace only the first clipped line with up to 64 status phrases.
+    /// Return one slot per input, including hidden facts. An empty slice clears the line.
+    /// Use visible single-line text, at most 1 MiB total including short forms.
+    ///
+    /// ```
+    /// use tidal_kit::{DesignPart, DesignSystem, StatusFact, StatusForm, Tidal};
+    /// let mut ui = Tidal::new(9, 1)?;
+    /// let system = DesignSystem::default();
+    /// let facts = [
+    ///     StatusFact { short: "OK", part: DesignPart::Success, ..StatusFact::new("Connected") },
+    ///     StatusFact { trailing: true, priority: 1, ..StatusFact::new("3 jobs") },
+    /// ];
+    /// let slots = ui.workspace_status(ui.area(), &facts, &system)?;
+    /// assert_eq!(slots, system.measure_status(ui.area(), &facts)?);
+    /// assert_eq!(slots[0].form, StatusForm::Short);
+    /// assert_eq!(ui.snapshot()?, "OK 3 jobs");
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn workspace_status(
+        &mut self,
+        area: Rect,
+        facts: &[StatusFact<'_>],
+        system: &DesignSystem<'_>,
+    ) -> Result<Vec<StatusSlot>> {
+        system.status(Some(self), area, facts)
     }
 
     /// Paint one row and return the same absolute geometry as [DesignSystem::measure_row].

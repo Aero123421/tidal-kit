@@ -187,6 +187,26 @@ pub struct Heading {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StatusFact {
+    pub text: *const u8,
+    pub text_len: u32,
+    pub short_text: *const u8,
+    pub short_len: u32,
+    pub part: u32,
+    pub priority: u32,
+    pub trailing: u32,
+    pub reserve_cells: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct StatusSlot {
+    pub bounds: Rect,
+    pub form: u32,
+}
+
+#[repr(C)]
 pub struct Row {
     pub label: *const u8,
     pub label_len: u32,
@@ -473,6 +493,14 @@ extern "C" {
         area: *const Rect,
         system: *const System,
         heading: *const Heading,
+    ) -> u32;
+    pub fn tidal_workspace_status(
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        facts: *const StatusFact,
+        count: u32,
+        out: *mut StatusSlot,
     ) -> u32;
     pub fn tidal_workspace_row(
         ctx: Context,

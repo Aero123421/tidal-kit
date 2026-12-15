@@ -64,8 +64,8 @@ pub use cells::{
     Wrap,
 };
 pub use design::{
-    Density, DesignPart, DesignRole, DesignState, DesignSystem, RowLayout, ThemePreset, Workspace,
-    WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
+    Density, DesignPart, DesignRole, DesignState, DesignSystem, RowLayout, StatusFact, StatusForm,
+    StatusSlot, ThemePreset, Workspace, WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
 };
 pub use diff::{DiffInfo, DiffRow, DiffRowKind, DiffView};
 pub use document::{

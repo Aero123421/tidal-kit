@@ -164,3 +164,76 @@ test("the job list guide preserves selection when the preview takes focus and dr
   assert.deepEqual(frames.map(([text]) => text.includes("Waiting for approval")), [false, true, false]);
   assert.deepEqual(frames.map(([text]) => /Deploy +42 s/.test(text)), [true, true, false]);
 });
+
+test("status facts compact by priority, preserve source indices and draw inside nested regions", async t => {
+  const ui = await screen(t);
+  const s = ui.designSystem({ gapCells: 1, insetCells: 6,
+    styles: { success: { fg: 0x123456, add: Attr.italic }, secondary: { fg: 0xabcdef } } });
+  const pane = ui.region({ x: 1, y: 1 }).region({ x: 2, y: 1, width: 15 });
+  const facts = [{ text: "Ready", short: "R", part: "success", priority: 2 },
+    { text: "東京", trailing: true, priority: 1 }, { text: "Log" }];
+  const area = { x: 4, y: 2, width: 10, height: 2 };
+  const slot = (x, width, form = "full") => ({ bounds: { x, y: 2, width, height: 1 }, form });
+  const hidden = { form: "hidden", bounds: { x: 0, y: 0, width: 0, height: 0 } };
+  ui.render();
+  const measured = s.measureStatus(area, facts);
+  assert.deepEqual(measured, [slot(4, 1, "short"), slot(10, 4), slot(6, 3)]);
+  assert.equal(ui.render().length, 0);
+  assert.deepEqual(pane.workspaceStatus({ x: 1, width: 10 }, facts, s), measured);
+  assert.deepEqual(ui.cellAt(4, 2), { text: "R", width: 1, ...s.style("success") });
+  assert.equal(ui.cellAt(10, 2).fg, 0xabcdef);
+  assert.equal(ui.cellAt(4, 3).text, ".");
+  assert.equal(ui.cellAt(14, 2).text, ".");
+  assert.deepEqual(s.measureStatus({ ...area, width: 6 }, facts), [slot(4, 1, "short"), slot(6, 4), hidden]);
+  assert.deepEqual(pane.workspaceStatus({ x: 1 }, facts, s), [slot(4, 5), slot(14, 4), slot(10, 3)]);
+  assert.deepEqual(s.measureStatus({ ...area, height: 0 }, facts), [hidden, hidden, hidden]);
+  assert.deepEqual(ui.workspaceStatus(area, [], s), []);
+  assert.equal(ui.cellAt(4, 2).text, " ");
+});
+
+test("status reservations collapse together and measurement survives scratch growth", async t => {
+  const ui = await screen(t), s = ui.designSystem({ gapCells: 1 });
+  const facts = [{ text: "e\u0301", reserveCells: 3 }, { text: "👩🏽‍💻", reserveCells: 4 }, { text: "x" }];
+  const draw = width => ui.workspaceStatus({ width }, facts, s);
+  const wide = draw(10);
+  assert.deepEqual(draw(9).map(slot => slot.bounds.x), [0, 2, 5]);
+  const bound = { x: 0, y: 0, width: 8192, height: 1 };
+  const full = Array(64).fill({ text: "海", priority: 255 });
+  assert.equal(s.measureStatus(bound, full)[63].bounds.x, 189);
+  const large = [{ text: "海".repeat(349525), short: "x" }];
+  assert.equal(s.measureStatus(bound, large)[0].form, "short");
+  assert.deepEqual(wide.map(slot => slot.bounds.x), [0, 4, 9]);
+  assert.deepEqual(wide.map(slot => slot.bounds.width), [1, 2, 1]);
+  const pane = ui.region({ x: 2 });
+  const fresh = pane.workspaceStatus({}, [{ get text() { ui.resize(6, 2); return "海"; }, trailing: true }]);
+  assert.deepEqual(fresh[0].bounds, { x: 4, y: 0, width: 2, height: 1 });
+  assert.throws(() => s.measureStatus(bound, [{ get text() { ui.destroy(); return "x"; } }]), /closed/);
+});
+
+test("invalid status facts never change cells or cursor, including invisible facts", async t => {
+  const ui = await screen(t);
+  ui.setTextCursor(1, 0);
+  const before = ui.snapshotSvg();
+  for (const bad of [null, {}, Array(1), [{}], [null], [{ text: "x", short: null }], [{ text: "x", trailing: 1 }]])
+    assert.throws(() => ui.workspaceStatus({}, bad), TypeError);
+  for (const bad of [Array(65).fill({ text: "x" }), [{ text: "海".repeat(349525), short: "xx" }],
+    ...["", " ", "a\tb", "a\n", "a\u007f", "a\u0080", "a\u2028", "a\u2029", "a\udfff"].map(text => [{ text }]),
+    ...[{ part: "typo" }, { priority: 256 }, { priority: -1 }, { reserveCells: 8193 },
+      { short: " " }, { short: "\r" }, { short: "\ud800" }].map(extra => [{ text: "x", ...extra }])])
+    assert.throws(() => ui.workspaceStatus({ width: 1 }, bad), RangeError);
+  assert.equal(ui.snapshotSvg(), before);
+  assert.deepEqual(ui.textCursor, { x: 1, y: 0 });
+});
+
+test("older workspace modules still support rows without status facts", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_workspace_status: undefined } };
+  });
+  const ui = await screen(t);
+  const s = ui.designSystem();
+  assert.throws(() => ui.workspaceStatus({}, []), /matching/);
+  assert.throws(() => s.measureStatus(ui.region(), []), /matching/);
+  assert.equal(ui.workspaceRow({}, { label: "ok" }, s).labelCells, 2);
+});

@@ -753,6 +753,33 @@ typedef struct tidal_heading {
 uint32_t tidal_workspace_heading(tidal_ctx *ctx, const tidal_rect *area,
                                  const tidal_system *system, const tidal_heading *heading);
 
+/* Keep status phrases whole on the first line. NULL ctx measures.
+ * Supply count entries in out, in source order. count is 0..64,
+ * both arrays may be NULL for 0. Bounds enclose the visible text only,
+ * all zero when hidden. No extra inset. No key or pointer semantics.
+ * text must contain a visible glyph. short_text is optional. Omit it
+ * with short_len 0. Use single-line UTF-8 without C0, DEL, C1 controls or U+2028/U+2029,
+ * at most 1 MiB combined. part is a tidal_part, priority 0..255 (higher
+ * first), trailing 0/1. reserve_cells is optional, 0..8192.
+ * Keep source order on each edge. Try shorter forms first, expand by
+ * priority, then honor reservations together if enough space remains.
+ * Returns 1 on success, 0 on invalid input without modifying the frame
+ * or output. */
+enum tidal_status_form { TIDAL_STATUS_HIDDEN, TIDAL_STATUS_FULL, TIDAL_STATUS_SHORT };
+typedef struct tidal_status_fact {
+    const char *text;
+    uint32_t text_len;
+    const char *short_text;
+    uint32_t short_len, part, priority, trailing, reserve_cells;
+} tidal_status_fact;
+typedef struct tidal_status_slot {
+    tidal_rect bounds;
+    uint32_t form;
+} tidal_status_slot;
+uint32_t tidal_workspace_status(tidal_ctx *ctx, const tidal_rect *area,
+                                const tidal_system *system, const tidal_status_fact *facts,
+                                uint32_t count, tidal_status_slot *out);
+
 /* First line only. Pass NULL ctx to measure without drawing. minimum
  * (normally 12) is the space to preserve for the label before showing
  * metadata. strong is 0/1. state combines tidal_state bits. match_start

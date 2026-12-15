@@ -275,25 +275,46 @@ export function workspaceRow(row) {
     uint(minimum, "minimum", axis), uint(start, "match.start", MAX), uint(end, "match.end", MAX)] };
 }
 
+export function workspaceStatus(facts) {
+  if (!Array.isArray(facts)) throw new TypeError("Expected an array of status facts");
+  const count = uint(facts.length, "status count", 64);
+  const strings = [], status = [];
+  for (let i = 0; i < count; i++) {
+    const { text, short = "", part = "secondary", priority = 0, trailing, reserveCells = 0 } =
+      record(facts[i], "status fact");
+    for (const value of [text, short]) {
+      if (typeof value !== "string") throw new TypeError("Expected status text");
+      if (value.length > MAX || /[\ud800-\udfff]/u.test(value))
+        throw new RangeError("Expected well-formed status text up to 1 MiB");
+      strings.push(value);
+    }
+    status.push([designPart(part), uint(priority, "priority", 255),
+      bit(trailing, "trailing"), uint(reserveCells, "reserveCells", axis)]);
+  }
+  return { strings, status };
+}
+
 function packSystem(data, system, table, header, patches) {
   writeWords(data, system, header);
   writeWords(data, system + 40, [patches.length ? table : 0, patches.length / 6]);
   writeWords(data, table, patches);
 }
 
-// One aligned frame: system (48 bytes), rect (16), arguments (up to 36),
-// output (up to 40), patches, then the UTF-8 string pool.
-export function packWorkspace({ header, patches }, memory, reserve, area, { strings = [], words = [] } = {}) {
+// One aligned frame: system, rect, arguments, output, patches, UTF-8 pool.
+// Status uses one 32-byte argument and one 20-byte output per fact.
+export function packWorkspace({ header, patches }, memory, reserve, area, { strings = [], words = [], status } = {}) {
   let units = 0;
   for (const value of strings) {
     if (typeof value !== "string") throw new TypeError("Expected workspace text");
     units += value.length;
     if (units > MAX) throw new RangeError("Workspace text exceeds 1 MiB");
   }
-  const poolStart = 140 + 4 * patches.length;
+  const argsBytes = status ? status.length * 32 : 36;
+  const resultBytes = status ? status.length * 20 : 40;
+  const poolStart = 64 + argsBytes + resultBytes + 4 * patches.length;
   const capacity = Math.min(MAX, units * 3);
   const system = reserve(Math.ceil((poolStart + capacity) / 4));
-  const box = system + 48, options = box + 16, out = options + 36, table = out + 40;
+  const box = system + 48, options = box + 16, out = options + argsBytes, table = out + resultBytes;
   const data = new DataView(memory.buffer);
   packSystem(data, system, table, header, patches);
   if (area) writeWords(data, box, [area.x, area.y, area.width, area.height]);
@@ -301,12 +322,18 @@ export function packWorkspace({ header, patches }, memory, reserve, area, { stri
   if (strings.length) {
     const pool = new Uint8Array(memory.buffer, system + poolStart, capacity);
     let used = 0;
-    for (const value of strings) {
+    for (let i = 0; i < strings.length; i++) {
+      const value = strings[i];
       const { read, written } = encoder.encodeInto(value, pool.subarray(used));
       if (read !== value.length) throw new RangeError("Workspace text exceeds 1 MiB of UTF-8");
       writeWords(data, offset, [pool.byteOffset + used, written]);
       offset += 8;
       used += written;
+      // Each status record starts with two string pairs, then four scalar fields.
+      if (status && (i & 1)) {
+        writeWords(data, offset, status[i >>> 1]);
+        offset += 16;
+      }
     }
   }
   writeWords(data, offset, words);

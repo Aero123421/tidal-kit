@@ -368,6 +368,12 @@ for width in (80, 36):
 
 The shortcuts describe actions. In a live app, route keyboard input and clicks yourself. For a click on the bottom row use `bar.hit(event.x, 0)`. It returns the original item index or `None`. Refresh the layout on resize.
 
+### Keep counts readable on a narrow screen
+
+With this checkout, import `StatusFact` from `tidal` and try `facts = [StatusFact("4 errors", "4 err", part="danger", priority=9), StatusFact("東京 1/4", "1/4", trailing=True, priority=10)]`. At ten columns, `ui.workspace_status(0, 0, 10, 1, facts, system=system)` draws `4 err  1/4`. At three columns only `1/4` remains. Higher priorities fit first. Set `reserve_cells` to keep the next phrase still as a count grows. Reservations apply only when they all fit.
+
+Use `system.measure_status((0, 0, 10, 1), facts)` to plan the same row without drawing. Both calls return a tuple of `StatusSlot` values in input order. Each slot reports its `form` (`"full"`, `"short"` or `"hidden"`) and absolute text `bounds`. Hidden bounds are all zero. Painting clears only the first row, with no inset. Supply up to 64 single-line phrases totaling at most 1 MiB of UTF-8 including short forms.
+
 ## Style and wrap shortcuts
 
 These bar APIs require this checkout. With a **v2.0.0 wheel**, use [single-row hints](#fit-keyboard-shortcuts-in-one-row).

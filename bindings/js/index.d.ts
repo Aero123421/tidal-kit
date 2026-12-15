@@ -232,6 +232,25 @@ export interface WorkspaceHeading {
   meta?: string;
   inset?: number;
 }
+/** A single-line status phrase. Both forms must contain a visible glyph when supplied. */
+export interface WorkspaceStatusFact {
+  text: string;
+  /** Optional shorter form. Empty means omitted. */
+  short?: string;
+  /** Defaults to secondary. */
+  part?: DesignPart;
+  /** 0..255, higher first. Earlier items win ties. */
+  priority?: number;
+  /** Place on the right, retaining source order on each edge. */
+  trailing?: boolean;
+  /** Minimum column width, 0..8192. Reservations yield together when space is tight. */
+  reserveCells?: number;
+}
+export interface WorkspaceStatusSlot {
+  /** Absolute visible text bounds, excluding reserved padding. All zeros when hidden. */
+  bounds: Required<Bounds>;
+  form: "hidden" | "full" | "short";
+}
 export interface WorkspaceRow extends DesignState {
   label: string;
   meta?: string;
@@ -262,6 +281,8 @@ export declare class DesignSystem {
   split(area: Required<Bounds>, options?: WorkspaceOptions): {
     list: Required<Bounds>; detail: Required<Bounds> | null;
   };
+  /** Measure 0..64 facts in absolute cells. Returns one slot per fact in source order. */
+  measureStatus(area: Required<Bounds>, facts: readonly WorkspaceStatusFact[]): WorkspaceStatusSlot[];
   measureRow(area: Required<Bounds>, row: WorkspaceRow): WorkspaceRowLayout;
 }
 export type HintVariant = "minimal" | "keycaps" | "segmented" | "floating" | "toolbar";
@@ -906,6 +927,10 @@ export declare class Tidal {
   /** Bounds are local to a region. Returned positions are absolute. */
   workspacePanel(bounds: Bounds, title: string, system?: DesignSystem | DesignSystemOptions): Required<Bounds>;
   workspaceHeading(bounds: Bounds, heading: WorkspaceHeading, system?: DesignSystem | DesignSystemOptions): void;
+  /** Replace the first clipped row with 0..64 complete facts, up to 1 MiB combined UTF-8.
+   * Bounds are local to the region. Slots are absolute and in source order. */
+  workspaceStatus(bounds: Bounds, facts: readonly WorkspaceStatusFact[],
+    system?: DesignSystem | DesignSystemOptions): WorkspaceStatusSlot[];
   workspaceRow(bounds: Bounds, row: WorkspaceRow, system?: DesignSystem | DesignSystemOptions): WorkspaceRowLayout;
   /** Convert sRGB to OKLCH. Grays have zero chroma and hue. */
   oklchFromRGB(rgb: Color): Oklch;
@@ -1057,7 +1082,7 @@ export interface Region extends Pick<Tidal,
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "supportsHintGuide" | "hintGuide" | "measureHintGuide" |
   "supportsHintBar" | "hintBar" | "measureHintBar" | "supportsDesign" | "themePreset" | "designStyle" |
-  "supportsWorkspace" | "designSystem" | "workspacePanel" | "workspaceHeading" | "workspaceRow" |
+  "supportsWorkspace" | "designSystem" | "workspacePanel" | "workspaceHeading" | "workspaceStatus" | "workspaceRow" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |

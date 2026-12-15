@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tidal import (
     Action, Arrangement, Attr, Cell, FlowLayout, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
-    DesignSystem, PartPatch, RowLayout, Workspace,
+    DesignSystem, PartPatch, RowLayout, StatusFact, StatusSlot, Workspace,
     GuidePosition, HintBarOptions, HintGuideLayout, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent,
     Shortcut, Shortcuts,
     Picker, Popup, Region, Slider, SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
@@ -1062,6 +1062,57 @@ class TestDesignSystem(unittest.TestCase):
         self.assertEqual(system.split(area, breakpoint=60, maximum=35, percent=60).list.width, 35)
         self.assertEqual(system.split((8192, 8192, 0, 0)).list.width, 0)
 
+    def test_status_uses_complete_phrases_and_absolute_bounds(self):
+        facts = (StatusFact("4 errors", "4 err", part="danger", priority=9),
+                 StatusFact(b"6 warnings", b"6 warn"),
+                 StatusFact("東京 1/4", "1/4", priority=10, trailing=True))
+        system = DesignSystem(styles=(PartPatch("danger", fg=0xABCDEF),))
+        hidden = StatusSlot(GridRect(0, 0, 0, 0), "hidden")
+        with Tidal(40, 5) as ui:
+            ui.clear(0x101010)
+            pane = ui.view(3, 1, 32, 3)
+            for width in range(33):
+                slots = pane.workspace_status(1, 1, width, 2, iter(facts), system=system)
+                self.assertEqual(slots, system.measure_status((4, 2, min(width, 31), 2), facts))
+            self.assertEqual(slots[-1], StatusSlot(GridRect(27, 2, 8, 1), "full"))
+            self.assertIn("東京 1/4", ui.snapshot())
+            self.assertEqual(ui.cell_at(4, 2).fg, 0xABCDEF)
+            self.assertEqual(ui.cell_at(4, 3).bg, 0x101010)
+            self.assertEqual(ui.cell_at(3, 2).bg, 0x101010)
+            slots = pane.workspace_status(1, 1, 10, 1, facts)
+            self.assertEqual(slots, (StatusSlot(GridRect(4, 2, 5, 1), "short"), hidden,
+                                     StatusSlot(GridRect(11, 2, 3, 1), "short")))
+            self.assertIn("4 err  1/4", ui.snapshot())
+            self.assertEqual(pane.workspace_status(0, 1, 32, 1, []), ())
+            self.assertFalse(ui.snapshot().strip())
+        self.assertEqual(system.measure_status((0, 0, 32, 0), facts), (hidden,) * 3)
+        reserved = [StatusFact("1", reserve_cells=5), StatusFact("files")]
+        self.assertEqual(system.measure_status((0, 0, 12, 1), reserved)[1].bounds.x, 7)
+        self.assertEqual(system.measure_status((0, 0, 8, 1), reserved)[1].bounds.x, 3)
+
+    def test_invalid_status_is_atomic_and_iterators_can_resize(self):
+        with Tidal(20, 4) as ui:
+            ui.text(0, 0, "keep")
+            before = ui.snapshot()
+            for facts in ([StatusFact("ok"), StatusFact(" ")], [StatusFact("a", "b\n")],
+                          [StatusFact(b"\xff")], [StatusFact("x", part="other")],
+                          [StatusFact("x", priority=256)], [StatusFact("x", reserve_cells=8193)],
+                          [StatusFact("x")] * 65, [StatusFact("x" * (1 << 20), "a")]):
+                with self.assertRaises(ValueError):
+                    ui.workspace_status(0, 0, 20, 4, facts)
+            for facts in ("", [None], [StatusFact("a", trailing=1)], [StatusFact("b", priority=True)]):
+                with self.assertRaises(TypeError):
+                    ui.workspace_status(0, 0, 20, 4, facts)
+            self.assertEqual(ui.snapshot(), before)
+            pane = ui.view(0, 0, 10, 1)
+
+            def changing():
+                ui.resize(30, 4)
+                yield StatusFact("changed")
+
+            with self.assertRaises(RuntimeError):
+                pane.workspace_status(0, 0, 10, 1, changing())
+
     def test_nested_panel_heading_and_row(self):
         system = DesignSystem(styles=(PartPatch("title", add=Attr.ITALIC),
                                       PartPatch("match", fg=0xAABBCC)))
@@ -1135,9 +1186,11 @@ class TestDesignSystem(unittest.TestCase):
                 system.split((0, 0, 10, 1))
             with self.assertRaises(NotImplementedError):
                 system.measure_row((0, 0, 10, 1), "a")
+            with self.assertRaises(NotImplementedError):
+                system.measure_status((0, 0, 10, 1), [])
         with Tidal(20, 5) as ui:
             with patch.object(ui, "_lib", object()):
-                for paint in (ui.workspace_row, ui.workspace_heading, ui.workspace_panel):
+                for paint in (ui.workspace_row, ui.workspace_heading, ui.workspace_panel, ui.workspace_status):
                     with self.assertRaises(NotImplementedError):
                         paint(0, 0, 20, 2, "test")
             ui.text(0, 0, "still works")

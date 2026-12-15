@@ -32,7 +32,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "TextFit", "Attr", "Mode", "Batch
            "Hint", "HintSpan", "HintLayout", "measure_hints", "Shortcut", "Shortcuts",
            "GuidePosition", "HintGuideLayout", "measure_hint_guide",
            "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
-           "DesignPart", "PartPatch", "DesignSystem", "Workspace", "RowLayout",
+           "DesignPart", "PartPatch", "DesignSystem", "Workspace", "RowLayout", "StatusFact", "StatusSlot",
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "Gesture", "GestureResult",
@@ -186,6 +186,8 @@ def _load(path: Path) -> C.CDLL:
         bind("workspace_panel", u, p, p, p, b, u, p)
     if hasattr(lib, "tidal_workspace_heading"):
         bind("workspace_heading", u, p, p, p, p)
+    if hasattr(lib, "tidal_workspace_status"):
+        bind("workspace_status", u, p, p, p, p, u, p)
     if hasattr(lib, "tidal_workspace_row"):
         bind("workspace_row", u, p, p, p, p, p)
     if hasattr(lib, "tidal_form_row"):
@@ -1273,6 +1275,12 @@ class _Controls:
                             0xFFFFFFFF if inset is None else _uint(inset, 8192))
         if not fn(self._ctx, self._rect(x, y, width, height), _system_arg(system), C.byref(data)):
             raise ValueError("Tidal rejected workspace heading")
+
+    def workspace_status(self, x: int, y: int, width: int, height: int,
+                         facts: Iterable["StatusFact"], *,
+                         system: Optional["DesignSystem"] = None) -> tuple["StatusSlot", ...]:
+        """Replace only the first row. Return absolute text bounds in input order."""
+        return _workspace_status(self._lib, self, (x, y, width, height), system, facts)
 
     def workspace_row(self, x: int, y: int, width: int, height: int, label: _Text, *,
                       meta: _Text = "", strong: bool = False, minimum: int = 12,
@@ -4672,6 +4680,34 @@ class RowLayout(NamedTuple):
     clipped: bool
 
 
+@dataclass(frozen=True)
+class StatusFact:
+    """One single-line phrase. Higher priority wins. Trailing phrases align right."""
+    text: _Text
+    short: Optional[_Text] = None
+    part: DesignPart = "secondary"
+    priority: int = 0
+    trailing: bool = False
+    reserve_cells: int = 0
+
+
+_StatusForm = Literal["hidden", "full", "short"]
+_STATUS_FORMS: tuple[_StatusForm, ...] = ("hidden", "full", "short")
+
+
+class StatusSlot(NamedTuple):
+    """Absolute text bounds excluding reserved space. Hidden bounds are all zero."""
+    bounds: GridRect
+    form: _StatusForm
+
+
+class _StatusFactData(C.Structure):
+    _fields_ = [("text", C.c_char_p), ("text_len", C.c_uint32),
+                ("short_text", C.c_char_p), ("short_len", C.c_uint32),
+                ("part", C.c_uint32), ("priority", C.c_uint32),
+                ("trailing", C.c_uint32), ("reserve_cells", C.c_uint32)]
+
+
 class _SystemData(C.Structure):
     _fields_ = [("density", C.c_uint32), ("flags", C.c_uint32),
                 ("theme", C.c_uint32 * 6), ("inset_cells", C.c_uint32),
@@ -4762,6 +4798,11 @@ class DesignSystem:
             raise ValueError("Tidal rejected workspace split")
         return Workspace(GridRect(*out[:4]), GridRect(*out[4:8]) if out[8] else None)
 
+    def measure_status(self, area: _Area, facts: Iterable[StatusFact], *,
+                       library: _Library = None) -> tuple[StatusSlot, ...]:
+        """Fit up to 64 complete phrases without drawing. No inset is added."""
+        return _workspace_status(_library(library), None, area, self, facts)
+
     def measure_row(self, area: _Area, label: _Text, *, meta: _Text = "", strong: bool = False,
                     minimum: int = 12, match: tuple[int, int] = (0, 0), hovered: bool = False,
                     selected: bool = False, focused: bool = False, pressed: bool = False,
@@ -4796,6 +4837,33 @@ def _system_arg(system: Optional[DesignSystem]) -> Optional[_ByRef]:
         data.styles = patches  # ctypes keeps the array alive with the structure.
         data.count = len(patches)
     return C.byref(data)
+
+
+def _workspace_status(lib: C.CDLL, ui: Optional[_Controls], area: _Area, system: Optional[DesignSystem],
+                      facts: Iterable[StatusFact]) -> tuple[StatusSlot, ...]:
+    fn = _design_fn(lib, "workspace_status")
+    if isinstance(facts, (str, bytes)):
+        raise TypeError("Expected an iterable of StatusFact values")
+    items = tuple(islice(facts, 65))
+    if len(items) > 64:
+        raise ValueError("Expected at most 64 status facts")
+    data = (_StatusFactData * len(items))()
+    remaining = _MAX
+    for i, fact in enumerate(items):
+        if not isinstance(fact, StatusFact):
+            raise TypeError("Expected a StatusFact")
+        text = _encode(fact.text, remaining)
+        short = b"" if fact.short is None else _encode(fact.short, remaining - len(text))
+        remaining -= len(text) + len(short)
+        data[i] = _StatusFactData(text, len(text), short, len(short), _choice(fact.part, _PARTS),
+                                  _uint(fact.priority, 255), _flag(fact.trailing), _uint(fact.reserve_cells, 8192))
+    out = (C.c_uint32 * 5 * len(items))()
+    # An iterator may have resized or closed the screen.
+    settings = _system_arg(system)
+    rect = _workspace_area(area) if ui is None else ui._rect(*area)
+    if not fn(None if ui is None else ui._ctx, rect, settings, data, len(items), out):
+        raise ValueError("Tidal rejected workspace status")
+    return tuple(StatusSlot(GridRect(*slot[:4]), _STATUS_FORMS[slot[4]]) for slot in out)
 
 
 def _workspace_row(lib: C.CDLL, ctx: Optional[int], area: _Words, system: Optional[DesignSystem],
