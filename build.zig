@@ -30,33 +30,31 @@ pub fn build(b: *std.Build) void {
     api.step.dependOn(&api_check.step);
     const docs = b.addInstallDirectory(.{ .source_dir = api.getEmittedDocs(), .install_dir = .prefix, .install_subdir = "docs" });
     b.step("docs", "Generate searchable Zig API documentation").dependOn(&docs.step);
-    const lib = b.addSharedLibrary(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
-    if (macos) lib.linkLibC();
-    if (windows) lib.linkSystemLibrary("kernel32");
-    lib.installHeader(b.path("include/tidal.h"), "tidal.h");
-    lib.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
-    const native = b.addInstallArtifact(lib, .{});
-    b.getInstallStep().dependOn(&native.step);
-    b.step("native", "Build shared library and C header").dependOn(&native.step);
+    const native = b.step("native", "Build shared library and C header");
+    const pixel = b.step("pixels", "Build optional native and WebAssembly pixel renderers");
+    b.getInstallStep().dependOn(native);
+    native.dependOn(&b.addInstallHeaderFile(b.path("include/tidal.h"), "tidal.h").step);
+    native.dependOn(&b.addInstallHeaderFile(b.path("include/tidal_app.h"), "tidal_app.h").step);
+    pixel.dependOn(&b.addInstallHeaderFile(b.path("include/tidal_pixels.h"), "tidal_pixels.h").step);
+    if (target.result.os.tag == .linux) {
+        installLinuxShared(b, native, target, opt, "tidal", "src/ffi.zig");
+        installLinuxShared(b, pixel, target, opt, "tidal_pixels", "src/pixel_ffi.zig");
+    } else {
+        const lib = b.addSharedLibrary(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
+        if (macos) lib.linkLibC();
+        if (windows) lib.linkSystemLibrary("kernel32");
+        native.dependOn(&b.addInstallArtifact(lib, .{}).step);
+        const px = b.addSharedLibrary(.{ .name = "tidal_pixels", .root_source_file = b.path("src/pixel_ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
+        pixel.dependOn(&b.addInstallArtifact(px, .{}).step);
+    }
     staticLibraries(b, target, opt);
+
     const wasm = b.addExecutable(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }), .optimize = .ReleaseSafe, .strip = true });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     const wasm_file = b.addInstallFile(wasm.getEmittedBin(), "lib/tidal.wasm");
     b.getInstallStep().dependOn(&wasm_file.step);
     b.step("wasm", "Build the portable renderer").dependOn(&wasm_file.step);
-    const px = b.addSharedLibrary(.{ .name = "tidal_pixels", .root_source_file = b.path("src/pixel_ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
-    if (target.result.os.tag == .linux) {
-        // Keep Zig's weak compiler-rt math functions local. Otherwise a
-        // host linked with -lm first can bind calls to uninitialized
-        // glibc IFUNCs during relocation, before main even runs.
-        const symbols = b.addWriteFiles().add("tidal.map", "{ global: tidal_*; local: *; };\n");
-        lib.setVersionScript(symbols);
-        px.setVersionScript(symbols);
-    }
-    px.installHeader(b.path("include/tidal_pixels.h"), "tidal_pixels.h");
-    const pixel = b.step("pixels", "Build optional native and WebAssembly pixel renderers");
-    pixel.dependOn(&b.addInstallArtifact(px, .{}).step);
     const web = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const surf = b.addExecutable(.{ .name = "pixel", .root_source_file = b.path("src/pixel_ffi.zig"), .target = web, .optimize = .ReleaseSafe, .strip = true });
     surf.entry = .disabled;
@@ -203,14 +201,14 @@ fn staticLibraries(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.bui
     const static = b.step("native-static", "Build static terminal and pixel libraries with C headers");
     const core = b.addStaticLibrary(.{
         .name = "tidal_static",
-        .root_module = staticModule(b, target, opt, "src/ffi.zig"),
+        .root_module = picModule(b, target, opt, "src/ffi.zig"),
     });
     core.bundle_compiler_rt = true;
     core.installHeader(b.path("include/tidal.h"), "tidal.h");
     core.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
 
     // Keep the rasterizer and fonts out of cell-only binaries.
-    const pixels = staticModule(b, target, opt, "src/pixel_ffi.zig");
+    const pixels = picModule(b, target, opt, "src/pixel_ffi.zig");
     if (target.result.os.tag == .windows) {
         // Zig 0.14.1's bundled compiler_rt has keyless .xdata COMDATs
         // rejected by MSVC (LNK1143). Compile the same runtime as one
@@ -247,7 +245,7 @@ fn staticLibraries(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.bui
     static.dependOn(&b.addInstallArtifact(core, .{}).step);
 }
 
-fn staticModule(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builtin.OptimizeMode, path: []const u8) *std.Build.Module {
+fn picModule(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builtin.OptimizeMode, path: []const u8) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path(path),
         .target = target,
@@ -255,4 +253,32 @@ fn staticModule(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builti
         .strip = opt != .Debug,
         .pic = true,
     });
+}
+
+// v2.0.0 clients may import Zig's weak runtime symbols (floor, __udivti3,
+// etc.) without an explicit dependency on a system library. Keep them
+// linkable, but bind calls inside each DSO locally. Otherwise glibc can
+// resolve calls to unrelocated libm IFUNCs before main. Protected symbols
+// also break non-PIE clients taking &floor. Zig 0.14.1's Compile step
+// doesn't expose -Bsymbolic-functions, so pass a PIC archive to Zig's LLD.
+fn installLinuxShared(
+    b: *std.Build,
+    step: *std.Build.Step,
+    target: std.Build.ResolvedTarget,
+    opt: std.builtin.OptimizeMode,
+    base: []const u8,
+    source: []const u8,
+) void {
+    // Keep .Lib mode for the host environment in src/environment.zig.
+    const archive = b.addStaticLibrary(.{ .name = base, .root_module = picModule(b, target, opt, source) });
+    archive.bundle_compiler_rt = true;
+    archive.bundle_ubsan_rt = true;
+    const name = b.fmt("lib{s}.so", .{base});
+    const link = b.addSystemCommand(&.{ b.graph.zig_exe, "ld.lld", "-shared", "-soname", name });
+    link.addArgs(&.{ "--gc-sections", "--eh-frame-hdr", "--hash-style=both", "-z", "now", "-z", "relro", "-Bsymbolic-functions" });
+    if (opt != .Debug) link.addArg("--strip-all");
+    link.addArg("--whole-archive");
+    link.addFileArg(archive.getEmittedBin());
+    link.addArg("-o");
+    step.dependOn(&b.addInstallLibFile(link.addOutputFileArg(name), name).step);
 }

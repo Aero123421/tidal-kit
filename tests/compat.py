@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -23,32 +24,29 @@ LIBS = {
 
 
 def linux_link_order(prefix, directory, zig):
-    # A host may already use libm. With compiler-rt symbols exported,
-    # glibc can fail to relocate sincos before main when libm comes first.
-    # Use separate processes. Python has already loaded its math library.
-    cc = ["cc"] if shutil.which("cc") else [*zig, "cc"]
-    source = directory / "math.c"
-    source.write_text("""#include <math.h>
-#include "tidal.h"
-#include "tidal_pixels.h"
-int main(int argc, char **argv) {
-    (void)argv;
-    double sample = sin((double)argc);
-    return VERSION() != 1 || !(sample > 0.84 && sample < 0.85);
-}
-""", encoding="ascii")
+    # Use independent consumers. Python already loaded its own math library
+    # and would mask errors during glibc's initial IFUNC relocations.
+    system_cc = shutil.which("cc")
+    cc = [system_cc] if system_cc else [*zig, "cc", "-fno-sanitize=all"]
+    # Zig can drop -lm and supply its own math implementations.
+    math = "-l:libm.so.6" if not system_cc and platform.libc_ver()[0] == "glibc" else "-lm"
+    source = CLIENT.with_name("compat_math.c")
     exe = directory / "consumer"
-    env = dict(os.environ, LD_LIBRARY_PATH=str(prefix / "lib"))
+    env = dict(os.environ, LD_LIBRARY_PATH=str(prefix / "lib"), LD_BIND_NOW="1",
+               TERM="xterm-256color", COLORTERM="truecolor", NO_COLOR="1")
     for name in ("tidal", "tidal_pixels"):
-        libs = ["-lm", "-l" + name]
-        for order in (libs, libs[::-1]):
+        libs = [math, "-l" + name]
+        flags = ["-DCHECK_ENV"] if name == "tidal" else []
+        # v2.0.0 Rust binaries may have no dependency on libm. Also check
+        # taking a function address from non-position-independent code.
+        for order in (libs, libs[::-1], libs[1:], ["-fno-pie", "-no-pie", *libs[::-1]]):
             subprocess.run([*cc, "-std=c11", "-Werror", "-fno-builtin", "-I", prefix / "include",
-                            "-L", prefix / "lib", f"-DVERSION={name}_version", source,
+                            "-L", prefix / "lib", f"-DVERSION={name}_version", *flags, source,
                             "-Wl,--no-as-needed", *order, "-o", exe], check=True, timeout=60)
             result = subprocess.run([exe], env=env, timeout=10)
             if result.returncode:
                 raise ValueError(f"Linux consumer {' '.join(order)} exited with {result.returncode}")
-    print("PASS independent C consumers with libm before and after each shared library")
+    print("PASS Linux consumers with libm first, last, omitted and non-PIE function pointers")
 
 
 def main():
@@ -90,6 +88,12 @@ def main():
         if sys.platform == "linux":
             linux_link_order(prefix.resolve(), Path(tmp), zig)
         native = [ctypes.CDLL(str(prefix / lib)) for lib in LIBS[sys.platform]]
+        if sys.platform == "linux" and platform.machine() in ("x86_64", "aarch64"):
+            # A rebuild would silently get these from libgcc or libatomic.
+            # Existing v2.0.0 binaries may still need them from either DSO.
+            for handle in native:
+                for symbol in ("__udivti3", "__atomic_load_16", "__atomic_store_16"):
+                    getattr(handle, symbol)
         for name in names + extra:
             getattr(native[int(name.startswith("tidal_pixels_"))], name)
         if native[0].tidal_version() != 1 or native[1].tidal_pixels_version() != 1:

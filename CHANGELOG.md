@@ -21,7 +21,7 @@ These changes are available from a source checkout. Use Zig 0.14.1 to build the 
 ### Test and upgrade
 
 - The [test screen](docs/TEST-SCREEN.md) replays raw input in addition to decoded events. Focus-aware input can discard an incomplete paste on a window switch. Stale presses and hidden grid cursors cannot activate a new target after a resize.
-- Fixed shared-library startup when the system math library loads first on Linux. Fixed Windows console handling of focus records during a paste. See [platform coverage](docs/VALIDATION.md) before choosing a target.
+- Fixed [Linux shared-library startup](docs/C.md) when the system math library loads first. Existing v2.0.0 binaries can still resolve the runtime functions they linked from Tidal. Fixed Windows console handling of focus records during a paste. See [platform coverage](docs/VALIDATION.md) before choosing a target.
 - [Check your toolchain](docs/DOCTOR.md) before generating a starter. [Rust and Go starters](docs/STARTERS.md#try-a-starter-inside-a-parent-workspace) can run independently in a parent workspace. Source builds can select one app or test with [build filters](CONTRIBUTING.md#run-a-focused-test).
 - Run `zig build bench-data -Doptimize=ReleaseSafe` to measure long log lines, editor reflow, virtual data and the cost of drawing a clickable guide as the viewport changes.
 

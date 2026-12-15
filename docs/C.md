@@ -67,6 +67,8 @@ At 64 columns the ticket sits beside the list. Try `./queue --snapshot 32 12` to
 
 For a shared library on Linux, replace the archive with `-L"$sdk/lib" -ltidal` and run `LD_LIBRARY_PATH="$sdk/lib" ./queue`. On macOS use `DYLD_LIBRARY_PATH`. The header accepts both C11 and C++11 callers. The example source uses C11 syntax.
 
+If your Linux application calls math functions, put `-lm` before `-ltidal` and `-ltidal_pixels`. This selects the system math library, including its `errno` behavior. The source build keeps weak runtime symbols that some v2.0.0 binaries already import. Only the `tidal_*` functions in the installed headers are part of the C API.
+
 ## Start with two callbacks
 
 Save this as `counter.c` and use the same compile command with `counter.c` and `-o counter`. Press Enter to count and Esc to quit.

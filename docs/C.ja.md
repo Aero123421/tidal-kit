@@ -67,6 +67,8 @@ cc -std=c11 -Wall -Wextra -I"$sdk/include" examples/queue.c "$sdk/lib/libtidal_s
 
 Linux で共有ライブラリを使うには静的ライブラリの指定を `-L"$sdk/lib" -ltidal` に変更し、`LD_LIBRARY_PATH="$sdk/lib" ./queue` で実行します。macOS では `DYLD_LIBRARY_PATH` を使います。ヘッダーは C11 と C++11 に対応し、サンプルは C11 です。
 
+Linux のアプリで数学関数を使う場合は、`-lm` を `-ltidal`、`-ltidal_pixels` より前に置きます。これで `errno` の扱いも含め、システムの数学ライブラリが使われます。ソースから作る共有ライブラリには、v2.0.0 でビルドした既存の実行ファイルが参照するランタイムの弱いシンボルも残しています。公開 C API はインストールしたヘッダーの `tidal_*` 関数です。
+
 ## 2 つのコールバックから始める
 
 以下を `counter.c` として保存し、上のコンパイルコマンドで入力を `counter.c`、出力を `-o counter` に変更します。Enter で加算、Esc で終了します。
