@@ -2,6 +2,8 @@
 
 Use Tidal Kit to follow a coding agent’s progress, inspect a patch and annotate a screenshot. The agent runs in your application. It decides which tools may run, which events to show and where to save notes. The examples below run locally with Node.js 20+ and need no model credentials.
 
+To send explicit allow or deny decisions back to a producer, use the [streaming approval example](APPROVALS.md).
+
 ## Try the viewer
 
 From a checkout or the full SDK, run the [sample session](../examples/session.mjs) in a terminal.

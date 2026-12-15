@@ -1,0 +1,5 @@
+{"agent":"Editor","id":"label","state":"running","text":"The date wraps on mobile."}
+{"agent":"Tests","kind":"tool","title":"Calendar layout","text":"12 passed","state":"done"}
+{"id":"label","delta":"\nI can shorten both headings.","state":"done"}
+{"type":"request","id":"edit-17","action":"Change the calendar heading","text":"locales/en.json\n\n-  \"heading\": \"Your next appointment\"\n+  \"heading\": \"Next visit\""}
+{"type":"request","id":"edit-18","action":"Update the Japanese heading","text":"locales/ja.json\n\n-  \"heading\": \"次回のご予約日時\"\n+  \"heading\": \"次回の予約\""}

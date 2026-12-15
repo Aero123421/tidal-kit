@@ -2,6 +2,8 @@
 
 Node.js 20 以降で ZIP の `tidal-kit` ディレクトリから実行します。例の会話とテスト結果はサンプルです。外部モデルへの接続や API キーは必要ありません。
 
+提案ごとに許可または拒否を送信元に返すには、[ストリーミング中の提案を確認する例](APPROVALS.ja.md)を使います。
+
 ```sh
 node examples/session.mjs
 node examples/session.mjs --dark
