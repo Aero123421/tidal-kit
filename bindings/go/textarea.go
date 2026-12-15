@@ -9,6 +9,12 @@ package tidal
 static uint32_t go_textarea_event(void *handle, const uint32_t words[6]) {
     return tidal_textarea_event(handle, words);
 }
+
+static uint32_t go_textarea_draw_styled(tidal_textarea *editor, tidal_ctx *ctx, tidal_rect area,
+        tidal_system sys, const tidal_part_patch *styles, uint32_t state) {
+    sys.styles = styles;
+    return tidal_textarea_draw_styled(editor, ctx, &area, &sys, state);
+}
 */
 import "C"
 
@@ -518,6 +524,29 @@ func (a *TextArea) Draw(s *Surface, area Rect, focused bool, theme Theme) error 
 	if !area.valid() || !theme.valid() {
 		return ErrRange
 	}
+	return a.paint(s, func(editor *C.tidal_textarea, ctx *C.tidal_ctx) C.uint32_t {
+		r, t := area.native(), theme.native()
+		return C.tidal_textarea_draw(editor, ctx, &r, flag(focused), &t)
+	})
+}
+
+// DrawStyled paints the editor and updates its hit area. A zero DesignSystem
+// selects Harbor. Use zero, StateFocused or StateDisabled. Disabled wins over
+// focus. The host must stop routing events to disabled editors.
+func (a *TextArea) DrawStyled(s *Surface, area Rect, state DesignState, system DesignSystem) error {
+	if !area.valid() {
+		return ErrRange
+	}
+	sys, patches, err := system.native()
+	if err != nil {
+		return err
+	}
+	return a.paint(s, func(editor *C.tidal_textarea, ctx *C.tidal_ctx) C.uint32_t {
+		return C.go_textarea_draw_styled(editor, ctx, area.native(), sys, patches, C.uint32_t(state))
+	})
+}
+
+func (a *TextArea) paint(s *Surface, draw func(*C.tidal_textarea, *C.tidal_ctx) C.uint32_t) error {
 	editor, err := a.acquire()
 	if err != nil {
 		return err
@@ -528,8 +557,7 @@ func (a *TextArea) Draw(s *Surface, area Rect, focused bool, theme Theme) error 
 		return err
 	}
 	defer st.mu.Unlock()
-	r, t := area.native(), theme.native()
-	if C.tidal_textarea_draw(editor.ptr, st.ptr, &r, flag(focused), &t) != 1 {
+	if draw(editor.ptr, st.ptr) != 1 {
 		return ErrRange
 	}
 	return nil

@@ -17,6 +17,13 @@ static uint32_t go_field_draw(void *field, void *ctx, tidal_rect area,
                               uint32_t focused, tidal_theme theme) {
     return tidal_field_draw(field, ctx, &area, placeholder, length, focused, &theme);
 }
+
+static uint32_t go_field_draw_styled(void *field, void *ctx, tidal_rect area,
+        const uint8_t *placeholder, uint32_t length, tidal_system sys,
+        const tidal_part_patch *styles, uint32_t state) {
+    sys.styles = styles;
+    return tidal_field_draw_styled(field, ctx, &area, placeholder, length, &sys, state);
+}
 */
 import "C"
 
@@ -302,7 +309,29 @@ func (f *Field) Handle(e Event) (FieldKind, error) {
 // A focused field places the text cursor for IME input. An unfocused
 // draw ends dragging and prevents an unfinished paste from committing.
 func (f *Field) Draw(s *Surface, area Rect, placeholder string, focused bool, theme Theme) error {
-	if !area.valid() || !theme.valid() || len(placeholder) > MaxText || !utf8.ValidString(placeholder) {
+	if !theme.valid() {
+		return ErrRange
+	}
+	return f.paint(s, area, placeholder, func(field, ctx unsafe.Pointer, text *C.uint8_t, n C.uint32_t) C.uint32_t {
+		return C.go_field_draw(field, ctx, area.native(), text, n, flag(focused), theme.native())
+	})
+}
+
+// DrawStyled paints the first row and updates its hit area. A zero DesignSystem
+// selects Harbor. Use zero, StateFocused or StateDisabled. Disabled wins over
+// focus. The host must stop routing events to disabled fields.
+func (f *Field) DrawStyled(s *Surface, area Rect, placeholder string, state DesignState, system DesignSystem) error {
+	sys, patches, err := system.native()
+	if err != nil {
+		return err
+	}
+	return f.paint(s, area, placeholder, func(field, ctx unsafe.Pointer, text *C.uint8_t, n C.uint32_t) C.uint32_t {
+		return C.go_field_draw_styled(field, ctx, area.native(), text, n, sys, patches, C.uint32_t(state))
+	})
+}
+
+func (f *Field) paint(s *Surface, area Rect, placeholder string, draw func(unsafe.Pointer, unsafe.Pointer, *C.uint8_t, C.uint32_t) C.uint32_t) error {
+	if !area.valid() || len(placeholder) > MaxText || !utf8.ValidString(placeholder) {
 		return ErrRange
 	}
 	st, err := f.acquire()
@@ -315,9 +344,8 @@ func (f *Field) Draw(s *Surface, area Rect, placeholder string, focused bool, th
 		return err
 	}
 	defer screen.mu.Unlock()
-	if C.go_field_draw(unsafe.Pointer(st.ptr), unsafe.Pointer(screen.ptr), area.native(),
-		(*C.uint8_t)(unsafe.Pointer(unsafe.StringData(placeholder))), C.uint32_t(len(placeholder)),
-		flag(focused), theme.native()) != 1 {
+	text := (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(placeholder)))
+	if draw(unsafe.Pointer(st.ptr), unsafe.Pointer(screen.ptr), text, C.uint32_t(len(placeholder))) != 1 {
 		return ErrRange
 	}
 	return nil

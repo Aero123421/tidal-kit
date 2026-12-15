@@ -615,6 +615,29 @@ Use `DesignPart::Field` for the filter, `Marker` for the pointer, `Row` for the 
 
 Use `DesignState::default()` for idle. Only `FOCUSED` and `DISABLED` flags are valid. **Disabled takes precedence over focus and affects drawing only.** Exclude disabled pickers from input routing, including mouse and paste events.
 
+### Share a style across editors
+
+**Checkout only.** Use the same `DesignPart::Field` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
+
+```rust
+use tidal_kit::{
+    Attrs, DesignPart, DesignState, DesignSystem, Field, Rect, Result,
+    StylePatch, TextArea, Tidal,
+};
+
+fn draw_form(ui: &mut Tidal, title: &mut Field, draft: &mut TextArea,
+             line: Rect, body: Rect) -> Result<()> {
+    let system = DesignSystem {
+        styles: &[(DesignPart::Field, StylePatch { add: Attrs::UNDERLINE, ..Default::default() })],
+        ..Default::default()
+    };
+    title.draw_styled(ui, line, "Title", DesignState::FOCUSED, &system)?;
+    draft.draw_styled(ui, body, DesignState::default(), &system)
+}
+```
+
+Give `FOCUSED` to the active editor for IME cursor placement. `DISABLED` overrides focus and hides the caret. Skip input routing to disabled editors in your event loop. For the v2.0.0 download, keep using `draw` with a `Theme`.
+
 ## Grow a draft as you type
 
 Enable soft wrapping once, then call `height_for_width` on each draw with the current pane width and an optional row limit. This example leaves room for the caret after a completely filled row.

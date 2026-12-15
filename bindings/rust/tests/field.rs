@@ -278,3 +278,95 @@ fn persian_non_joiner_survives_typing_and_bracketed_paste() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn styled_editors_preserve_selection_and_ime_and_patch_only_their_cells() -> Result<()> {
+    use tidal_kit::{
+        DesignPart, DesignState, DesignSystem, Mode, StylePatch, TextArea, ThemePreset,
+    };
+    let area = Rect::new(2, 1, 16, 2);
+    let focused = DesignState::FOCUSED;
+    let disabled = DesignState::DISABLED;
+    for (width, height, preset) in [
+        (24, 6, ThemePreset::Harbor),
+        (80, 24, ThemePreset::Paper),
+        (24, 6, ThemePreset::HighContrastDark),
+    ] {
+        let theme = Theme::preset(preset)?;
+        let sys = DesignSystem {
+            theme: (preset != ThemePreset::Harbor).then_some(theme),
+            styles: &[(
+                DesignPart::Field,
+                StylePatch {
+                    add: Attrs::UNDERLINE,
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        };
+        let mut ui = Tidal::new(width, height)?;
+        let mut field = Field::new("", 64)?;
+        let mut editor = TextArea::new("東京\nB", 64)?;
+        field.draw_styled(&mut ui, area, "Search", DesignState::default(), &sys)?;
+        let hint = ui.cell_at(2, 1).unwrap();
+        assert_eq!((hint.text(), hint.style.fg), ("S", theme.muted));
+        assert!(hint.style.attrs.contains(Attrs::UNDERLINE));
+        field.set("東京")?;
+        field.select_bytes(0, 6)?;
+        editor.select_bytes(0, 6)?;
+        for multiline in [false, true] {
+            ui.set_mode(Mode::Rgb)?;
+            ui.clear(0);
+            if multiline {
+                editor.draw(&mut ui, area, true, theme)?;
+            } else {
+                field.draw(&mut ui, area, "", true, theme)?;
+            }
+            let cells = [(2, 1), (4, 1), (6, 1), (2, 2)];
+            let mut expected = cells.map(|(x, y)| ui.cell_at(x, y).unwrap());
+            for cell in &mut expected[..if multiline { 4 } else { 3 }] {
+                cell.style.attrs |= Attrs::UNDERLINE;
+            }
+            let mut draw = |ui: &mut Tidal, state| {
+                if multiline {
+                    editor.draw_styled(ui, area, state, &sys)
+                } else {
+                    field.draw_styled(ui, area, "", state, &sys)
+                }
+            };
+            ui.clear(0);
+            draw(&mut ui, focused)?;
+            assert_eq!(ui.text_cursor(), Some((6, 1)));
+            assert_eq!(cells.map(|(x, y)| ui.cell_at(x, y).unwrap()), expected);
+            assert!(draw(&mut ui, DesignState::SELECTED).is_err());
+            assert_eq!(ui.text_cursor(), Some((6, 1)));
+            ui.set_mode(Mode::Mono)?;
+            ui.clear(0);
+            draw(&mut ui, focused | disabled)?;
+            assert_eq!(ui.text_cursor(), None);
+            let inactive = ui.cell_at(2, 1).unwrap();
+            assert!(inactive.style.attrs.contains(Attrs::UNDERLINE));
+            let attr = if preset == ThemePreset::HighContrastDark {
+                Attrs::ITALIC
+            } else {
+                Attrs::DIM
+            };
+            assert!(inactive.style.attrs.contains(attr));
+            draw(&mut ui, disabled)?;
+            assert_eq!(ui.cell_at(2, 1), Some(inactive));
+        }
+        assert_eq!(field.selected_text()?, "東京");
+        assert_eq!(editor.selected_text()?, "東京");
+        assert_eq!(
+            field.draw_styled(
+                &mut ui,
+                area,
+                &"x".repeat(MAX_TEXT_BYTES + 1),
+                focused,
+                &sys
+            ),
+            Err(Error::TextTooLong)
+        );
+    }
+    Ok(())
+}

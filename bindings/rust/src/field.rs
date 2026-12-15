@@ -2,7 +2,7 @@
 use super::{
     check_abi, ffi, size,
     widgets::{copy_editor_text, drawn},
-    Error, Event, Rect, Result, Theme, Tidal,
+    DesignState, DesignSystem, Error, Event, Rect, Result, Theme, Tidal,
 };
 use std::{ffi::c_void, ops::Range, ptr::NonNull};
 
@@ -293,6 +293,35 @@ impl Field {
                 focused.into(),
                 &theme,
             )
+        })
+    }
+
+    /// Paint the first row with a design system and update its hit area.
+    /// Use the default state, [DesignState::FOCUSED] or [DesignState::DISABLED].
+    /// Disabled wins over focus. The host must stop routing events to disabled fields.
+    pub fn draw_styled(
+        &mut self,
+        ui: &mut Tidal,
+        area: Rect,
+        placeholder: &str,
+        state: DesignState,
+        system: &DesignSystem<'_>,
+    ) -> Result<()> {
+        let len = size(placeholder)?;
+        system.with_system(|raw| {
+            // SAFETY: both handles are exclusive. The placeholder, system and
+            // style patches stay live for this synchronous call.
+            drawn(unsafe {
+                ffi::tidal_field_draw_styled(
+                    self.handle.as_ptr(),
+                    ui.ctx.as_ptr(),
+                    &area,
+                    placeholder.as_ptr(),
+                    len,
+                    raw,
+                    state.bits(),
+                )
+            })
         })
     }
 }

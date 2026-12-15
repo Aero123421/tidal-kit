@@ -915,6 +915,15 @@ extern "C" {
         focused: u32,
         theme: *const Theme,
     ) -> u32;
+    pub fn tidal_field_draw_styled(
+        field: Context,
+        ctx: Context,
+        area: *const Rect,
+        placeholder: *const u8,
+        length: u32,
+        system: *const System,
+        state: u32,
+    ) -> u32;
     pub fn tidal_palette_create(records: *const u8, length: u32) -> Context;
     pub fn tidal_palette_destroy(palette: Context);
     pub fn tidal_palette_reset(palette: Context);
@@ -974,6 +983,13 @@ extern "C" {
         area: *const Rect,
         focused: u32,
         theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_textarea_draw_styled(
+        editor: Context,
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        state: u32,
     ) -> u32;
     pub fn tidal_pick_with_waker(
         labels: *const u8,

@@ -1425,6 +1425,31 @@ impl TextArea {
             )
         })
     }
+
+    /// Paint the editor with a design system and update its hit area.
+    /// Use the default state, [DesignState::FOCUSED] or [DesignState::DISABLED].
+    /// Disabled wins over focus. The host must stop routing events to disabled editors.
+    pub fn draw_styled(
+        &mut self,
+        ui: &mut Tidal,
+        area: Rect,
+        state: DesignState,
+        system: &DesignSystem<'_>,
+    ) -> Result<()> {
+        system.with_system(|raw| {
+            // SAFETY: both handles are exclusive. The system and style
+            // patches stay live for this synchronous call.
+            drawn(unsafe {
+                ffi::tidal_textarea_draw_styled(
+                    self.handle.as_ptr(),
+                    ui.ctx.as_ptr(),
+                    &area,
+                    raw,
+                    state.bits(),
+                )
+            })
+        })
+    }
 }
 
 /// Unsigned magnitudes above and below a common axis. A fully muted group

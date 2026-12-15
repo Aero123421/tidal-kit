@@ -326,6 +326,24 @@ The preview shows `build` and `1 checked  1 hidden`. Use `PartField` for the fil
 
 Draw each frame with an absolute rectangle. Its right and bottom edges must be at most 8192 before clipping. A single picker click moves the selection. Enter confirms. A checklist click toggles a check. Pass zero for idle, `StateFocused` for keyboard focus or `StateDisabled` to dim the control. Other state flags are invalid. **Disabled wins over focus and affects drawing only.** Exclude disabled pickers from input routing, including mouse and paste events.
 
+### Share a style across editors
+
+**Checkout only.** Use the same `PartField` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
+
+```go
+func drawForm(s *tidal.Surface, title *tidal.Field, draft *tidal.TextArea, line, body tidal.Rect) error {
+    sys := tidal.DesignSystem{Styles: map[tidal.DesignPart]tidal.StylePatch{
+        tidal.PartField: {Add: tidal.Underline},
+    }}
+    if err := title.DrawStyled(s, line, "Title", tidal.StateFocused, sys); err != nil {
+        return err
+    }
+    return draft.DrawStyled(s, body, 0, sys)
+}
+```
+
+Give `StateFocused` to the active editor for IME cursor placement. `StateDisabled` overrides focus and hides the caret. Skip input routing to disabled editors in your event loop. For the v2.0.0 download, keep using `Draw` with a `Theme`.
+
 ## Restore the terminal on shutdown
 
 Use `tidal.RunCLI(app, opts)` in a standalone command. Go cancels

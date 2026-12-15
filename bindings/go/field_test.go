@@ -477,3 +477,112 @@ func TestFieldGraphemeEditing(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestStyledEditors(t *testing.T) {
+	s := surface(t)
+	area := Rect{X: 2, Y: 1, Width: 16, Height: 2}
+	cell := func(x, y int) Cell {
+		t.Helper()
+		c, ok, err := s.CellAt(x, y)
+		if err != nil || !ok {
+			t.Fatal(x, y, err)
+		}
+		return c
+	}
+	for _, preset := range []Preset{PresetHarbor, PresetPaper, PresetHighContrastDark} {
+		theme, err := ThemePreset(preset)
+		check(t, err)
+		sys := DesignSystem{Styles: map[DesignPart]StylePatch{PartField: {Add: Underline}}}
+		if preset != PresetHarbor {
+			sys.Theme = &theme
+		}
+		check(t, s.Resize(24, 6))
+		if preset == PresetPaper {
+			check(t, s.Resize(80, 24))
+		}
+		f, a := testField(t, "", 64), testEditor(t, "東京\nB", 64)
+		check(t, f.DrawStyled(s, area, "Search", 0, sys))
+		if c := cell(2, 1); c.Text() != "S" || c.Style.FG != theme.Muted || c.Style.Attrs&Underline == 0 {
+			t.Fatal(c)
+		}
+		check(t, f.Set("東京"))
+		check(t, f.SelectBytes(0, 6))
+		check(t, a.SelectBytes(0, 6))
+		for _, multi := range []bool{false, true} {
+			check(t, s.SetMode(RGB))
+			check(t, s.Clear(0))
+			if multi {
+				check(t, a.Draw(s, area, true, theme))
+			} else {
+				check(t, f.Draw(s, area, "", true, theme))
+			}
+			sample := func() [4]Cell { return [4]Cell{cell(2, 1), cell(4, 1), cell(6, 1), cell(2, 2)} }
+			want := sample()
+			for i := range want {
+				if multi || i < 3 {
+					want[i].Style.Attrs |= Underline
+				}
+			}
+			draw := func(state DesignState) error {
+				if multi {
+					return a.DrawStyled(s, area, state, sys)
+				}
+				return f.DrawStyled(s, area, "", state, sys)
+			}
+			check(t, s.Clear(0))
+			check(t, draw(StateFocused))
+			if got := sample(); got != want {
+				t.Fatalf("preset %v multiline %t: got %v want %v", preset, multi, got, want)
+			}
+			if err := draw(StateSelected); err != ErrRange {
+				t.Fatal(err)
+			}
+			if x, y, ok, err := s.TextCursor(); err != nil || !ok || x != 6 || y != 1 {
+				t.Fatal(x, y, ok, err)
+			}
+			check(t, s.SetMode(Mono))
+			check(t, s.Clear(0))
+			check(t, draw(StateFocused|StateDisabled))
+			if _, _, ok, err := s.TextCursor(); err != nil || ok {
+				t.Fatal(ok, err)
+			}
+			inactive := cell(2, 1)
+			attr := Dim
+			if preset == PresetHighContrastDark {
+				attr = Italic
+			}
+			if inactive.Style.Attrs&attr == 0 || inactive.Style.Attrs&Underline == 0 {
+				t.Fatal(inactive)
+			}
+			check(t, draw(StateDisabled))
+			if cell(2, 1) != inactive {
+				t.Fatal(cell(2, 1))
+			}
+		}
+		for _, read := range []func() (string, error){f.SelectedText, a.SelectedText} {
+			if text, err := read(); err != nil || text != "東京" {
+				t.Fatal(text, err)
+			}
+		}
+	}
+}
+
+func TestStyledEditorErrors(t *testing.T) {
+	s := surface(t)
+	f, a := testField(t, "", 32), testEditor(t, "", 32)
+	sys := DesignSystem{}
+	if err := f.DrawStyled(s, s.Area(), "\xff", 0, sys); err != ErrRange {
+		t.Fatal(err)
+	}
+	if err := a.DrawStyled(s, Rect{MaxAxis, 0, 1, 1}, 0, sys); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, f.Close())
+	check(t, a.Close())
+	if err := f.DrawStyled(s, s.Area(), "", 0, sys); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if err := a.DrawStyled(s, s.Area(), 0, sys); err != ErrTextAreaClosed {
+		t.Fatal(err)
+	}
+}
