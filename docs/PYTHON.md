@@ -10,6 +10,8 @@ Python 3.9 以降向けの描画ライブラリです。標準ライブラリの
 
 展開したフル SDK のルートで、`ctypes` が使える 64 ビット版 Python 3.9 以降を使います。Windows x64 では `python3` を `python` に読み替えてください。[環境を確認](DOCTOR.ja.md)してから、新しいディレクトリを指定します。テストとプレビューには端末も pip でのインストールも不要です。
 
+**ソースから始める場合**は、先に[共有ライブラリをビルド](#ソースツリーで試す)し、以下の `doctor.py` と `new.py` の各コマンドの末尾に `--prefix zig-out` を付けます。
+
 ```sh
 python3 tools/doctor.py python --template snippets
 python3 tools/new.py python my-notes --template snippets
@@ -24,7 +26,7 @@ python3 snippets.py --snapshot
 
 ### 既存のアプリに組み込む
 
-SDK のルートで `python3 tools/new.py python my-deps --library` を実行します。`from tidal import Tidal` で読み込めるよう、起動方法に合わせて `my-deps/tidal/` をフォルダごとコピーします。
+SDK のルートで `python3 tools/new.py python my-deps --library` を実行します。手元のビルドを使う場合は `--prefix zig-out` を付けます。`from tidal import Tidal` で読み込めるよう、起動方法に合わせて `my-deps/tidal/` をフォルダごとコピーします。
 
 | 起動方法 | `tidal/` の配置先 |
 | --- | --- |
@@ -52,13 +54,24 @@ Windows では `.venv/Scripts/python.exe` を使用してください。wheel �
 
 自分のアプリに流用するには `.venv/bin/python -c "from tidal.examples import counter; print(counter.__file__)"` で場所を調べ、表示されたファイルをプロジェクトにコピーします。同じ Python 環境でコピーしたファイルを実行してください。
 
-リポジトリまたは展開した SDK から直接導入する場合は、仮想環境を有効にし、ルートで次を実行します。ローカルでのビルドに対応した pip 21.3 以降を使います。Python のビルド用パッケージや外部レジストリへの接続は不要です。
+展開した SDK から直接導入する場合は、仮想環境を有効にし、SDK のルートで次を実行します。ローカルでのビルドに対応した pip 21.3 以降を使います。Python のビルド用パッケージや外部レジストリへの接続は不要です。
 
 ```sh
 python -m pip install --no-index --no-deps ./bindings/python
 ```
 
-`dist/<host>` に実行環境向けの共有ライブラリがあれば、それを使用します。新しく取得したソースでは PATH 上の Zig 0.14.1 を使ってネイティブライブラリを 2 個ビルドします。自分で `zig build native pixels -Doptimize=ReleaseSafe` を実行した場合は、pip に `--config-settings=tidal-prefix=zig-out` を付けるとその成果物を指定できます。相対パスの起点はリポジトリのルートです。インストール時は `bindings/python` をソースツリー内に置いたままにします。
+### ソースから直接インストールする
+
+仮想環境を有効にし、`--config-settings` に対応した pip と PATH 上の Zig 0.14.1 を使います。リポジトリのルートで次を実行します。
+
+```sh
+zig build native pixels -Doptimize=ReleaseSafe
+python -m pip install --no-index --no-deps --config-settings=tidal-prefix=zig-out ./bindings/python
+```
+
+配布済みの wheel とバージョン番号が同じことがあります。すでに導入したものを入れ替える場合は pip に `--force-reinstall` を付けます。
+
+`tidal-prefix` を省略すると、以前の配布物が残っていても `dist/<host>` の共有ライブラリを優先します。そこになければ Zig でビルドします。相対パスの起点はリポジトリのルートです。`bindings/python` はソースツリー内に置いたままにします。
 
 wheel と生成したプロジェクトには `py.typed` を含めています。`tidal` から `Event` と `Action`、`typing` から `Optional` をインポートすると、イベントハンドラーを `def update(event: Event) -> Optional[Action]` と書けます。`isinstance(event, KeyEvent)` でキー入力かどうかを判断してから、キー固有の値を読みます。[型検査の実例](../tests/python_consumer.py)も参照してください。
 
@@ -297,8 +310,9 @@ with Tidal(12, 1) as ui:
     width = ui.ansi_width(line)
     drawn = ui.ansi_line(0, 0, line, colors="foreground")
     assert drawn == width == 5
-    assert ui.cell_at(0, 0).attrs & Attr.BOLD
-    assert ui.cell_at(1, 0).width == 0
+    lead, tail = ui.cell_at(0, 0), ui.cell_at(1, 0)
+    assert lead is not None and lead.attrs & Attr.BOLD
+    assert tail is not None and tail.width == 0
     ui.set_text_cursor(width, 0)
     assert ui.text_cursor == (5, 0)
     ui.clear_text_cursor()
@@ -311,6 +325,8 @@ with Tidal(12, 1) as ui:
 `Tidal` と `TestScreen` の `cell_at(x, y)` と `text_cursor` は次の差分に影響を与えません。`Cell` は変更できないコピーで、`text`、`width`、端末向けに変換する前の RGB 値 `fg` と `bg`、属性 `attrs` を持ちます。幅 2 の文字の後半は空文字で幅 0 です。座標には非負整数を指定します。画面外や高解像度画像の表示を予約した位置では `None` が返ります。カーソルの指定位置は画面内の `(x, y)`、非表示なら `None` です。`ui.clear()` と `ui.clear_text_cursor()` はどちらもカーソルを隠します。
 
 ### 長いログ行を横スクロールして検索する
+
+[このチェックアウトの Python モジュールと共有ライブラリ](#ソースから直接インストールする)を使います。配布済みの v2.0.0 の wheel では `ansi_line()` を使ってください。
 
 同じ行を繰り返し描くときは、レコードごとに `IndexedLine` を一度だけ作ります。文字列または任意のバイト列（入力全体で最大 1 MiB）の先頭行をコピーし、画面がなくても幅の取得と検索ができます。次の例ではタブの後から始まり、色のリセットをまたぐ文字列を強調します。
 
@@ -331,7 +347,7 @@ with IndexedLine(raw) as line, Tidal(12, 2) as ui:
 
 `find()` はタブを空白に展開し、表示される文字だけを Unicode の単純ケースフォールディングで検索します。検索語は UTF-8 で最大 512 バイトです。検索語が空のときや一致しないときは `None`、一致したときは最初の範囲を `AnsiMatch(start, end)` で返します。位置はスクロール前の表示列で、`end` は含みません。
 
-`draw()` は描いたセル数を返します。`highlight_style` を省略すると、一致部分の文字色と背景色を基本色から入れ替え、属性を解除します。`ellipsis=True` は右端の省略を `…` で示します。このチェックアウトの Python モジュールと共有ライブラリが必要です。旧版では `ansi_line()` は使えますが、`IndexedLine` の作成時に `NotImplementedError` が発生します。
+`draw()` は描いたセル数を返します。`highlight_style` を省略すると、一致部分の文字色と背景色を基本色から入れ替え、属性を解除します。`ellipsis=True` は右端の省略を `…` で示します。このチェックアウトの Python モジュールと索引機能のない共有ライブラリを組み合わせると、`IndexedLine` の作成時に `NotImplementedError` が発生します。
 
 ## 差分の選択行にコメントを付ける
 
@@ -529,7 +545,9 @@ with PixelSurface(1, 1) as chart:
 
 端末で [snippets.py](../bindings/python/snippets.py) を実行します。文字を入力して候補を絞り込み、矢印キーまたはクリックで選んで **Enter** でカーソル位置に挿入します。**Tab** で入力先を切り替え、**Ctrl+S** で端末を復元してから下書きを出力します。**Esc** でキャンセルします。ファイルへの保存や外部への送信はありません。標準入力か標準出力をリダイレクトした場合、既定ではプレーンテキストのプレビューを UTF-8 で出力します。`-i` を付けると端末で編集し、確定した下書きだけを UTF-8 で標準出力に書き込みます。キャンセル時の出力はありません。
 
-このチェックアウトでは、画面を 48 列 × 6 行以上に広げてから入力や出力を行ってください。サイズ変更の案内が出ている間は、編集操作と Ctrl+S は無効です。上限の 65,536 バイトに近づくと、IME などからまとめて届いた文字の一部しか入らない場合があります。警告が出たら下書きを確認し、Backspace または Delete で修正するか、表示中の内容を残す場合は F2 を押します。警告が消えてから Ctrl+S で出力します。端末が開始と終了を通知する貼り付けは一括で処理します。
+**配布済みの v2.0.0** では、入力を拒否された後に F2 で警告を解除することはできません。Ctrl+S で変更前の下書きが出力されることがあります。入力をやり直して本文を確認してから出力してください。
+
+**このチェックアウト**では、画面を 48 列 × 6 行以上に広げてから入力や出力を行ってください。サイズ変更の案内が出ている間は、編集操作と Ctrl+S は無効です。上限の 65,536 バイトに近づくと、IME などからまとめて届いた文字の一部しか入らない場合があります。警告が出たら下書きを確認し、Backspace または Delete で修正するか、表示中の内容を残す場合は F2 を押します。警告が消えてから Ctrl+S で出力します。端末が開始と終了を通知する貼り付けは一括で処理します。
 
 ```sh
 python3 bindings/python/snippets.py
@@ -636,7 +654,9 @@ with Field() as query, Tidal(24, 3) as ui:
         if choice is not None and not query.state.rejected:
             job_id, label = jobs[hits[choice]]
             assert job_id == 21
-            start, end = find(label, query.text)
+            hit = find(label, query.text)
+            assert hit is not None
+            start, end = hit
             assert label.encode()[start:end].decode() == "Deploy · 東"
 ```
 
@@ -695,7 +715,8 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
                       alignments=["right", "left", "left", "right"])
     assert frame.rows == range(999996, 1000000)
     assert grid.state.selection == (range(999998, 1000000), range(2, 4))
-    assert ui.cell_at(frame.spans[-1].x, 4).attrs & Attr.REVERSE
+    active = ui.cell_at(frame.spans[-1].x, 4)
+    assert active is not None and active.attrs & Attr.REVERSE
     effect = grid.handle(KeyEvent("enter"))
     assert (effect.kind, effect.row, effect.column) == ("activate", 999999, 3)
     print(ui.snapshot())

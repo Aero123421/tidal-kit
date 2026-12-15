@@ -236,9 +236,11 @@ with Tidal(12, 3) as ui:
     assert row.bounds == (1, 1, 10, 1)
     row.text(0, 0, "海 Tokyo")
     row.restyle(1, 0, 1, 1, add=Attr.DIM)  # Only half of 海 fits, so skip it.
-    assert row.cell_at(0, 0).attrs == 0
+    lead = row.cell_at(0, 0)
+    assert lead is not None and lead.attrs == 0
     row.restyle(0, 0, row.width, 1, bg=0x225588, opacity=128, add=Attr.BOLD)
-    assert row.cell_at(1, 0).attrs == Attr.BOLD
+    tail = row.cell_at(1, 0)
+    assert tail is not None and tail.attrs == Attr.BOLD
     assert detail.inset(10, 0).text(0, 0, "hidden") == 0
 ```
 
@@ -264,7 +266,8 @@ with base, Tidal(26, 5) as ui:
     for x in (8, 16):
         plot.draw_layer(base)
         plot.text(x, 1, "│")  # Move the cursor without leaving a trail.
-    assert plot.cell_at(8, 1).text != "│"
+    previous = plot.cell_at(8, 1)
+    assert previous is not None and previous.text != "│"
     print(ui.snapshot())
 ```
 
@@ -519,8 +522,9 @@ with Tidal(12, 1) as ui:
     width = ui.ansi_width(line)
     drawn = ui.ansi_line(0, 0, line, colors="foreground")
     assert drawn == width == 5
-    assert ui.cell_at(0, 0).attrs & Attr.BOLD
-    assert ui.cell_at(1, 0).width == 0
+    lead, tail = ui.cell_at(0, 0), ui.cell_at(1, 0)
+    assert lead is not None and lead.attrs & Attr.BOLD
+    assert tail is not None and tail.width == 0
     ui.set_text_cursor(width, 0)
     assert ui.text_cursor == (5, 0)
     ui.clear_text_cursor()
@@ -533,6 +537,8 @@ The parser skips terminal commands and hyperlink URLs, keeping the visible link 
 On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the grid without committing a frame. A `Cell` is an immutable copy with `text`, `width`, original RGB `fg` and `bg`, and `attrs`. A continuation column has empty text and width zero. Coordinates must be nonnegative. A position beyond the grid or under a pending high-resolution image returns `None`. The requested cursor is an in-grid `(x, y)` or `None`. Both `ui.clear()` and `ui.clear_text_cursor()` hide it.
 
 ### Scroll and search a long log line
+
+Use the module and native library from [this checkout](#install-directly-from-a-checkout). With the released v2.0.0 wheel, use `ansi_line()`.
 
 Create an `IndexedLine` once per record and reuse it as you pan. It copies the first line of a string or arbitrary bytes (1 MiB total input limit). You can measure and search it without a screen. Here the match starts after a tab and crosses a color reset.
 
@@ -551,7 +557,7 @@ with IndexedLine(raw) as line, Tidal(12, 2) as ui:
 
 `find()` returns the first visible match using Unicode simple case folding. Use `line.find("FAILED", case_sensitive=True, backward=True)` for the last exact match. Either option works independently and requires the matching native library. A library with only the original index API raises `NotImplementedError` for nondefault searches. Tabs match spaces. Pass up to 512 UTF-8 bytes. An empty query or a miss returns `None`. The `AnsiMatch(start, end)` gives display columns before scrolling, with `end` excluded.
 
-`draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. Use this checkout’s module and native library. Older libraries still support `ansi_line()` and raise `NotImplementedError` when constructing an index.
+`draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. With this checkout’s module and a native library that lacks indexing, constructing an index raises `NotImplementedError`.
 
 ## Review a patch without opening a terminal
 
@@ -903,9 +909,11 @@ Forward keys to the focused slider and capture pointer moves and releases, even 
 
 ## Filter records and compose a draft
 
-Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. After a rejected edit, correct the draft or review it and press **F2** to keep it unchanged. Wait for the warning to clear, then use **Ctrl+S** or **Print**. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
+Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
 
-In this checkout, restore the window to at least 48 columns by 6 rows before typing or printing. The resize prompt ignores edits and Ctrl+S. Near the 65,536-byte limit, a multi-character input (including an IME commit) can fit only in part. Check the draft after a warning. Backspace or Delete to correct it, or press F2 to keep the displayed text. A bracketed paste still succeeds or fails as a whole.
+In the **v2.0.0 release**, F2 does not clear a rejected edit. Ctrl+S can still print the previous draft. Correct the edit and verify the text before printing.
+
+In **this checkout**, restore the window to at least 48 columns by 6 rows before typing or printing. The resize prompt ignores edits and Ctrl+S. Near the 65,536-byte limit, a multi-character input (including an IME commit) can fit only in part. Check the draft after a warning. Backspace or Delete to correct it, or press **F2** to keep the displayed text. Wait for the warning to clear, then use **Ctrl+S** or **Print**. A bracketed paste still succeeds or fails as a whole.
 
 ```sh
 python3 bindings/python/snippets.py
@@ -1048,7 +1056,7 @@ with TextArea("draft") as editor:
 
 A successful edit or assignment clears a rejection. Moving the caret, changing focus or calling `mark_saved()` keeps it blocked. Acknowledgment returns `True` only when it clears a rejection. It leaves the text, history and revision intact. During `SubmissionState.PENDING_PASTE`, wait for the native paste to finish. Python normally delivers a whole `PasteEvent` at once.
 
-These four submission APIs require the module and native library from **this checkout**. They raise `NotImplementedError` with the v2.0.0 library. The snippets example tracks its own rejected edits on that version.
+These four submission APIs require the module and native library from **this checkout**. With this checkout’s Python module and the v2.0.0 native library, these calls raise `NotImplementedError`. The current `snippets.py` handles that combination by tracking rejected edits itself.
 
 ### Search a draft and track unsaved edits
 
@@ -1212,10 +1220,10 @@ For a bounded preview, reuse an `array('I')` with `filter_into(term, rows, first
 Use `ui.tiles` with `ui.bounds` or a clipped view's absolute bounds. This launcher paints only six jobs, even with a million in the data set.
 
 ```python
-from tidal import Tidal
+from tidal import Tidal, Tiles
 
 with Tidal(38, 5) as ui:
-    def layout(first, selected):
+    def layout(first: int, selected: int) -> Tiles:
         return ui.tiles(ui.bounds, 1_000_000, min_width=12, min_height=2,
                         gap_x=1, gap_y=1, first=first, reveal=selected)
 
@@ -1260,7 +1268,8 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
                       alignments=["right", "left", "left", "right"])
     assert frame.rows == range(999996, 1000000)
     assert grid.state.selection == (range(999998, 1000000), range(2, 4))
-    assert ui.cell_at(frame.spans[-1].x, 4).attrs & Attr.REVERSE
+    active = ui.cell_at(frame.spans[-1].x, 4)
+    assert active is not None and active.attrs & Attr.REVERSE
     effect = grid.handle(KeyEvent("enter"))
     assert (effect.kind, effect.row, effect.column) == ("activate", 999999, 3)
     print(ui.snapshot())
@@ -1722,6 +1731,7 @@ readings = array("f", [19, 37, 84, 53, float("nan"), 41, 62, 40])
 with Tidal(32, 8) as ui, PixelSurface(256, 96) as image:
     lane = ui.trace(readings, height=2, extent=(0, 100), highlight=(2, 3))
     image.clear(0x0B0E18)
+    assert lane.extent is not None
     plot = image.trace(readings, 0, 0, image.width, image.height,
                        extent=lane.extent, columns=lane.area.width)
     peak = plot.point(2, readings[2])
