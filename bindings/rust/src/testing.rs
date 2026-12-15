@@ -8,7 +8,6 @@ use std::{rc::Rc, time::Duration};
 /// A caller-owned app on a grid (RGB by default). No terminal, environment reads or sleeps.
 /// Input calls run event handlers synchronously. Only [Self::step] ticks or draws.
 pub struct TestScreen<'a, A: App> {
-    inline_rows: u32,
     physical_height: u32,
     pixels_enabled: bool,
     parser: Parser,
@@ -28,6 +27,7 @@ pub(super) struct ManualFrame {
 struct Session<'a, A> {
     app: &'a mut A,
     ui: Tidal,
+    inline_rows: u32,
     images: ImageProtocol,
     interval: Duration,
     remaining: Duration,
@@ -115,6 +115,8 @@ impl<A: App> Session<'_, A> {
                     self.pressed = 0;
                 }
             }
+            // Outer terminals can report mouse positions without a prompt origin.
+            Event::Mouse { .. } if self.inline_rows != 0 => return Action::Ignore,
             _ if self.focused_input && !self.accepts_input(event) => return Action::Ignore,
             _ => {}
         }
@@ -152,10 +154,10 @@ impl<'a, A: App> TestScreen<'a, A> {
         let inline_rows = u32::from(options.terminal.inline_rows);
         let interval = Duration::from_millis(options.tick_ms()?.into());
         Ok(Self {
-            inline_rows,
             physical_height: height,
             pixels_enabled: mouse.pixels != MousePixelMode::Off,
             session: Session {
+                inline_rows,
                 quit_on_ctrl_c: app.quit_on_ctrl_c(),
                 focused_input: app.focused_input(),
                 pasting: false,
@@ -299,12 +301,12 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// repaint because the prompt may have moved.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
         let s = &mut self.session;
-        let rows = viewport_height(height, self.inline_rows)?;
+        let rows = viewport_height(height, s.inline_rows)?;
         if (width, rows) != (s.ui.width(), s.ui.height()) {
             s.ui.resize(width, rows)?;
             self.parser.retire_pointer();
             s.redraw = true;
-        } else if self.inline_rows != 0 && height != self.physical_height {
+        } else if s.inline_rows != 0 && height != self.physical_height {
             s.ui.invalidate();
             self.parser.retire_pointer();
             s.redraw = true;

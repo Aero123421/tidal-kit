@@ -178,6 +178,10 @@ func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 	if s.finished {
 		return Quit, nil
 	}
+	// An outer host can enable the mouse, but inline rows have no window origin.
+	if e.Kind == Mouse && s.inlineRows != 0 {
+		return Ignore, nil
+	}
 	if s.quitOnCtrlC && e.Kind == Key && e.Code == Char && e.Rune == 'c' && e.Mods == Ctrl {
 		s.finished = true
 		return Quit, nil

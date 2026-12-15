@@ -92,3 +92,31 @@ func TestInlineScreenTickAndCancel(t *testing.T) {
 		t.Fatal(app)
 	}
 }
+
+func TestInlineIgnoresWindowMouseReports(t *testing.T) {
+	app := new(screenProbe)
+	s, err := NewTestScreen(app, 10, 8, Options{Terminal: TerminalOptions{InlineRows: 2}})
+	check(t, err)
+	defer s.Close()
+	click := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 1}
+	for i, height := range []int{8, 6, 1, 2} {
+		check(t, s.Resize(10, height))
+		wantStep(t, s, 0, true, true)
+		action, err := s.Dispatch(click)
+		check(t, err)
+		if action != Ignore {
+			t.Fatalf("dispatch in %d rows: %v", height, action)
+		}
+		action, err = s.DispatchMouse(click, MousePixels{})
+		check(t, err)
+		if action != Ignore {
+			t.Fatalf("dispatch mouse in %d rows: %v", height, action)
+		}
+		check(t, s.Feed([]byte("\x1b[<0;2;1M\x1b[<0;2;1m")))
+		wantStep(t, s, 0, false, false)
+		check(t, s.Feed([]byte("\r")))
+		if len(app.events) != i+1 || app.events[i].Kind != Key || app.events[i].Code != Enter {
+			t.Fatalf("input in %d rows: %+v", height, app.events)
+		}
+	}
+}

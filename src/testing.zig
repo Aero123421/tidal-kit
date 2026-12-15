@@ -61,6 +61,9 @@ pub fn Screen(comptime ModelPtr: type) type {
         }
 
         pub fn dispatch(self: *Self, ev: input.Event) app.Action {
+            // Inline prompts have no reliable window-relative origin.
+            if (self.inline_rows != 0 and ev == .mouse)
+                return if (self.finished()) .quit else .ignore;
             input_boundary.routing(self, ev, .host);
             if (ev == .focus and ev.focus != self.loop.frame.focused)
                 input_boundary.retire(self, true, false);
@@ -310,6 +313,30 @@ test "feed replays split UTF-8 and drains false paste terminators" {
     try t.expectEqual(@as(u21, 0xfffd), model.events[13].key.cp);
     try t.expectEqual(@as(u21, 'x'), model.events[14].key.cp);
     try t.expect(s.finished() and model.count == 15);
+}
+
+test "inline screens ignore window mouse reports, even after a physical resize" {
+    const t = std.testing;
+    const Model = struct {
+        count: u32 = 0,
+        pub fn event(self: *@This(), _: input.Event) app.Action {
+            self.count += 1;
+            return .redraw;
+        }
+        pub fn draw(_: *@This(), _: @import("core.zig").Canvas, _: app.Frame) void {}
+    };
+    var model = Model{};
+    var screen = try init(t.allocator, &model, 12, 20, .{ .terminal = .{ .inline_rows = 2 } });
+    defer screen.deinit();
+    for ([_]usize{ 20, 18, 1, 2 }, 1..) |h, i| {
+        try screen.resize(12, h);
+        _ = screen.step(0);
+        screen.click(1, 0);
+        screen.feed("\x1b[<0;2;1M\x1b[<0;2;1m");
+        try t.expect(screen.step(0) == null);
+        screen.feed("\r");
+        try t.expectEqual(i, model.count);
+    }
 }
 
 test "failed capture retries a complete paint, inline presentation handles resize and idle" {
