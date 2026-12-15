@@ -1695,6 +1695,56 @@ class TestMotion(unittest.TestCase):
                 screen.advance(sys.float_info.max)
 
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_deferred_draw_survives_idle_poll(self):
+        import subprocess
+        from pathlib import Path
+
+        # The 250 ms frame interval crosses Python's 200 ms idle poll.
+        # Only a pending draw can write q. No timer or worker wakes the app.
+        script = r"""
+import asyncio, fcntl, os, struct, termios
+from tidal import Action, App, AsyncUI, KeyEvent, run_async
+
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 12, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+
+for background in (False, True):
+    frames, keys = [], []
+
+    def draw(ui):
+        text = "".join(keys)
+        frames.append((text, ui.frame_info().seconds))
+        ui.text(0, 0, text)
+        if not text:
+            os.write(master, b"abc")
+        elif text == "abc":
+            os.write(master, b"q")
+
+    def receive(event):
+        if event == KeyEvent("char", "q"):
+            return Action.QUIT
+        if isinstance(event, KeyEvent):
+            keys.append(event.text)
+            return Action.REDRAW
+
+    if background:
+        asyncio.run(run_async(lambda stack: AsyncUI(draw, receive), max_redraw_fps=4))
+    else:
+        with App(max_redraw_fps=4) as app:
+            app.run(draw, receive)
+    assert termios.tcgetattr(slave) == before
+    assert keys == list("abc"), keys
+    assert frames[0][0] == "" and frames[-1][0] == "abc", frames
+    assert frames[-1][1] - frames[0][1] >= 0.24, frames
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
     def test_app_requests_frame_without_ticks(self):
         import subprocess
         from pathlib import Path
