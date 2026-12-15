@@ -204,7 +204,31 @@ test "render a patch" {
         print(f"PASS Zig {source}")
 
 
+def c_design_docs(work, prefix):
+    examples = blocks("docs/C.md", "c")
+    if examples != blocks("docs/C.ja.md", "c"):
+        raise ValueError("C11 examples differ across translations")
+    _, _, preview, help_pane = examples
+    for name, source in (("preview", preview), ("help", help_pane)):
+        client = work / (name + ".c")
+        client.write_text(source, encoding="utf-8")
+        command(work, ["cc", "-Wall", "-Wextra", "-Werror", "-pedantic", "-std=c11",
+                       "-I", prefix / "include", client, prefix / "lib/libtidal_static.a",
+                       "-o", work / name])
+        result = subprocess.check_output([work / name], cwd=work, timeout=15)
+        lines = [s.rstrip() for s in result.decode("utf-8").splitlines()]
+        if name == "preview":
+            if (len(lines) != 2 or not lines[0].startswith("full | ") or
+                    not lines[1].startswith("clipped | ") or not lines[1].endswith("Ready to print") or
+                    any("東京" not in line for line in lines)):
+                raise ValueError(f"Unexpected list and preview: {lines!r}")
+        elif lines != ["R    Retry failed jobs", "Esc  Quit", "F1 Help  Esc Quit"]:
+            raise ValueError(f"Unexpected guide page and footer: {lines!r}")
+        print(f"PASS C11 {name} in both guides")
+
+
 def native_docs(work, prefix):
+    c_design_docs(work, prefix)
     (c,) = blocks("docs/TERMINAL.md", "c")
     directory = work / "c"
     directory.mkdir()

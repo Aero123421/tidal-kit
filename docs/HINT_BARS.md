@@ -100,7 +100,7 @@ For a different host, pass the returned `next`, `previous` or page position into
 
 | Example | Measure and draw |
 | --- | --- |
-| [C](../tests/native_hint_guide.c) | `tidal_hint_guide` with NULL or a live context |
+| [C](C.md#show-the-commands-missing-from-the-footer) | `tidal_hint_guide` with NULL or a live context |
 | [Rust](../bindings/rust/README.md#show-shortcuts-omitted-from-the-footer) | `measure_hint_guide`, `ui.hint_guide` |
 | [Go](../bindings/go/README.md#show-the-shortcuts-that-did-not-fit) | `MeasureHintGuide`, `s.HintGuide` |
 | [Python](../bindings/python/README.md#page-through-full-shortcut-labels) | `measure_hint_guide`, `ui.hint_guide` |

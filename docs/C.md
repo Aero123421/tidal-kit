@@ -259,6 +259,50 @@ At 79 columns the full path fits. At 80 the preview shows “Ready to print” o
 
 Pass `NULL` as the first argument to `tidal_workspace_row` to measure before drawing. The [C parity test](../tests/workspace_parity/main.c) exercises both paths and captures the colors and highlighted match in SVG.
 
+## Show the commands missing from the footer
+
+In the current checkout, the print queue can keep **F1 Help** and **Esc Quit** on one line. At 24 columns, **Retry failed jobs** no longer fits. Reuse the same array to show all three commands in a [scrollable guide](HINT_BARS.md). Save this as `help.c` and use the build commands above with `help` in place of `preview`.
+
+The first call to `tidal_hint_guide` measures the two available rows without drawing. The second paints the page reached by pressing Page Down once.
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+
+int main(void) {
+    const tidal_hint keys[] = {
+        {.key = "F1", .key_len = 2, .label = "Help", .label_len = 4, .priority = 2},
+        {.key = "R", .key_len = 1, .label = "Retry failed jobs", .label_len = 17},
+        {.key = "Esc", .key_len = 3, .label = "Quit", .label_len = 4, .priority = 1}
+    };
+    const tidal_rect bar = {0, 2, 24, 1}, pane = {0, 0, 24, 2};
+    tidal_hint_guide_options options = {0};
+    tidal_hint_guide_layout page;
+    tidal_ctx *ui = tidal_create(24, 3);
+    if (!ui) return 1;
+    int ok = tidal_hint_bar(ui, &bar, keys, 3, NULL, NULL, NULL, NULL) == 2 &&
+             tidal_hint_guide(NULL, &pane, NULL, keys, 3, &options, &page);
+    if (ok) {
+        options.first = page.page_down;
+        ok = tidal_hint_guide(ui, &pane, NULL, keys, 3, &options, &page);
+    }
+    uint8_t screen[128];
+    uint32_t n = ok ? tidal_snapshot(ui, screen, sizeof screen) : 0;
+    tidal_destroy(ui);
+    return n && n <= sizeof screen && fwrite(screen, 1, n, stdout) == n ? 0 : 1;
+}
+```
+
+```text
+R    Retry failed jobs
+Esc  Quit
+F1 Help  Esc Quit
+```
+
+In a live app, keep `options` in the model. On each navigation key, measure again at the current size before assigning `previous`, `next`, `page_up` or `page_down` to `options.first`. Two keys may arrive between draws. Preserve the position when the pane has no space. The key labels are display text. Route F1 and Esc in your own handler.
+
+The fixed snapshot buffer here fits three rows of 24 ASCII cells. For arbitrary labels, query the byte count first as in `preview.c`. Lengths in `tidal_hint` count UTF-8 bytes.
+
 ## Let the app handle Ctrl+C
 
 The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. This flag alone leaves bytes inside a bracketed paste as data. Combine it with `TIDAL_STANDALONE` using `|` for the foreground CLI behavior above.

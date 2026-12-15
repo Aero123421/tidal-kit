@@ -100,7 +100,7 @@ test "a two-row guide restores the full help caption" {
 
 | 作例 | 計測と描画 |
 | --- | --- |
-| [C](../tests/native_hint_guide.c) | `tidal_hint_guide` のコンテキストに NULL または描画先を渡す |
+| [C](C.ja.md#フッターに収まらない操作を一覧で見せる) | `tidal_hint_guide` のコンテキストに NULL または描画先を渡す |
 | [Rust](RUST.md#フッターに収まらない操作もヘルプに表示する) | `measure_hint_guide`、`ui.hint_guide` |
 | [Go](GO.md#操作欄に収まらないキーもヘルプで確認する) | `MeasureHintGuide`、`s.HintGuide` |
 | [Python](PYTHON.md#ショートカットの説明をページごとに表示する) | `measure_hint_guide`、`ui.hint_guide` |

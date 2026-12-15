@@ -250,6 +250,50 @@ cc -std=c11 -Wall -Wextra -Izig-out/include preview.c zig-out/lib/libtidal_stati
 
 描画前に行の寸法を調べるには `tidal_workspace_row` の第 1 引数に `NULL` を渡します。[C の比較テスト](../tests/workspace_parity/main.c)では計測と描画の両方を試し、配色と一致部分を SVG で確認できます。
 
+## フッターに収まらない操作を一覧で見せる
+
+現行のチェックアウトでは、印刷キューの下段に **F1 Help** と **Esc Quit** を残し、24 列では収まらない **Retry failed jobs** を含む 3 件の操作を、同じ配列から[スクロールできる一覧](HINT_BARS.ja.md)に表示できます。`help.c` として保存し、上のビルド手順で `preview` を `help` に置き換えてください。
+
+最初の `tidal_hint_guide` は 2 行の領域を計測するだけです。次の呼び出しで Page Down を 1 回押したときの画面を描きます。
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+
+int main(void) {
+    const tidal_hint keys[] = {
+        {.key = "F1", .key_len = 2, .label = "Help", .label_len = 4, .priority = 2},
+        {.key = "R", .key_len = 1, .label = "Retry failed jobs", .label_len = 17},
+        {.key = "Esc", .key_len = 3, .label = "Quit", .label_len = 4, .priority = 1}
+    };
+    const tidal_rect bar = {0, 2, 24, 1}, pane = {0, 0, 24, 2};
+    tidal_hint_guide_options options = {0};
+    tidal_hint_guide_layout page;
+    tidal_ctx *ui = tidal_create(24, 3);
+    if (!ui) return 1;
+    int ok = tidal_hint_bar(ui, &bar, keys, 3, NULL, NULL, NULL, NULL) == 2 &&
+             tidal_hint_guide(NULL, &pane, NULL, keys, 3, &options, &page);
+    if (ok) {
+        options.first = page.page_down;
+        ok = tidal_hint_guide(ui, &pane, NULL, keys, 3, &options, &page);
+    }
+    uint8_t screen[128];
+    uint32_t n = ok ? tidal_snapshot(ui, screen, sizeof screen) : 0;
+    tidal_destroy(ui);
+    return n && n <= sizeof screen && fwrite(screen, 1, n, stdout) == n ? 0 : 1;
+}
+```
+
+```text
+R    Retry failed jobs
+Esc  Quit
+F1 Help  Esc Quit
+```
+
+実際のアプリでは `options` をモデルに保持します。描画の合間に複数のキーが届くため、移動キーを受け取るたびに現在の大きさで計測し、`previous`、`next`、`page_up`、`page_down` のいずれかを `options.first` に代入します。領域がなくなったら位置を保持します。キー名は表示用の文字列なので、F1 や Esc の処理はアプリ側で行います。
+
+ここでは半角英数字と空白だけの 24 列 3 行が収まる固定長バッファーを使いました。任意の文字列では `preview.c` と同じように必要なバイト数を先に調べてください。`tidal_hint` の長さは UTF-8 のバイト数です。
+
 ## Ctrl+C をアプリで処理する
 
 既定では Ctrl+C で終了します。`tidal_program` に `.flags = TIDAL_HANDLE_CTRL_C` を設定すると、キーがイベントコールバックに届くので、エディタのコピーや検索の取り消しに使えます。Esc など別の終了手段を用意します。貼り付け内のバイト列はデータのままです。フラグが変えるのは端末入力だけで、シグナル処理はホスト側が管理します。
