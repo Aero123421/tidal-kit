@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Tidal } from "tidal-kit";
-import { SessionView } from "tidal-kit/session";
+import { SessionView, Transcript } from "tidal-kit/session";
 import { wrap } from "./session-wrap.js";
 
 async function screen(t) {
@@ -111,6 +111,40 @@ test("cache invalidates on revised source, kind, width and rolling prefix", asyn
     const result = wrap(ui, value, w, old);
     assert.deepEqual(result.rows, wrap(ui, value, w).rows);
     assert.notEqual(result.rows[0], old.rows[0]);
+  }
+});
+
+test("rolling UTF-8 logs reuse complete lines across coalesced updates", async t => {
+  const ui = await screen(t);
+  for (const kind of ["tool", "message"]) for (const w of [1, 11, 72]) {
+    const text = "👩🏽‍💻か\u3099\t🇯🇵\n\n**判定** e\u0301\n".repeat(8) + "尾";
+    const log = new Transcript({ maxEntryBytes: Buffer.byteLength(text) });
+    const id = "stream";
+    let old = wrap(ui, log.push({ id, text, kind }), w);
+    for (const delta of ["é", "中", "👩🏽‍", "💻", "\n".repeat(8), "か\u3099".repeat(10)]) {
+      log.push({ id, delta });
+      const value = log.push({ id, delta: "追記" });
+      const body = wrap(ui, value, w, old);
+      assert.deepEqual(body, wrap(ui, value, w));
+      assert.ok(body.rows.some(row => old.rows.includes(row)));
+      old = body;
+    }
+  }
+});
+
+test("rolling source respects fence state, diff counters and replacement text", async t => {
+  const ui = await screen(t);
+  for (const [kind, prefix, rest] of [
+    ["message", "~~~js\n", "abc\n**plain**\n~~~\n"],
+    ["message", "x", "~~~js\n**verbatim**\n~~~\n"],
+    ["message", "前", "後\n~~~diff\n@@ -7,2 +8,2 @@\n abc\n-def\n+"],
+    ["diff", "@@ -7,2 +8,2 @@\n", " abc\n-def\n+"],
+    ["tool", "古", "first\nsecond\nlast"],
+  ]) {
+    const old = wrap(ui, entry(prefix + rest, kind), 40);
+    const text = rest.replace("second", "changed") + "追記";
+    const value = { ...entry(text, kind), omittedBytes: Buffer.byteLength(prefix) };
+    assert.deepEqual(wrap(ui, value, 40, old), wrap(ui, value, 40));
   }
 });
 

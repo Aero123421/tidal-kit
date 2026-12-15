@@ -235,13 +235,42 @@ function exceedsBudget(text, capacity) {
   return true;
 }
 
+// A rolling UTF-8 budget can cut anywhere in the first surviving line.
+// Rewrap that line and the provisional tail. Between them, complete lines
+// have line-relative offsets, so they can survive the shift unchanged.
+function rollingLines(old, entry, mode) {
+  if (!old.rows || mode === "diff") return;
+  const source = old.entry.text;
+  let bytes = entry.omittedBytes - (old.entry.omittedBytes ?? 0);
+  if (!(bytes > 0)) return;
+  let cut = 0;
+  while (bytes > 0 && cut < old.tail.offset) {
+    const cp = source.codePointAt(cut);
+    bytes -= cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    cut += cp < 65536 ? 1 : 2;
+  }
+  if (bytes !== 0 || !entry.text.startsWith(source.slice(cut))) return;
+  const end = source.indexOf("\n", cut);
+  if (end < 0 || end + 1 >= old.tail.offset) return;
+  // Removing or exposing a fence may change the parser state. With no
+  // possible opener through this line, both parsers start the next one
+  // in base mode, even when later lines contain fenced diffs.
+  if (mode === "markdown" && /`{3}|~{3}/.test(source.slice(0, end))) return;
+  let row = 0;
+  for (let pos = 0; pos <= end; pos = source.indexOf("\n", pos) + 1) {
+    do { row++; } while (!old.rows[row].first);
+  }
+  return { row, offset: old.tail.offset - cut };
+}
+
 export function wrap(ui, entry, w, old) {
   if (!Number.isInteger(w) || w < 1) throw new RangeError("Expected a positive wrap width");
   const { text, kind } = entry;
   const mode = kind === "diff" ? "diff" : kind === "tool" ? "text" : "markdown";
   const gutter = mode === "diff" && w >= 34 ? wrapGutter(text) : 0;
-  const reuse = old && old.w === w && old.gutter === gutter && old.entry.seq === entry.seq &&
-    old.entry.kind === kind && old.entry.omittedBytes === entry.omittedBytes && text.startsWith(old.entry.text);
+  const compatible = old && old.w === w && old.gutter === gutter && old.entry.seq === entry.seq &&
+    old.entry.kind === kind;
+  const reuse = compatible && old.entry.omittedBytes === entry.omittedBytes && text.startsWith(old.entry.text);
   if (reuse && old instanceof IndexedBody) {
     const body = new IndexedBody(ui, entry, w, gutter, mode, old);
     return body.total > wrapLimit ? body : wrap(ui, entry, w);
@@ -250,6 +279,7 @@ export function wrap(ui, entry, w, old) {
   if (reuse && text.length === old.entry.text.length)
     return { entry, w, gutter, rows: old.rows, tail: old.tail };
 
+  const rolling = compatible && !reuse && rollingLines(old, entry, mode);
   const resume = reuse ? old.tail : undefined;
   let offset = resume?.offset ?? 0, state = resume?.state, tail;
   const rows = resume ? old.rows.slice(0, resume.index) : [];
@@ -275,7 +305,15 @@ export function wrap(ui, entry, w, old) {
     wrapLine(ui, add, widths, w - gutter, gutter, line, styles, start, base);
     if (rows.length > wrapLimit) return new IndexedBody(ui, entry, w, gutter, mode);
     if (end < 0) return { entry, w, gutter, rows, tail };
-    offset = end + 1;
-    state = line.state;
+    if (rolling && !offset) {
+      if (rows.length + old.tail.index - rolling.row >= wrapLimit)
+        return new IndexedBody(ui, entry, w, gutter, mode);
+      for (let i = rolling.row; i < old.tail.index; i++) rows.push(old.rows[i]);
+      offset = rolling.offset;
+      state = old.tail.state;
+    } else {
+      offset = end + 1;
+      state = line.state;
+    }
   }
 }
