@@ -83,6 +83,24 @@ test("search wraps over source text, not headers or notes, and handles navigatio
   assert.equal(diff.info.selected, 7);
 });
 
+test("extending a previous miss clears a later highlight without moving the selected row", async t => {
+  const ui = await screen(t), diff = ui.diffView(patch);
+  assert.equal(diff.find("new\0海岸"), false);
+  assert.equal(diff.find("new\0海", true), true);
+  diff.draw(ui);
+  ui.render();
+  const before = diff.info;
+  assert.throws(() => diff.find("new\0海岸\ud800"), /Unicode/);
+  diff.draw(ui);
+  assert.equal(ui.render().length, 0);
+  assert.equal(diff.find("new\0海岸線"), false);
+  diff.draw(ui);
+  assert.ok(ui.render().length);
+  assert.deepEqual(diff.info, before);
+  assert.equal(diff.find("KELVIN"), true);
+  assert.equal(diff.selectedRow.text, "Kelvin");
+});
+
 test("both painters use local clips and absolute hits, including split pairs and the Dusk overview", async t => {
   const ui = await screen(t), diff = ui.diffView(patch);
   const region = ui.region({ x: 2, width: 76 }).region({ x: 1, y: 1, width: 73 });

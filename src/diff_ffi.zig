@@ -17,6 +17,8 @@ const OwnedDiff = struct {
     patch: diff.Patch,
     view: diff.View,
     surface: @import("ffi.zig").SurfaceRef,
+    miss: [128]u8,
+    miss_len: u8,
 
     fn retire(self: *OwnedDiff) u32 {
         self.view.invalidatePointer();
@@ -32,6 +34,7 @@ const OwnedDiff = struct {
         self.patch = try diff.Patch.parse(backing, self.bytes, .{});
         self.view = .{ .patch = &self.patch };
         self.surface = .{};
+        self.miss_len = 0;
         return self;
     }
 };
@@ -129,7 +132,19 @@ export fn tidal_diff_find(handle: ?*OwnedDiff, raw: ?[*]const u8, len: u32, back
     if (backwards > 1) return failed;
     const query = if (len == 0) "" else (raw orelse return failed)[0..len];
     if (!std.unicode.utf8ValidateSlice(query)) return failed;
-    return @intFromBool(self.view.find(query, backwards == 1));
+    // This handle owns an immutable patch. A miss searched every source
+    // row, so extending that literal cannot match in either direction.
+    if (self.miss_len != 0 and std.mem.startsWith(u8, query, self.miss[0..self.miss_len])) {
+        self.view.clearMatch();
+        return 0;
+    }
+    if (self.view.find(query, backwards == 1)) return 1;
+    // The caller owns query. Keep only complete misses: a prefix may hit.
+    if (query.len != 0 and query.len <= self.miss.len) {
+        @memcpy(self.miss[0..query.len], query);
+        self.miss_len = @intCast(query.len);
+    }
+    return 0;
 }
 
 export fn tidal_diff_clear_match(handle: ?*OwnedDiff) void {
@@ -261,6 +276,46 @@ test "native diff search borrows the query and rejects invalid calls without cha
     try t.expectEqual(1, view.view.selectedRow().?);
     try t.expectEqual(1, tidal_diff_select_row(view, 6));
     try t.expectEqual(5, view.view.selectedRow().?);
+}
+
+test "an owned diff remembers a complete miss across shorter searches and direction changes" {
+    const handle = tidal_diff_create(patch_data, patch_data.len).?;
+    defer tidal_diff_destroy(handle);
+    var query = "日本車".*;
+    try t.expectEqual(0, tidal_diff_find(handle, &query, query.len, 0));
+    @memcpy(&query, "日本語");
+    try t.expectEqual(1, tidal_diff_find(handle, &query, query.len, 1));
+    try t.expectEqual(1, tidal_diff_find(handle, "日本", "日本".len, 0));
+    const hit = handle.view.match.?;
+    const selection = handle.view.selection;
+    try t.expectEqual(failed, tidal_diff_find(handle, "日本車\xff", "日本車".len + 1, 1));
+    try t.expectEqual(failed, tidal_diff_find(handle, "日本車", "日本車".len, 2));
+    try t.expectEqualDeep(hit, handle.view.match.?);
+    try t.expectEqual(0, tidal_diff_find(handle, "日本車両", "日本車両".len, 1));
+    try t.expect(handle.view.match == null);
+    try t.expectEqualDeep(selection, handle.view.selection);
+    try t.expectEqualStrings("日本車", handle.miss[0..handle.miss_len]);
+    try t.expectEqual(0, tidal_diff_find(handle, null, 0, 1));
+    try t.expectEqual(1, tidal_diff_find(handle, "ONE", 3, 0));
+    try t.expectEqual(0, tidal_diff_find(handle, "日本車", "日本車".len, 0));
+    try t.expect(handle.view.match == null);
+    try t.expectEqual(1, handle.view.selectedRow().?);
+}
+
+test "a long miss never rejects a matching prefix at the cache boundary" {
+    const prefix = "a" ** 125 ++ "海";
+    const data = "--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+" ++ prefix ++ "b\n";
+    const handle = tidal_diff_create(data, data.len).?;
+    defer tidal_diff_destroy(handle);
+    try t.expectEqual(handle.miss.len, prefix.len);
+    try t.expectEqual(0, tidal_diff_find(handle, prefix ++ "c", prefix.len + 1, 0));
+    try t.expectEqual(1, tidal_diff_find(handle, prefix, prefix.len, 0));
+    try t.expectEqual(1, tidal_diff_find(handle, prefix ++ "B", prefix.len + 1, 1));
+    const other = "a" ** 125 ++ "空";
+    try t.expectEqual(0, tidal_diff_find(handle, other, other.len, 0));
+    try t.expectEqual(0, tidal_diff_find(handle, other ++ "b", other.len + 1, 1));
+    try t.expectEqualStrings(other, handle.miss[0..handle.miss_len]);
+    try t.expectEqual(1, tidal_diff_find(handle, prefix, prefix.len, 0));
 }
 
 test "diff rows borrow complete UTF-8 fields and never change the selection" {
