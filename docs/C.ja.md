@@ -1,12 +1,14 @@
 # C11 で端末アプリを作る
 
-[English](C.md)
+[English](C.md) · [一覧とプレビュー](#一覧とプレビューを画面幅に合わせる) · [デザインシステム](DESIGN.ja.md#画面幅に合わせる)
 
 C コンパイラと対象環境に合う Tidal Kit SDK で[印刷キュー](../examples/queue.c)を試します。使うライブラリは `libtidal` だけです。任意で使えるヘッダー [tidal_app.h](../include/tidal_app.h) がイベントループ、端末の復元、リサイズを処理します。共有ライブラリにシンボルは追加しません。[tidal.h](../include/tidal.h) とライブラリは同じリリースのものを使います。古い ABI 1 のビルドにはフォーカス、ポーリング、画像、ピクセル単位のマウス入力に関する関数がない場合があります。
 
 ## 印刷キューを独立したアプリとして生成する
 
-Python 3.9 以降と C11 コンパイラを用意し、展開したフル SDK のルートから始めます。[環境確認](DOCTOR.ja.md)でホスト用のコマンドが表示されます。Linux と macOS では新しいディレクトリを指定して、端末なしで操作と表示を検査します。
+Python 3.9 以降と C11 コンパイラを用意し、展開した [v2.0.0 のフル SDK](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) のルートから始めます。配布版では同梱のツールをそのまま使えます。[環境確認](DOCTOR.ja.md)でホスト用のコマンドが表示されます。Linux と macOS では新しいディレクトリを指定して、端末なしで操作と表示を検査します。
+
+**開発版を使う場合**は、リポジトリのルートで Zig 0.14.1 を使い、先に `zig build native-static -Doptimize=ReleaseSafe` を実行します。以下の `doctor.py`、`new.py`（`--library` を含む）、`tests/c_starters.py` の各コマンドの末尾に `--prefix zig-out` を付けてください。`dist/` にある配布版のライブラリには開発版で追加された関数がありません。
 
 ```sh
 python3 tools/doctor.py c --template queue
@@ -37,7 +39,7 @@ cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o que
 
 入力用の関数は型付きのフィールドと、部品が読むリトルエンディアンの `words` を同時に設定します。フォーカスや貼り付けには `tidal_event_from_fields` を使います。[tidal.h](../include/tidal.h) の `tidal_parser_step` の説明にある 6 項目をホストのバイト順で渡してください。値が有効であることが前提です。端末のバイト列にはパーサーを使います。
 
-貼り付け中にリストが隠れる場合や、端末からフォーカスが外れる場合もテストします。`tidal_resize` は次の描画の前にフォーカス ID を消すことがあるため、キューはピッカーが貼り付け開始を受け取ったかどうかを記録します。リストが隠れると `cancel_paste` がフォーカス喪失と貼り付け終了をピッカーに直接伝え、元の検索語を保ちます。検索語を編集するか選択を移動すると、再び Enter で確定できます。リストが見えている間のサイズ変更では、そのまま貼り付けを続けられます。
+開発版では、貼り付け中にリストが隠れる場合や、端末からフォーカスが外れる場合もテストします。`tidal_resize` は次の描画の前にフォーカス ID を消すことがあるため、キューはピッカーが貼り付け開始を受け取ったかどうかを記録します。リストが隠れると `cancel_paste` がフォーカス喪失と貼り付け終了をピッカーに直接伝え、元の検索語を保ちます。検索語を編集するか選択を移動すると、再び Enter で確定できます。リストが見えている間のサイズ変更では、そのまま貼り付けを続けられます。
 
 次の手順で直接ビルドする場合は SDK のルートに戻ります。
 
@@ -145,7 +147,7 @@ Windows ではコンソールのシグナル設定を変更しません。どの
 
 入力は一度に複数届くことがあります。キューの例はダイアログを開閉した時点で `tidal_focus_invalidate` を呼び、`TIDAL_REDRAW` を返します。次の描画で領域を登録するまで `tidal_focus_event` は宛先を返さず入力を消費します。復元用のフォーカス ID は保持し、押下と貼り付けは取り消します。同じ位置で操作対象だけを入れ替える場合も使えます。OS に残っている入力は次の描画後にも届きます。取り消せない操作は、確定時に対象の ID と版が変わっていないことを確認してください。
 
-[ダイアログを重ねる場合](DIALOGS.ja.md)は、開いているダイアログの ID をすべて `tidal_focus_sync_path` に渡します。狭い画面で非表示になっても、閉じるまでは同じ ID を使います。[C のテスト](../tests/native_focus.c)で元の画面への復帰と、同じ深さの別画面への切り替えを確認しています。
+開発版で[ダイアログを重ねる場合](DIALOGS.ja.md)は、開いているダイアログの ID をすべて `tidal_focus_sync_path` に渡します。狭い画面で非表示になっても、閉じるまでは同じ ID を使います。[C のテスト](../tests/native_focus.c)で元の画面への復帰と、同じ深さの別画面への切り替えを確認しています。
 
 ### 保存ボタンと入力欄をつなぐ
 
@@ -182,6 +184,69 @@ static int over_handle(const tidal_event *e) {
 - `pixel_x`、`pixel_y`、`cell_w`、`cell_h` を使う前に `e->mouse.cell_w != 0` を調べます。0 始まりの絶対ピクセル座標とセルの寸法です。ピクセル報告がなければ 4 つとも 0 です。画面外でボタンを離すと、セル座標が範囲外でピクセル情報がない場合があります。
 - AUTO は正確なセル寸法が得られるローカルの Kitty で問い合わせます。座標の起点が分かっていれば `TIDAL_MOUSE_PIXELS_ZERO` または `TIDAL_MOUSE_PIXELS_ONE` を選択できます。ピクセル用のフラグは 1 つまでです。未対応の端末ではセル単位になり、Windows ではセル単位のホバーに対応します。これらのフラグは画像モードとは独立しています。
 - ランナーがピクセル情報をイベントにコピーします。`tidal_decode_event(words)` だけではセル座標しか得られません。自分でループを管理する場合は、マウスイベント直後、次のステップを要求する前に `tidal_app_mouse_pixels` を呼びます。成功時は上記の順でリトルエンディアンの 4 ワードが返ります。
+
+## 一覧とプレビューを画面幅に合わせる
+
+**開発版限定。** [デザインシステム](DESIGN.ja.md#画面幅に合わせる)の既定の分割を、端末を開かずに試します。v2.0.0 のキューでは `tidal_layout_split` を使います。次の例はリポジトリのルートに UTF-8 で `preview.c` として保存してください。
+
+`tidal_system` をゼロで初期化すると、一覧と詳細に Harbor の配色と標準の余白が適用されます。`match_start` と `match_end` には UTF-8 のバイト位置を指定し、終了位置は範囲に含めません。
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int preview(uint32_t width) {
+    const tidal_system design = {0};
+    const tidal_rect area = {0, 0, width, 1};
+    const char label[] = "archive/2026/weekly-print-report/東京/final.pdf";
+    const char hit[] = "東京";
+    const char *match = strstr(label, hit);
+    if (!match) return 0;
+    const uint32_t start = (uint32_t)(match - label);
+    const tidal_row row = {
+        .label = label, .label_len = sizeof label - 1,
+        .state = TIDAL_STATE_SELECTED | TIDAL_STATE_FOCUSED,
+        .match_start = start, .match_end = start + sizeof hit - 1
+    };
+    const tidal_heading title = {
+        .title = "Ready to print", .title_len = sizeof "Ready to print" - 1,
+        .inset = UINT32_MAX
+    };
+    tidal_workspace panes;
+    tidal_row_layout layout;
+    tidal_ctx *ui = tidal_create(area.w, area.h);
+    if (!ui) return 0;
+    int ok = tidal_workspace_split(&area, &design, NULL, &panes) &&
+             tidal_workspace_row(ui, &panes.list, &design, &row, &layout) &&
+             (!panes.has_detail || tidal_workspace_heading(ui, &panes.detail, &design, &title));
+    uint32_t n = ok ? tidal_snapshot(ui, NULL, 0) : 0;
+    uint8_t *text = n && n != TIDAL_RENDER_ERROR ? malloc(n) : NULL;
+    ok = text && tidal_snapshot(ui, text, n) == n &&
+         printf("%s | ", layout.clipped ? "clipped" : "full") >= 0 &&
+         fwrite(text, 1, n, stdout) == n && putchar('\n') != EOF;
+    free(text);
+    tidal_destroy(ui);
+    return ok;
+}
+
+int main(void) {
+    return preview(79) && preview(80) ? 0 : 1;
+}
+```
+
+Linux または macOS で Zig 0.14.1 と C11 コンパイラを使います。
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+cc -std=c11 -Wall -Wextra -Izig-out/include preview.c zig-out/lib/libtidal_static.a -o preview
+./preview
+```
+
+79 列ではパス全体が表示されます。80 列では右に「Ready to print」が現れ、一覧の先頭が省略されても検索語の「東京」が残ります。実際のアプリでは描画のたびに画面の矩形を分割し、`has_detail` が真のときだけ `detail` を使います。
+
+描画前に行の寸法を調べるには `tidal_workspace_row` の第 1 引数に `NULL` を渡します。[C の比較テスト](../tests/workspace_parity/main.c)では計測と描画の両方を試し、配色と一致部分を SVG で確認できます。
 
 ## Ctrl+C をアプリで処理する
 

@@ -1,12 +1,14 @@
 # Write a terminal app in C11
 
-[日本語](C.ja.md)
+[日本語](C.ja.md) · [List and preview](#fit-a-list-and-preview-to-the-screen) · [Design system](DESIGN.md#fit-the-available-columns)
 
 Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling, image or pixel mouse functions.
 
 ## Generate a standalone queue
 
-Start in the extracted full SDK root with Python 3.9+ and a C11 compiler. The [setup check](DOCTOR.md) prints commands for your host. On Linux or macOS, use a new directory and run the screen test before opening the app.
+Start in the extracted [v2.0.0 full SDK](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) root with Python 3.9+ and a C11 compiler. Use the tools bundled with that download. The [setup check](DOCTOR.md) prints commands for your host. On Linux or macOS, use a new directory and run the screen test before opening the app.
+
+**From a checkout**, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root. Append `--prefix zig-out` to each `doctor.py`, `new.py` (including `--library`) and `tests/c_starters.py` command below. The release libraries in `dist/` lack functions used by this checkout.
 
 ```sh
 python3 tools/doctor.py c --template queue
@@ -37,7 +39,7 @@ The [queue test](../examples/test_queue.c) includes `queue.c` with `TIDAL_NO_MAI
 
 These helpers set the typed fields and the little-endian `words` that controls read. For focus and paste, `tidal_event_from_fields` accepts the six fields documented beside `tidal_parser_step` in [tidal.h](../include/tidal.h) in host byte order. Supply valid values. Use the parser for raw terminal input.
 
-The queue test also interrupts a paste by hiding the list or losing terminal focus. The queue tracks whether the picker received paste-begin because `tidal_resize` can clear the current focus ID before the next draw. If the list disappears, `cancel_paste` sends focus-out and paste-end directly to the picker. The previous filter survives. Edit it or move the selection before pressing Enter again. A resize that keeps the list visible lets the paste finish normally.
+In this checkout, the queue test also interrupts a paste by hiding the list or losing terminal focus. The queue tracks whether the picker received paste-begin because `tidal_resize` can clear the current focus ID before the next draw. If the list disappears, `cancel_paste` sends focus-out and paste-end directly to the picker. The previous filter survives. Edit it or move the selection before pressing Enter again. A resize that keeps the list visible lets the paste finish normally.
 
 Return to the SDK root for the direct build below.
 
@@ -154,7 +156,7 @@ For multiple controls, follow the queue's layout and routing pattern.
 
 One read can contain several keys. When the queue opens or closes its dialog it calls `tidal_focus_invalidate` and returns `TIDAL_REDRAW`. Until the draw callback registers the new controls, `tidal_focus_event` consumes events without a target. The preferred focus ID survives. A held click or paste does not. Invalidate when replacing a control's record too, even if its position stays the same. The OS can still deliver buffered input after the next draw. For irreversible actions, verify the record ID and revision before committing.
 
-For [nested dialogs](DIALOGS.md), use `tidal_focus_sync_path` with the IDs of all open dialogs. Keep a dialog ID stable until it closes, even when the terminal is too small to show it. The [C tests](../tests/native_focus.c) exercise both return paths and replacement at the same depth.
+For [nested dialogs](DIALOGS.md) in this checkout, use `tidal_focus_sync_path` with the IDs of all open dialogs. Keep a dialog ID stable until it closes, even when the terminal is too small to show it. The [C tests](../tests/native_focus.c) exercise both return paths and replacement at the same depth.
 
 ### Connect Save to the editor
 
@@ -191,6 +193,69 @@ The helpers return the center of a reported pixel in cell units. On a cell-only 
 - Check `e->mouse.cell_w != 0` before using `pixel_x`, `pixel_y`, `cell_w` and `cell_h`. These fields give zero-based absolute pixel coordinates and cell dimensions in pixels. All four are zero without a pixel report. A release outside the grid can have out-of-bounds cell coordinates and no pixel data.
 - AUTO probes local Kitty sessions with an exact pixel grid. For a known zero-based or one-based terminal, choose `TIDAL_MOUSE_PIXELS_ZERO` or `TIDAL_MOUSE_PIXELS_ONE` instead. Select at most one pixel flag. Motion stays in cells when the terminal lacks support. Windows supports hover in cells. Pointer flags are independent of image mode.
 - The runner copies optional pixel data into the event. `tidal_decode_event(words)` alone has only cell coordinates. With a raw app loop call `tidal_app_mouse_pixels` immediately after a mouse event and before requesting another step. On success it returns four little-endian words in the order above.
+
+## Fit a list and preview to the screen
+
+**Checkout only.** Try the [design system’s default split](DESIGN.md#fit-the-available-columns) without opening a terminal. In v2.0.0, see the queue’s `tidal_layout_split` instead. Save this as UTF-8 in `preview.c` at the repository root.
+
+A zeroed `tidal_system` gives both panes the Harbor theme and regular spacing. Set `match_start` and `match_end` to UTF-8 byte offsets, with the end excluded.
+
+```c
+#include <tidal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int preview(uint32_t width) {
+    const tidal_system design = {0};
+    const tidal_rect area = {0, 0, width, 1};
+    const char label[] = "archive/2026/weekly-print-report/東京/final.pdf";
+    const char hit[] = "東京";
+    const char *match = strstr(label, hit);
+    if (!match) return 0;
+    const uint32_t start = (uint32_t)(match - label);
+    const tidal_row row = {
+        .label = label, .label_len = sizeof label - 1,
+        .state = TIDAL_STATE_SELECTED | TIDAL_STATE_FOCUSED,
+        .match_start = start, .match_end = start + sizeof hit - 1
+    };
+    const tidal_heading title = {
+        .title = "Ready to print", .title_len = sizeof "Ready to print" - 1,
+        .inset = UINT32_MAX
+    };
+    tidal_workspace panes;
+    tidal_row_layout layout;
+    tidal_ctx *ui = tidal_create(area.w, area.h);
+    if (!ui) return 0;
+    int ok = tidal_workspace_split(&area, &design, NULL, &panes) &&
+             tidal_workspace_row(ui, &panes.list, &design, &row, &layout) &&
+             (!panes.has_detail || tidal_workspace_heading(ui, &panes.detail, &design, &title));
+    uint32_t n = ok ? tidal_snapshot(ui, NULL, 0) : 0;
+    uint8_t *text = n && n != TIDAL_RENDER_ERROR ? malloc(n) : NULL;
+    ok = text && tidal_snapshot(ui, text, n) == n &&
+         printf("%s | ", layout.clipped ? "clipped" : "full") >= 0 &&
+         fwrite(text, 1, n, stdout) == n && putchar('\n') != EOF;
+    free(text);
+    tidal_destroy(ui);
+    return ok;
+}
+
+int main(void) {
+    return preview(79) && preview(80) ? 0 : 1;
+}
+```
+
+On Linux or macOS, use Zig 0.14.1 and a C11 compiler.
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+cc -std=c11 -Wall -Wextra -Izig-out/include preview.c zig-out/lib/libtidal_static.a -o preview
+./preview
+```
+
+At 79 columns the full path fits. At 80 the preview shows “Ready to print” on the right. The list drops the start of the path but keeps the match “東京” visible. In an app, split the screen rectangle on every draw and use `detail` only when `has_detail` is true.
+
+Pass `NULL` as the first argument to `tidal_workspace_row` to measure before drawing. The [C parity test](../tests/workspace_parity/main.c) exercises both paths and captures the colors and highlighted match in SVG.
 
 ## Let the app handle Ctrl+C
 
