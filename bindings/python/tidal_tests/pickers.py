@@ -9,11 +9,24 @@ from unittest.mock import patch
 
 import tidal
 from tidal import (
-    Action, App, Attr, Choice, DesignSystem, Focus, KeyEvent, MouseEvent, MultiPicker, PartPatch,
+    Action, App, Attr, Choice, DesignSystem, Focus, FocusEvent, KeyEvent, MouseEvent, MultiPicker, PartPatch,
     PasteEvent, PickConfirmation, Picker, Region, TestScreen, Theme, Tidal, pick, pick_many,
 )
 
 from .support import legacy_app_api
+
+
+def legacy_picker_api():
+    """Simulate a picker library from before the focused input flag."""
+    lib = tidal._library(None)
+
+    class Legacy:
+        def __getattr__(self, name):
+            if name == "tidal_picker_confirmation":
+                raise AttributeError(name)
+            return getattr(lib, name)
+
+    return patch("tidal._library", return_value=Legacy())
 
 
 class TestPick(unittest.TestCase):
@@ -39,9 +52,37 @@ class TestPick(unittest.TestCase):
                 self.assertTrue(screen.done)
 
         for prompt, expected in ((pick, 1), (pick_many, (1,))):
-            with self.subTest(prompt=prompt), legacy_app_api() as bind, patch.object(App, "run", side_effect=run):
-                self.assertEqual(prompt(["one", "two"]), expected)
+            with self.subTest(prompt=prompt), legacy_picker_api(), legacy_app_api() as bind:
+                with patch.object(App, "run", side_effect=run):
+                    self.assertEqual(prompt(["one", "two"]), expected)
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0, 0)
+
+    def test_standalone_prompt_retires_a_paste_across_focus_records(self):
+        # Drive the real decoder with the flags that App sent to native open.
+        # Windows can send a separate focus record even inside a VT packet.
+        def run(draw, update):
+            flags = bind.return_value.tidal_app_open_ex.call_args.args[2]
+            with TestScreen(32, 5, draw, update, focused_input=bool(flags & 0x80)) as screen:
+                if background:
+                    screen.send(FocusEvent(False))
+                    screen.feed(b"\x1b[200~ber")
+                    tail = b"ry"
+                else:
+                    screen.feed(b"\x1b[200")
+                    screen.send(FocusEvent(False))
+                    tail = b"~berry"
+                screen.send(FocusEvent(True))
+                screen.feed(tail + b"\x1b[201~\r\n")
+                self.assertFalse(screen.done)
+                self.assertIn("apple", screen.snapshot())
+                screen.feed(b"\x1b[B\r")
+                self.assertTrue(screen.done)
+
+        for prompt, expected in ((pick, 1), (pick_many, (1,))):
+            for background in (True, False):
+                with self.subTest(prompt=prompt, background=background), legacy_app_api() as bind:
+                    with patch.object(App, "run", side_effect=run):
+                        self.assertEqual(prompt(["apple", "berry"]), expected)
 
     def test_standalone_prompt_hides_caret_on_blur_and_restores_query(self):
         def run(draw, update):
@@ -69,7 +110,7 @@ class TestPick(unittest.TestCase):
         # A Win32 focus record can occur within a bracketed paste. Older
         # libraries still supply the tail. The guarded App never receives it.
         for prompt, expected in ((pick, 1), (pick_many, (1,)), (None, 1)):
-            with self.subTest(prompt=prompt), legacy_app_api() as bind:
+            with self.subTest(prompt=prompt), legacy_picker_api(), legacy_app_api() as bind:
                 start = [(4,), (5, 0, ord("b")), (3, 0, 0), (3, 0, 1)]
                 tail = [(5, 0, ord("e")), (6,)] if prompt else []
                 actions = [(1, 1), (1, 6), (1, 1)]  # Enter, Down, Enter
@@ -419,15 +460,7 @@ class TestMultiPicker(unittest.TestCase):
                 self.assertIs(p.handle(KeyEvent("enter")), Choice.REJECTED)
 
     def test_confirmation_is_optional_on_older_libraries(self):
-        lib = tidal._library(None)
-
-        class Legacy:
-            def __getattr__(self, name):
-                if name == "tidal_picker_confirmation":
-                    raise AttributeError(name)
-                return getattr(lib, name)
-
-        with patch("tidal._library", return_value=Legacy()), Tidal(36, 5) as ui:
+        with legacy_picker_api(), Tidal(36, 5) as ui:
             for kind in (Picker, MultiPicker):
                 with self.subTest(kind=kind), kind(["Tokyo"]) as p:
                     p.draw(ui)

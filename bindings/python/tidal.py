@@ -6657,8 +6657,13 @@ def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Op
     def draw(ui: Tidal) -> None:
         picker.draw(ui, focused=foreground._focused)
 
+    # Only the native reader can retire a split paste opener and adjacent
+    # Enter on a Win32 focus record. ABI 1 gained picker_confirmation just
+    # after the focus flag. Keep the Python filter for earlier libraries.
+    native_guard = hasattr(picker._lib, "tidal_picker_confirmation")
     with App(mouse=inline_rows == 0, controlling_tty=controlling_tty, inline_rows=inline_rows,
-             mode=mode, max_paste_bytes=_QUERY_BYTES + 2, handle_signals=handle_signals, library=library) as app:
+             mode=mode, max_paste_bytes=_QUERY_BYTES + 2, focused_input=native_guard,
+             handle_signals=handle_signals, library=library) as app:
         app.run(draw, update)
     if app.termination_signal is not None:
         raise SystemExit(128 + app.termination_signal)
