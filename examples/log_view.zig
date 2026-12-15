@@ -275,10 +275,11 @@ pub fn fitSearch(self: *View, width: usize) void {
     if (!self.reveal_match and self.text_width == width) return;
     if (self.hits == null and self.scroll == 0) return;
     const i = self.list.selected() orelse return;
-    const line = self.document.?.lines.line(i).?;
+    const doc = self.document.?;
+    const line = doc.lines.line(i).?;
     const match = if (self.hits) |*hits| hits.range(i, line) else null;
     const hit = match orelse {
-        if (self.scroll != 0) self.scroll = ui.ansi.widthAtMost(line, 4, self.scroll + width) -| width;
+        if (self.scroll != 0) self.scroll = doc.widthAtMost(i, line, self.scroll + width) -| width;
         return;
     };
     self.reveal_match = false;
@@ -286,7 +287,7 @@ pub fn fitSearch(self: *View, width: usize) void {
     // new width. Leave the start visible whenever the match fits there.
     const margin = @min(8, (width -| (hit.end - hit.start)) / 2);
     const offset = if (hit.end <= width) 0 else hit.start -| margin;
-    self.scroll = if (offset == 0) 0 else ui.ansi.widthAtMost(line, 4, offset + width) -| width;
+    self.scroll = if (offset == 0) 0 else doc.widthAtMost(i, line, offset + width) -| width;
 }
 
 fn navigated(self: *View) void {
@@ -480,9 +481,10 @@ fn route(self: *View, ev: Event) Action {
                 switch (k.code) {
                     .left => self.scroll -|= 8,
                     .right => {
-                        const line = doc.lines.line(self.list.selected() orelse return .ignore).?;
+                        const row = self.list.selected() orelse return .ignore;
+                        const line = doc.lines.line(row).?;
                         const w = @max(1, self.text_width);
-                        self.scroll = ui.ansi.widthAtMost(line, 4, self.scroll + w + 8) -| w;
+                        self.scroll = doc.widthAtMost(row, line, self.scroll + w + 8) -| w;
                     },
                     .char => switch (k.cp) {
                         '0' => self.scroll = 0,

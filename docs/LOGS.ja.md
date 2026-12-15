@@ -97,7 +97,23 @@ test "find a word across a style change and highlight it in a narrow pane" {
     try std.testing.expectEqual(mark.bg, c.get(4, 0).style.bg);
     try std.testing.expectEqual('…', c.get(7, 0).cp);
 }
+
+test "reuse an index to read the end of a long line" {
+    const a = std.testing.allocator;
+    const text = "\x1b[33m" ++ "東京\t" ** 4096 ++ "done";
+    var line = try ui.ansi.IndexedLine.init(a, text, 4);
+    defer line.deinit(a);
+
+    var grid = try ui.Grid.init(a, 4, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    _ = line.draw(c, .{ .scroll = line.columns -| c.w, .colors = .foreground });
+    try std.testing.expectEqual('d', c.get(0, 0).cp);
+    try std.testing.expectEqual('e', c.get(3, 0).cp);
+}
 ```
+
+同じ長い行を何度も横に移動するときは、最初に `IndexedLine` を作ります。`deinit` までは元のバイト列を変更せずに保持してください。4 KiB あたり最大1か所の位置と SGR の状態を記録します。基本スタイル、色の扱い、強調範囲は描画ごとに変更できます。タブ幅を変えると先頭から描画し、`columns` は作成時のタブ幅での列数を保ちます。Logs では8 KiB 以上の行だけをワーカーで準備します。`zig build bench-data -Doptimize=ReleaseSafe` で準備時間と横移動時の描画時間を別々に測定し、先頭から描いた結果と比較できます。
 
 `ui.ansi.widthAtMost(line, 4, limit)` は指定した幅で計測を打ち切ります。`ui.ansi.Query` は最大512バイトのUTF-8を受け取り、照合に必要な情報を保持します。[Unicodeの単純なケースフォールディング](TEXT-SEARCH.md) を使います。不正な文字は描画と同じ規則で処理します。閉じられなかった制御文字列は行末まで、128バイトを超える SGR パラメーターはその指定全体を読み飛ばします。
 

@@ -1,5 +1,6 @@
 //! Read-only display of a single ANSI-styled log line. No allocation, terminal
-//! access or state carried between calls. Only SGR can affect the cell style.
+//! access or state carried between calls for drawLine. IndexedLine optionally
+//! caches long, immutable input. Only SGR can affect the cell style.
 //! Unsupported attributes and SGR payloads over 128 bytes are ignored.
 //! LF ends the line. CR and other controls (except tab) are discarded. An
 //! unterminated control string consumes the rest of the line. Invalid UTF-8
@@ -31,8 +32,12 @@ pub const Options = struct {
 /// untouched. A glyph spanning multiple styles uses the first scalar's style.
 pub fn drawLine(c: core.Canvas, bytes: []const u8, options: Options) usize {
     if (c.w == 0 or c.h == 0) return 0;
+    return drawFrom(c, .{ .rest = bytes, .style = options.style }, options, 0);
+}
+
+fn drawFrom(c: core.Canvas, start: Reader, options: Options, column: usize) usize {
     const edge = options.scroll +| c.w;
-    const painted = walk(c, bytes, options, edge +| @intFromBool(options.ellipsis));
+    const painted = walk(c, start, options, column, edge +| @intFromBool(options.ellipsis));
     if (painted > c.w) c.put(c.w - 1, 0, '…', options.style);
     return @min(painted, c.w);
 }
@@ -67,7 +72,7 @@ pub fn width(bytes: []const u8, tab_stop: u8) usize {
 /// Return the lesser of width and limit. Stop at the requested cell so
 /// panning one step does not need to measure an entire long record.
 pub fn widthAtMost(bytes: []const u8, tab_stop: u8, limit: usize) usize {
-    return walk(null, bytes, .{ .tab_stop = tab_stop, .colors = .plain }, limit);
+    return walk(null, .{ .rest = bytes, .style = .{} }, .{ .tab_stop = tab_stop, .colors = .plain }, 0, limit);
 }
 
 /// Compile once for the entire log. Owns the folded pattern. Query.init
@@ -137,9 +142,95 @@ pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
     return null;
 }
 
-fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options, stop: usize) usize {
-    var reader = Reader{ .rest = bytes, .style = options.style };
-    var col: usize = 0;
+/// A sparse index for repeatedly panning across an immutable ANSI line.
+/// Keep the original bytes alive and unchanged until deinit. Building the
+/// index scans the line once. Drawing and reading columns allocate nothing.
+pub const IndexedLine = struct {
+    // Only parsed SGR colors can replace this marker. They are 24-bit RGB.
+    const inherit = 0x1000000;
+    const initial = core.Style{ .fg = inherit, .bg = inherit };
+    const spacing = 4096;
+    const Point = struct {
+        byte: usize,
+        column: usize,
+        sgr: core.Style,
+
+        fn style(point: Point, options: Options) core.Style {
+            var s = options.style;
+            if (options.colors == .plain) return s;
+            if (point.sgr.fg != inherit) s.fg = point.sgr.fg;
+            if (point.sgr.bg != inherit and options.colors == .all) s.bg = point.sgr.bg;
+            // An SGR attribute either sets a flag or restores the base.
+            var flags = point.sgr.attrs;
+            if (options.colors == .foreground) flags.reverse = false;
+            s.attrs = @bitCast(@as(u8, @bitCast(s.attrs)) | @as(u8, @bitCast(flags)));
+            return s;
+        }
+    };
+
+    bytes: []const u8,
+    columns: usize,
+    tab_stop: u8,
+    points: []const Point,
+    used: usize,
+
+    /// Stops at the first LF, just like drawLine. Reserve at most one
+    /// checkpoint per 4 KiB. Each one starts at a complete display run.
+    pub fn init(allocator: std.mem.Allocator, bytes: []const u8, tab_stop: u8) !IndexedLine {
+        const text = bytes[0 .. std.mem.indexOfScalar(u8, bytes, '\n') orelse bytes.len];
+        const points = try allocator.alloc(Point, text.len / spacing);
+        var used: usize = 0;
+        var reader = Reader{ .rest = text, .style = initial };
+        var buf: [uni.max_glyph_bytes]u8 = undefined;
+        var col: usize = 0;
+        var last: usize = 0;
+        while (reader.next(&buf, .{ .style = initial, .tab_stop = tab_stop }, col, spacing)) |run| {
+            col +|= run.size;
+            const byte = text.len - reader.rest.len;
+            if (byte - last >= spacing) {
+                points[used] = .{ .byte = byte, .column = col, .sgr = reader.style };
+                last = byte;
+                used += 1;
+            }
+        }
+        return .{
+            .bytes = text,
+            .columns = col,
+            .tab_stop = tab_stop,
+            .points = points,
+            .used = used,
+        };
+    }
+
+    pub fn deinit(self: *IndexedLine, allocator: std.mem.Allocator) void {
+        allocator.free(self.points);
+        self.* = undefined;
+    }
+
+    fn seek(self: *const IndexedLine, column: usize) Point {
+        var lo: usize = 0;
+        var hi = self.used;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (self.points[mid].column <= column) lo = mid + 1 else hi = mid;
+        }
+        return if (lo == 0) .{ .byte = 0, .column = 0, .sgr = initial } else self.points[lo - 1];
+    }
+
+    /// Style, colors and highlights can change freely. With a different
+    /// tab stop the original column offsets no longer apply, so drawLine
+    /// scans from the start instead.
+    pub fn draw(self: *const IndexedLine, c: core.Canvas, options: Options) usize {
+        if (options.tab_stop != self.tab_stop) return drawLine(c, self.bytes, options);
+        if (c.w == 0 or c.h == 0 or options.scroll >= self.columns) return 0;
+        const p = self.seek(options.scroll);
+        return drawFrom(c, .{ .rest = self.bytes[p.byte..], .style = p.style(options) }, options, p.column);
+    }
+};
+
+fn walk(canvas: ?core.Canvas, start: Reader, options: Options, first: usize, stop: usize) usize {
+    var reader = start;
+    var col = first;
     var buf: [uni.max_glyph_bytes]u8 = undefined;
     while (col < stop) {
         const run = reader.next(&buf, options, col, stop - col) orelse break;
@@ -536,6 +627,81 @@ test "clipped clusters, tab alignment and styles inside glyphs" {
     try t.expectEqual(0, drawLine(c, "a", .{ .scroll = std.math.maxInt(usize) }));
     try t.expectEqual(0, drawLine(c.view(.{}), src, .{}));
     try t.expectEqual(0, drawLine(c, "", .{}));
+}
+
+fn expectIndexed(index: *const IndexedLine, options: Options, w: usize) !void {
+    var actual = try core.Grid.init(t.allocator, w + 2, 1);
+    defer actual.deinit();
+    var expected = try core.Grid.init(t.allocator, w + 2, 1);
+    defer expected.deinit();
+    for ([_]core.Canvas{ actual.canvas(), expected.canvas() }) |c| c.fill(c.bounds(), '_', .{});
+    const rect = core.Rect{ .x = 1, .w = w, .h = 1 };
+    const count = drawLine(expected.canvas().view(rect), index.bytes, options);
+    try t.expectEqual(count, index.draw(actual.canvas().view(rect), options));
+    for (expected.cells, actual.cells) |a, b| try t.expect(a.eql(b));
+}
+
+test "indexed ANSI pans preserve style, tab, highlights, wide clipping and a new base" {
+    const sgr = "\x1b[1;2;3;4;7;9;38;2;255;255;255;48;2;0;0;0m";
+    const resets = "\x1b[22;27;29;39;49m";
+    const start = "a" ** (IndexedLine.spacing - sgr.len - 1);
+    const raw = sgr ++ start ++ "e\x1b[23m\u{301}👩🏾‍\x1b[24m💻\tＡ\xff" ++
+        "東京" ** 700 ++ resets ++ ("☕\t語" ** 920) ++ "\x1b[m🌍\nnext";
+    var index = try IndexedLine.init(t.allocator, raw, 4);
+    defer index.deinit(t.allocator);
+    try t.expect(index.used >= 3);
+    try t.expectEqual(width(raw, 4), index.columns);
+    const base = core.Style{ .fg = 0x1256fa, .bg = 0x219121, .attrs = .{ .bold = true, .italic = true } };
+    for (index.points[0..index.used]) |point| {
+        try t.expectEqual(point.byte, index.seek(point.column).byte);
+        for (point.column - 2..point.column + 3) |x| {
+            for (std.meta.tags(@FieldType(Options, "colors"))) |colors| {
+                try expectIndexed(&index, .{
+                    .scroll = x,
+                    .style = base,
+                    .colors = colors,
+                    .highlight = .{ .start = x + 3, .end = x + 5, .style = .{ .bg = 0xa88976 } },
+                    .ellipsis = x % 2 == 0,
+                }, 12);
+            }
+        }
+    }
+    for ([_]usize{ 0, index.columns - 3, index.columns, index.columns + 1, std.math.maxInt(usize) }) |x|
+        try expectIndexed(&index, .{ .scroll = x, .style = base, .ellipsis = true }, 5);
+    try expectIndexed(&index, .{ .scroll = index.columns, .tab_stop = 8 }, 9);
+}
+
+test "indexed ANSI handles controls, short storage, empty and arbitrary input" {
+    var empty = std.heap.FixedBufferAllocator.init(&.{});
+    const hidden = "hi\x1b]payload" ++ "m" ** 18000;
+    try t.expectError(error.OutOfMemory, IndexedLine.init(empty.allocator(), hidden, 4));
+    for ([_][]const u8{ "", "abc", "\x1b[1m\n" ++ hidden }) |short| {
+        var index = try IndexedLine.init(empty.allocator(), short, 4);
+        defer index.deinit(empty.allocator());
+        try t.expectEqual(width(short, 4), index.columns);
+        try expectIndexed(&index, .{}, 4);
+    }
+    var prng = std.Random.DefaultPrng.init(0x782719);
+    const r = prng.random();
+    var buf: [12000]u8 = undefined;
+    for (0..40) |i| {
+        r.bytes(&buf);
+        std.mem.replaceScalar(u8, &buf, '\n', '\t');
+        const raw = switch (i) {
+            0 => hidden,
+            1 => "\x1bP" ++ "a" ** 8647 ++ "\x1b\\🔎\tXYZ",
+            else => @as([]const u8, &buf),
+        };
+        const tab: u8 = @intCast(i % 9);
+        var index = try IndexedLine.init(t.allocator, raw, tab);
+        defer index.deinit(t.allocator);
+        try t.expectEqual(width(raw, tab), index.columns);
+        for (0..3) |_| try expectIndexed(&index, .{
+            .scroll = r.uintLessThan(usize, index.columns + 2),
+            .tab_stop = tab,
+            .ellipsis = r.boolean(),
+        }, r.uintLessThan(usize, 37));
+    }
 }
 
 test "huge inputs and excessive SGR" {

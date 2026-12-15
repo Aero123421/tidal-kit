@@ -97,7 +97,23 @@ test "find a word across a style change and highlight it in a narrow pane" {
     try std.testing.expectEqual(mark.bg, c.get(4, 0).style.bg);
     try std.testing.expectEqual('…', c.get(7, 0).cp);
 }
+
+test "reuse an index to read the end of a long line" {
+    const a = std.testing.allocator;
+    const text = "\x1b[33m" ++ "東京\t" ** 4096 ++ "done";
+    var line = try ui.ansi.IndexedLine.init(a, text, 4);
+    defer line.deinit(a);
+
+    var grid = try ui.Grid.init(a, 4, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    _ = line.draw(c, .{ .scroll = line.columns -| c.w, .colors = .foreground });
+    try std.testing.expectEqual('d', c.get(0, 0).cp);
+    try std.testing.expectEqual('e', c.get(3, 0).cp);
+}
 ```
+
+To pan over the same long line repeatedly, build an `IndexedLine` once. Keep the bytes alive and unchanged until `deinit`. It records at most one position and SGR state per 4 KiB. You can change the base style, color policy or highlight on each draw. If you change the tab stop, drawing starts at the beginning and `columns` still describes the original tab stop. Logs prepares these indexes on its worker for lines of 8 KiB or more. Run `zig build bench-data -Doptimize=ReleaseSafe` to compare construction time and repeated pans against a direct draw.
 
 `ui.ansi.widthAtMost(line, 4, limit)` stops measuring at the requested width. `ui.ansi.Query` owns up to 512 UTF-8 bytes of search input after compilation. It uses [simple case folding](TEXT-SEARCH.md). A malformed sequence follows the renderer’s replacement policy. Unterminated control strings consume the rest of the line. SGR payloads longer than 128 bytes are ignored.
 

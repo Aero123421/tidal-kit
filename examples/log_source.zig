@@ -101,7 +101,14 @@ pub const Report = struct {
 };
 
 pub const Document = struct {
+    const threshold = 8 * 1024;
+    const Long = struct { row: usize, line: ui.ansi.IndexedLine };
+
     lines: ui.data.LineIndex,
+    // The worker prepares only long rows. Their indexes share the
+    // document lifetime, even if a search is still reading a former file.
+    pool: std.heap.ArenaAllocator,
+    long: []const Long,
     errors: ui.data.Marks,
     warnings: ui.data.Marks,
     owned: bool,
@@ -127,22 +134,55 @@ pub const Document = struct {
         errdefer errors.deinit();
         var warnings = try ui.data.Marks.init(a, lines.len);
         errdefer warnings.deinit();
+        var pool = std.heap.ArenaAllocator.init(a);
+        errdefer pool.deinit();
+        var long = std.ArrayListUnmanaged(Long){};
         var it = lines.iterator(0);
         var i: usize = 0;
         while (it.next()) |line| : (i += 1) {
             const hit = Matches.classify(line);
             if (hit.failed) try errors.set(i);
             if (hit.warning) try warnings.set(i);
+            if (line.len >= threshold) try long.append(pool.allocator(), .{
+                .row = i,
+                .line = try ui.ansi.IndexedLine.init(pool.allocator(), line, 4),
+            });
         }
-        return .{ .lines = lines, .errors = errors, .warnings = warnings, .owned = owned };
+        return .{
+            .lines = lines,
+            .errors = errors,
+            .warnings = warnings,
+            .owned = owned,
+            .pool = pool,
+            .long = long.items,
+        };
     }
 
     pub fn deinit(self: *Document) void {
+        self.pool.deinit();
         self.errors.deinit();
         self.warnings.deinit();
         if (self.owned) self.lines.allocator.free(self.lines.bytes);
         self.lines.deinit();
         self.* = undefined;
+    }
+
+    pub fn indexed(self: *const Document, row: usize, raw: Text) ?*const ui.ansi.IndexedLine {
+        if (raw.len < threshold) return null;
+        var lo: usize = 0;
+        var hi = self.long.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const entry = &self.long[mid];
+            if (entry.row == row) return &entry.line;
+            if (entry.row < row) lo = mid + 1 else hi = mid;
+        }
+        return null;
+    }
+
+    pub fn widthAtMost(self: *const Document, row: usize, raw: Text, limit_columns: usize) usize {
+        if (self.indexed(row, raw)) |line| return @min(limit_columns, line.columns);
+        return ui.ansi.widthAtMost(raw, 4, limit_columns);
     }
 
     pub fn report(self: *const Document) Report {

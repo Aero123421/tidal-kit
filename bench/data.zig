@@ -101,6 +101,7 @@ pub fn main() !void {
     try measureEditor(a);
     try measureReflow(a);
     try measureProse(a);
+    try measureLog(a);
 }
 
 // The caret is at the right edge. Unchanged frames still draw all visible
@@ -245,5 +246,41 @@ fn measureProse(a: std.mem.Allocator) !void {
     try std.io.getStdOut().writer().print(
         "prose   {d} bytes mixed Japanese and ASCII  median of {d}  {d} ns/reflow 80/81 columns  {d} ns/append and draw 80x24\n",
         .{ bytes.len, times.len, reflow, times[times.len / 2] },
+    );
+}
+
+// Pair the same horizontal pans, including a foreground color inherited
+// from the start of the row. Report index construction separately.
+fn measureLog(a: std.mem.Allocator) !void {
+    const text = "\x1b[33m" ++ "東京,data," ** 65536;
+    var direct = try ui.Grid.init(a, 80, 1);
+    defer direct.deinit();
+    var cached = try ui.Grid.init(a, 80, 1);
+    defer cached.deinit();
+    var timer = try std.time.Timer.start();
+    var line = try ui.ansi.IndexedLine.init(a, text, 4);
+    defer line.deinit(a);
+    const build_ns = timer.read();
+    const trials = 17;
+    var scan_ns: [trials]u64 = undefined;
+    var index_ns: [trials]u64 = undefined;
+    for (0..trials) |i| {
+        const offset = line.columns - 80 - ((i * 7919) % (line.columns / 2));
+        const options = ui.ansi.Options{ .scroll = offset, .colors = .foreground };
+        timer.reset();
+        _ = ui.ansi.drawLine(direct.canvas(), text, options);
+        scan_ns[i] = timer.read();
+        timer.reset();
+        _ = line.draw(cached.canvas(), options);
+        index_ns[i] = timer.read();
+        for (direct.cells, cached.cells) |before, after| {
+            if (!before.eql(after)) return error.PanMismatch;
+        }
+    }
+    std.mem.sort(u64, &scan_ns, {}, std.sort.asc(u64));
+    std.mem.sort(u64, &index_ns, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "log     {d} bytes  {d} ns/index  median of {d} pans  {d} ns/direct  {d} ns/indexed\n",
+        .{ text.len, build_ns, trials, scan_ns[trials / 2], index_ns[trials / 2] },
     );
 }

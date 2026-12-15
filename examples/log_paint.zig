@@ -155,13 +155,17 @@ const Rows = struct {
         highlight.attrs.underline = !selected;
         if (x != 0 and v.scroll != 0) c.put(x - 1, 0, '‹', style(dim, bg, false));
         const content = c.view(.{ .x = x, .w = textWidth(c.w, self.digits), .h = 1 });
-        _ = ui.ansi.drawLine(content, line, .{
+        const options = ui.ansi.Options{
             .ellipsis = content.w >= 5 and (hit == null or hit.?.end != v.scroll + content.w),
             .highlight = if (hit) |h| .{ .start = h.start, .end = h.end, .style = highlight } else null,
             .style = s,
             .scroll = v.scroll,
             .colors = if (!v.ansi or selected or failed or warning or v.mono) .plain else .foreground,
-        });
+        };
+        _ = if (doc.indexed(i, line)) |index|
+            index.draw(content, options)
+        else
+            ui.ansi.drawLine(content, line, options);
     }
 };
 

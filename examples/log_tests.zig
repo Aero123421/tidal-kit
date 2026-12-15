@@ -231,6 +231,47 @@ test "first search frame shows the current pan and widening restores line contex
     try screen.expectText(narrow);
 }
 
+test "search and pan can address the end of an indexed row beside ordinary lines" {
+    const wide = "\x1b[1;33m" ++ "京都\t" ** 3200;
+    const input = "top\n" ++ wide ++ "match\x1b[0m found\nshort\n" ++ wide ++ "last\n";
+    var storage = Model.Storage{};
+    var view = try Model.init(&storage, data.Source.demo, null);
+    defer view.deinit();
+    const doc = try t.allocator.create(data.Document);
+    doc.* = data.Document.init(t.allocator, input, false) catch |err| {
+        t.allocator.destroy(doc);
+        return err;
+    };
+    view.receive(.{ .index = 0, .generation = view.generation, .report = doc.report(), .document = doc });
+    try t.expectEqual(2, doc.long.len);
+    try t.expect(doc.indexed(2, "short") == null);
+    try t.expectEqual(5, doc.widthAtMost(2, "short", 3000));
+    view.ansi = true;
+    var screen = try ui.testing.init(t.allocator, &view, 96, 13, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06match\r");
+    _ = screen.step(0);
+    try t.expect(view.scroll > 25000);
+    try screen.expectContains("match found");
+    try screen.expectContains("last");
+    const last = view.scroll;
+    _ = screen.press(.left);
+    _ = screen.step(0);
+    try t.expectEqual(last - 8, view.scroll);
+    _ = screen.press(.right);
+    _ = screen.press(.right);
+    _ = screen.step(0);
+    try t.expectEqual(last, view.scroll);
+    try screen.resize(32, 7);
+    _ = screen.step(0);
+    try screen.expectContains("match found");
+    _ = screen.press(.down);
+    _ = screen.step(0);
+    try t.expectEqual(0, view.scroll);
+    try screen.expectContains("short");
+}
+
 test "a match beyond a narrow viewport remains visible after widening" {
     var storage = Model.Storage{};
     var view = try sample(&storage);
