@@ -113,28 +113,53 @@ const Viewport = struct {
     follow: bool = true,
     drag_at: ?struct { x: usize, y: usize } = null,
 };
-// A small direct-mapped cache of glyph boundaries near the visible columns.
+// A small two-way cache of glyph boundaries near the visible columns.
 // Offsets are relative to each line, so inserting bytes in another line
-// can move its storage without invalidating the prefix. A collision just
-// restarts a scan. Size is independent of the document and drawing cannot
-// fail for lack of memory. Even a 32 MiB line of tabs fits in u32 columns.
+// can move its storage without invalidating the prefix. Drawing needs no
+// allocation. Even a 32 MiB line of tabs fits in u32 columns.
 const LineHints = struct {
     const count = 64;
     const Slot = struct { row: u32, skip: u32, column: u32 };
-    const empty = Slot{ .row = 0, .skip = 0, .column = 0 };
+    const empty = Slot{ .row = std.math.maxInt(u32), .skip = 0, .column = 0 };
     rows: [count]Slot = @splat(empty),
     tab: u8 = 0,
 
-    fn remember(self: *LineHints, row: usize, skip: usize, column: usize, tab: u8) void {
+    fn find(self: *const LineHints, row: usize) ?usize {
+        const a = row % count;
+        const b = a ^ (count / 2);
+        if (self.rows[a].row == row) return a;
+        if (self.rows[b].row == row) return b;
+        return null;
+    }
+
+    fn cost(slot: Slot, v: *const Viewport, cursor_row: usize) usize {
+        if (slot.row < v.top or slot.row >= v.top + v.h or slot.column > v.left) return 0;
+        return if (slot.row == cursor_row) std.math.maxInt(usize) else slot.skip;
+    }
+
+    fn remember(self: *LineHints, row: usize, skip: usize, column: usize, tab: u8, v: *const Viewport, cursor_row: usize) void {
         if (self.tab != tab) self.* = .{ .tab = tab };
-        self.rows[row % count] = .{ .row = @intCast(row), .skip = @intCast(skip), .column = @intCast(column) };
+        const hint = Slot{ .row = @intCast(row), .skip = @intCast(skip), .column = @intCast(column) };
+        const index = self.find(row) orelse blk: {
+            // Any 64 consecutive rows still fit. In taller views keep the
+            // caret and the most expensive visible prefixes. Equal-cost
+            // rows must not evict each other on every pass.
+            const a = row % count;
+            const b = a ^ (count / 2);
+            const ca = cost(self.rows[a], v, cursor_row);
+            const cb = cost(self.rows[b], v, cursor_row);
+            if (cost(hint, v, cursor_row) <= @min(ca, cb)) return;
+            break :blk if (ca <= cb) a else b;
+        };
+        self.rows[index] = hint;
     }
 
     fn invalidate(self: *LineHints, row: usize, at: usize, breaks_changed: bool) void {
         if (self.tab == 0) return;
-        const h = &self.rows[row % count];
         // A change just past a cached boundary can regroup nearby marks.
-        if (h.row == row and at <= h.skip + uni.max_glyph_bytes) h.* = empty;
+        if (self.find(row)) |i| {
+            if (at <= self.rows[i].skip + uni.max_glyph_bytes) self.rows[i] = empty;
+        }
         if (breaks_changed) {
             for (&self.rows) |*later| {
                 if (later.row > row) later.* = empty;
@@ -360,9 +385,11 @@ pub const Editor = struct {
         const base = e.starts.items[row];
         var best = Scan{ .byte = base, .column = 0 };
         if (e.hints.tab == e.options.tab_width) {
-            const h = e.hints.rows[row % LineHints.count];
-            if (h.row == row and h.skip <= end - base and h.column <= col)
-                best = .{ .byte = base + h.skip, .column = h.column };
+            if (e.hints.find(row)) |i| {
+                const h = e.hints.rows[i];
+                if (h.skip <= end - base and h.column <= col)
+                    best = .{ .byte = base + h.skip, .column = h.column };
+            }
         }
         if (e.options.wrap != null and e.breaks.tab == e.options.tab_width) {
             if (e.breaks.prefix(base, end, col)) |p| {
@@ -804,7 +831,8 @@ pub const Editor = struct {
             v.left = std.math.clamp(start, min_left, v.left);
         }
     }
-    fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View, segment: ?soft.Row, tokens: *PaintTokens) void {
+    fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, cursor_row: usize, view: View, segment: ?soft.Row, tokens: *PaintTokens) void {
+        const active = row == cursor_row;
         const theme = view.theme;
         const syntax = theme.syntax;
         const bg = if (active) theme.active else syntax.bg;
@@ -850,7 +878,7 @@ pub const Editor = struct {
             const s = step(data[offset..], col, e.options.tab_width);
             const next = col + s.width;
             if (col != 0 and col <= anchor and next > anchor)
-                e.hints.remember(row, offset, col, e.options.tab_width);
+                e.hints.remember(row, offset, col, e.options.tab_width, &e.viewport, cursor_row);
             if (next > left) {
                 var style = tokens.style(e, view, row, offset);
                 style.bg = bg;
@@ -872,7 +900,7 @@ pub const Editor = struct {
         }
         // A shorter row can be entirely offscreen to the left.
         if (col != 0 and col <= anchor and offset == data.len)
-            e.hints.remember(row, offset, col, e.options.tab_width);
+            e.hints.remember(row, offset, col, e.options.tab_width, &e.viewport, cursor_row);
         if (col >= left and col < end and (segment == null or !segment.?.soft())) {
             const at = base + offset;
             const x = gutter + col - left;
@@ -897,7 +925,7 @@ pub const Editor = struct {
             var part = flow.rowAt(e.viewport.top);
             for (0..c.h) |y| {
                 const row = e.rowAt(part.start);
-                e.renderRow(c, y, row, row == current_row, view, part, &tokens);
+                e.renderRow(c, y, row, current_row, view, part, &tokens);
                 if (y + 1 == c.h) break;
                 part = flow.next(part) orelse break;
             }
@@ -905,7 +933,7 @@ pub const Editor = struct {
         }
         for (0..@min(c.h, e.lineCount() - e.viewport.top)) |y| {
             const row = e.viewport.top + y;
-            e.renderRow(c, y, row, row == current_row, view, null, &tokens);
+            e.renderRow(c, y, row, current_row, view, null, &tokens);
         }
     }
 };
@@ -1383,6 +1411,60 @@ test "multiple long lines retain independent scan starts across edits and collis
             try compare(&e, &a, &b);
         }
     }
+}
+
+test "equal-cost prefixes keep hitting when there are more visible rows than hints" {
+    const n = LineHints.count;
+    var hints = LineHints{};
+    var v = Viewport{ .h = 2 * n, .left = 500 };
+    const caret = v.h - 1;
+    for (0..v.h) |row| hints.remember(row, 400, 400, 4, &v, caret);
+    try expect(hints.find(caret) != null);
+    var hits: usize = 0;
+    for (0..v.h) |row| {
+        hits += @intFromBool(hints.find(row) != null);
+        hints.remember(row, 400, 400, 4, &v, caret);
+    }
+    try testing.expectEqual(n, hits);
+
+    // A smaller viewport can reclaim every offscreen slot in one pass.
+    v.top = n / 2;
+    v.h = n;
+    for (v.top..v.top + v.h) |row| hints.remember(row, 200, 200, 4, &v, v.top);
+    for (v.top..v.top + v.h) |row| try expect(hints.find(row) != null);
+}
+
+test "tall viewport retains two expensive colliding prefixes through redraw and editing" {
+    const last = LineHints.count;
+    const long = "海\te\u{301}🇵🇹" ** 128;
+    const text = long ++ "\n" ++ "short\n" ** (last - 1) ++ long;
+    var e = try Editor.init(testing.allocator, text, .{});
+    defer e.deinit();
+    var grid = try core.Grid.init(testing.allocator, 32, last + 1);
+    defer grid.deinit();
+    const view = View{ .numbers = false };
+    e.moveTo(.{ .row = last, .column = 500 }, false);
+    for (0..3) |_| {
+        e.draw(grid.canvas(), view);
+        for ([_]usize{ 0, last }) |row| {
+            const start = e.scanStart(row, e.lineEnd(row), e.viewport.left);
+            try expect(start.column > 300);
+        }
+        _ = try e.key(.{ .code = .left });
+    }
+
+    // The last row's hint may be in the alternate slot. An edit near
+    // its start must retire it without evicting the first row's prefix.
+    const left = e.viewport.left;
+    e.moveTo(.{ .row = last, .column = 0 }, false);
+    try e.insert("a\t");
+    try expect(e.scanStart(last, e.lineEnd(last), left).column == 0);
+    try expect(e.scanStart(0, e.lineEnd(0), left).column > 300);
+    try expect(e.undo());
+    e.moveTo(.{ .row = last, .column = 500 }, false);
+    e.draw(grid.canvas(), view);
+    try expect(e.redo());
+    try expect(e.scanStart(last, e.lineEnd(last), left).column == 0);
 }
 
 test "long literal searches retain the unbounded editor contract in both directions" {
