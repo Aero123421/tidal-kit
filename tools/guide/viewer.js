@@ -167,16 +167,21 @@ function containerTable(table){
   table.replaceWith(box);box.append(table);
   if(table.querySelector("img")){
     const rows=Array.from(table.rows);
-    if(rows.length===3&&rows.every(row=>row.cells.length===2)&&
+    const columns=rows[0]?.cells.length;
+    if((rows.length===2||rows.length===3)&&columns>1&&rows.every(row=>row.cells.length===columns)&&
+       Array.from(rows[0].cells).every(cell=>cell.localName==="th")&&
        Array.from(rows[1].cells).every(cell=>cell.querySelector("img"))){
       box.classList.add("pictureTable");
       const stack=node('div',null,'stack');
-      for(let i=0;i<2;i++){
+      for(let i=0;i<columns;i++){
         const figure=node("figure");
         const caption=node("figcaption");
         caption.innerHTML=rows[0].cells[i].innerHTML;
-        const comment=node("p");comment.innerHTML=rows[2].cells[i].innerHTML;
-        figure.append(caption,rows[1].cells[i].querySelector("img").cloneNode(),comment);
+        figure.append(caption,...Array.from(rows[1].cells[i].childNodes,n=>n.cloneNode(true)));
+        if(rows[2]){
+          const comment=node("p");comment.innerHTML=rows[2].cells[i].innerHTML;
+          figure.append(comment);
+        }
         stack.append(figure);
       }
       box.append(stack);

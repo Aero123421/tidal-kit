@@ -70,6 +70,28 @@ def visit(page, path):
     }""", path)
 
 
+def picture_tables(page, width):
+    for name, count in [('PREFERENCES', 3), ('SHEET', 2)]:
+        for suffix in ['', '.ja']:
+            path = f'docs/{name}{suffix}.md'
+            visit(page, path)
+            result = page.evaluate("""async () => {
+              const box = article.querySelector('.pictureTable');
+              const visible = e => e.getClientRects().length > 0;
+              const images = Array.from(box.querySelectorAll('img')).filter(visible);
+              // Articles load screenshots lazily, including tables below the fold.
+              for (const img of images) {
+                img.scrollIntoView({block:'center'});
+                await img.decode();
+              }
+              const labels = Array.from(box.querySelectorAll('th, figcaption')).filter(visible);
+              return [images.length, labels.length, box.scrollWidth <= box.clientWidth,
+                labels.every(el => el.textContent.trim() && el.scrollWidth <= el.clientWidth),
+                images.every(img => img.naturalWidth && img.clientWidth && img.clientWidth <= box.clientWidth)];
+            }""")
+            assert result == [count, count, True, True, True], (path, width, result)
+
+
 def run(page, file):
     page.set_default_timeout(15000)
     if os.environ.get('TIDAL_IN_MEMORY') == '1':
@@ -97,6 +119,7 @@ def run(page, file):
         result = page.evaluate(PAGES, width in (320, 1440))
         print(width, result)
         assert not result['problems'], result['problems']
+        picture_tables(page, width)
         visit(page, 'gallery')
         states = page.evaluate(GALLERY)
         print('Gallery', states)

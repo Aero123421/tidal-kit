@@ -100,6 +100,7 @@ details{border-top:1px solid var(--line);padding:14px 0}
 summary{cursor:pointer;font-weight:600;color:var(--brand)}
 article>.figure{margin:22px 0;overflow:auto}
 article>.figure.actual img{max-width:none;cursor:zoom-out}
+.pictureTable{container-type:inline-size}
 .pictureTable .stack{display:none}
 .fileText pre{max-height:none;padding-bottom:28px}
 .fileText .copy{position:sticky;float:right;top:calc(var(--bar) + 10px);margin:11px}
@@ -157,6 +158,8 @@ mark{color:var(--ink);background:var(--spot)}
   #save{padding:7px}
   #save svg{width:19px;height:19px}
   #sections{min-width:48px}
+}
+@container (max-width:710px){
   .pictureTable table{display:none}
   .pictureTable .stack{display:block}
   .pictureTable figure{padding:0;margin:0 0 24px}
