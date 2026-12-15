@@ -267,3 +267,65 @@ test("a press handler can detach its own binding before DOM capture starts", asy
   assert.equal(cancelled, 1);
   assert.equal(canvas.emit("pointerup"), false);
 });
+
+test("hover redraws only transitions, leaves unhandled moves alone and preserves capture on leave", async t => {
+  const { canvas, screen, ui, detach } = await setup(t);
+  detach();
+  const focus = new Focus({ buttonHover: true });
+  let redraws = 0, commits = 0;
+  const tree = stack({},
+    button("A", { id: "a", width: 4 }),
+    button("B", { id: "b", width: 4, x: 4, activateOn: "release", onActivate() { commits++; } }));
+  const draw = () => {
+    redraws++;
+    ui.draw(tree, { focus });
+    screen.present(ui, { rows: 2 });
+  };
+  draw();
+  t.after(bindCanvasPointer(canvas, screen, focus, draw, { hover: true }));
+  const move = x => canvas.emit("pointermove", x, { buttons: 0 });
+  assert.equal(move(35), false);
+  assert.equal(redraws, 1);
+  assert.equal(move(65), false);
+  assert.equal(redraws, 2);
+  assert.equal(move(85), false);
+  assert.equal(redraws, 2);
+  canvas.emit("pointerleave");
+  assert.equal(redraws, 3);
+  canvas.emit("pointerleave");
+  assert.equal(redraws, 3);
+  move(85);
+  move(105); // CSS padding outside the backing grid
+  assert.equal(redraws, 5);
+  move(85);
+  canvas.ownerDocument.defaultView.dispatchEvent(new Event("blur"));
+  assert.equal(redraws, 7);
+  assert.equal(canvas.emit("pointerdown", 85), true);
+  canvas.emit("pointerleave");
+  assert.equal(canvas.held, 5);
+  assert.equal(focus.pressedId, "b");
+  assert.equal(canvas.emit("pointerup", 85), true);
+  assert.equal(commits, 1);
+  assert.equal(focus.id, "b");
+  assert.equal(redraws, 9);
+});
+
+test("modal and disabled targets can block motion without repainting", async t => {
+  const { canvas, screen, ui, detach } = await setup(t);
+  detach();
+  const focus = new Focus({ buttonHover: true });
+  let redraws = 0;
+  const draw = () => {
+    redraws++;
+    ui.draw(modal({ id: "menu" }, stack({},
+      button("A", { id: "a", width: 2 }),
+      button("B", { id: "b", x: 2, width: 2 }),
+      button("C", { id: "c", x: 4, width: 2, disabled: true }))), { focus });
+    screen.present(ui, { rows: 2 });
+  };
+  draw();
+  t.after(bindCanvasPointer(canvas, screen, focus, draw, { hover: true }));
+  const move = x => canvas.emit("pointermove", x, { buttons: 0, clientY: 44 });
+  for (const x of [35, 45, 55, 65, 75, 85]) assert.equal(move(x), true);
+  assert.equal(redraws, 3);
+});

@@ -1,6 +1,6 @@
 // A dedicated textarea holds only the browser's current composition. The
 // editor owns committed text, selection and history. No DOM work at import.
-import { canvasWheels, clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
+import { canvasWheels, passiveMoves, clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
 
 const attached = new WeakMap();
 // A host can detach in beforeinput and immediately reuse the same element.
@@ -35,10 +35,11 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
   let pending = interrupted.delete(target) ? null : undefined;
   function send(event, start) {
     const tag = start === undefined ? undefined : tagInput(event, start);
-    if (!focus.dispatch(event)) return false;
+    const revision = focus.hoverRevision;
+    const handled = focus.dispatch(event);
     // onSubmit and onEdit can synchronously remove or replace this app.
-    if (attached.get(target) === handlers) redraw();
-    return tag?.committed;
+    if ((handled || revision !== focus.hoverRevision) && attached.get(target) === handlers) redraw();
+    return handled ? tag?.committed : false;
   }
   function paste(text, start) {
     if (!text) return;
@@ -244,17 +245,22 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     if (owner === focus[pointerOwner] && focus.cancelPointer() && paint &&
         attached.get(canvas) === handlers && frame()) redraw();
   }
+  function leave() {
+    if (hover && focus.clearHover() && attached.get(canvas) === handlers && frame()) redraw();
+  }
   function route(e, kind, button) {
     const token = frame();
     if (!token || e.defaultPrevented || canvas.getAttribute("aria-disabled") === "true" ||
         (held && (held.token !== token || held.owner !== focus[pointerOwner]))) {
       cancel();
+      leave();
       return;
     }
     const box = contentBox(canvas, host);
     if (!(box.width > 0 && box.height > 0) ||
         (held && (box.width !== held.width || box.height !== held.height))) {
       cancel();
+      leave();
       return;
     }
     let x = (e.clientX - box.left) * canvas.width / box.width;
@@ -266,6 +272,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     const point = renderer.point(x, y);
     if (!point) {
       if (kind === "release") cancel();
+      leave();
       return;
     }
     if (kind === "release") release();
@@ -275,6 +282,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     const wheel = e.type === "wheel";
     if (press) pressing = true;
     if (wheel) canvasWheels.add(event);
+    const revision = focus.hoverRevision;
     let handled;
     try {
       handled = focus.dispatch(event);
@@ -285,13 +293,15 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     // A wheel can disarm a release button even when the page scrolls.
     const disarmed = wheel && held && held.owner !== focus[pointerOwner];
     if (disarmed) release();
+    const changed = revision !== focus.hoverRevision;
     if (!handled) {
-      if (disarmed && attached.get(canvas) === handlers) redraw();
+      if ((disarmed || changed) && attached.get(canvas) === handlers) redraw();
       return;
     }
     e.preventDefault();
     e.stopPropagation();
     if (attached.get(canvas) !== handlers) return;
+    if (!changed && passiveMoves.has(event)) return;
     if (press && focus[pointerOwner]) {
       const id = e.pointerId;
       held = { id, owner: focus[pointerOwner], token, width: box.width, height: box.height };
@@ -307,7 +317,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
   function lost(e) {
     if (held && held.id === e.pointerId) cancel();
   }
-  const blur = () => cancel();
+  const blur = () => { cancel(); leave(); };
   const handlers = {
     pointerdown(e) {
       if (pressing || !e.isPrimary || e.button !== 0) return;
@@ -321,14 +331,17 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
         if (!(e.buttons & 1)) cancel();
         else route(e, "move", "left");
       } else if (hover && e.isPrimary && !e.buttons) route(e, "move", "none");
+      else if (e.isPrimary && e.buttons) leave();
     },
     pointerup(e) {
       if (!held || held.id !== e.pointerId) return;
       if (e.button !== 0) cancel();
       else route(e, "release", "left");
     },
-    pointercancel: lost, lostpointercapture: lost, blur,
-    contextlost() { cancel(false); },
+    pointerleave(e) { if (e.isPrimary) leave(); },
+    pointercancel(e) { lost(e); if (e.isPrimary) leave(); },
+    lostpointercapture: lost, blur,
+    contextlost() { cancel(false); if (hover) focus.clearHover(); },
     wheel(e) {
       if (!e.cancelable || e.ctrlKey || e.metaKey || (!e.deltaX && !e.deltaY)) return;
       const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
@@ -347,6 +360,7 @@ export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = fal
     for (const [type, handle] of Object.entries(handlers)) canvas.removeEventListener(type, handle);
     // A press handler can unmount after Focus takes capture but before
     // setPointerCapture. Cancel while the control is still available.
+    if (hover) focus.clearHover();
     if (pressing) focus.cancelPointer();
     else cancel(false);
   };

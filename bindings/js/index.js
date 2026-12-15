@@ -4,7 +4,7 @@ import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, 
   workspaceOptions, workspaceHeading, workspaceRow, workspaceStatus, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, createDecoder,
-  blurredFrames, retainCaretSpace, editorSystem, restyleField, lineEditors, canvasWheels,
+  blurredFrames, retainCaretSpace, editorSystem, restyleField, lineEditors, canvasWheels, passiveMoves,
   clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
@@ -3389,6 +3389,51 @@ let recordTargets;
 
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
+  #buttonHover;
+  #hover;
+  #hoverRevision = 0;
+
+  constructor({ buttonHover = false } = {}) {
+    if (typeof buttonHover !== "boolean") throw new TypeError("buttonHover must be a boolean");
+    this.#buttonHover = buttonHover;
+  }
+
+  get buttonHover() { return this.#buttonHover; }
+  get hoverRevision() { return this.#hoverRevision; }
+
+  clearHover() {
+    if (!this.#hover) return false;
+    this.#hover = undefined;
+    this.#hoverRevision++;
+    return true;
+  }
+
+  #hoverButton(rec, x, y) {
+    if (!rec || rec.node.kind !== "button" || rec === this.#active || rec.unreadable ||
+        !rec.label?.w || rec.node.options.disabled || !currentRow(rec) ||
+        rec.label.value !== rec.node.value || rec.label.id !== rec.node.options.id ||
+        !Number.isInteger(x) || !Number.isInteger(y)) return this.clearHover();
+    if (rec !== this.#hover?.target) {
+      this.#hoverRevision++;
+      this.#hover = { target: rec, x, y };
+    } else {
+      this.#hover.x = x;
+      this.#hover.y = y;
+    }
+  }
+
+  #remapHover() {
+    const { target: old, x, y } = this.#hover;
+    const next = this.#targets[this.#cell(x, y) - 1];
+    if (!next || next === this.#active || next.node.kind !== "button" || next.unreadable ||
+        !next.label?.w || old.label.id !== next.label.id || old.label.value !== next.label.value ||
+        !!old.release !== !!next.release || !!old.pointerFrame !== !!next.pointerFrame ||
+        !sameBounds(old, next) || old.rowPath !== next.rowPath ||
+        old.rowList?.view !== next.rowList?.view || !currentRow(next)) return this.clearHover();
+    this.#hover.target = next;
+    next.hovered = true;
+  }
+
   #windowFocused = true;
   #lastBlur = 0;
   #layout;
@@ -3476,6 +3521,7 @@ export class Focus {
 
   /** Detach the tree without painting over a borrowed surface. */
   reset() {
+    this.clearHover();
     this.#detachLists();
     this.#layout = undefined;
     this.#targets = [];
@@ -3583,6 +3629,7 @@ export class Focus {
   /** Suppress stale actions. Reactive hosts can supply a fresh tree to
    * validate a continuous edit while the previous layout is on screen. */
   invalidate(current) {
+    this.clearHover();
     const allow = !this.#pending || this.#pendingTree;
     this.#pending = !!(this.#dialog || this.#stride);
     // An explicit retirement ends the old input stream. Supplying a
@@ -3615,6 +3662,7 @@ export class Focus {
   #select(item) {
     if (!item || this.#stale()) return false;
     if (this.#active !== item) {
+      this.clearHover();
       this.#changed = inputSequence();
       this.#pendingTree = undefined;
       this.#active = item;
@@ -3676,6 +3724,7 @@ export class Focus {
     this.#windowFocused = focused;
     this.#changed = inputSequence();
     if (!focused) {
+      this.clearHover();
       this.#lastBlur = this.#changed;
       this.#cancelPointer();
     }
@@ -3685,6 +3734,8 @@ export class Focus {
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    const motion = this.#buttonHover && event.type === "mouse" && event.kind === "move" && event.button === "none";
+    if (this.#hover && !motion && event.type !== "focus") this.clearHover();
     const origin = inputStarts.get(event);
     if (event.type === "focus") this._windowFocus(event.focused);
     else if ((!this.#windowFocused || origin?.blurred) && (this.#stride || this.#dialog)) {
@@ -3703,6 +3754,7 @@ export class Focus {
     // A borrowed host may dispatch after resize or destruction, before a
     // new tree exists. Keep the preferred ID, never run old actions.
     if (this.#stale()) {
+      this.clearHover();
       if (event.type === "mouse" && event.kind === "press" && event.button === "left")
         this.#cancelled = true;
       this.#cancelPointer();
@@ -3801,8 +3853,16 @@ export class Focus {
     if (released) this.#capture = undefined;
     if (mouse && !owner) {
       const cell = this.#cell(event.x, event.y);
-      if (cell === -1) return !canvasWheel;
       current = this.#targets[cell - 1];
+      if (motion) {
+        this.#hoverButton(current, event.x, event.y);
+        // Modal and disabled targets can consume motion without invoking
+        // any handler. The browser need only redraw a changed caption.
+        if (!held && (cell === -1 || dialog || current?.unreadable) &&
+            (!current || (current.node.kind === "button" && !current.node.options.onEvent)))
+          passiveMoves.add(event);
+      }
+      if (cell === -1) return !canvasWheel;
     }
     if (current) {
       const o = current.node.options;
@@ -4085,6 +4145,11 @@ export class Focus {
     // replacement reused every ID, coordinate and visible pixel.
     if (!sameOwner || this.#retired) this.#replaced = this.#changed = inputSequence();
     this.#retired = false;
+    if (this.#hover) {
+      if (!sameOwner || previousLayout.revision !== frame.revision || !previousLayout.painted ||
+          !this.#windowFocused || blurredFrames.has(ui)) this.clearHover();
+      else this.#remapHover();
+    }
     // Preserve the keyboard owner and its dialog history while inactive.
     if (!this.#windowFocused || blurredFrames.has(ui)) {
       if (this.#active?.inputKey) this.#active.retainCaretSpace = true;
@@ -4221,6 +4286,7 @@ function paintLayout(ctx, node, options) {
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   ctx.records = focus && !trace ? [] : null;
+  if (ctx.records && focus.buttonHover) ctx.rowPath = "";
   if (recording) ctx.recording = recording;
   if (ctx.records) ctx.layout = layoutFrame(ui);
   const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
@@ -4291,10 +4357,10 @@ function panelSystem(ui, rec, focused) {
   return ui.designSystem({ theme, density: system.density, styles });
 }
 
-function systemButton(rec, focused) {
+function systemButton(rec, focused, hovered = false) {
   const { system, disabled, overrides } = rec;
   const pressed = !!rec.armed;
-  const base = system.style("button", { disabled, focused, pressed });
+  const base = system.style("button", { disabled, focused, pressed, hovered });
   if (!overrides) return base;
   // Match legacy button overrides while retaining the interaction cues.
   const active = focused || disabled || pressed;
@@ -4328,6 +4394,10 @@ function paint(ctx, rec, focused) {
       label = { fg, bg, attrs };
     }
     ui.fill(x, y, w, h, " ", label);
+    if (rec.hovered) {
+      label = rec.system ? systemButton(rec, false, true)
+        : { ...label, attrs: o.attrs ?? (flags(label.attrs) | Attr.underline) };
+    }
     const span = textSpan(ui, rec);
     ui.text(span.x, span.y, node.value, { ...label, maxWidth: span.w });
     return;
@@ -4457,6 +4527,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     rec.edge = theme.edge;
     if (o.system !== undefined) rec.fill = true;
   }
+  if (node.kind === "button" && ctx.rowPath) rec.rowPath = ctx.rowPath;
   if (node.kind === "modal") registerDialog(ctx, rec);
   if (ctx.recording) recordNode(ctx, node, depth, disabled, rec);
   const records = ctx.records ?? ctx.layers;
@@ -4560,8 +4631,13 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         }
       }
       if (ctx.recording) ctx.recording.byNode.get(rec).virtual = Object.freeze({ first, rows, count, selected });
-      for (let i = 0; i < rows; i++)
+      // Even an unrouted list can reuse a button ID at the same cell.
+      const path = ctx.rowPath;
+      for (let i = 0; i < rows; i++) {
+        if (path !== undefined) ctx.rowPath = path + "/" + (first + i);
         place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);
+      }
+      ctx.rowPath = path;
       break;
     }
     case "grid": {

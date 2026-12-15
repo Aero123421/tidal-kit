@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Focus, Tidal, column, modal, stack, view } from "tidal-kit";
+import { Focus, Tidal, button, column, modal, stack, view } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { bindTextInput } from "tidal-kit/browser-input";
 
@@ -460,4 +460,25 @@ test("synchronous remounts suppress a late IME echo without swallowing independe
     }
     detach();
   }
+});
+
+test("an unhandled key redraws once to clear a hovered caption", async t => {
+  const ui = await Tidal.create(12, 2), focus = new Focus({ buttonHover: true }), target = new Target();
+  const actions = column({}, button("A", { id: "a" }), button("B", { id: "b" }));
+  let draws = 0;
+  const paint = () => {
+    draws++;
+    ui.draw(actions, { focus });
+  };
+  const detach = bindTextInput(target, focus, paint);
+  t.after(() => { detach(); ui.destroy(); });
+  paint();
+  focus.dispatch({ type: "mouse", kind: "move", button: "none", x: 5, y: 1 });
+  paint();
+  assert.ok(ui.cellAt(5, 1).attrs);
+  target.key("Escape");
+  assert.equal(draws, 3);
+  assert.equal(ui.cellAt(5, 1).attrs, 0);
+  target.key("Escape");
+  assert.equal(draws, 3);
 });

@@ -352,3 +352,142 @@ test "view design system footer patch is scoped to the bar and preserves targets
     try std.testing.expect(c.get(bounds.x, bounds.y).style.bg == 0x142634);
     try std.testing.expect(c.get(0, 1).style.bg != 0x142634);
 }
+
+test "button hover is opt-in, caption only in mono, and leaves keyboard ownership alone" {
+    const t = std.testing;
+    const V = TestUI;
+    var r = try @import("renderer.zig").Renderer.init(t.allocator, 12, 6);
+    defer r.deinit();
+    r.setMode(.mono);
+    var v = V{};
+    var m = struct { done: bool = false }{};
+    const root = V.column(.{}, &.{
+        V.button(.cancel, "Back"),
+        V.button(.save, "保存").fixed(3).onRelease(),
+        V.checkbox(.done, "Mail"),
+        V.button(.other, "Off").disabled(true),
+    });
+    const c = r.canvas();
+    try v.tryDraw(&m, c, root, null);
+    var move = mouseEvent(1, 1, .none);
+    move.mouse.kind = .move;
+    try t.expect(v.handle(&m, move).action == .ignore);
+    v.button_hover = true;
+    const enter = v.handle(&m, move);
+    try t.expect(enter.action == .redraw and enter.hover_changed and enter.activated == null);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.focused() == .cancel and c.get(4, 0).style.attrs.reverse);
+    for (1..4) |y| {
+        for (0..12) |x| try t.expectEqual(y == 2 and x >= 4 and x < 8, c.get(x, y).style.attrs.underline);
+    }
+    var bytes: [2048]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&bytes);
+    _ = try r.present(stream.writer());
+    try t.expect(std.mem.indexOf(u8, stream.getWritten(), ";4m") != null);
+    move.mouse.x = 11;
+    move.mouse.y = 3;
+    try t.expect(v.handle(&m, move).action == .ignore);
+    move.mouse.y = 4;
+    try t.expect(v.handle(&m, move).action == .redraw);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(!m.done and !c.get(4, 2).style.attrs.underline);
+    for (0..12) |x| try t.expectEqual(x >= 4 and x < 8, c.get(x, 4).style.attrs.underline);
+    move.mouse.y = 5;
+    try t.expect(v.handle(&m, move).action == .redraw);
+    try t.expect(v.handle(&m, move).action == .ignore);
+    move.mouse.y = 0;
+    try t.expect(v.handle(&m, move).action == .ignore);
+    move.mouse.y = 2;
+    _ = v.handle(&m, move);
+    const unowned = v.handle(&m, keyEvent(.f12));
+    try t.expect(unowned.hover_changed and unowned.action == .ignore);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(!c.get(4, 2).style.attrs.underline);
+    _ = v.handle(&m, move);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .cancel);
+    _ = v.handle(&m, mouseEvent(1, 2, .left));
+    move.mouse.button = .left;
+    move.mouse.y = 4;
+    _ = v.handle(&m, move);
+    try t.expect(v.captured() == .save and v.pointer_hover == null);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(!c.get(4, 4).style.attrs.underline and !m.done);
+}
+
+test "button hover respects style patches, replacement, disabled controls and dialog lifetime" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 28, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var system = System{};
+    var v = V{ .button_hover = true, .system = &system };
+    var m = struct {}{};
+    const root = V.column(.{}, &.{ V.button(.cancel, "Back"), V.button(.save, "Save") });
+    try v.tryDraw(&m, c, root, null);
+    var move = mouseEvent(12, 1, .none);
+    move.mouse.kind = .move;
+    for (0..8) |change| {
+        _ = v.handle(&m, move);
+        try v.tryDraw(&m, c, root, null);
+        try t.expect(c.get(12, 1).style.attrs.underline);
+        switch (change) {
+            0 => {
+                system.styles.button.remove.underline = true;
+                try v.tryDraw(&m, c, root, null);
+                try t.expect(!c.get(12, 1).style.attrs.underline);
+                system.styles.button.remove.underline = false;
+                v.button_hover = false;
+                try v.tryDraw(&m, c, root, null);
+                v.button_hover = true;
+            },
+            1, 2 => try v.tryDraw(&m, c, V.column(.{}, &.{
+                V.button(.cancel, "Back"),
+                V.button(.save, if (change == 1) "Send" else "Save").disabled(change == 2),
+            }), null),
+            3 => try v.tryDraw(&m, c, root, .{ .body = V.button(.other, "Close") }),
+            4 => {
+                _ = v.handle(&m, .{ .focus = false });
+                _ = v.handle(&m, .{ .focus = true });
+            },
+            5 => {
+                _ = v.handle(&m, .paste_begin);
+                _ = v.handle(&m, .paste_end);
+            },
+            6 => try v.tryDraw(&m, c.view(.{ .w = 24, .h = 6 }), root, null),
+            7 => _ = v.invalidate(),
+            else => unreachable,
+        }
+        try v.tryDraw(&m, c, root, null);
+        try t.expect(!c.get(12, 1).style.attrs.underline);
+    }
+}
+
+test "button hover does not follow a scrolled form to a new row" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 12, 3);
+    defer grid.deinit();
+    var v = V{ .button_hover = true };
+    var m = struct {}{};
+    var scroll = @import("view.zig").Scroll{};
+    const root = V.column(.{}, &.{
+        V.button(.cancel, "Back"),
+        V.scrollColumn(&scroll, .{}, &.{
+            V.button(.save, "Save"),
+            V.button(.other, "More"),
+            V.button(.menu, "Menu"),
+        }),
+    });
+    const c = grid.canvas();
+    try v.tryDraw(&m, c, root, null);
+    var move = mouseEvent(4, 2, .none);
+    move.mouse.kind = .move;
+    _ = v.handle(&m, move);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(c.get(4, 2).style.attrs.underline);
+    scroll.first = 1;
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.hit(4, 2) == .menu and v.hit(4, 1) == .other);
+    try t.expect(!c.get(4, 1).style.attrs.underline and !c.get(4, 2).style.attrs.underline);
+}

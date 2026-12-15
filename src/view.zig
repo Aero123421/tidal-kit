@@ -148,6 +148,9 @@ pub fn UI(comptime Id: type) type {
         /// Its theme supersedes theme above. Gap and padding remain explicit
         /// so changing styles never moves a control or its pointer target.
         system: ?*const System = null,
+        /// Underline the caption of an unfocused button or checkbox on
+        /// pointer motion. Enable terminal.hover separately to receive it.
+        button_hover: bool = false,
         /// Opt in to frame metadata. Borrow a stable sink until detached.
         inspector: ?*inspection.Sink = null,
 
@@ -166,7 +169,7 @@ pub fn UI(comptime Id: type) type {
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
         // Only remember a successful hit. Coordinates are bounded by Grid.max_axis.
-        hint_hover: ?struct { id: Id, x: u16, y: u16 } = null,
+        pointer_hover: ?Hover = null,
         window_focused: bool = true,
         sliding: ?Id = null,
         dialog_frame: ?core.Rect = null,
@@ -175,12 +178,39 @@ pub fn UI(comptime Id: type) type {
         drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
 
+        const Hover = struct {
+            id: Id,
+            x: u16,
+            y: u16,
+            button: ?struct { kind: Kind, caption: u64, bounds: core.Rect, slot: Slot, release: bool, shortcut: ?u21 } = null,
+        };
+
+        fn hoverTarget(self: *const Self, id: Id, x: usize, y: usize) ?Hover {
+            const ctrl = self.controls[Index.indexOf(id)];
+            var target = Hover{ .id = id, .x = @intCast(x), .y = @intCast(y) };
+            if (ctrl.kind == .hint) return target;
+            if (!self.button_hover or (ctrl.kind != .button and ctrl.kind != .checkbox) or
+                !ctrl.caption_visible or self.focused() == id or self.captured_id != null) return null;
+            target.button = .{
+                .kind = ctrl.kind,
+                .caption = ctrl.label_hash,
+                .bounds = self.bounds(id) orelse return null,
+                .slot = ctrl.slot,
+                .release = ctrl.release,
+                .shortcut = ctrl.shortcut,
+            };
+            return target;
+        }
+
         fn appearance(self: *const Self) Appearance {
             return .{ .theme = if (self.system) |sys| sys.theme else self.theme, .system = self.system };
         }
 
         pub const Result = struct {
             action: Action = .ignore,
+            /// A key may clear hover and still belong to the host. After
+            /// handling unowned keys, redraw if this flag is set.
+            hover_changed: bool = false,
             target: ?Id = null,
             activated: ?Id = null,
             changed: ?Id = null,
@@ -768,7 +798,10 @@ pub fn UI(comptime Id: type) type {
 
         fn save(self: *Self, s: *const scene.Scene) void {
             self.len = s.len;
-            if (self.focus_id != s.focused_id or self.depth != s.depth) self.input_epoch +%= 1;
+            if (self.focus_id != s.focused_id or self.depth != s.depth) {
+                self.input_epoch +%= 1;
+                if (self.pointer_hover != null and self.pointer_hover.?.button != null) self.pointer_hover = null;
+            }
             self.depth = s.depth;
             self.focus_id = s.focused_id;
             self.suspended_id = s.suspended_id;
@@ -798,7 +831,7 @@ pub fn UI(comptime Id: type) type {
             if (self.inspector) |sink| sink.reset(false);
             self.input_epoch +%= 1;
             self.len = 0;
-            self.hint_hover = null;
+            self.pointer_hover = null;
             self.dialog_frame = null;
             self.dismiss_outside = false;
             self.captured_id = null;
@@ -1016,9 +1049,9 @@ pub fn UI(comptime Id: type) type {
             self.save(&s);
             // Recheck the final layout after scrolling, clipping and dialogs.
             // A replacement under a stationary pointer needs its own motion.
-            if (self.hint_hover) |h| {
+            if (self.pointer_hover) |h| {
                 if (changed or !c.grid.window_focused or self.hit(h.x, h.y) != h.id or
-                    self.controls[Index.indexOf(h.id)].kind != .hint) self.hint_hover = null;
+                    !std.meta.eql(self.pointer_hover, self.hoverTarget(h.id, h.x, h.y))) self.pointer_hover = null;
             }
             _ = self.reconcileSlider(model, false);
             self.last_error = null;
@@ -1366,6 +1399,7 @@ pub fn UI(comptime Id: type) type {
                 const index = Index.indexOf(node.id.?);
                 if (pass.s.buttonCaption(index, node.content.button) == .hidden) {
                     self.controls[index].caption_visible = false;
+                    if (self.pointer_hover != null and self.pointer_hover.?.id == node.id) self.pointer_hover = null;
                     if (self.captured_id == index) {
                         self.captured_id = null;
                         self.press = .{};
@@ -1389,7 +1423,7 @@ pub fn UI(comptime Id: type) type {
                     for (spec.actions, 0..) |action, i| {
                         if (action.id == held) plan.options.pressed = i;
                     }
-                } else if (self.hint_hover) |h| {
+                } else if (self.pointer_hover) |h| {
                     for (spec.actions, 0..) |action, i| {
                         if (action.id == h.id) plan.options.hovered = i;
                     }
@@ -1572,6 +1606,15 @@ pub fn UI(comptime Id: type) type {
                     } else {
                         const state: widgets.ButtonState = if (inactive) .disabled else if (pressed_now) .pressed else if (active) .focused else .normal;
                         if (checked) |value| widgets.checkbox(c, label, value, state, t) else widgets.buttonState(c, label, state, t);
+                    }
+                    if (self.pointer_hover != null and self.pointer_hover.?.id == node.id) {
+                        // Keep the control surface and checkbox mark neutral.
+                        const mark = if (look.system) |sys| sys.style(.button, .{ .hovered = true }) else design.style(t, .control, .{ .hovered = true });
+                        const x = if (checked != null) widgets.checkboxLabelStart(label, c.w) else 0;
+                        const y = if (checked != null) 0 else (c.h - 1) / 2;
+                        const caption = c.view(.{ .x = x, .y = y, .w = c.w -| x, .h = 1 });
+                        if (widgets.actionCaption(label, caption.w)) |visible|
+                            widgets.label(caption, visible, if (checked != null) .left else .center, mark);
                     }
                 },
                 .text_area => {
@@ -1772,9 +1815,10 @@ pub fn UI(comptime Id: type) type {
         /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
             const focus_changed = ev == .focus and self.window_focused != ev.focus;
+            const hover_lost = ev == .focus and !ev.focus and self.pointer_hover != null;
             if (ev == .focus) {
                 self.window_focused = ev.focus;
-                if (!ev.focus) self.hint_hover = null;
+                if (!ev.focus) self.pointer_hover = null;
             } else if (!self.window_focused) {
                 // Finish rejecting a paste started before blur, but never
                 // give a new paste an owner until focus returns.
@@ -1800,8 +1844,12 @@ pub fn UI(comptime Id: type) type {
             }
             var s = self.router();
             defer self.saveRoute(&s, ev);
-            var result = Result{};
+            var result = Result{ .hover_changed = hover_lost };
             if (interrupted or focus_changed) result.action = .redraw;
+            if ((ev == .key or ev == .paste_begin) and self.pointer_hover != null and self.pointer_hover.?.button != null) {
+                self.pointer_hover = null;
+                result.hover_changed = true;
+            }
             if (ev == .focus and !ev.focus) result.rejected = self.interruptPaste(model);
             const held = self.press.pressed();
             if (self.press.hold != null and (ev == .key or ev == .paste_begin)) {
@@ -1872,11 +1920,16 @@ pub fn UI(comptime Id: type) type {
             const route = if (result.routed) |msg| msg.current else null;
             if (ev == .mouse) {
                 const m = ev.mouse;
-                const previous = if (self.hint_hover) |h| h.id else null;
-                const next = if (m.kind == .move and m.button == .none and
-                    route != null and self.controls[@intCast(route.?)].kind == .hint) result.target else null;
-                self.hint_hover = if (next) |id| .{ .id = id, .x = @intCast(m.x), .y = @intCast(m.y) } else null;
-                if (previous != next) result.action = .redraw;
+                const previous = if (self.pointer_hover) |h| h.id else null;
+                self.pointer_hover = if (m.kind == .move and m.button == .none and result.target != null)
+                    self.hoverTarget(result.target.?, m.x, m.y)
+                else
+                    null;
+                const next = if (self.pointer_hover) |h| h.id else null;
+                if (previous != next) {
+                    result.hover_changed = true;
+                    result.action = .redraw;
+                }
             }
             const release = if (route) |id| self.controls[@intCast(id)].release else false;
             if (release or self.press.hold != null) {

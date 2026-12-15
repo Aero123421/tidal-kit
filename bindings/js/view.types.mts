@@ -65,7 +65,13 @@ view(() => {}, { pointerOnly: true, focusable: false });
 view(() => {}, { focusable: true });
 
 declare const entry: HTMLTextAreaElement;
-const focus = new Focus();
+const focus = new Focus({ buttonHover: true });
+const hoverRevision: number = focus.hoverRevision;
+const cleared: boolean = focus.clearHover();
+// @ts-expect-error Hover is an explicit boolean opt-in.
+new Focus({ buttonHover: "yes" });
+// @ts-expect-error A host may observe revisions but cannot set them.
+focus.hoverRevision = 0;
 const detach = bindTextInput(entry, focus, () => {}, { clipboard: [new LineEditor(), ui.textArea()] });
 // @ts-expect-error A control id can refer to a different editor after redraw.
 bindTextInput(entry, focus, () => {}, { clipboard: ["id"] });

@@ -685,6 +685,13 @@ export declare function view(painter: ViewController, options: ControllerView): 
 export declare function view(painter: Painter, options: ControllerView): Tree;
 export declare function virtualList(options: Virtual, item: Item): Tree;
 export declare class Focus {
+  /** Opt in to caption hover. Request buttonless motion separately from the host. */
+  constructor(options?: { buttonHover?: boolean });
+  readonly buttonHover: boolean;
+  /** Changes on hover transitions, even if dispatch returns false. */
+  readonly hoverRevision: number;
+  /** Clear the cue without cancelling capture. Returns true if a redraw is needed. */
+  clearHover(): boolean;
   readonly id: string | undefined;
   readonly modalId: string | undefined;
   /** The current owner of a left-button drag, if any. */
