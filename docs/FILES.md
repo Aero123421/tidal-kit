@@ -1,4 +1,4 @@
-# Browse a directory and return one file
+# Browse directories and choose files
 
 [日本語](FILES.ja.md) · [Source](../examples/files.zig) · [Design system](DESIGN.md) · [Terminal I/O](TERMINAL.md)
 
@@ -36,6 +36,22 @@ Click a row to select it or click the preview to focus it. The wheel moves the s
 
 **If two names look alike**, press F2 even when the hint is hidden. The view starts near the filename. A newline appears as `\n`, a literal backslash as `\\` and a leading or trailing space as `\x20`. The filter matches these displayed names. If the name is clipped and fewer than four cells are available, Enter waits. Widen the window or press F2, then End, to bring the filename into view.
 
+## Select files across directories
+
+Run `zig build apps` from this checkout. In Bash, collect a source file and a test from different folders. The loop prints each absolute path with shell quoting so you can check the output, including newlines.
+
+```bash
+set -o pipefail
+zig-out/bin/files --multi --print0 . |
+  while IFS= read -r -d '' path; do printf '%q\n' "$path"; done
+```
+
+1. Open a folder with **Enter**. On a file, **Space** or a click on the checkbox toggles its mark. While typing a filter, **Enter** marks a file and **Space** inserts a space. Clear the filter with **Esc**. Marks survive navigation, filtering and reloads.
+2. Press **F3** or click **Review** to see paths in marking order. Select a row with **↑↓** or a click. The quoted path below the list scrolls with **←→**, **Home** and **End**. The review needs at least 30 × 5 cells.
+3. **Space** removes the highlighted mark. **Esc** goes back to browsing. **q** cancels the review and exits with empty stdout. **Enter** checks all marked entries, closes the terminal UI and writes one record per path. The default is one safe UTF-8 line per path. Use `--print0` with redirected output for the original bytes.
+
+If a path disappeared, became inaccessible or changed type, **Unavailable** identifies the first problem. Nothing is sent. Remove that mark or restore the entry and press **Enter** to retry. A [selection](../examples/files_marks.zig) holds up to 256 paths and 1 MiB of raw path bytes. Removing and marking a path again moves it to the end.
+
 ## Pass the choice to another command
 
 Run `zig build apps` once to install the examples under `zig-out/bin`. The UI uses the controlling terminal. Cancellation leaves stdout empty. In Bash on Linux or macOS, count bytes without passing a filename through shell parsing.
@@ -68,6 +84,7 @@ Use `files [options] [--] [DIRECTORY]`. The directory defaults to the current on
 | `--filter QUERY` | Start editing a single line of UTF-8, up to 256 bytes. Control characters and directional overrides are rejected |
 | `--theme NAME` | Choose `harbor` (default), `paper`, or a high-contrast preset, `dark` or `light` |
 | `--density NAME` | Set horizontal spacing to `compact`, `regular` (default) or `spacious` |
+| `--multi` | Mark several paths and review them with F3 before sending |
 | `--print0` | Write the original absolute path and a NUL to redirected stdout. The default separator is a newline |
 | `--inspect-layout WIDTH HEIGHT` | Open a [frozen layout](LAYOUT-INSPECTION.md) at the requested size. Esc returns to Files. F12 captures again. The same size limits as for snapshots apply |
 | `--snapshot WIDTH HEIGHT` | Print a plain frame without a terminal. Use 1–8192 per axis and at most 1,048,576 cells. Incompatible with `--print0` |

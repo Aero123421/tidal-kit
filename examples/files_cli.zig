@@ -16,6 +16,8 @@ pub const usage =
     \\  --density NAME          compact, regular (default) or spacious
     \\  --hidden                Include names starting with a dot
     \\  --filter QUERY          Start with a single-line UTF-8 filter (256 bytes max)
+    \\  --multi                 Space marks files, F3 reviews, Enter sends the list
+    \\                        In the filter, Enter marks and Space types a space
     \\  --print0                Write the original path and a NUL to redirected stdout
     \\  --snapshot WIDTH HEIGHT Print a plain view without opening a terminal
     \\  --inspect-layout W H    Freeze a W by H view. Tab details, Esc back, F12 again
@@ -32,6 +34,7 @@ pub const Options = struct {
     path: Text = ".",
     hidden: bool = false,
     filter: Text = "",
+    multi: bool = false,
     print0: bool = false,
     system: ui.design.System = .{},
     snapshot: ?Size = null,
@@ -78,6 +81,8 @@ pub fn parse(args: []const Text) !Options {
         if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) return .{ .help = true };
         if (eq(u8, arg, "--hidden")) {
             opts.hidden = true;
+        } else if (eq(u8, arg, "--multi")) {
+            opts.multi = true;
         } else if (eq(u8, arg, "--print0")) {
             opts.print0 = true;
         } else if ((eq(u8, arg, "--snapshot") or eq(u8, arg, "--inspect-layout")) and i + 2 < args.len) {

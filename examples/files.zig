@@ -1,5 +1,5 @@
 //! A file picker that keeps the terminal on its controlling device.
-//! The renderer never owns a path and stdout receives only the chosen record.
+//! The renderer never owns a path and stdout receives only confirmed records.
 const std = @import("std");
 const ui = @import("tidal");
 const cli = @import("files_cli.zig");
@@ -11,7 +11,7 @@ const Text = []const u8;
 const Action = ui.app.Action;
 const path = std.fs.path;
 
-pub const Command = enum { accept, parent, hidden, filter, back, tab, inspect, help, quit, refresh, freeze };
+pub const Command = enum { review, remove, send, accept, parent, hidden, filter, back, tab, inspect, help, quit, refresh, freeze };
 pub const Footer = ui.hints.Controller(Command);
 
 const Detail = struct {
@@ -43,13 +43,13 @@ fn inside(r: ui.Rect, m: ui.input.Mouse) bool {
 
 /// The inspected string belongs to this selection. Both offsets are UTF-8
 /// byte indices at grapheme boundaries.
-const Inspection = struct {
+pub const Inspection = struct {
     text: Text,
     cells: usize,
     basename: usize,
     start: usize,
 
-    fn init(a: std.mem.Allocator, dest: Text, entry: src.Entry) !Inspection {
+    pub fn init(a: std.mem.Allocator, dest: Text, entry: src.Entry) !Inspection {
         const parent = try src.label(a, dest[0 .. dest.len - entry.name.len]);
         defer a.free(parent);
         const text = try std.fmt.allocPrint(a, "\"{s}{s}\"", .{ parent, entry.display });
@@ -77,6 +77,8 @@ pub const Model = struct {
     dir: src.Directory,
     display: Text,
     system: ui.design.System,
+    multi: bool,
+    marks: @import("files_marks.zig").Marks = .{},
     print0: bool,
     hidden: bool,
     editing: bool,
@@ -104,7 +106,9 @@ pub const Model = struct {
     rejected: bool = false,
     hover: ?usize = null,
     pressed: ?usize = null,
+    check_press: ?usize = null,
     notice: ?enum {
+        mark_limit,
         check_filter,
         see_name,
         resize,
@@ -130,6 +134,7 @@ pub const Model = struct {
             .dir = dir,
             .display = try src.sanitize(a, dir.path),
             .system = opts.system,
+            .multi = opts.multi,
             .print0 = opts.print0,
             .hidden = opts.hidden,
             .editing = opts.filter.len > 0,
@@ -149,6 +154,7 @@ pub const Model = struct {
         self.detail.reset();
         self.dir.deinit();
         self.a.free(self.display);
+        self.marks.deinit(self.a);
         if (self.chosen) |p| self.a.free(p);
     }
 
@@ -265,6 +271,12 @@ pub const Model = struct {
             self.notice = if (self.inspection != null) .see_name else .resize;
             return .redraw;
         }
+        if (self.multi and e.kind != .directory) {
+            if (self.marks.find(self.dir.path, e.name)) |i| {
+                self.marks.remove(self.a, i);
+                return .redraw;
+            }
+        }
         const dest = try path.join(self.a, &.{ self.dir.path, e.name });
         errdefer self.a.free(dest);
         src.checkKind(dest, e.kind) catch |err| {
@@ -281,6 +293,10 @@ pub const Model = struct {
             self.notice = .raw;
             return .redraw;
         }
+        if (self.multi) {
+            try self.marks.add(self.a, dest, e);
+            return .redraw;
+        }
         self.chosen = dest;
         return .quit;
     }
@@ -291,6 +307,22 @@ pub const Model = struct {
         self.pressed = null;
         const current = if (self.selected()) |e| e.name else null;
         switch (cmd) {
+            .review => {
+                if (self.marks.count() == 0) return .redraw;
+                self.marks.reviewing = true;
+                self.marks.painted = false;
+                self.list = .{};
+                _ = self.marks.validate();
+            },
+            .remove => if (self.marks.painted) {
+                self.marks.remove(self.a, self.marks.selection.index);
+                self.list = .{};
+                if (!self.marks.reviewing) self.resuming = true;
+            },
+            .send => if (self.marks.painted and self.marks.validate()) {
+                self.marks.confirmed = true;
+                return .quit;
+            },
             .accept => return self.accept(),
             .parent => if (self.parent()) |up| {
                 try self.change(up, path.basename(self.dir.path), false);
@@ -316,7 +348,12 @@ pub const Model = struct {
                 self.help_options = .{};
                 self.pane = .{};
             },
-            .back => if (self.inspection != null) {
+            .back => if (self.marks.reviewing) {
+                self.marks.reviewing = false;
+                self.marks.painted = false;
+                self.resuming = true;
+                self.list = .{};
+            } else if (self.inspection != null) {
                 self.closePath();
             } else if (self.help) {
                 self.help = false;
@@ -343,6 +380,7 @@ pub const Model = struct {
         self.notice = null;
         return self.dispatch(cmd) catch |err| {
             self.notice = switch (err) {
+                error.MarkLimit => .mark_limit,
                 error.AccessDenied => .denied,
                 error.FileNotFound => .gone,
                 error.EntryChanged, error.NotDir => .changed,
@@ -374,6 +412,34 @@ pub const Model = struct {
         self.pressed = null;
         if (k.code == .escape) return self.command(.back);
         if (k.code == .enter and !k.activates()) return .redraw;
+        if (self.marks.reviewing) {
+            const marks = &self.marks;
+            const page: isize = @intCast(self.list.h);
+            switch (k.code) {
+                .enter => return self.command(.send),
+                .up => marks.selection.move(-1, marks.count()),
+                .down => marks.selection.move(1, marks.count()),
+                .page_up => marks.selection.move(-page, marks.count()),
+                .page_down => marks.selection.move(page, marks.count()),
+                .left, .right => marks.current().pan(k.code == .right, 8),
+                .home => marks.current().start = 0,
+                .end => marks.current().start = marks.current().text.len,
+                .f3 => return self.command(.back),
+                .char => if (!k.mods.alt and !k.mods.ctrl) switch (k.cp) {
+                    ' ' => return self.command(.remove),
+                    'q' => return .quit,
+                    else => {},
+                } else if (k.isCtrl('r')) return self.command(.review),
+                else => {},
+            }
+            return .redraw;
+        }
+        if (self.multi and !self.help and !k.mods.alt and !k.mods.ctrl) {
+            if (k.code == .f3) return self.command(.review);
+            if (k.code == .char and k.cp == ' ' and (!self.editing or self.reading or self.inspection != null)) {
+                if (self.selected()) |e| if (e.kind != .directory) return self.command(.accept);
+            }
+        }
         if (self.inspection) |*i| {
             const content = self.width -| (2 * self.system.inset(self.width) + 2);
             const step = @min(8, @max(1, content / 2));
@@ -447,6 +513,19 @@ pub const Model = struct {
     }
 
     fn mouse(self: *Model, m: ui.input.Mouse) Action {
+        if (self.marks.reviewing) {
+            if (m.kind != .press or !inside(self.list, m)) return .ignore;
+            const marks = &self.marks;
+            switch (m.button) {
+                .wheel_down, .wheel_up => marks.selection.move(if (m.button == .wheel_down) 3 else -3, marks.count()),
+                .left => {
+                    const i = marks.selection.first + m.y - self.list.y;
+                    if (i < marks.count()) marks.selection.index = i;
+                },
+                else => return .ignore,
+            }
+            return .redraw;
+        }
         if (self.inspection != null) return .ignore;
         if (self.help) return if (view.scrollHelp(self, .{ .mouse = m })) .redraw else .ignore;
         const in_list = inside(self.list, m);
@@ -454,9 +533,16 @@ pub const Model = struct {
         const target = if (in_list) self.selection.first + m.y - self.list.y else self.count;
         const old = self.hover;
         self.hover = if (target < self.count) target else null;
-        if (m.kind == .release) self.pressed = null;
+        const checkbox = self.multi and self.list.w >= 9 and in_list and m.x - self.list.x < 3;
+        if (m.kind == .release) {
+            const toggle = checkbox and self.check_press == target and self.pressed == target and self.selection.index == target;
+            self.pressed = null;
+            self.check_press = null;
+            if (toggle) return self.command(.accept);
+        }
         if (m.kind == .move and self.hover == old) return .ignore;
         if (m.kind != .press) return .redraw;
+        self.check_press = null;
         switch (m.button) {
             .wheel_down, .wheel_up => {
                 const delta: isize = if (m.button == .wheel_down) 3 else -3;
@@ -466,6 +552,7 @@ pub const Model = struct {
                 self.move(@as(isize, @intCast(target)) - @as(isize, @intCast(self.selection.index)));
                 self.reading = false;
                 self.pressed = target;
+                if (checkbox and self.selected().?.kind != .directory) self.check_press = target;
                 self.footer.invalidate();
             } else if (in_detail and !self.help and !self.reading) return self.command(.tab),
             else => {},
@@ -490,6 +577,7 @@ pub const Model = struct {
         const hints = self.footer.handle(ev);
         if (ev == .focus) {
             self.focus = ev.focus;
+            if (!ev.focus) self.marks.painted = false;
             self.hover = null;
             self.pressed = null;
             self.bytes = 0;
@@ -513,7 +601,7 @@ pub const Model = struct {
                 if (self.bytes < self.paste.len) self.paste[self.bytes] = b;
                 self.bytes +|= 1;
             },
-            .paste_end => if (self.bytes != 0 and self.editing and !self.reading and !self.help and self.inspection == null) {
+            .paste_end => if (self.bytes != 0 and !self.marks.reviewing and self.editing and !self.reading and !self.help and self.inspection == null) {
                 if (self.bytes > self.paste.len or !self.query.insert(self.paste[0..self.bytes])) {
                     self.notice = .paste;
                     self.rejected = true;
@@ -589,7 +677,10 @@ fn run(a: std.mem.Allocator, opts: cli.Options) !void {
         .mouse = true,
         .hover = true,
     } });
-    if (model.chosen) |p| {
+    if (model.marks.confirmed) {
+        for (model.marks.entries.items) |item| try out.write(item.raw);
+        try out.flush();
+    } else if (model.chosen) |p| {
         try out.write(p);
         try out.flush();
     }
@@ -1060,4 +1151,39 @@ test "Files help follows the current view, keeps a literal question mark and nev
     try t.expect(m.reading and m.editing);
     try t.expectEqual(first, m.detail.first);
     try t.expectEqualStrings("note", m.query.text());
+}
+
+test "Files multi uses live targets and requires a fresh review after removing a mark" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]Text{ "alpha", "beta" }) |name| try tmp.dir.writeFile(.{ .sub_path = name, .data = "" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .multi = true }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 48, 9, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.click(1, 1);
+    _ = s.step(0);
+    try s.expectContains("[x]");
+    s.click(1, 2);
+    _ = s.step(0);
+    try s.expectContains("Review 2");
+    try s.clickId(&m.footer, .review);
+    _ = s.press(.enter);
+    try t.expect(!m.marks.confirmed);
+    _ = s.step(0);
+    try s.expectContains("Review paths");
+    s.click(2, 1);
+    _ = s.step(0);
+    try s.clickId(&m.footer, .remove);
+    _ = s.press(.enter);
+    try t.expect(!m.marks.confirmed);
+    _ = s.step(0);
+    try t.expectEqual(@as(usize, 1), m.marks.count());
+    try t.expectEqualStrings("beta", path.basename(m.marks.entries.items[0].raw));
+    try s.clickId(&m.footer, .send);
+    try t.expect(m.marks.confirmed);
 }

@@ -43,7 +43,7 @@ class Snapshots(unittest.TestCase):
     def test_help_and_errors(self):
         usage = self.cli("--help")
         self.assertEqual(usage, self.cli("-h"))
-        for flag in ("--snapshot", "--theme", "--hidden", "--filter", "--print0", "--inspect-layout"):
+        for flag in ("--multi", "--snapshot", "--theme", "--hidden", "--filter", "--print0", "--inspect-layout"):
             self.assertIn(flag, usage)
         for flags in ("--unknown", "--snapshot", "--snapshot 80", "--snapshot 0 12",
                       "--inspect-layout 20", "--inspect-layout 0 2", "--inspect-layout 8192 129",
@@ -140,6 +140,89 @@ class Selection(Pipeline):
         expected = b"" if path is None else os.fsencode(path.resolve()) + delimiter
         self.assertEqual(self.finish_attached(keys), expected)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_multi_across_directories_and_filters(self):
+        child = self.cwd / "folder"
+        child.mkdir()
+        first = child / "same name"
+        second = self.cwd / "same name"
+        first.write_bytes(b"Nested preview")
+        second.touch()
+        self.launch("--multi", "--print0")
+        self.command(b"\r", "Nested preview")
+        self.command(b" ", "Review 1")
+        self.command(b"\x7f", "folder/")
+        self.command(b"/same name\r", "Review 2")
+        self.command(b"\x12", "[x]")
+        # A buffered Enter before the first review frame cannot confirm.
+        self.command(b"\x1bOR\r", "Review paths")
+        self.command(b"\x1b[A", "1/2")
+        self.command(b"\x1b", "same name")
+        self.command(b"\x1bOR", "Review paths")
+        self.assertEqual(self.finish_attached(b"\r"), os.fsencode(first) + b"\0" + os.fsencode(second) + b"\0")
+
+    def test_multi_gone_or_replaced(self):
+        first, second = self.cwd / "a", self.cwd / "b"
+        first.touch()
+        second.touch()
+        self.launch("--multi")
+        self.command(b" \x1b[B ", "Review 2")
+        self.command(b"\x1bOR", "Review paths")
+        second.unlink()
+        self.command(b"\r", "Unavailable")
+        second.mkdir()
+        self.command(b"\r", "Unavailable")
+        self.command(b" \r", "1/1")
+        self.select_path(b"\r", first)
+
+    def test_multi_invalid_bytes_and_resize(self):
+        first = self.cwd / os.fsdecode(b"a\n\xff\x1b]9;bad\x07")
+        second = self.cwd / r"a\n"
+        first.touch()
+        second.touch()
+        self.launch("--multi", "--print0")
+        self.command(b" \x1b[B ", "Review 2")
+        self.resize(36, 8)
+        self.command(b"\x1bOR", "Review paths")
+        self.command(b"\x1b[A", r"\xff")
+        self.resize(24, 4)
+        self.expect("Grow to")
+        self.command(b"\r", "Grow to")
+        self.resize(96, 16)
+        self.expect("Review paths")
+        self.assertEqual(self.finish_attached(b"\r"), os.fsencode(first) + b"\0" + os.fsencode(second) + b"\0")
+        self.assertNotIn(b"\x1b]9;", self.output)
+        self.assertNotIn(b"\xff", self.output)
+
+    def test_multi_failed_reload_keeps_previous_marks(self):
+        child = self.cwd / "folder"
+        child.mkdir()
+        path = self.cwd / "outside"
+        path.touch()
+        self.launch("--multi")
+        self.command(b"\x1b[B ", "Review 1")
+        self.command(b"\x1b[A\r", "Empty directory")
+        child.rmdir()
+        self.command(b"\x12", "Entry gone")
+        self.command(b"\x1bOR", "Review paths")
+        self.select_path(b"\r", path)
+
+    def test_multi_mouse_and_line_output(self):
+        safe = self.cwd / "a"
+        safe.touch()
+        (self.cwd / "b\n").touch()
+        self.launch("--multi")
+        self.command(b"\x1b[<0;2;2M\x1b[<0;2;2m", "Review 1")
+        self.command(b"\x1b[B ", "Redirect --print0")
+        self.command(b"\x1bOR", "Review paths")
+        self.select_path(b"\r", safe)
+
+    def test_multi_cancel(self):
+        (self.cwd / "item").touch()
+        self.launch("--multi")
+        self.command(b" ", "Review 1")
+        self.command(b"\x1bOR", "Review paths")
+        self.select_path(b"q")
 
     def test_enter_parent_and_reenter(self):
         folder = self.cwd / "new folder"

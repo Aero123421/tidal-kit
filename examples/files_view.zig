@@ -68,7 +68,13 @@ fn drawList(m: *Model, c: Canvas) void {
         var size: [32]u8 = undefined;
         const label = if (dir) fmt(&name, "{s}/", .{e.display}) catch e.display else e.display;
         const selected = i == m.selection.index;
-        const measured = ui.workspace.paintRow(rows(c, y, 1), sys, .{
+        const row = rows(c, y, 1);
+        const prefix: usize = if (m.multi and c.w >= 9) 4 else 0;
+        if (prefix != 0 and !dir) {
+            const checked = m.marks.find(m.dir.path, e.name) != null;
+            _ = row.text(0, 0, if (checked) "[x]" else "[ ]", sys.style(if (checked) .accent else .secondary, .{}));
+        }
+        const measured = ui.workspace.paintRow(row.view(.{ .x = prefix, .w = c.w - prefix, .h = 1 }), sys, .{
             .label = label,
             .strong = dir,
             .meta = if (c.w >= 36 and e.size != null) capacity(&size, e.size.?) else "",
@@ -164,7 +170,24 @@ fn previewKeys(comptime back: Text) [8]Hint {
 const to_list = previewKeys("Return to list");
 const to_filter = previewKeys("Return to filter");
 
+fn multiKeys(comptime base: []const Hint, comptime editing: bool) [base.len + 1 + @as(usize, @intFromBool(!editing))]Hint {
+    var result = base[0..base.len].* ++ [_]Hint{.{ .key = "F3", .label = "Review marked paths" }} ++
+        (if (editing) [_]Hint{} else [_]Hint{.{ .key = "Space", .label = "Mark or unmark file" }});
+    for (&result) |*hint| {
+        if (std.mem.eql(u8, hint.key, "Enter")) hint.label = "Open folder, toggle mark";
+    }
+    return result;
+}
+const multi_list = multiKeys(&list_keys, false);
+const multi_filter = multiKeys(&filter_keys, true);
+const multi_preview = multiKeys(&to_list, false);
+const multi_return = multiKeys(&to_filter, false);
+
 fn shortcuts(m: *const Model) []const Hint {
+    if (m.multi) {
+        if (m.reading) return if (m.editing) &multi_return else &multi_preview;
+        return if (m.editing) &multi_filter else &multi_list;
+    }
     if (m.reading) return if (m.editing) &to_filter else &to_list;
     return if (m.editing) &filter_keys else &list_keys;
 }
@@ -197,6 +220,7 @@ fn help(m: *Model, c: Canvas) void {
 fn notice(m: *Model, c: Canvas) void {
     const why = m.notice.?;
     const message: Text = switch (why) {
+        .mark_limit => "Selection full",
         .check_filter => "Check filter",
         .filter => "Filter input rejected",
         .paste => "Paste rejected",
@@ -231,7 +255,7 @@ fn notice(m: *Model, c: Canvas) void {
 }
 
 fn legend(m: *Model, c: Canvas) void {
-    var actions: [11]Action = undefined;
+    var actions: [12]Action = undefined;
     var n: usize = 0;
     const editing = m.editing and !m.reading and !m.help;
     const current = m.selected();
@@ -250,13 +274,18 @@ fn legend(m: *Model, c: Canvas) void {
         if (!m.help and !m.rejected and canIdentify(m, e.display)) {
             actions[n] = .{
                 .id = .accept,
-                .key = "Enter",
-                .label = if (e.kind == .directory) "Open" else "Choose",
+                .key = if (m.multi and e.kind != .directory and (!editing or m.inspection != null)) "Space" else "Enter",
+                .label = if (e.kind == .directory) "Open" else if (!m.multi) "Choose" else if (m.marks.find(m.dir.path, e.name) != null) "Unmark" else "Mark",
                 .compact = if (c.w < 26) "" else null,
                 .priority = if (m.reading and m.inspection == null) 6 else 10,
             };
             n += 1;
         }
+    }
+    var count: [20]u8 = undefined;
+    if (m.multi and !m.help and m.marks.count() != 0) {
+        actions[n] = .{ .id = .review, .key = "F3", .label = fmt(&count, "Review {d}", .{m.marks.count()}) catch unreachable, .priority = 11 };
+        n += 1;
     }
     if (m.inspection != null) {
         if (pathWindow(m).clipped) {
@@ -345,7 +374,10 @@ const PathWindow = struct {
 };
 
 fn pathWindow(m: *const Model) PathWindow {
-    const p = m.inspection.?;
+    return windowFor(m, m.inspection.?);
+}
+
+fn windowFor(m: *const Model, p: files.Inspection) PathWindow {
     const width = m.width - 2 * m.system.inset(m.width);
     if (p.cells <= width) return .{ .start = 0, .end = p.text.len, .clipped = false };
     // Find the last page in one pass. Repeated backwards stepping can
@@ -369,9 +401,8 @@ fn pathWindow(m: *const Model) PathWindow {
     return .{ .start = start, .end = end, .clipped = true };
 }
 
-fn pathHeading(m: *Model, c: Canvas) void {
-    const window = pathWindow(m);
-    const p = &m.inspection.?;
+fn pathHeading(m: *Model, c: Canvas, p: *files.Inspection) void {
+    const window = windowFor(m, p.*);
     p.start = window.start;
     if (m.trace) |trace| trace.selected = trace.sink.note(.label, "path", ui.data.area(rows(c, 0, 1)), .{
         .content = ui.data.area(rows(c, 0, 1)).inset(m.system.inset(c.w), 0),
@@ -402,11 +433,58 @@ pub fn canIdentify(m: *const Model, label: Text) bool {
     if (m.width >= 80) return true;
     if (m.reading and m.height < 3) return false;
     const inset = if (m.reading) preview.gutter(m.detail.lines().len, m.width) else m.system.inset(m.width);
-    const room = m.width -| (2 * inset);
+    const prefix: usize = if (m.multi and !m.reading and m.width >= 9) 4 else 0;
+    const room = m.width -| (2 * inset + prefix);
     const suffix: usize = @intFromBool(!m.reading and m.selected().?.kind == .directory);
     // Four cells leave room for a complete wide glyph and clipping marks,
     // even when matching a substring rather than showing the name's prefix.
     return room >= 4 or ui.width(label) + suffix <= room;
+}
+
+fn review(m: *Model, c: Canvas) void {
+    const marks = &m.marks;
+    const sys = m.system;
+    marks.painted = m.focus and c.w >= 30 and c.h >= 5;
+    if (c.w < 30 or c.h < 5) {
+        _ = c.text(0, 0, "Grow to 30 × 5   Esc Back", sys.style(.warning, .{}));
+        m.footer.invalidate();
+        return;
+    }
+    var buf: [32]u8 = undefined;
+    ui.workspace.heading(c, sys, .{
+        .title = "Review paths",
+        .meta = fmt(&buf, "{d}/{d}", .{ marks.selection.index + 1, marks.count() }) catch unreachable,
+    });
+    const list = rows(c, 1, c.h - 3);
+    m.list = ui.data.area(list);
+    marks.selection.fit(marks.count(), list.h);
+    for (0..@min(list.h, marks.count() - marks.selection.first)) |y| {
+        const i = y + marks.selection.first;
+        const p = marks.entries.items[i].path;
+        const current = i == marks.selection.index;
+        // Keep a distinguishing folder when the whole parent would not fit.
+        const parent = p.text[1..p.basename];
+        const folder = if (ui.width(parent) + 20 <= list.w) parent else std.fs.path.basename(parent);
+        _ = ui.workspace.paintRow(rows(list, y, 1), sys, .{
+            .label = p.text[p.basename .. p.text.len - 1],
+            .meta = if (marks.failed == i) "Unavailable" else folder,
+            .minimum = 8,
+            .state = .{ .selected = current, .focused = current and m.focus },
+        });
+    }
+    pathHeading(m, rows(c, c.h - 2, 1), marks.current());
+    const actions = [_]Action{
+        .{ .id = .send, .key = "Enter", .label = if (marks.failed != null) "Retry" else "Send", .priority = 10 },
+        .{ .id = .remove, .key = "Space", .label = "Remove", .compact = "Drop", .priority = 9 },
+        .{ .key = "↑↓", .label = "Move" },
+        .{ .key = "←→", .label = "Path" },
+        .{ .id = .back, .key = "Esc", .label = "Back", .compact = "", .priority = 10 },
+        .{ .id = .quit, .key = "q", .label = "Quit" },
+    };
+    const bar = rows(c, c.h - 1, 1);
+    const layout = m.footer.draw(bar, &actions, .{ .theme = sys.theme, .padding = 0, .primary = 0, .trailing = 4 }) catch unreachable;
+    if (m.trace) |trace| trace.hints(bar, &actions, &layout);
+    bar.restyle(sys.styles.footer);
 }
 
 pub fn draw(m: *Model, c: Canvas, focused: bool) void {
@@ -415,11 +493,16 @@ pub fn draw(m: *Model, c: Canvas, focused: bool) void {
     m.list = .{};
     m.pane = .{};
     c.clear(m.system.style(.body, .{}));
+    if (m.marks.reviewing) {
+        review(m, c);
+        if (!focused) m.footer.invalidate();
+        return;
+    }
     const two_rows = (m.editing and !m.reading and !m.help) or m.inspection != null;
     const footer: usize = @intFromBool(c.h >= 2 and (!two_rows or c.h > 2));
     const main = rows(c, 0, c.h -| footer);
     if (m.inspection != null) {
-        pathHeading(m, main);
+        pathHeading(m, main, &m.inspection.?);
         if (main.h > 1) {
             const panes = ui.workspace.split(main, m.system, .{ .detail_only = m.reading });
             if (panes.list.w > 0) drawList(m, rows(panes.list, 1, main.h - 1));
