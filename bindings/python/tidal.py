@@ -44,7 +44,8 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
-           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "pick", "pick_many", "Choice", "PickConfirmation",
+           "TextArea", "TextAreaState", "SubmissionState", "Edit",
+           "Picker", "MultiPicker", "pick", "pick_many", "Choice", "PickConfirmation",
            "Command", "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
            "TrackSpec", "Arrangement", "arrange",
@@ -3697,6 +3698,8 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     Exhaustion leaves the UI interactive. Exit closes the iterator if possible.
     Cancellation waits for callbacks, terminal restoration and producer cleanup.
     If iterator.aclose() has started, exit waits for it without cancelling it.
+    If both sides fail, the UI exception wins. The update failure is reported
+    in an exception note (Python 3.11+) or to the asyncio exception handler.
     """
     import asyncio
     from collections import deque
@@ -3801,11 +3804,34 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                         await asyncio.shield(finished)
                     except asyncio.CancelledError as exc:
                         cancelled = exc
+        primary = owner.exception()
+        if primary is not None and producer and not producer.cancelled():
+            failure = producer.exception()
+            if failure is not None and failure is not primary:
+                _report_update_failure(primary, failure)
         owner.result()
         if producer and not producer.cancelled():
             producer.result()
         if cancelled is not None:
             raise cancelled
+
+
+def _report_update_failure(primary: BaseException, failure: BaseException) -> None:
+    """Preserve the UI cause without linking potentially related exceptions across tasks."""
+    import asyncio
+    message = "Tidal update source or cleanup also failed"
+    if sys.version_info >= (3, 11):
+        import traceback
+        # Iterator teardown can leave normal shutdown as the implicit context.
+        closing = isinstance(failure.__context__, (GeneratorExit, asyncio.CancelledError))
+        try:
+            trace = traceback.format_exception(failure, chain=not closing or failure.__cause__ is not None)
+            BaseException.add_note(primary, message + ":\n" + "".join(trace).rstrip())
+            return
+        except Exception:
+            # Even a custom exception with malformed notes must not mask the UI failure.
+            pass
+    asyncio.get_running_loop().call_exception_handler({"message": message, "exception": failure})
 
 
 # Native controls share the same absolute cell geometry and event format.

@@ -658,6 +658,7 @@ Use `interrupt_paste=True` on `App` or `run_async` to enable the stalled paste g
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
 - Exit may discard a pending update. Closing the UI or cancelling `run_async` interrupts the producer and waits for the iterator’s `aclose()` if available. If `aclose()` has already started, it runs to completion. Keep reads cancellation-friendly and give cleanup I/O a timeout.
 - Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback, source and iterator cleanup errors propagate after shutdown and take precedence over cancellation. A blocked output stream can delay exit.
+- If both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
 
 ### Track hover and subcell positions
 

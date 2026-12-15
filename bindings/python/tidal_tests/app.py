@@ -360,6 +360,74 @@ assert events == expected + [FocusEvent(True), MouseEvent("left", "press", 2, 0)
                 asyncio.run(check(fail))
             bind.assert_not_called()
 
+    def test_async_update_failure_and_iterator_cleanup(self):
+        import asyncio
+        import threading
+        import traceback
+
+        async def check(cleanup):
+            notified = threading.Event()
+            reports = []
+            asyncio.get_running_loop().set_exception_handler(lambda loop, context: reports.append(context))
+            cause = ValueError("original cause")
+            primary = LookupError("bad row")
+            secondary = OSError("flush failed")
+
+            def update(value):
+                raise primary from cause
+
+            def build(stack):
+                return tidal.AsyncUI(lambda ui: None, lambda event: None, update)
+
+            async def source():
+                try:
+                    yield "row"
+                finally:
+                    await asyncio.sleep(0)
+                    if cleanup == "failure":
+                        raise secondary
+                    if cleanup == "shared":
+                        raise primary
+
+            def run(draw, event, *, on_tick, on_wake):
+                self.assertTrue(notified.wait(5))
+                on_wake()
+
+            with patch("tidal.App") as create:
+                app = create.return_value
+                app._stopped = False
+                app.run.side_effect = run
+                app.notify.side_effect = lambda: notified.set() or True
+                try:
+                    await tidal.run_async(build, source())
+                except LookupError as exc:
+                    self.assertIs(exc, primary)
+                    self.assertIs(exc.__cause__, cause)
+                    self.assertIsNot(exc.__context__, secondary)
+                    frames = traceback.extract_tb(exc.__traceback__)
+                    self.assertIn("update", [frame.name for frame in frames])
+                else:
+                    self.fail("UI failure was lost")
+
+            notes = getattr(primary, "__notes__", [])
+            if cleanup != "failure":
+                self.assertFalse(notes)
+                self.assertFalse(reports)
+            elif sys.version_info >= (3, 11):
+                self.assertFalse(reports)
+                self.assertEqual(len(notes), 1)
+                self.assertIn("in source", notes[0])
+                self.assertIn("OSError: flush failed", notes[0])
+                self.assertNotIn("GeneratorExit", notes[0])
+            else:
+                self.assertEqual(len(reports), 1)
+                self.assertIs(reports[0]["exception"], secondary)
+                self.assertIsNotNone(secondary.__traceback__)
+
+        for cleanup in ("failure", "normal", "shared"):
+            with self.subTest(cleanup=cleanup):
+                asyncio.run(check(cleanup))
+
     def test_async_exit_during_iterator_close(self):
         import asyncio
         import threading
