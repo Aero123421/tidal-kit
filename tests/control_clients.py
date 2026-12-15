@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from review_parity import ROOT, stage
+from ts_clients import compile_clients
 
 
 def clients(work, prefix, static, source, *, cpp=False):
@@ -37,14 +38,7 @@ def clients(work, prefix, static, source, *, cpp=False):
         wasm = ROOT / "bindings/js/tidal.wasm"
     shutil.copyfile(app / "main.mts", app / "main.mjs")
     yield "JavaScript", run("node", "run.mjs", "./main.mjs", wasm)
-    tsc = (shutil.which(os.environ.get("TSC", "tsc"))
-           or ROOT / "bindings/react/node_modules/.bin/tsc")
-    if not Path(tsc).is_file():
-        raise SystemExit("TypeScript compiler not found. Set TSC to the path to tsc.")
-    # tsc prints diagnostics to stdout, separate from client output.
-    subprocess.run([Path(tsc).resolve(), "main.mts", "--strict", "--module", "NodeNext",
-                    "--target", "ES2022", "--lib", "ES2022", "--outDir", "compiled"],
-                   cwd=app, env=env, check=True, timeout=180)
+    compile_clients(app, env, "main.mts")
     yield "TypeScript", run("node", "run.mjs", "./compiled/main.mjs", wasm)
 
     run("zig", "build-exe", "-j1", "--dep", "tidal", "-Mroot=main.zig",

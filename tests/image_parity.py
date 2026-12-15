@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ROOT / "tests/image_parity"
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from png_reference import decode_rgb
+from ts_clients import compile_clients
 from tidal import (Brush, FillRule, Gradient, GradientStop, ImageViewport, MouseEvent,
                    MousePixel, PathCommand as P, PixelSurface, Sampling, Tidal, Transform, VectorPath)
 
@@ -280,16 +281,10 @@ def clients(prefix, static, work, typescript):
 
     yield "JS/Wasm", run_scenes(work)
     if typescript:
-        tsc = (shutil.which(os.environ.get("TSC", "tsc"))
-               or ROOT / "bindings/react/node_modules/.bin/tsc")
-        if not Path(tsc).is_file():
-            raise SystemExit("TypeScript compiler not found. Set TSC to the path to tsc.")
         files = [f"{scene}.mts" for scene in scenes]
         for file in files:
             shutil.copyfile(CLIENTS / file, work / file)
-        subprocess.run([Path(tsc).resolve(), *files, "--strict", "--module", "NodeNext",
-                        "--target", "ES2022", "--outDir", "compiled"], cwd=work, env=env,
-                       check=True, timeout=180)
+        compile_clients(work, env, *files)
         yield "TypeScript/Wasm", run_scenes(work / "compiled")
 
     # Isolate the bindings from any other SDK libraries in the checkout.

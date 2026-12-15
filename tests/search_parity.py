@@ -1,8 +1,8 @@
 """Check public search APIs against literal row indices and byte ranges.
 
 Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, Rust
-and Go link archives. Python still uses the shared library. Node 24 runs
-the TypeScript client directly. No downloads or terminal required.
+and Go link archives. Python still uses the shared library. Use Node 20+
+for JavaScript and add --typescript to also check the strict TS build.
 """
 import argparse
 from itertools import accumulate
@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from review_parity import stage
+from ts_clients import compile_clients
 from tidal import FilterIndex, find
 
 # Byte 0x1e separates fixture records, so LF, NUL and malformed UTF-8
@@ -72,7 +73,7 @@ def fixtures(app):
             print(f"static const uint32_t {name}_at[] = {{{offsets}}};", file=header)
 
 
-def clients(work, prefix, static):
+def clients(work, prefix, static, typescript):
     sdk, app = work / "sdk", work / "app"
     lib = stage(prefix, sdk, static)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
@@ -101,7 +102,13 @@ def clients(work, prefix, static):
     (app / "node_modules").mkdir()
     (app / "node_modules/tidal-kit").symlink_to(ROOT / "bindings/js", target_is_directory=True)
     wasm = prefix / "lib/tidal.wasm"
-    yield "JS/TypeScript", run("node", "main.mjs", wasm if wasm.exists() else ROOT / "bindings/js/tidal.wasm")
+    if not wasm.exists():
+        wasm = ROOT / "bindings/js/tidal.wasm"
+    shutil.copyfile(app / "search.mts", app / "search.mjs")
+    yield "JavaScript", run("node", "main.mjs", "./search.mjs", wasm)
+    if typescript:
+        compile_clients(app, env, "search.mts")
+        yield "TypeScript", run("node", "main.mjs", "./compiled/search.mjs", wasm)
 
     (app / "go.mod").write_text("""module example.invalid/search
 go 1.20
@@ -118,15 +125,17 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     cli.add_argument("--static", action="store_true")
+    cli.add_argument("--typescript", action="store_true", help="also compile the search client with strict tsc")
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="tidal-search-") as tmp:
-        for name, actual in clients(Path(tmp), args.prefix.resolve(), args.static):
+        for name, actual in clients(Path(tmp), args.prefix.resolve(), args.static, args.typescript):
             if len(actual) != len(CASES):
                 raise AssertionError(f"{name} returned {len(actual)} lines for {len(CASES)} queries")
             for (query, expected), got in zip(CASES, actual):
                 if got != expected:
                     raise AssertionError(f"{name} {query!r}: expected {expected!r}, got {got!r}")
-    print(f"PASS Zig, C, Rust, Go, Python and JS/TypeScript: {len(CASES)} queries including every suffix boundary")
+    js = "JS and strict TS" if args.typescript else "JS"
+    print(f"PASS Zig, C, Rust, Go, Python, {js}: {len(CASES)} queries including every suffix boundary")
 
 
 if __name__ == "__main__":

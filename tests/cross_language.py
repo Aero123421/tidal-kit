@@ -23,7 +23,7 @@ def commands(prefix, cases, link):
             cmd = [sys.executable, "-I", str(HERE / name), "--prefix", str(prefix)]
             if mode == "static":
                 cmd.append("--static")
-            if case == "image":
+            if case in ("image", "search"):
                 cmd.append("--typescript")
             yield case, mode, cmd
 
