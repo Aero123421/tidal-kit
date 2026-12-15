@@ -6,6 +6,8 @@ Run `zig build projects` to try the [project review queue](../examples/projects.
 
 Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. For a one-row footer, give [keyboard hints](HINTS.md) priorities and short labels. A [scrolling column](SCROLL-FORMS.md) keeps fields below the bottom edge reachable. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
 
+[Preferences](PREFERENCES.md) sets `button_hover = true` on the root view and asks the terminal for pointer motion. Hover underlines an enabled button caption. The text cursor stays in the editor and the button keeps its bounds. Use [scoped shortcuts](SHORTCUTS.md) to change commands when a dialog opens.
+
 Projects uses the [Harbor palette](DESIGN.md) and sets `.styles.field.bg` to the page background. The selected row stays tinted as you type. Use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
 
 Run `zig build projects -- --snapshot 60 17` to reproduce the grid below. For a color preview run `zig build projects -- --svg 84 20 > projects.svg`. This captures a real grid from `ui.testing`. In your own app, `ui.snapshot.writeSvg(&grid, writer)` writes a static SVG with escaped text and 10 × 20 pixel cells. Use a buffered writer and flush it afterward. It preserves RGB values, focus and decorations. The viewer supplies fonts. Pixel overlays, the terminal's palette and IME state are outside this export. See [the rendered example](projects.svg) and [snapshot regression checks](../tests/projects.py).

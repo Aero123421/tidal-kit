@@ -34,6 +34,10 @@ Each row links to the operation and a runnable client or comparison. For backgro
 | [Edit a draft](TEXTAREA.md) | Preserve line breaks, query selection, undo a paste and wrap to the available width | [Editor clients](../tests/editor_parity.py) |
 | [Open a dialog over another](DIALOGS.md) | Restore the previous control and cancel stale presses when a dialog is replaced | [Nested focus tests](../tests/native_focus.c) |
 | [Fit a layout](ARRANGE.md) | Distribute space by weights, bounds and priority | [17 layouts](../tests/arrange_parity.py) |
+| [Wrap controls](FLOW.md) | Lay out buttons at their measured widths and use the same rectangles for clicks | [Flow clients](../tests/flow_parity.py) |
+| [Fit a label](READABLE-LABELS.md) | Keep whole glyphs when cutting a path or highlighting a search hit | [Prefix and suffix](../tests/fit_parity.py) · [Search context](../tests/excerpt_parity.py) |
+| [Keep a status line readable](DESIGN.md#keep-status-phrases-whole) | Reserve the end for a position and shorten lower-priority phrases first | [Workspace clients](../tests/workspace_parity.py) |
+| [Bind shortcuts](SHORTCUTS.md) | Choose captions for the active screen, route unhandled keys and look up click targets | [Shortcut clients](../tests/shortcuts_parity.py) |
 | [Browse a table](DATA-GRID.md) | Paint visible rows, scroll to a cell and retain a selection | [Grid clients](../tests/grid_parity.py) |
 | [Track a drag](GESTURES.md) | Capture the press and map movement through the active rectangle | [Gesture clients](../tests/gesture_parity.py) |
 | [Draw gradients](PAINTS.md) | Sample color stops, fill paths and stroke curves | [Pixel clients](../tests/image_parity.py) |

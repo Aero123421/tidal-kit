@@ -6,6 +6,9 @@ These changes are available from a source checkout. Use Zig 0.14.1 to build the 
 
 ### Build a screen
 
+- A [project launcher](docs/PROJECT-CLI.md) creates, tests and previews apps in seven languages from the checkout. Use `./tidal dev APP --fit` to see the effect of an edit or resize. Replay a file with `--stdin-file` and pass app arguments after `--`.
+- [Flow layout](docs/FLOW.md) wraps controls and returns click targets. [Text fitting](docs/READABLE-LABELS.md) preserves glyph boundaries and keeps a match visible. [Status lines](docs/DESIGN.md#keep-status-phrases-whole) shorten whole phrases by priority.
+- [Shortcut scopes](docs/SHORTCUTS.md) switch the commands active in a dialog. Zig and JavaScript views can underline a button on hover. [Redraw limits](docs/MOTION.md#limit-redraws-during-a-drag) let a drag update state more often than it paints.
 - The [design system](docs/DESIGN.md) shares styles across typed views and custom drawing. Scope a theme to one subtree, override an individual part and draw a disabled editor without leaving it interactive.
 - [Shortcut bars](docs/HINT_BARS.md) measure, paint and route clicks from the same layout. Reserve space for a changing label, keep a trailing group visible or draw a high-resolution overlay. A [keyboard guide](docs/HINT_BARS.md#give-omitted-actions-a-place-in-help) can show the omitted actions as a scrollable page.
 - [Nested dialogs](docs/DIALOGS.md) restore focus to the control that opened them. The [layout inspector](docs/LAYOUT-INSPECTION.md) shows which region received a click, which control has focus and where a parent clipped its contents.
@@ -13,7 +16,9 @@ These changes are available from a source checkout. Use Zig 0.14.1 to build the 
 
 ### Try the applications
 
-- [Files](docs/FILES.md) browses a directory, previews text and prints one absolute path. Reload with **Ctrl+R**, inspect the exact filename with **F2** and use `--print0` for arbitrary path bytes. [Preferences](docs/PREFERENCES.md) edits a JSON document, confirms the result and prints it to stdout. Both run at 24 columns.
+- [Approvals](docs/APPROVALS.md) keeps requests available after a stream ends and emits one JSON record per confirmed decision. The [Python Git reviewer](docs/GIT-REVIEW-STAGE.md) previews selected hunks before staging them.
+- [Logs](docs/LOGS.md) can return a selected path and line with `--pick`. A short pane shows the end of a clipped search result above the log rows.
+- [Files](docs/FILES.md) browses a directory, previews text and prints one absolute path by default. With `--multi`, mark paths across directories and review them with **F3**. Reload with **Ctrl+R**, inspect the exact filename with **F2** and use `--print0` for arbitrary path bytes. [Preferences](docs/PREFERENCES.md) edits a JSON document, confirms the result and prints it to stdout. Both run at 24 columns.
 - [Changes](docs/DIFF.md) can return a selected line as JSON with `--pick`. [Choose](docs/CHOOSE.md) lets you review checked items with **F3** even when the current filter hides them.
 - [Sheet](docs/SHEET.md) searches beyond the visible cells in the background. [Logs](docs/LOGS.md) preserves the search across files and reloads. [Inspect](docs/INSPECT.md) changes the comparison threshold in place and accepts clicks on the one-row legend.
 - The [offline playground](TidalKit.html) lets you change the key guide and copy the matching Node example. The [manual](docs/MANUAL.md) opens a single section by file and heading.

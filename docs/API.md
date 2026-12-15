@@ -34,6 +34,10 @@
 | [本文を編集する](TEXTAREA.md) | 改行を保持し、貼り付けを取り消し、表示幅に合わせて折り返す | [TextArea](../tests/editor_parity.py) |
 | [ダイアログを重ねる](DIALOGS.ja.md) | 元の操作先に戻り、画面の切り替えで押したままのボタンを解除する | [ネイティブ版のテスト](../tests/native_focus.c) |
 | [画面に収める](ARRANGE.ja.md) | 優先度、最小幅、最大幅、重みで領域を割り当てる | [17 通りの配置](../tests/arrange_parity.py) |
+| [部品を折り返す](FLOW.ja.md) | ボタンの実測幅で配置し、同じ領域でクリックを判定する | [折り返し](../tests/flow_parity.py) |
+| [ラベルを収める](READABLE-LABELS.ja.md) | 文字のまとまりを保ちながら、パスの一部や検索語の前後を表示する | [先頭と末尾](../tests/fit_parity.py) · [検索結果](../tests/excerpt_parity.py) |
+| [状態を 1 行で示す](DESIGN.ja.md) | 右端に現在位置を残し、優先度の低い項目から短縮する | [ステータス行](../tests/workspace_parity.py) |
+| [キーを割り当てる](SHORTCUTS.ja.md) | 表示中の画面に合わせてキーの案内を切り替え、未処理の入力やクリックを操作に対応付ける | [ショートカット](../tests/shortcuts_parity.py) |
 | [表を移動する](DATA-GRID.md) | 表示中の行を描画し、セルの選択を保ちながらスクロールする | [DataGrid](../tests/grid_parity.py) |
 | [ドラッグを追う](GESTURES.ja.md) | 押した位置と移動量を使って操作を判定する | [Gesture](../tests/gesture_parity.py) |
 | [グラデーションを描く](PAINTS.ja.md) | 色を補間し、曲線を描き、パスを塗りつぶす | [画素の比較](../tests/image_parity.py) |

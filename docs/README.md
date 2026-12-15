@@ -29,6 +29,9 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
 | Share styles and spacing across seven languages | [Design system](DESIGN.md) · [日本語](DESIGN.ja.md) | [Files](FILES.md) · [Compare layouts and SVG](../tests/workspace_parity.py) |
+| Fit translated controls at different widths | [Wrap controls](FLOW.md) · [日本語](FLOW.ja.md) | [Shared geometry](../tests/flow_parity.py) |
+| Keep a match visible in a long label | [Fit and highlight](READABLE-LABELS.md) · [日本語](READABLE-LABELS.ja.md) | [Search a spreadsheet](SHEET.md) |
+| Give a dialog its own shortcuts | [Active commands](SHORTCUTS.md) · [日本語](SHORTCUTS.ja.md) | [Key and click tests](../tests/shortcuts_parity.py) |
 | Show progress without taking over stdin | [Live output](LIVE.md) · [日本語](LIVE.ja.md) | [Transfer meter](../examples/meter.zig) · [Pipeline tests](../tests/meter.py) |
 | Build a searchable help viewer | [Manual](MANUAL.md) · [日本語](MANUAL.ja.md) | [Search and navigation](../tools/manual/reader.mjs) · [Clickable spans](../tools/manual/article.mjs) |
 | Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
@@ -44,6 +47,8 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Find a slow frame and export a selected interval | [Trace and range selection](TRACE.md) | [Timings](../examples/timings.zig) · [Session recorder](../bench/session.mjs) |
 | Preview motion and export a CSS easing curve | [Motion](MOTION.md) · [日本語](MOTION.ja.md) | [Bézier editor](../examples/easing.zig) · [Timing functions](../src/bezier.zig) |
 | Find a failure across several colored logs | [Logs](LOGS.md) · [Resizable panes](SPLIT.md) | [Worker](../examples/log_source.zig) · [Search](../examples/log_search.zig) |
+| Confirm a streamed request and emit a decision | [Approvals](APPROVALS.md) · [日本語](APPROVALS.ja.md) | [Node.js reviewer](../examples/approvals.mjs) |
+| Stage selected edits in a working tree | [Git hunk selection](GIT-REVIEW-STAGE.md) · [日本語](GIT-REVIEW-STAGE.ja.md) | [Python reviewer](../examples/git_review_stage.py) |
 | Open a menu at a moving button or show a tooltip | [Anchored menus](POPOVERS.md) | [Dialog tests](../src/dialog_test.zig) |
 | Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
 | Separate double-clicks from drags without delaying the first click | [Gestures](GESTURES.md) · [日本語](GESTURES.ja.md) | [Inspect](../examples/inspect_view.zig) · [Timed events in every language](../tests/gesture_parity.py) |
