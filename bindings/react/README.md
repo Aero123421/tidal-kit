@@ -104,6 +104,33 @@ Await `App.render` before writing to stdout. It uses the terminal exclusively an
 
 For RGB24 bytes already in memory, use `<View painter={(ui, bounds) => ui.drawRGB(width, height, rgb, bounds)} />`. The source dimensions are in pixels. The bounds are in terminal cells and follow layout changes. A monochrome screen automatically uses density characters.
 
+## Show progress behind a dialog
+
+A worker can report progress faster than the terminal repaints. After a reactive change, the adapter can consume **Esc** until the next draw to protect a replacement dialog. For a counter that only changes the displayed text, keep the latest number in a fixed-height view and request a redraw. The current dialog stays responsive between updates.
+
+Here `feed` is a Node `EventEmitter` that emits `"progress"` with a completed count. Place `<ProgressLine feed={feed} />` before the `Modal` in your `Stack`.
+
+```jsx
+import { useLayoutEffect, useRef } from "react";
+import { useApp, View } from "tidal-kit-react";
+
+function ProgressLine({ feed }) {
+  const done = useRef(0);
+  const { redraw } = useApp();
+  useLayoutEffect(() => {
+    function update(n) { done.current = n; redraw(); }
+    feed.on("progress", update);
+    return () => { feed.off("progress", update); };
+  }, [feed, redraw]);
+
+  return <View height={1} painter={(ui, { x, y, width }) => {
+    ui.text(x, y, String(done.current), { maxWidth: width });
+  }} />;
+}
+```
+
+Keep the selected job, enabled actions, overlays and layout in React state. Their changes must invalidate the old input targets, even when the new dialog uses the same IDs.
+
 ## Type and submit between frames
 
 A button that loses its caption during resize keeps focus while its background is visible. Enter, Space and clicks cannot activate it until a complete non-space glyph fits again. Tab moves to the next control. Disabled editors share the button’s dim or high-contrast italic styling.

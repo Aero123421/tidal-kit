@@ -115,6 +115,33 @@ function Intro() {
 
 端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
 
+## ダイアログの背後で進捗を表示する
+
+端末の再描画よりも頻繁に進捗が届くことがあります。件数が変わるたびに React の state を更新すると、次の描画まで **Esc** が効かない場合があります。これは切り替え先のダイアログを誤って閉じないためです。表示する件数だけが変わるなら、高さを固定したビューで最新値を読み、`redraw()` で再描画を依頼します。更新の合間にもダイアログを操作できます。
+
+ここでは Node の `EventEmitter` である `feed` が、完了件数を `"progress"` イベントで通知します。`Stack` の中で `Modal` の前に `<ProgressLine feed={feed} />` を置きます。
+
+```jsx
+import { useLayoutEffect, useRef } from "react";
+import { useApp, View } from "tidal-kit-react";
+
+function ProgressLine({ feed }) {
+  const done = useRef(0);
+  const { redraw } = useApp();
+  useLayoutEffect(() => {
+    function update(n) { done.current = n; redraw(); }
+    feed.on("progress", update);
+    return () => { feed.off("progress", update); };
+  }, [feed, redraw]);
+
+  return <View height={1} painter={(ui, { x, y, width }) => {
+    ui.text(x, y, String(done.current), { maxWidth: width });
+  }} />;
+}
+```
+
+操作対象のジョブ、ボタンの有効状態、重ねる画面、配置は React の state で管理します。切り替え先で同じ ID を使っていても、以前の画面に対する操作を無効にする必要があります。
+
 ## 連続入力と確定
 
 画面の縮小でラベルが隠れても、背景が見えているボタンはフォーカスを保ちます。空白以外の文字が 1 文字以上収まるまで Enter、Space、クリックでは実行できません。Tab で次の部品に移動できます。無効な入力欄はボタンと同様に減光し、高コントラスト配色では斜体で示します。

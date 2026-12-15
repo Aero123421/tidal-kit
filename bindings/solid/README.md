@@ -89,6 +89,28 @@ The app owns the terminal until `await render(...)` finishes. Save other stdout 
 
 For an RGB24 image signal, return `view((ui, bounds) => ui.drawRGB(width, height, rgb(), bounds))`. The source dimensions are in pixels and the layout supplies terminal cell bounds. Updating the signal with a new byte array schedules a repaint.
 
+## Show progress behind a dialog
+
+A worker can report progress faster than the terminal repaints. After a reactive change, the adapter can consume **Esc** until the next draw to protect a replacement dialog. For a counter that only changes the displayed text, keep the latest number in a fixed-height view and request a redraw. The current dialog stays responsive between updates.
+
+Here `feed` is a Node `EventEmitter` that emits `"progress"` with a completed count. Call `const status = progressLine(feed, redraw)` once in setup. Use `status` before the `modal` in your `stack`. A signal read inside the painter would also trigger a reactive update.
+
+```js
+import { onCleanup, view } from "tidal-kit-solid";
+
+function progressLine(feed, redraw) {
+  let done = 0;
+  function update(n) { done = n; redraw(); }
+  feed.on("progress", update);
+  onCleanup(() => feed.off("progress", update));
+  return view((ui, { x, y, width }) => {
+    ui.text(x, y, String(done), { maxWidth: width });
+  }, { height: 1 });
+}
+```
+
+Keep the selected job, enabled actions, overlays and layout in signals. Their changes must invalidate the old input targets, even when the new dialog uses the same IDs.
+
 ## Type and submit between frames
 
 A button that loses its caption during resize keeps focus while its background is visible. Enter, Space and clicks cannot activate it until a complete non-space glyph fits again. Tab moves to the next control. Disabled editors share the button’s dim or high-contrast italic styling.
