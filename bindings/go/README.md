@@ -630,6 +630,34 @@ A press cannot carry over to a different surface with identical controls.
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
+### Open Help over Review
+
+With a matching SDK built after v2.0.0, call `SyncPath` on each draw with
+the open dialog IDs, outermost first. Keep each ID stable across redraws.
+A replacement dialog needs a fresh ID even if it reuses the same controls.
+The path accepts up to 16 distinct nonzero IDs, independent of control IDs.
+The boolean `Sync` uses an empty path for the main screen and `[]uint32{1}`
+for a single dialog.
+
+```go
+func syncReview(s *tidal.Surface, focus *tidal.FocusRouter, helpOpen bool) (tidal.FocusID, error) {
+    if helpOpen {
+        closeHelp := tidal.FocusRegion{ID: 30, Area: tidal.Rect{Y: 4, Width: 8, Height: 1}, Modal: true}
+        return focus.SyncPath(s, []tidal.FocusRegion{closeHelp}, []uint32{7, 9})
+    }
+    return focus.SyncPath(s, []tidal.FocusRegion{
+        {ID: 20, Area: tidal.Rect{Y: 2, Width: 8, Height: 1}, Modal: true},
+        {ID: 21, Area: tidal.Rect{X: 9, Y: 2, Width: 8, Height: 1}, Modal: true},
+    }, []uint32{7})
+}
+```
+
+Register only the top dialog’s controls as modal. If it cannot fit, keep its
+path with an empty region slice. When toggling Help, call `focus.Invalidate()`,
+check the error and request a redraw. Closing Help restores control 21 if it
+opened Help. A disabled or removed target falls back to the first eligible
+control. A clipped target waits until it fits or the user navigates elsewhere.
+
 ### Navigate a button grid with arrow keys
 
 `Handle` leaves arrows for the focused control. After calling it once, opt in

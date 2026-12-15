@@ -2,8 +2,11 @@
 import copy
 import sys
 import unittest
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import astuple, replace
+from enum import IntEnum
+from unittest.mock import patch
 
 import tidal
 from tidal import (
@@ -543,6 +546,117 @@ assert seen == [(PasteEvent(b"old"), None, True), (PasteEvent(b"new"), 2, False)
             self.assertIsNone(focus.bounds(3))
             self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             self.assertEqual(focus.route(MouseEvent("left", "press", 12, 2)).target, 1)
+
+    def test_sync_path_restores_each_dialog_and_root(self):
+        root = [Region(10, 0, 0, 8, 1), Region(11, 8, 0, 8, 1)]
+        review = [Region(20, 0, 1, 8, 1, modal=True), Region(21, 8, 1, 8, 1, modal=True)]
+        help_button = Region(30, 0, 2, 8, 1, modal=True)
+        with Focus(4) as focus, Tidal(16, 3) as ui:
+            self.assertEqual(focus.sync_path(ui, root, []), 10)
+            self.assertEqual(focus.route(KeyEvent("tab")).focused, 11)
+            self.assertEqual(focus.sync_path(ui, root + review, [7]), 20)
+            self.assertEqual(focus.route(KeyEvent("tab")).focused, 21)
+            focus.invalidate()
+            self.assertIsNone(focus.route(KeyEvent("enter")).target)
+            self.assertEqual(focus.sync_path(ui, [help_button], iter([7, 9])), 30)
+            self.assertIsNone(focus.hit(8, 1))
+            self.assertIsNone(focus.sync_path(ui, root, [7, 9]))
+            self.assertTrue(focus.route(KeyEvent("enter")).consumed)
+            self.assertIsNone(focus.confirmed)
+            self.assertEqual(focus.sync_path(ui, review, [7]), 21)
+            self.assertEqual(focus.sync(ui, root), 11)
+            self.assertEqual(focus.sync_path(ui, review, [7]), 20)
+
+    def test_sync_path_replacements_cancel_old_press_and_partial_paste(self):
+        dialog = [Region(1, 0, 0, 8, 1, modal=True, capture=True)]
+        press = MouseEvent("left", "press", 0, 0)
+        decoder = Decoder()
+        with Focus() as focus, Tidal(8, 1) as ui:
+            for replacement in ([7, 9], [7, 10], [8, 9]):
+                path = [7, 9]
+                focus.sync_path(ui, dialog, path)
+                focus.route(press)
+                decoder.feed(b"\x1b[200~text")
+                path[:] = replacement
+                focus.sync_path(ui, dialog, path)
+                same = replacement == [7, 9]
+                self.assertEqual(focus.pressed, 1 if same else None)
+                focus.route(replace(press, kind="release"))
+                self.assertEqual(focus.confirmed, 1 if same else None)
+                paste, = decoder.feed(b"\x1b[201~")
+                self.assertEqual(focus.route(paste).target, 1 if same else None)
+
+            focus.sync(ui, dialog, modal=True)
+            decoder.feed(b"\x1b[200~text")
+            focus.sync_path(ui, dialog, (1,))
+            paste, = decoder.feed(b"\x1b[201~")
+            self.assertEqual(focus.route(paste).target, 1)
+
+    def test_sync_path_bounds_and_rejection_clear_history(self):
+        class Scope(IntEnum):
+            LAST = 0xFFFFFFFF
+
+        def too_many():
+            yield from range(1, 18)
+            self.fail("Read beyond the first excess ID")
+
+        def broken():
+            raise LookupError("iterator failed")
+            yield
+
+        root = [Region(1, 0, 0, 4, 1), Region(2, 4, 0, 4, 1)]
+        dialog = Region(1, 0, 0, 4, 1, modal=True, capture=True)
+        with Focus(2) as focus, Tidal(8, 1) as ui:
+            for path, regions, error in (
+                ([0], [dialog], ValueError), ([1 << 32], [dialog], ValueError),
+                ([1, 2, 1], [dialog], ValueError), ([True], [dialog], TypeError),
+                (None, [dialog], TypeError), (too_many(), [dialog], ValueError),
+                (broken(), [dialog], LookupError), ([1], broken(), LookupError),
+                ([], [dialog], ValueError), ([1], [dialog, dialog], ValueError),
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(focus.sync(ui, root), 1)
+                    focus.set(2)
+                    self.assertEqual(focus.sync_path(ui, [dialog], [*range(1, 16), Scope.LAST]), 1)
+                    focus.route(MouseEvent("left", "press", 0, 0))
+                    with self.assertRaises(error):
+                        focus.sync_path(ui, regions, path)
+                    self.assertIsNone(focus.current)
+                    self.assertIsNone(focus.pressed)
+                    self.assertIsNone(focus.hit(0, 0))
+                    with self.assertRaises(RuntimeError):
+                        focus.route(KeyEvent("enter"))
+            with self.assertRaises(TypeError):
+                focus.sync(ui, [dialog], modal=1)
+
+    def test_sync_path_does_not_retain_screen(self):
+        with Focus() as focus:
+            ui = Tidal(8, 1)
+            screen = weakref.ref(ui)
+            focus.sync_path(ui, [Region(1, 0, 0, 8, 1, modal=True)], [7])
+            del ui
+            self.assertIsNone(screen())
+            self.assertIsNone(focus.current)
+
+    def test_sync_path_optional_on_boolean_library(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name == "tidal_focus_sync_path":
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        region = Region(1, 0, 0, 8, 1)
+        with patch("tidal._library", return_value=Legacy()), Tidal(8, 1) as ui, Focus() as focus:
+            self.assertEqual(focus.sync(ui, [region]), 1)
+            self.assertEqual(focus.sync(ui, [replace(region, modal=True)], modal=True), 1)
+            with self.assertRaisesRegex(NotImplementedError, "Rebuild Tidal.*sync_path"):
+                focus.sync_path(ui, [region], [7, 9])
+            self.assertIsNone(focus.current)
+            with self.assertRaises(RuntimeError):
+                focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.sync(ui, [region]), 1)
 
     def test_modal_restores_focus_and_blocks_fallback(self):
         root = [Region(1, 0, 0, 8, 1), Region(2, 0, 1, 8, 1)]

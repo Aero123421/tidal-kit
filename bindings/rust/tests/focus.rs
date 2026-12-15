@@ -791,3 +791,99 @@ fn a_press_belongs_to_one_surface_and_one_size_generation() -> Result<()> {
     assert_eq!(focus.button_caption(1, "Delete"), Full);
     Ok(())
 }
+
+#[test]
+fn nested_dialogs_restore_the_parent_and_root() -> Result<()> {
+    let ui = Tidal::new(20, 4)?;
+    let mut f = FocusRouter::new(2)?;
+    let a = FocusRegion::new(10, Rect::new(0, 0, 6, 1));
+    let b = FocusRegion::new(11, Rect::new(0, 1, 6, 1));
+    let root = [a, b];
+    let review = [a.modal(), b.modal()];
+    f.sync_path(&ui, &root, &[])?;
+    assert!(f.set(11));
+    f.sync(&ui, &review, true)?;
+    assert_eq!(f.current(), Some(10));
+    assert!(f.set(11));
+    f.invalidate();
+    let enter = key(Key::Enter);
+    assert!(f.route(enter).unwrap().target.is_none());
+    f.sync_path(&ui, &[a.modal()], &[1, 7])?;
+    assert_eq!(f.current(), Some(10));
+    f.sync_path(&ui, &[], &[1, 7])?;
+    assert!(f.route(enter).unwrap().consumed);
+    assert_eq!(f.confirmed(), None);
+    let clipped = FocusRegion::new(11, Rect::default()).modal();
+    f.sync_path(&ui, &[a.modal(), clipped], &[1])?;
+    assert_eq!(f.current(), None);
+    assert!(f.route(enter).unwrap().consumed);
+    f.sync(&ui, &review, true)?;
+    assert_eq!(f.current(), Some(11));
+    f.sync_path(&ui, &[a.modal()], &[1, 7])?;
+    f.sync_path(&ui, &[a.modal(), b.modal().disabled()], &[1])?;
+    assert_eq!(f.current(), Some(10));
+    f.sync(&ui, &root, false)?;
+    assert_eq!(f.current(), Some(11));
+    Ok(())
+}
+
+#[test]
+fn replacement_cancels_reused_controls_and_orphaned_paste() -> Result<()> {
+    let ui = Tidal::new(20, 4)?;
+    let mut f = FocusRouter::new(2)?;
+    let controls = [
+        FocusRegion::new(10, Rect::new(0, 0, 6, 1)).modal(),
+        FocusRegion::new(11, Rect::new(0, 1, 6, 1))
+            .modal()
+            .capture(),
+    ];
+    let mut path = [7, 9];
+    f.sync_path(&ui, &controls, &path)?;
+    f.route(mouse(MouseKind::Press, 1, 1)).unwrap();
+    f.sync_path(&ui, &controls, &path)?;
+    assert_eq!(f.pressed(), Some(11));
+    path[1] = 12;
+    f.sync_path(&ui, &controls, &path)?;
+    assert_eq!(f.current(), Some(10));
+    assert_eq!((f.pressed(), f.captured()), (None, None));
+    assert_eq!(
+        f.route(mouse(MouseKind::Release, 1, 1)).unwrap().target,
+        None
+    );
+    assert_eq!(f.confirmed(), None);
+    assert_eq!(f.route(Event::PasteBegin).unwrap().target, Some(10));
+    path[0] = 8;
+    f.sync_path(&ui, &controls, &path)?;
+    for event in [Event::PasteByte(b'x'), Event::PasteEnd] {
+        let route = f.route(event).unwrap();
+        assert!(route.consumed && route.target.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_paths_clear_all_saved_focus() -> Result<()> {
+    let ui = Tidal::new(20, 4)?;
+    let mut f = FocusRouter::new(2)?;
+    let root = [
+        FocusRegion::new(10, Rect::new(0, 0, 6, 1)),
+        FocusRegion::new(11, Rect::new(0, 1, 6, 1)),
+    ];
+    let modal = [root[0].modal()];
+    let path: Vec<u32> = (1..=FocusRouter::MAX_DEPTH as u32 + 1).collect();
+    for bad in [&[0][..], &[7, 7], &path] {
+        f.sync(&ui, &root, false)?;
+        assert!(f.set(11));
+        f.sync_path(&ui, &modal, &path[..FocusRouter::MAX_DEPTH])?;
+        assert_eq!(f.current(), Some(10));
+        assert!(matches!(
+            f.sync_path(&ui, &modal, bad),
+            Err(Error::InvalidFocus)
+        ));
+        assert!(f.route(key(Key::Enter)).is_none());
+        assert_eq!(f.hit(0, 0), None);
+        f.sync_path(&ui, &root, &[])?;
+        assert_eq!(f.current(), Some(10));
+    }
+    Ok(())
+}

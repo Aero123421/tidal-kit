@@ -33,6 +33,9 @@ import (
 	"unsafe"
 )
 
+// MaxFocusDepth is the maximum number of open dialogs in a SyncPath call.
+const MaxFocusDepth = C.TIDAL_FOCUS_MAX_DEPTH
+
 // FocusID identifies a control across layout changes. Zero means no control.
 type FocusID uint32
 
@@ -152,6 +155,23 @@ func (st *focusState) rejectLayout() {
 // ID for the next eligible frame in that layer. PointerOnly regions can
 // still receive mouse input and capture while keyboard focus is zero.
 func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (FocusID, error) {
+	return r.syncLayout(s, regions, modal, nil)
+}
+
+// SyncPath registers a nested dialog layout and returns the focused control.
+// Supply up to MaxFocusDepth distinct nonzero dialog IDs, outermost first.
+// An empty path means the base screen. Sync with modal=true uses []uint32{1}.
+//
+// Mark only the top dialog's controls Modal. Keep its path even if all its
+// controls are clipped. Popping restores the previous eligible focus.
+// Replacing a dialog with a different ID starts it fresh. Call Invalidate
+// when transitioning, before the next draw. Invalid paths or regions clear
+// routing and saved focus. The router does not retain either slice.
+func (r *FocusRouter) SyncPath(s *Surface, regions []FocusRegion, modalIDs []uint32) (FocusID, error) {
+	return r.syncLayout(s, regions, false, modalIDs)
+}
+
+func (r *FocusRouter) syncLayout(s *Surface, regions []FocusRegion, modal bool, modalIDs []uint32) (FocusID, error) {
 	st, err := r.acquire()
 	if err != nil {
 		return 0, err
@@ -163,7 +183,7 @@ func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (Focus
 		return 0, err
 	}
 	defer screen.mu.Unlock()
-	if len(regions) > len(st.regions) {
+	if len(regions) > len(st.regions) || len(modalIDs) > MaxFocusDepth {
 		st.rejectLayout()
 		return 0, ErrRange
 	}
@@ -187,7 +207,16 @@ func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (Focus
 		}
 		st.regions[i] = C.tidal_focus_region{id: C.uint32_t(region.ID), area: region.Area.native(), flags: flags}
 	}
-	if C.tidal_focus_sync(st.ptr, screen.ptr, unsafe.SliceData(st.regions), C.uint32_t(len(regions)), flag(modal)) != 1 {
+	data, count := unsafe.SliceData(st.regions), C.uint32_t(len(regions))
+	var ok C.uint32_t
+	if len(modalIDs) == 0 {
+		ok = C.tidal_focus_sync(st.ptr, screen.ptr, data, count, flag(modal))
+	} else {
+		// Native sync borrows the pointer-free slice only for this call.
+		path := (*C.uint32_t)(unsafe.Pointer(unsafe.SliceData(modalIDs)))
+		ok = C.tidal_focus_sync_path(st.ptr, screen.ptr, data, count, path, C.uint32_t(len(modalIDs)))
+	}
+	if ok != 1 {
 		return 0, ErrRange
 	}
 	return FocusID(C.tidal_focus_current(st.ptr)), nil

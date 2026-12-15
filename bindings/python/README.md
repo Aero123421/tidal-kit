@@ -1341,6 +1341,39 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - Redraw when `focus.pressed` changes. It reports the held ID while inside, `None` outside, and the ID again on dragging back. A blur, key, paste, lost capture, change of clipped bounds or overlay covering the press point cancels the click. The snippets app marks a held button with `*` and keyboard focus with `>`.
 - `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
 
+### Restore focus through nested dialogs
+
+Use `focus.sync_path(ui, regions, modal_ids)` on every draw. Pass the full sequence of open dialog IDs, outermost first. Use up to 16 distinct integers from 1 through 4,294,967,295. Dialog IDs are independent of control IDs. Keep them stable while a dialog is open and change the ID when replacing it, even if both dialogs use the same buttons.
+
+Mark only the top dialog's controls with `modal=True`. Omit controls from intermediate dialogs. You may include unmarked background regions with unique IDs. Even an empty top dialog blocks the background. The app owns the stack and each dialog's data. The router remembers keyboard focus at each level.
+
+```python
+from tidal import Focus, KeyEvent, Region, Tidal
+
+home = [Region(10, 0, 0, 8, 1), Region(11, 8, 0, 8, 1)]
+review = [Region(20, 0, 1, 8, 1, modal=True), Region(21, 8, 1, 8, 1, modal=True)]
+help_page = [Region(30, 0, 2, 8, 1, modal=True)]
+
+with Focus(2) as focus, Tidal(16, 3) as ui:
+    focus.sync_path(ui, home, ())
+    focus.route(KeyEvent("tab"))  # Review button
+    focus.invalidate()
+    focus.sync_path(ui, review, (7,))
+    focus.route(KeyEvent("tab"))  # Help button
+    focus.invalidate()
+    focus.sync_path(ui, help_page, (7, 9))
+    focus.invalidate()
+    focus.sync_path(ui, review, (7,))
+    assert focus.current == 21
+    focus.invalidate()
+    focus.sync_path(ui, home, ())
+    assert focus.current == 11
+```
+
+When opening, replacing or closing a dialog, call `focus.invalidate()`, request a redraw and pause app shortcuts until the next sync. Changing any part of the path cancels held presses and unfinished routed pastes. Check `focus.confirmed` against the current dialog's button IDs. A rejected sync clears routing and all return targets.
+
+The original `sync` uses the same root as `()` and maps `modal=True` to `(1,)`. It works on older libraries. An explicit `sync_path` call requires a matching native library and raises `NotImplementedError` when the symbol is missing.
+
 ### Place a tooltip
 
 With `App(mouse=True, hover=True)`, save the latest mouse `(x, y)`, request a redraw and clear the pointer on focus loss. Recompute the anchor and hit each frame so resizing can hide or move the hint.

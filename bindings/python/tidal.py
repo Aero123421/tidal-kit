@@ -4078,6 +4078,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
     if kind == "focus":
         bind("create", p, u)
         bind("sync", u, p, p, p, u, u)
+        bind("sync_path", u, p, p, p, u, p, u, optional=True)
         bind("invalidate", None, p, optional=True)
         bind("current", u, p)
         bind("captured", u, p, optional=True)
@@ -5301,6 +5302,18 @@ def _focus_id(value: int) -> int:
     return value
 
 
+def _modal_path(modal_ids: Iterable[int]) -> tuple[int, ...]:
+    path: list[int] = []
+    for value in modal_ids:
+        if len(path) == 16:
+            raise ValueError("Focus supports up to 16 nested dialogs")
+        scope = _focus_id(value)
+        if scope in path:
+            raise ValueError("Expected distinct modal IDs")
+        path.append(scope)
+    return tuple(path)
+
+
 class Focus(_Owned):
     """Route input by stable control ID. Sync in Tab and paint order each frame."""
     __slots__ = ("_api", "_capacity", "_scope", "_active", "_changed")
@@ -5309,7 +5322,7 @@ class Focus(_Owned):
         if not _uint(capacity, 1024):
             raise ValueError("Focus needs at least one region slot")
         self._capacity = capacity
-        self._scope: Optional[tuple[weakref.finalize[[int], _Owned], int]] = None
+        self._scope: Optional[tuple[weakref.finalize[[int], _Owned], tuple[int, ...]]] = None
         self._active: Optional[int] = None
         self._changed = next(_input_order)
         self._lib = _library(library)
@@ -5363,11 +5376,24 @@ class Focus(_Owned):
 
         With modal=True, only modal regions receive input. The next
         non-modal sync restores the previous focus if still eligible.
+        This corresponds to path (1,) or () when mixing with sync_path.
         """
+        return self._sync(ui, regions, modal=modal)
+
+    def sync_path(self, ui: Tidal, regions: Iterable[Region], modal_ids: Iterable[int]) -> Optional[int]:
+        """Sync up to 16 distinct dialog IDs, outermost first. Return the focused ID.
+
+        Mark only the innermost dialog's regions modal. Pass an empty path to
+        return to the root. Older libraries raise NotImplementedError.
+        """
+        return self._sync(ui, regions, modal_ids=modal_ids, use_path=True)
+
+    def _sync(self, ui: Tidal, regions: Iterable[Region], *, modal: bool = False,
+              modal_ids: Iterable[int] = (), use_path: bool = False) -> Optional[int]:
         self._ctx
         try:
             self._check_screen(ui)
-            overlay = _flag(modal)
+            path = _modal_path(modal_ids) if use_path else ((1,) if _flag(modal) else ())
             packed = (C.c_uint32 * 6 * self._capacity)()
             count = 0
             for region in regions:
@@ -5379,22 +5405,29 @@ class Focus(_Owned):
                          _flag(region.modal) << 2 | _flag(region.pointer_only) << 3)
                 packed[count][:] = [_focus_id(region.id), *map(_uint, region.area), flags]
                 count += 1
+            if use_path:
+                ids = (C.c_uint32 * len(path))(*path)
+                ok = self._api.sync_path(self._ctx, ui._ctx, packed, count, ids, len(path))
+            else:
+                ok = self._api.sync(self._ctx, ui._ctx, packed, count, len(path))
         except BaseException:
-            # Mirror ABI rejection when Python validation or iteration fails.
+            # Mirror ABI rejection on invalid input, failed iteration or missing symbols.
             # Never route a subsequent click against the previous frame.
             if self._cleanup.alive:
                 self._api.sync(self._ctx, None, None, 0, 0)
-                self._remember(None)
+            self._scope = None
+            self._remember(None, scope_changed=True)
             raise
-        if not self._api.sync(self._ctx, ui._ctx, packed, count, overlay):
-            self._remember(None)
+        if not ok:
+            self._scope = None
+            self._remember(None, scope_changed=True)
             message = "Expected unique region IDs and modal regions only in a modal frame"
             if any(row[5] & 8 for row in packed[:count]):
                 message += ". Pointer-only regions also require a matching native library"
             raise ValueError(message)
         # The finalizer identifies this native screen without keeping it alive.
         # A resize can preserve a paste owner, a replacement screen cannot.
-        previous, self._scope = self._scope, (ui._cleanup, overlay)
+        previous, self._scope = self._scope, (ui._cleanup, path)
         return self._remember(self.current, scope_changed=previous != self._scope)
 
     def invalidate(self) -> None:

@@ -528,6 +528,14 @@ extern "C" {
         count: u32,
         modal: u32,
     ) -> u32;
+    pub fn tidal_focus_sync_path(
+        router: Context,
+        ctx: Context,
+        regions: *const FocusRegion,
+        count: u32,
+        modal_ids: *const u32,
+        depth: u32,
+    ) -> u32;
     pub fn tidal_focus_current(router: Context) -> u32;
     pub fn tidal_focus_pressed(router: Context) -> u32;
     pub fn tidal_focus_captured(router: *const c_void) -> u32;

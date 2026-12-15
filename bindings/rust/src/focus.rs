@@ -273,6 +273,9 @@ impl Drop for FocusRouter {
 }
 
 impl FocusRouter {
+    /// Maximum number of open dialogs in a [Self::sync_path] call.
+    pub const MAX_DEPTH: usize = 16;
+
     /// Reserve room for 1..=1024 regions, including dialog controls.
     pub fn new(capacity: usize) -> Result<Self> {
         if !(1..=1024).contains(&capacity) {
@@ -295,18 +298,44 @@ impl FocusRouter {
     /// targets until the next sync. A press cannot carry over to another
     /// surface, even with matching IDs and rectangles.
     pub fn sync(&mut self, ui: &Tidal, regions: &[FocusRegion], modal: bool) -> Result<()> {
+        self.sync_path(ui, regions, if modal { &[1] } else { &[] })
+    }
+
+    /// Rebuild a nested dialog layout. Supply all open dialog IDs in order
+    /// from outermost to innermost. The empty path is the base screen.
+    /// [Self::sync] with `true` is equivalent to the single path `&[1]`.
+    ///
+    /// Use up to [Self::MAX_DEPTH] distinct nonzero IDs. Mark only controls
+    /// on the top dialog with [FocusRegion::modal]. Keep its path even if
+    /// all controls are clipped. Popping restores the previous eligible
+    /// focus. Replacing a dialog with a different ID starts it fresh.
+    /// Call [Self::invalidate] when transitioning, before the next draw.
+    /// Invalid paths or regions clear routing and saved focus.
+    pub fn sync_path(
+        &mut self,
+        ui: &Tidal,
+        regions: &[FocusRegion],
+        modal_ids: &[u32],
+    ) -> Result<()> {
         // Pass oversized inputs through so the native router also drops stale hits.
         let count = u32::try_from(regions.len()).unwrap_or(u32::MAX);
-        // SAFETY: native code copies the repr(C) regions and retains its own
-        // surface lifetime token. No Rust borrow survives this call.
+        let depth = u32::try_from(modal_ids.len()).unwrap_or(u32::MAX);
+        let router = self.handle.as_ptr();
+        let ctx = ui.ctx.as_ptr();
+        // SAFETY: both slices are borrowed for this call only. The native
+        // router copies the IDs and regions and retains a surface lifetime token.
         let ok = unsafe {
-            ffi::tidal_focus_sync(
-                self.handle.as_ptr(),
-                ui.ctx.as_ptr(),
-                regions.as_ptr(),
-                count,
-                modal.into(),
-            )
+            match modal_ids {
+                [] | [1] => ffi::tidal_focus_sync(router, ctx, regions.as_ptr(), count, depth),
+                _ => ffi::tidal_focus_sync_path(
+                    router,
+                    ctx,
+                    regions.as_ptr(),
+                    count,
+                    modal_ids.as_ptr(),
+                    depth,
+                ),
+            }
         };
         if ok == 1 {
             Ok(())

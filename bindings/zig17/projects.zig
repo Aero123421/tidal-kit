@@ -190,3 +190,65 @@ test "empty picker, invalid labels and session validation" {
     try std.testing.expectError(error.InvalidOptions, t.App.open(.{ .inline_rows = 1, .mouse = true }));
     try std.testing.expectError(error.InvalidOptions, t.App.open(.{ .inline_rows = 8193 }));
 }
+
+// A separate example using the translated C API directly. The app owns
+// the open dialogs and paints just the active layer in this small preview.
+fn drawDialogs(canvas: t.Canvas, focus: *t.c.tidal_focus, depth: usize) !void {
+    const c = t.c;
+    if (!@hasDecl(c, "tidal_focus_sync_path")) return error.NestedFocusUnavailable;
+    const dialogs = [_]u32{ 7, 9 }; // Review, then Help.
+    const Button = struct { id: u32, label: []const u8 };
+    const buttons: []const Button = switch (depth) {
+        0 => &.{ .{ .id = 10, .label = "Filter" }, .{ .id = 11, .label = "Review" } },
+        1 => &.{ .{ .id = 20, .label = "Cancel" }, .{ .id = 21, .label = "Help" } },
+        2 => &.{.{ .id = 30, .label = "Close help" }},
+        else => return error.InvalidDepth,
+    };
+    canvas.clear(0);
+    var regions: [2]c.tidal_focus_region = undefined;
+    const flags: u32 = if (depth == 0) c.TIDAL_FOCUS_CAPTURE else c.TIDAL_FOCUS_CAPTURE | c.TIDAL_FOCUS_MODAL;
+    for (buttons, 0..) |button, i| {
+        const y: u32 = @intCast(i);
+        const width = try canvas.text(0, y, button.label, .{});
+        regions[i] = .{
+            .id = button.id,
+            .area = .{ .x = 0, .y = y, .w = width, .h = 1 },
+            .flags = flags,
+        };
+    }
+    if (c.tidal_focus_sync_path(focus, canvas.ctx, &regions, @intCast(buttons.len), &dialogs, @intCast(depth)) != 1)
+        return error.InvalidFocus;
+}
+
+test "closing Help restores its opener in Review, then Review restores its opener at home" {
+    const c = t.c;
+    const canvas = try t.Canvas.init(16, 2);
+    defer canvas.deinit();
+    const focus = c.tidal_focus_create(2) orelse return error.FocusCreateFailed;
+    defer c.tidal_focus_destroy(focus);
+    if (!@hasDecl(c, "tidal_focus_sync_path")) {
+        try std.testing.expectError(error.NestedFocusUnavailable, drawDialogs(canvas, focus, 1));
+        try std.testing.expect(c.tidal_focus_sync(focus, canvas.ctx, null, 0, 0) == 1);
+        return;
+    }
+
+    const tab = t.Event{ .kind = c.TIDAL_KEY, .code = c.TIDAL_KEY_TAB };
+    const enter = t.Event{ .kind = c.TIDAL_KEY, .code = c.TIDAL_KEY_ENTER };
+    var result: c.tidal_focus_result = undefined;
+    for ([_]usize{ 0, 1, 2, 1, 0 }, [_]u32{ 11, 21, 30, 21, 11 }, 0..) |depth, expected, step| {
+        if (step != 0) {
+            // Retire the old buttons immediately. A second Enter before
+            // redraw must not select a button on either layer.
+            c.tidal_focus_invalidate(focus);
+            try std.testing.expect(c.tidal_focus_event(focus, &enter.words(), &result) == 1);
+            try std.testing.expect(result.consumed == 1 and c.tidal_focus_confirmed(focus) == 0);
+        }
+        try drawDialogs(canvas, focus, depth);
+        if (step < 2) try std.testing.expect(c.tidal_focus_event(focus, &tab.words(), &result) == 1);
+        try std.testing.expectEqual(expected, c.tidal_focus_current(focus));
+        if (step < 2) {
+            try std.testing.expect(c.tidal_focus_event(focus, &enter.words(), &result) == 1);
+            try std.testing.expectEqual(expected, c.tidal_focus_confirmed(focus));
+        }
+    }
+}

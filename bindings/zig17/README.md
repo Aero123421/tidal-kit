@@ -161,6 +161,27 @@ The inline example reserves up to eight rows below the prompt.
   theme. For other native widgets, `event.words()` encodes the six
   little-endian words expected by the SDK.
 
+## Restore focus after a nested dialog
+
+The `drawDialogs` example and test in [projects.zig](projects.zig) use
+the translated C API through `t.c`. Tab selects Review (11) at home and
+Help (21) inside Review. Enter opens each dialog. Closing Help (30)
+restores 21, then closing Review restores 11 without another Tab.
+
+On every draw, pass `tidal_focus_sync_path` the canvas handle `canvas.ctx`,
+the painted regions and the full dialog path. The example uses `[]`,
+`[7]` and `[7, 9]`. Keep dialog IDs stable through repaints and choose a
+fresh ID for a replacement. Only the top dialog's buttons have
+`TIDAL_FOCUS_MODAL`. On open or close, call `tidal_focus_invalidate`
+immediately and redraw before accepting another command.
+
+The example returns `error.NestedFocusUnavailable` when
+`@hasDecl(t.c, "tidal_focus_sync_path")` is false. The v2.0.0 SDK still
+supports one dialog through `tidal_focus_sync`. To test nesting from
+source, run `zig build native-static -Doptimize=ReleaseSafe` at the root
+with Zig 0.14.1. Then run `zig build test -Dsdk=../../zig-out` from
+`bindings/zig17` with Zig 0.17.1 to use that header and archive together.
+
 ## Edit a multiline draft
 
 [Compose](compose.zig) starts with an empty draft and uses the controlling

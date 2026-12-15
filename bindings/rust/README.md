@@ -419,6 +419,42 @@ When a pane changes documents or a dialog opens or closes, call `focus.invalidat
 
 While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid.
 
+### Open Help over Review
+
+With a matching SDK built after v2.0.0, call `sync_path` on each draw with
+the open dialog IDs, outermost first. Keep each ID stable across redraws.
+A replacement dialog needs a fresh ID even if it reuses the same controls.
+The path accepts up to 16 distinct nonzero IDs, independent of control IDs.
+The boolean `sync` uses `&[]` for the main screen and `&[1]` for a single dialog.
+
+```rust
+use tidal_kit::{FocusRegion, FocusRouter, Rect, Result, Tidal};
+
+fn main() -> Result<()> {
+    let ui = Tidal::new(32, 6)?;
+    let mut focus = FocusRouter::new(2)?;
+    let cancel = FocusRegion::new(20, Rect::new(0, 2, 8, 1)).modal();
+    let help = FocusRegion::new(21, Rect::new(9, 2, 8, 1)).modal();
+    let close = FocusRegion::new(30, Rect::new(0, 4, 8, 1)).modal();
+
+    focus.sync_path(&ui, &[cancel, help], &[7])?;
+    assert!(focus.set(help.id));
+    focus.invalidate();
+    focus.sync_path(&ui, &[close], &[7, 9])?;
+    assert_eq!(focus.current(), Some(close.id));
+    focus.invalidate();
+    focus.sync_path(&ui, &[cancel, help], &[7])?;
+    assert_eq!(focus.current(), Some(help.id));
+    Ok(())
+}
+```
+
+Register only the top dialog’s controls as modal. If it cannot fit, keep its
+path with an empty region slice. Call `invalidate()` on transitions and
+request a redraw. Returning to a disabled or removed target falls back to
+the first eligible control. A clipped target waits until it fits or the user
+navigates elsewhere.
+
 ## Anchor a popup to a button
 
 Recompute the anchor from the **current layout** on every draw, including after a resize. `place_popup` only calculates geometry. This example opens a one-action menu above a bottom toolbar, resizes it and restores focus when the app dismisses the menu.

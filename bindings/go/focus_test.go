@@ -834,3 +834,127 @@ func BenchmarkFocusPaste(b *testing.B) {
 		send(Event{Kind: Key, Rune: 'z', Mods: Ctrl}) // Undo the complete paste.
 	}
 }
+
+func TestFocusPathRestore(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	root := []FocusRegion{{ID: 10, Area: Rect{0, 0, 6, 1}}, {ID: 11, Area: Rect{0, 1, 6, 1}}}
+	review := append([]FocusRegion(nil), root...)
+	review[0].Modal, review[1].Modal = true, true
+	draw := func(want FocusID, regions []FocusRegion, path ...uint32) {
+		t.Helper()
+		if id, err := r.SyncPath(s, regions, path); err != nil || id != want {
+			t.Fatalf("path %v got %d, %v, want %d", path, id, err, want)
+		}
+	}
+	draw(10, root)
+	check(t, r.Set(11))
+	if id, err := r.Sync(s, review, true); err != nil || id != 10 {
+		t.Fatal(id, err)
+	}
+	check(t, r.Set(11))
+	check(t, r.Invalidate())
+	enter := Event{Kind: Key, Code: Enter}
+	if got := route(t, r, enter); got.Target != 0 || !got.Consumed {
+		t.Fatal(got)
+	}
+	draw(10, review[:1], 1, 7)
+	draw(0, nil, 1, 7)
+	if got := route(t, r, enter); got.Target != 0 || !got.Consumed {
+		t.Fatal(got)
+	}
+	review[1].Area = Rect{}
+	draw(0, review, 1)
+	if got := route(t, r, enter); got.Target != 0 || !got.Consumed {
+		t.Fatal(got)
+	}
+	review[1].Area = root[1].Area
+	if id, err := r.Sync(s, review, true); err != nil || id != 11 {
+		t.Fatal(id, err)
+	}
+	draw(10, review[:1], 1, 7)
+	review[1].Disabled = true
+	draw(10, review, 1)
+	if id, err := r.Sync(s, root, false); err != nil || id != 11 {
+		t.Fatal(id, err)
+	}
+}
+
+func TestFocusPathReplacement(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	alias := *r
+	controls := []FocusRegion{{ID: 10, Area: Rect{0, 0, 6, 1}, Modal: true}, {ID: 11, Area: Rect{0, 1, 6, 1}, Modal: true, Capture: true}}
+	path := []uint32{7, 9}
+	draw := func(want FocusID) {
+		t.Helper()
+		if id, err := alias.SyncPath(s, controls, path); err != nil || id != want {
+			t.Fatal(id, err)
+		}
+	}
+	draw(10)
+	pointer := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 1, Y: 1}
+	route(t, r, pointer)
+	draw(11)
+	if held, err := r.Pressed(); err != nil || held != 11 {
+		t.Fatal(held, err)
+	}
+	path[1] = 12
+	draw(10)
+	if held, err := r.Pressed(); err != nil || held != 0 {
+		t.Fatal(held, err)
+	}
+	if id, err := r.Captured(); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+	pointer.Action = Release
+	if got := route(t, r, pointer); got.Target != 0 {
+		t.Fatal(got)
+	}
+	if id, err := r.Confirmed(); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+	if got := route(t, r, Event{Kind: PasteBegin}); got.Target != 10 {
+		t.Fatal(got)
+	}
+	path[0] = 8
+	draw(10)
+	for _, e := range []Event{{Kind: PasteByte, Byte: 'x'}, {Kind: PasteEnd}} {
+		if got := route(t, r, e); got.Target != 0 || !got.Consumed {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestFocusPathInvalidClearsHistory(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	root := []FocusRegion{{ID: 10, Area: Rect{0, 0, 6, 1}}, {ID: 11, Area: Rect{0, 1, 6, 1}}}
+	modal := []FocusRegion{{ID: 10, Area: s.Area(), Modal: true}}
+	path := make([]uint32, MaxFocusDepth+1)
+	for i := range path {
+		path[i] = uint32(i + 1)
+	}
+	for _, bad := range [][]uint32{{0}, {7, 7}, path} {
+		if id, err := r.SyncPath(s, root, nil); err != nil || id != 10 {
+			t.Fatal(id, err)
+		}
+		check(t, r.Set(11))
+		if id, err := r.SyncPath(s, modal, path[:MaxFocusDepth]); err != nil || id != 10 {
+			t.Fatal(id, err)
+		}
+		if id, err := r.SyncPath(s, modal, bad); err != ErrRange || id != 0 {
+			t.Fatal(id, err)
+		}
+		if _, err := r.Handle(Event{Kind: Key, Code: Enter}); err != ErrRange {
+			t.Fatal(err)
+		}
+		if id, err := r.Hit(0, 0); err != nil || id != 0 {
+			t.Fatal(id, err)
+		}
+		if id, err := r.Sync(s, root, false); err != nil || id != 10 {
+			t.Fatal(id, err)
+		}
+	}
+	check(t, r.Close())
+	if _, err := r.SyncPath(s, root, nil); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+}
