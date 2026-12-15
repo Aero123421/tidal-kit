@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import py_compile
 import select
 import struct
 import termios
@@ -50,6 +51,13 @@ def fit(app):
                 assert "カウント".encode() in first
                 resize(11, 3)
                 assert b"Enter Esc" in expect(b"11x2  ^C")
+                resize(11, 2)
+                expect(b"11x1  ^C")
+                resize(11, 1)
+                single = expect(b"0          \r")
+                assert b"\n" not in single and b"^C" not in single
+                resize(11, 2)
+                assert b"0          \r\n" in expect(b"11x1  ^C")
                 resize(1, 2)
                 assert b"0" in expect(b"0\r\n")
                 resize(39, 5)
@@ -63,7 +71,44 @@ def fit(app):
     finally:
         os.close(slave)
         os.close(master)
-    print("PASS fit preview on four terminal sizes, including 1x2, with unchanged termios")
+    print("PASS fit preview including one-row resizes and 1x2, with unchanged termios")
+
+
+def helper_edits(app):
+    # Import an existing timestamp-based cache. All edits below have equal
+    # length and fall within the same second, even on a slow CI runner.
+    helper = app / "settings_local.py"
+    source = app / "counter.py"
+    source.write_text("import settings_local\n" + source.read_text(encoding="utf-8").replace(
+        "self.count = 0", "self.count = settings_local.initial"), encoding="utf-8")
+
+    def save(value):
+        helper.write_text(f"initial = {value}\n", encoding="utf-8")
+        stamp = 1_730_400_000_000_000_000 + value * 100_000_000
+        os.utime(helper, ns=(stamp, stamp))
+
+    save(1)
+    py_compile.compile(str(helper), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+    save(2)
+    args = ["--size", "1", "1"]
+    assert invoke(app, "inspect", *args) == b"2\n"
+    with subprocess.Popen([*CLI, "dev", *args], cwd=app, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        try:
+            for value in (2, 3):
+                if value == 3:
+                    save(value)
+                assert select.select([process.stdout], [], [], 15)[0]
+                assert process.stdout.readline() == f"{value}\n".encode()
+            process.stdout.close()
+            save(4)
+            assert process.wait(timeout=15) == 1
+            errors = process.stderr.read()
+            assert b"Preview failed" not in errors and b"Exception ignored" not in errors, errors
+        finally:
+            if process.poll() is None:
+                process.kill()
+    print("PASS same-second Python helper saves and closed preview pipe")
 
 
 def check(prefix):
@@ -102,6 +147,7 @@ def check(prefix):
                     process.kill()
                     process.wait()
         print("PASS redirected watch, invalid edit, atomic save, recovery and interrupt")
+        helper_edits(app)
 
 
 if __name__ == "__main__":

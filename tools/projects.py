@@ -42,6 +42,12 @@ def emit(text):
     sys.stdout.buffer.flush()
 
 
+def python_command(tmp):
+    # Timestamp-based .pyc files can miss a same-length edit within one
+    # second. Use a fresh cache per build, including for imported helpers.
+    return [PYTHON, "-X", f"pycache_prefix={tmp}"]
+
+
 def generate(args):
     language = args.language
     template = args.template or doctor.DEFAULTS[language]
@@ -137,7 +143,7 @@ class Project:
         if lang == "c":
             command = [self.compile_c(tmp, "test_" + Path(self.entry).stem)]
         elif lang == "python":
-            command = [PYTHON, "-m", "unittest", "test_" + Path(self.entry).stem]
+            command = [*python_command(tmp), "-m", "unittest", "test_" + Path(self.entry).stem]
         elif lang == "go":
             command = ["go", "test", "-p", "2", "./..."]
         elif lang == "rust":
@@ -180,7 +186,7 @@ class Project:
         if lang == "c":
             return [self.compile_c(tmp, Path(self.entry).stem)]
         if lang == "python":
-            return [PYTHON, self.entry]
+            return [*python_command(tmp), self.entry]
         if not (self.path / "node_modules/tidal-kit/package.json").is_file():
             raise ValueError("Run npm install --prefix . --workspaces=false --offline --ignore-scripts --no-audit --no-fund in the app directory.")
         return ["node", "run.mjs" if lang == "ts" else self.entry]
@@ -253,8 +259,9 @@ def bench(project, tmp, args):
 
 def terminal_size():
     cols, rows = os.get_terminal_size()
-    # Leave the last row for the watch status. No wrap at the bottom edge.
-    return max(1, min(cols, 256)), max(1, min(rows - 1, 128))
+    # Track the status row too. Resizing between one and two rows needs a repaint even
+    # though both sizes leave one row for the app.
+    return max(1, min(cols, 256)), max(1, min(rows, 129))
 
 
 def watch_status(size):
@@ -267,21 +274,36 @@ def watch_status(size):
     return ""
 
 
+def show_preview(path, frame, fit_bounds):
+    if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and not WINDOWS:
+        emit("\x1b[H\x1b[2J")
+    if fit_bounds and fit_bounds[1] == 1:
+        emit(frame[:-1] + "\r")  # A newline would scroll the only row away.
+        return
+    emit(frame)
+    if fit_bounds:
+        cols, rows = fit_bounds
+        print(watch_status((cols, rows - 1)), end="\r", file=sys.stderr, flush=True)
+    else:
+        print(f"Watching {path}  ·  Ctrl+C to stop", file=sys.stderr)
+
+
 def watch(project, args):
     if args.fit and not sys.stdout.isatty():
         raise ValueError("Use --fit in a terminal or --size COLS ROWS for redirected output.")
-    sources = size = command = None
+    sources = previous_bounds = command = None
     with ExitStack() as outputs:
         while True:
             current = tuple(project.changes())
             bounds = terminal_size() if args.fit else args.size
             changed = current != sources
-            if changed or bounds != size:
+            if changed or bounds != previous_bounds:
                 # Debounce editor replacements and rapid terminal resizes.
                 time.sleep(.12)
                 if current != tuple(project.changes()) or (args.fit and bounds != terminal_size()):
                     continue
-                sources, size = current, bounds
+                sources, previous_bounds = current, bounds
+                size = (bounds[0], max(1, bounds[1] - 1)) if args.fit else bounds
                 try:
                     if changed:
                         # Keep this build for pure resizes, including while the
@@ -290,19 +312,13 @@ def watch(project, args):
                         command = None
                         folder = outputs.enter_context(tempfile.TemporaryDirectory(prefix="tidal-preview-"))
                         command = project.build(Path(folder))
-                    if command is not None:
-                        frame = project.preview(command, size)
-                        if args.fit and size != terminal_size():
-                            continue
-                        if sys.stdout.isatty() and os.environ.get("TERM") != "dumb" and not WINDOWS:
-                            emit("\x1b[H\x1b[2J")
-                        emit(frame)
-                        if args.fit:
-                            print(watch_status(size), end="\r", file=sys.stderr, flush=True)
-                        else:
-                            print(f"Watching {project.path}  ·  Ctrl+C to stop", file=sys.stderr)
+                    frame = project.preview(command, size) if command else None
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
                     print(f"Preview failed. {error}\nWatching for the next save.", file=sys.stderr)
+                else:
+                    # An output failure cannot be repaired by saving the source.
+                    if frame is not None and (not args.fit or bounds == terminal_size()):
+                        show_preview(project.path, frame, bounds if args.fit else None)
             time.sleep(.25)
 
 
@@ -387,6 +403,11 @@ def main():
     except KeyboardInterrupt:
         return 130
     except BrokenPipeError:
+        # Do not retry a buffered write during interpreter shutdown.
+        try:
+            sys.stdout.close()
+        except BrokenPipeError:
+            pass
         return 1
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         if isinstance(error, subprocess.CalledProcessError) and error.stdout:

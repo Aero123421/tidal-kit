@@ -20,7 +20,7 @@ The viewer opens **its own** README because `run` switches to the project direct
 
 Now run `./tidal dev viewer` and open `viewer/main.js` in an editor. Find the call to `createViewer(stat.size,` and change `name: basename(path)` to `name: "Contents"`. Save. The preview opens the source itself, so both its name and byte count can change. Introduce a syntax error, then fix it. The next successful preview replaces the last good one. **Ctrl+C** stops the watcher.
 
-`dev` builds and runs a fresh headless preview after a save. Selection, input and undo history start over. It watches source and common data files inside the app, skipping hidden directories, dependencies and build outputs. Redirecting its output writes a sequence of frames. Use `run` to exercise real input and [test screens](TEST-SCREEN.md) to reproduce a particular interaction.
+`dev` builds and runs a fresh headless preview after a save. Selection, input and undo history start over. It watches source and common data files inside the app, skipping hidden directories, dependencies and build outputs. Redirecting its output writes a sequence of frames. If a pipe reader exits, the watcher stops on the next failed write. Use `run` to exercise real input and [test screens](TEST-SCREEN.md) to reproduce a particular interaction.
 
 ## Check a split pane
 
@@ -32,7 +32,7 @@ Run the same app at two widths. Try **End** in the interactive viewer to test sc
 ./tidal dev viewer --fit
 ```
 
-`--fit` follows the terminal as you drag its edge, leaving a line for the dimensions and stop key. A resize reuses the existing build. To compare the same layout on different machines, pass `--size COLS ROWS` to `inspect`, `bench` or `dev`. All templates support 1–256 columns and 1–128 rows. Below its usable size an app may display a resize instruction or a blank cell. These limits apply to the launcher preview.
+`--fit` follows the terminal as you drag its edge, leaving a line for the dimensions and stop key. A one-row terminal shows just the preview. A resize reuses the existing build. To compare the same layout on different machines, pass `--size COLS ROWS` to `inspect`, `bench` or `dev`. All templates support 1–256 columns and 1–128 rows. Below its usable size an app may display a resize instruction or a blank cell. These limits apply to the launcher preview.
 
 ## Choose a starting point
 
