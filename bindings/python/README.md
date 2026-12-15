@@ -18,7 +18,7 @@ python3 -m unittest test_snippets
 python3 snippets.py --snapshot
 ```
 
-The preview shows **SNIPPETS** and **DRAFT**. Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
+The preview shows **SNIPPETS** and **DRAFT**. Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. If you see **No matches**, Ctrl+U resets the filter. **Clear** asks to erase the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
 
 Keep the local `tidal/` package beside the script. It includes both shared libraries for one target and the notices. From the SDK root, `python3 tools/new.py python my-counter` generates the smaller Enter/click counter and `test_counter.py`.
 

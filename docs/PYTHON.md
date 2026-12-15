@@ -18,7 +18,7 @@ python3 -m unittest test_snippets
 python3 snippets.py --snapshot
 ```
 
-端末で `python3 snippets.py` を実行し、`meeting` と入力して Enter で議事録のひな形を挿入します。下書きを編集して Ctrl+S を押すと、端末を復元してから本文を出力します。Esc で取り消します。リダイレクト時は既定でプレビューを表示します。端末で編集して結果をファイルに保存するには `python3 snippets.py -i > draft.txt` を使います。
+端末で `python3 snippets.py` を実行し、`meeting` と入力して Enter で議事録のひな形を挿入します。**No matches** と出たら Ctrl+U で検索語だけを消せます。**Clear** は下書きを消す前の確認を開きます。下書きを編集して Ctrl+S を押すと、端末を復元してから本文を出力します。Esc で取り消します。リダイレクト時は既定でプレビューを表示します。端末で編集して結果をファイルに保存するには `python3 snippets.py -i > draft.txt` を使います。
 
 移動するときは、対象環境用の共有ライブラリ 2 個とライセンスを含む `tidal/` をスクリプトの隣に置きます。SDK のルートで `python3 tools/new.py python my-counter` を実行すると、Enter またはクリックで数える小さなアプリと `test_counter.py` が生成されます。
 

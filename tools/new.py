@@ -20,7 +20,7 @@ TEMPLATES = {
     "counter": "Press Enter or click to increment the counter. Esc quits.",
     "projects": "Type a filter, move with the arrows and press Enter to print a selection. Esc cancels.",
     "queue": "Filter with gallery and press Enter. Tab to Release and press Enter to change the simulated print job. Esc backs out.",
-    "snippets": "Type meeting and press Enter to insert a snippet. Edit it and press Ctrl+S to print the draft. Esc cancels.",
+    "snippets": "Type meeting and press Enter to insert a snippet. Ctrl+U resets the filter. Edit the draft and press Ctrl+S to print it. Esc cancels.",
     "jobs": "Jump to the last of 100,000 jobs with End. Enter prints its ID. Esc cancels.",
     "compose": "Enter inserts a line. Ctrl+S submits the draft. Esc cancels.",
 }

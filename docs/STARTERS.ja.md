@@ -116,7 +116,7 @@ python3 tools/new.py python my-notes --template snippets
 (cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
 ```
 
-端末で `python3 my-notes/snippets.py` を起動し、`meeting` と入力して Enter で議事録のひな形を挿入します。編集して Ctrl+S を押すと、端末を元に戻してから下書きを標準出力に書き出します。Esc で取り消せます。
+端末で `python3 my-notes/snippets.py` を起動し、`meeting` と入力して Enter で議事録のひな形を挿入します。**No matches** と出たら Ctrl+U で検索語だけを消せます。**Clear** は下書きを消す前の確認を開きます。編集して Ctrl+S を押すと、端末を元に戻してから下書きを標準出力に書き出します。Esc で取り消せます。
 
 ## C または Python で始める
 

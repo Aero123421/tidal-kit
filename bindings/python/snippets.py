@@ -4,7 +4,8 @@ from typing import Optional, Union
 
 from tidal import _example_cli, _example_tty, _example_write
 from tidal import (Action, App, Attr, Choice, Edit, Event, Focus, FocusEvent, KeyEvent,
-                   PasteEvent, Picker, Region, SubmissionState, TestScreen, TextArea, Theme, Tidal)
+                   PasteEvent, PickConfirmation, Picker, Region, SubmissionState, TestScreen,
+                   TextArea, Theme, Tidal)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -77,6 +78,21 @@ class Composer:
         elif self.legacy_state is SubmissionState.READY:
             self.output = self.draft.text
         return Action.QUIT if self.saved else Action.REDRAW
+
+    def filter_action(self, space: int) -> str:
+        # Inspect the painted picker. A previous match can remain selected
+        # after rejected input without being safe to insert.
+        try:
+            state = self.picker.confirmation
+        except NotImplementedError:  # v2.0.0
+            state = PickConfirmation.NO_MATCHES if self.picker.selected is None else PickConfirmation.CURRENT
+        if state is PickConfirmation.CURRENT:
+            return "Enter insert"
+        if state in (PickConfirmation.NO_MATCHES, PickConfirmation.REJECTED):
+            return "Ctrl+U Reset filter" if space >= len("Ctrl+U Reset filter") else "Ctrl+U Reset"
+        if state is PickConfirmation.PENDING_PASTE:
+            return "Pasting"
+        return ""
 
     def draw(self, ui: Tidal) -> None:
         theme = self.theme
@@ -155,16 +171,22 @@ class Composer:
         self.picker.draw(ui, *search.area, focused=active == FILTER, theme=theme)
         self.draft.draw(ui, *body.area, focused=active == DRAFT, theme=theme)
         assert owner is not None  # The visible layout always includes enabled controls.
-        action = {FILTER: "Enter insert", DRAFT: "Ctrl+S print",
-                  CLEAR: "Enter clear", PRINT: "Enter print"}[owner]
-        hint = action + ("   Tab switch   Esc cancel" if w >= 57 else "  Tab  Esc cancel")
+        available = w - 19  # Leave the two draft buttons and a blank cell.
+        short = "  Tab  Esc cancel"
+        full = "   Tab switch   Esc cancel"
+        if owner == FILTER:
+            action = self.filter_action(available - len(short))
+        else:
+            action = {DRAFT: "Ctrl+S print", CLEAR: "Enter clear", PRINT: "Enter print"}[owner]
+        navigation = full if len(action) + len(full) <= available else short
+        hint = (action + navigation).lstrip()
         status = self.submission_state
         if status is SubmissionState.REJECTED:
             self.review_available = True
             hint = "Edit rejected. F2 keep draft"
         elif status is SubmissionState.PENDING_PASTE:
             hint = "Waiting for paste"
-        text(0, h - 1, hint, fg=self.hint_color, max_width=w - 19)
+        text(0, h - 1, hint, fg=self.hint_color, max_width=available)
         button(clear, "Clear")
         button(output, "Print")
 

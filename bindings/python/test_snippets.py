@@ -176,6 +176,28 @@ class ComposerTest(unittest.TestCase):
                 self.assertFalse(editor.confirming)
                 self.assertEqual(draft.text, "notes")
 
+    def test_empty_filter_offers_recovery_without_touching_the_draft(self) -> None:
+        for width, height in ((48, 6), (54, 7), (55, 7), (76, 10)):
+            with self.subTest(width=width), Picker([title for title, _ in SNIPPETS]) as picker, \
+                    TextArea("Draft") as draft, Focus(6) as focus:
+                editor = Composer(picker, draft, focus)
+                with TestScreen(width, height, editor.draw, editor.on_event) as screen:
+                    screen.feed(b"meetingx")
+                    self.assertIn("No matches", screen.snapshot())
+                    footer = screen.snapshot().splitlines()[-1]
+                    self.assertNotIn("Enter insert", footer)
+                    self.assertIn("Ctrl+U Reset filter" if width >= 55 else "Ctrl+U Reset ", footer)
+                    self.assertIn("Esc cancel", footer)
+                    self.assertIn("Clear", footer)
+                    screen.feed(b"\r")
+                    self.assertEqual(draft.text, "Draft")
+                    screen.feed(b"\x15")
+                    self.assertIn("Enter insert", screen.snapshot().splitlines()[-1])
+                    self.assertEqual((picker.query, draft.text), ("", "Draft"))
+                    screen.feed(b"meeting\r")
+                    self.assertIn("Decisions:", draft.text)
+                    self.assertIn("Draft", draft.text)
+
     def test_filter_insert_and_print(self) -> None:
         titles = [title for title, _ in SNIPPETS]
         with Picker(titles) as picker, TextArea() as draft, Focus(6) as focus:

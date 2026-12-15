@@ -237,6 +237,21 @@ class Composer(TerminalTest):
         self.command(b"\033[<0;112;36M", "* Print")
         self.assertEqual(self.result(b"\033[<0;112;36m"), b"Completed:\nNext steps:\nBlockers:\n\n")
 
+    def test_no_matches_can_return_to_the_filter(self):
+        self.resize(48, 6)
+        self.expect("Enter insert  Tab  Esc cancel")
+        self.command(b"meetingx\r", "Ctrl+U Reset  Tab  Esc cancel")
+        self.command(b"\x15", "Enter insert  Tab  Esc cancel")
+        self.command(b"meeting\r", "Decisions:")
+        self.assertEqual(self.result(b"\x13"), b"Decisions:\nOwners:\nNext meeting:\n\n")
+
+    def test_rejected_filter_does_not_offer_the_previous_match(self):
+        # A rejected multiline paste leaves a visible row behind.
+        self.command(b"meeting", "Meeting notes")
+        self.command(paste("x\r") + b"\r", "Ctrl+U Reset filter")
+        self.command(b"\x15", "Enter insert")
+        self.assertEqual(self.result(b"\x13"), b"\n")
+
     def test_clear_is_explicit(self):
         self.command(b"\r", "Completed:")
         self.command(b"\t\r", "> Keep editing")

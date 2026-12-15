@@ -120,7 +120,7 @@ python3 tools/new.py python my-notes --template snippets
 (cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
 ```
 
-Run `python3 my-notes/snippets.py` in a terminal. Type `meeting` and press Enter to insert the meeting notes. Edit the draft, then press Ctrl+S to restore the terminal and print your text. Esc cancels.
+Run `python3 my-notes/snippets.py` in a terminal. Type `meeting` and press Enter to insert the meeting notes. If you see **No matches**, press Ctrl+U to reset the filter. **Clear** asks to erase the draft. Edit the draft, then press Ctrl+S to restore the terminal and print your text. Esc cancels.
 
 ## Start with C or Python
 
