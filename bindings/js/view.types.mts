@@ -94,6 +94,16 @@ draft.wrap = "none";
 // @ts-expect-error The read-only wrapper always has a wrap mode.
 ui.wrappedHeight("abc", 3, { wrap: null });
 
+import type { FlowItem, FlowOptions, FlowResult } from "tidal-kit";
+const actions: readonly FlowItem[] = [{ width: ui.measure("保存") }, { width: 8, height: 2 }];
+const flowOptions: FlowOptions = { rowGap: 1, align: "center" };
+const wrapped: FlowResult = ui.flow(ui.region(), actions, flowOptions);
+if (wrapped.shown) ui.region(wrapped.rects[0]).clear();
+// @ts-expect-error A preferred width is required.
+ui.flow(ui.region(), [{ height: 1 }]);
+// @ts-expect-error Flow alignment is horizontal.
+ui.flow(ui.region(), actions, { align: "top" });
+
 const tracks: readonly TrackSpec[] = [{ min: 8, max: 14, priority: 1 }, { weight: 2 }];
 const panes: Arrangement = ui.arrange(ui.region(), "columns", 1, tracks);
 if (panes.fits) ui.region(panes.rects[1]).clear();

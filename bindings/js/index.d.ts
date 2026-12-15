@@ -331,6 +331,32 @@ export interface PopupPlacement {
 }
 export interface PopupOptions extends PopupPlacement { width: number; height: number }
 export interface Popup { area: Required<Bounds>; side: PopupSide }
+/** Measured size in cells, 0..8192. Zero on either axis hides the item and its gap. */
+export interface FlowItem {
+  width: number;
+  /** Defaults to one row. */
+  height?: number;
+}
+export interface FlowOptions {
+  /** Space between items on a line, 0..8192. Defaults to one cell. */
+  gap?: number;
+  /** Preferred space between lines, 0..8192. Shrinks before clipping. Defaults to zero. */
+  rowGap?: number;
+  /** Align each line independently. Defaults to left. */
+  align?: "left" | "center" | "right";
+}
+export interface FlowResult {
+  /** Absolute cells in input order. Hidden items get an all-zero rectangle. */
+  rects: Required<Bounds>[];
+  /** Occupied height including gaps. */
+  height: number;
+  /** Visible lines including a partially clipped last line. */
+  lines: number;
+  /** Visible items including partially clipped ones. */
+  shown: number;
+  /** Actual space between lines. */
+  rowGap: number;
+}
 export interface TrackSpec {
   /** Minimum cells, 0..8192. Zero or omitted means one. */
   min?: number;
@@ -842,6 +868,9 @@ export declare class Tidal {
    * Bounds must end within 8192 cells. Requested gap is 0..8192 cells. */
   arrange(bounds: Required<Bounds>, axis: "columns" | "rows", gap: number,
     tracks: readonly TrackSpec[]): Arrangement;
+  /** Wrap 1..64 measured items in order within absolute bounds ending at or before 8192.
+   * Items align at the top of each line. An overwide item fills its own line. */
+  flow(bounds: Required<Bounds>, items: readonly FlowItem[], options?: FlowOptions): FlowResult;
   /** Lay out up to 2^32−1 items in absolute cells with constant storage. */
   tiles(area: Required<Bounds>, count: number, options: TileOptions): Tiles;
   /** Absolute geometry only. Pass a Region as bounds or provide an explicit rectangle.

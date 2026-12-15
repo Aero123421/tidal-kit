@@ -564,6 +564,21 @@ typedef struct tidal_arrangement { uint32_t fits, shown, gap, spare; } tidal_arr
 uint32_t tidal_arrange(const tidal_rect *bounds, uint32_t axis, uint32_t gap, const tidal_track_spec *tracks,
                        uint32_t count, tidal_rect *rects, tidal_arrangement *out);
 
+/* Wrap measured controls in order. Skip zero dimensions. Each line takes
+ * its tallest item's height. Align the line left, center (round down) or
+ * right with TIDAL_LEFT/CENTER/RIGHT and top-align its items. An overwide
+ * item takes a line by itself. Keep gap between items, shrink the uniform
+ * row_gap before clipping. Use gap=1, row_gap=0 for standard spacing. */
+typedef struct tidal_flow_item { uint32_t width, height; } tidal_flow_item;
+typedef struct tidal_flow_result { uint32_t height, lines, shown, row_gap; } tidal_flow_result;
+/* Write count absolute clipped rectangles in input order, zero for hidden
+ * items. Report occupied height including gaps, visible lines and items
+ * (including partial ones), and actual row_gap (0 for fewer than 2 lines).
+ * Count 1..64, bounds end at or before 8192, sizes and gaps 0..8192.
+ * Returns 1 on success or 0 without writing on NULL or invalid input. */
+uint32_t tidal_flow(const tidal_rect *bounds, uint32_t gap, uint32_t row_gap, uint32_t alignment,
+                    const tidal_flow_item *items, uint32_t count, tidal_rect *rects, tidal_flow_result *out);
+
 /* Resizable pair of panes. Zero-initialize once per divider. No allocation.
  * position is the preferred first share in basis points (1..9999), or 0
  * for initial_percent. Save and restore this value only, in a fresh zeroed

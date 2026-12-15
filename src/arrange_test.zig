@@ -198,3 +198,44 @@ test "mixed required and optional layouts transpose and preserve every admitted 
         try t.expectEqual(7 + len, end + a.spare);
     }
 }
+
+test "flow retains source indices and shrinks line gaps before clipping" {
+    const items = [_]layout.FlowItem{ .{ .width = 6 }, .{ .width = 5 }, .{ .width = 6 }, .{ .width = 10 } };
+    const options = layout.FlowOptions{ .alignment = .center, .row_gap = 2 };
+    var bounds = Rect{ .x = 2, .y = 3, .w = 30, .h = 5 };
+    const wide = try layout.flow(bounds, options, &items);
+    try t.expect(wide.lines == 1 and wide.shown == 4 and wide.height == 1 and wide.row_gap == 0);
+    try t.expectEqual(22, wide.items()[3].x);
+    bounds.w = 17;
+    for (0..6) |height| {
+        bounds.h = height;
+        const result = try layout.flow(bounds, options, &items);
+        try t.expectEqual(@min(2, height), result.lines);
+        try t.expectEqual(2 * result.lines, result.shown);
+        try t.expectEqual(@min(height, 4), result.height);
+        try t.expectEqual(@min(height -| 2, 2), result.row_gap);
+        if (height > 0) {
+            try t.expectEqual(4, result.items()[0].x);
+            try t.expectEqual(null, result.hit(10, 3));
+            try t.expectEqual(1, result.hit(11, 3));
+        }
+        if (height > 1) {
+            try t.expectEqual(2, result.hit(2, 4 + result.row_gap));
+            try t.expectEqual(3, result.hit(18, 4 + result.row_gap));
+        }
+        for (result.items()[result.shown..]) |r| try t.expectEqual(Rect{}, r);
+    }
+}
+
+test "flow handles maximum lines, oversize items and empty layouts" {
+    const sizes = [_]layout.FlowItem{.{ .width = 8192 }} ** 64;
+    const bounds = Rect{ .x = 8191, .w = 1, .h = 8192 };
+    const tall = try layout.flow(bounds, .{ .gap = 8192, .row_gap = 8192 }, &sizes);
+    try t.expect(tall.lines == 64 and tall.shown == 64 and tall.height == 8191 and tall.row_gap == 129);
+    try t.expectEqual(63, tall.hit(8191, 8190));
+    try t.expectEqual(null, tall.hit(8191, 8191));
+    const hidden = try layout.flow(bounds, .{}, &.{ .{ .width = 0 }, .{ .width = 5, .height = 0 } });
+    try t.expectEqual(layout.FlowResult{ .count = 2 }, hidden);
+    const empty = try layout.flow(.{ .x = 8192, .h = 10 }, .{}, &sizes);
+    try t.expectEqual(layout.FlowResult{ .count = 64 }, empty);
+}

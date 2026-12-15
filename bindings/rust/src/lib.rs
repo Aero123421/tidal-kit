@@ -118,9 +118,9 @@ pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::{TileOptions, Tiles, VirtualList};
 pub use widgets::{
-    arrange, Align, Arrangement, Bar, BarOptions, ButtonState, EditResult, MultiPickResult,
-    MultiPicker, PickConfirmation, PickResult, Picker, Plot, SearchOptions, SubmissionState,
-    TextArea, TextAreaState, Theme, Track, TrackSpec,
+    arrange, flow, Align, Arrangement, Bar, BarOptions, ButtonState, EditResult, Flow, FlowItem,
+    MultiPickResult, MultiPicker, PickConfirmation, PickResult, Picker, Plot, SearchOptions,
+    SubmissionState, TextArea, TextAreaState, Theme, Track, TrackSpec,
 };
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
@@ -231,7 +231,7 @@ impl fmt::Display for Error {
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidSlider => "invalid slider range, value, page, geometry or pointer report",
             Self::InvalidGesture => "invalid gesture geometry or pointer report",
-            Self::InvalidLayout => "check layout bounds, gap and track values (1..64 tracks)",
+            Self::InvalidLayout => "check layout bounds, gaps and sizes (1..=64 items)",
             Self::InvalidTiles => "invalid tile bounds, dimensions, count or scroll index",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::InvalidDocument => "invalid document offset, style, span or search limit",

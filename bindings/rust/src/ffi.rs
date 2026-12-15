@@ -2,8 +2,8 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, GuidePosition, HintGuideLayout, PaneMap, Plot, PopupOptions, Rect,
-    Scale, SeriesPoint, Split, Style, Theme, TracePlot, TrackSpec, Transition,
+    FlowItem, FocusRegion, GridSpan, GuidePosition, HintGuideLayout, PaneMap, Plot, PopupOptions,
+    Rect, Scale, SeriesPoint, Split, Style, Theme, TracePlot, TrackSpec, Transition,
 };
 use std::ffi::c_void;
 
@@ -28,6 +28,15 @@ pub struct Arrangement {
     pub shown: u32,
     pub gap: u32,
     pub spare: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct FlowResult {
+    pub height: u32,
+    pub lines: u32,
+    pub shown: u32,
+    pub row_gap: u32,
 }
 
 #[repr(C)]
@@ -720,6 +729,16 @@ extern "C" {
         count: u32,
         rects: *mut Rect,
         out: *mut Arrangement,
+    ) -> u32;
+    pub fn tidal_flow(
+        bounds: *const Rect,
+        gap: u32,
+        row_gap: u32,
+        alignment: u32,
+        items: *const FlowItem,
+        count: u32,
+        rects: *mut Rect,
+        out: *mut FlowResult,
     ) -> u32;
     pub fn tidal_layout_split(
         ctx: Context,

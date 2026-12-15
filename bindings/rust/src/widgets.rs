@@ -67,6 +67,19 @@ pub struct Arrangement {
     pub spare: u32,
 }
 
+fn layout_rects(count: usize) -> Result<Vec<Rect>> {
+    if !(1..=64).contains(&count) {
+        return Err(Error::InvalidLayout);
+    }
+    check_abi()?;
+    let mut rects = Vec::new();
+    rects
+        .try_reserve_exact(count)
+        .map_err(|_| Error::Allocation)?;
+    rects.resize(count, Rect::default());
+    Ok(rects)
+}
+
 /// Fit 1..=64 columns or rows without a screen. Bounds endpoints and gap
 /// must be at most 8192. After required minima, try optional tracks by
 /// descending priority, skipping those that cannot fit. Earlier ties win.
@@ -85,16 +98,8 @@ pub struct Arrangement {
 /// # Ok::<(), tidal_kit::Error>(())
 /// ```
 pub fn arrange(bounds: Rect, axis: Axis, gap: u32, tracks: &[TrackSpec]) -> Result<Arrangement> {
-    if !(1..=64).contains(&tracks.len()) {
-        return Err(Error::InvalidLayout);
-    }
-    check_abi()?;
+    let mut rects = layout_rects(tracks.len())?;
     let mut out = ffi::Arrangement::default();
-    let mut rects = Vec::new();
-    rects
-        .try_reserve_exact(tracks.len())
-        .map_err(|_| Error::Allocation)?;
-    rects.resize(tracks.len(), Rect::default());
     // SAFETY: both C-layout arrays have count entries. The output is exclusive
     // and native layout retains no pointers.
     let ok = unsafe {
@@ -126,6 +131,90 @@ pub enum Align {
     Left,
     Center,
     Right,
+}
+
+/// Preferred size in terminal cells for [flow]. A zero dimension hides the item.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlowItem {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl FlowItem {
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+}
+
+/// Visible layout of wrapped controls. Partially visible lines and items count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    /// Clipped absolute rectangles in input order, zero for hidden items.
+    pub rects: Vec<Rect>,
+    /// Occupied height including gaps between lines.
+    pub height: u32,
+    pub lines: u32,
+    pub shown: u32,
+    /// Actual gap between lines, zero for fewer than two visible lines.
+    pub row_gap: u32,
+}
+
+impl Flow {
+    /// Original item index at an absolute cell. Gaps return `None`.
+    pub fn hit(&self, x: u32, y: u32) -> Option<usize> {
+        self.rects
+            .iter()
+            .position(|r| x >= r.x && x - r.x < r.w && y >= r.y && y - r.y < r.h)
+    }
+}
+
+/// Wrap 1..=64 measured controls without a screen. Bounds endpoints, sizes
+/// and gaps must be at most 8192. Each line aligns independently and takes
+/// its tallest item's height. Items align to the top. An overwide item
+/// occupies a line alone. The vertical gap shrinks before clipping.
+///
+/// ```
+/// use tidal_kit::{flow, measure, Align, FlowItem, Rect};
+/// let button = |label: &str| measure(label).map(|w| FlowItem::new(w + 2, 1));
+/// let items = [button("CSV")?, button("JSON")?];
+/// let layout = flow(Rect::new(2, 3, 8, 2), 1, 0, Align::Left, &items)?;
+/// assert_eq!(layout.hit(2, 4), Some(1));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn flow(
+    bounds: Rect,
+    gap: u32,
+    row_gap: u32,
+    alignment: Align,
+    items: &[FlowItem],
+) -> Result<Flow> {
+    let mut rects = layout_rects(items.len())?;
+    let mut out = ffi::FlowResult::default();
+    // SAFETY: both C-layout arrays have one entry per item. The output is
+    // exclusive and the native call retains no pointers.
+    let ok = unsafe {
+        ffi::tidal_flow(
+            &bounds,
+            gap,
+            row_gap,
+            alignment as u32,
+            items.as_ptr(),
+            items.len() as u32,
+            rects.as_mut_ptr(),
+            &mut out,
+        )
+    };
+    if ok != 1 {
+        return Err(Error::InvalidLayout);
+    }
+    Ok(Flow {
+        rects,
+        height: out.height,
+        lines: out.lines,
+        shown: out.shown,
+        row_gap: out.row_gap,
+    })
 }
 
 /// Visual state of a button or checkbox. Input routing remains separate.

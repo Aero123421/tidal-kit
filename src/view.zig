@@ -38,16 +38,11 @@ pub const Box = struct {
     tracks: ?[]const layout.TrackSpec = null,
 };
 
-pub const FlowOptions = struct {
-    gap: usize = 1,
-    /// Preferred space between lines. Shrinks before clipping rows.
-    row_gap: usize = 0,
-    /// Position each line independently.
-    alignment: widgets.Align = .left,
-};
+pub const FlowOptions = layout.FlowOptions;
 
 pub const max_depth = forms.max_depth;
-pub const max_children = 64;
+const packing = @import("layout_flow.zig");
+pub const max_children = packing.capacity;
 pub const max_nodes = 1024;
 pub const max_dialogs = 16;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
@@ -593,12 +588,7 @@ pub fn UI(comptime Id: type) type {
                 if (output) |areas| @memset(areas, c.view(.{}));
                 if (c.w == 0 or c.h == 0 or spec.children.len > max_children)
                     return .{ .height = 0, .items = .{ .end = spec.children.len } };
-                var starts: [max_children + 1]u8 = undefined;
-                var heights: [max_children]usize = undefined;
-                starts[0] = 0;
-                heights[0] = 0;
-                var wrap = layout.Wrap{ .c = c, .gap_x = spec.options.gap };
-                var breaks: usize = 0;
+                var rows = packing.Rows{};
                 for (spec.children, 0..) |*child, i| {
                     const w = switch (try child.track(.horizontal, c, true, sizing)) {
                         .fixed => |n| @min(c.w, n),
@@ -611,28 +601,17 @@ pub fn UI(comptime Id: type) type {
                         else => continue, // Rejected during validation.
                     } else @min(c.h, try sizing.height(child, c.view(.{ .w = w, .h = c.h })));
                     if (h == 0) continue;
-                    const top = wrap.y;
-                    const area = wrap.next(w, h);
-                    if (wrap.y >= c.h and request == null) break;
-                    if (wrap.y != top) {
-                        breaks += 1;
-                        starts[breaks] = @intCast(i);
-                    }
-                    heights[breaks] = wrap.row_h;
+                    const x = rows.append(i, w, h, c.w, spec.options.gap);
+                    if (rows.top >= c.h and request == null) break;
                     if (output) |areas| {
-                        areas[i] = area;
-                        if (request != null) {
-                            areas[i].oy = c.oy;
-                            areas[i].h = h;
-                        }
+                        areas[i] = c.view(.{ .x = x, .w = w, .h = if (request != null) h else @min(h, c.h - rows.top) });
                     }
                 }
-                const rows = @min(c.h, wrap.y + wrap.row_h);
-                const gap = if (breaks == 0) 0 else @min(spec.options.row_gap, (c.h - rows) / breaks);
-                const height = rows + gap * breaks;
-                const areas = output orelse return .{ .height = height };
-                const count = breaks + 1;
-                starts[count] = @intCast(areas.len);
+                const metrics = rows.finish(spec.children.len, c.h, spec.options.row_gap);
+                const areas = output orelse return .{ .height = metrics.height };
+                const count = rows.count;
+                if (count == 0) return .{ .height = 0, .items = .{ .end = areas.len } };
+                const starts = &rows.starts;
                 var lines = forms.Range{ .end = count };
                 if (request) |req| {
                     // Bookmarks use child indices so rewrapping can move
@@ -645,29 +624,20 @@ pub fn UI(comptime Id: type) type {
                             if (index <= item) reveal = line;
                         }
                     }
-                    lines = forms.window(heights[0..count], c.h, start, reveal);
+                    lines = forms.window(rows.heights[0..count], c.h, start, reveal);
                 }
                 var y = c.oy;
                 for (lines.first..lines.end) |line| {
                     const items = areas[starts[line]..starts[line + 1]];
-                    var end = items.len;
-                    while (end != 0 and items[end - 1].w == 0) end -= 1;
-                    if (end == 0) continue;
-                    const last = items[end - 1];
-                    const spare = c.ox + c.w - last.ox - last.w;
-                    const dx = switch (spec.options.alignment) {
-                        .left => 0,
-                        .center => spare / 2,
-                        .right => spare,
-                    };
+                    const dx = rows.offset(line, c.w, spec.options);
                     for (items) |*item| {
                         if (item.w == 0) continue;
                         item.ox += dx;
                         item.oy = y;
                     }
-                    y += heights[line] + gap;
+                    y += rows.heights[line] + metrics.gap;
                 }
-                return .{ .height = height, .items = .{ .first = starts[lines.first], .end = starts[lines.end] } };
+                return .{ .height = metrics.height, .items = .{ .first = starts[lines.first], .end = starts[lines.end] } };
             }
         };
 

@@ -11,6 +11,11 @@ pub const Tiles = @import("tiles.zig");
 pub const TrackSpec = @import("arrange.zig").TrackSpec;
 pub const Arrangement = @import("arrange.zig").Arrangement;
 pub const arrange = @import("arrange.zig").arrange;
+const packing = @import("layout_flow.zig");
+pub const FlowOptions = packing.Options;
+pub const FlowItem = packing.Item;
+pub const FlowResult = packing.Result;
+pub const flow = packing.flow;
 
 test {
     _ = Tiles;

@@ -49,7 +49,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Picker", "MultiPicker", "pick", "pick_many", "Choice", "PickConfirmation",
            "Command", "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
-           "TrackSpec", "Arrangement", "arrange",
+           "TrackSpec", "Arrangement", "arrange", "FlowLayout", "flow",
            "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
@@ -4719,6 +4719,58 @@ def arrange(bounds: _Area, axis: _Axis, gap: int, tracks: Iterable[TrackSpec], *
     if not compute(area, direction, spacing, specs, len(items), rects, out):
         raise ValueError("Track bounds must fit within 8192 columns and rows")
     return Arrangement(tuple(GridRect(*rect) for rect in rects), bool(out[0]), out[1], out[2], out[3])
+
+
+class FlowLayout(NamedTuple):
+    """Absolute rectangles in input order and the space occupied by visible lines."""
+    rects: tuple[GridRect, ...]
+    height: int
+    lines: int
+    shown: int
+    row_gap: int
+
+
+@lru_cache(maxsize=4)
+def _flow_api(lib: C.CDLL) -> _Native:
+    u, p = C.c_uint32, C.c_void_p
+    try:
+        fn = lib.tidal_flow
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for flow layout") from err
+    fn.argtypes, fn.restype = (p, u, u, u, p, u, p, p), u
+    return fn
+
+
+def flow(bounds: _Area, items: Iterable[Union[tuple[int, int], list[int]]], *,
+         gap: int = 1, row_gap: int = 0, align: Literal["left", "center", "right"] = "left",
+         library: _Library = None) -> FlowLayout:
+    """Wrap 1..64 (width, height) pairs inside (x, y, width, height).
+
+    Align each line horizontally and its items at the top. Overwide items
+    take a line alone. The uniform row gap shrinks before clipping. Shown
+    includes partially visible items. Hidden and zero-size items get
+    all-zero rectangles.
+    """
+    area = _layout_rect("bounds", bounds)
+    spacing = _layout_int("gap", gap, 0, 8192)
+    vertical = _layout_int("row_gap", row_gap, 0, 8192)
+    alignment = _choice(align, _ALIGNMENTS)
+    if isinstance(items, (str, bytes)):
+        raise TypeError("Expected an iterable of (width, height) pairs")
+    sizes = tuple(islice(items, 65))
+    if not 1 <= len(sizes) <= 64:
+        raise ValueError("Expected 1..64 flow items")
+    specs = (C.c_uint32 * 2 * len(sizes))()
+    for spec, size in zip(specs, sizes):
+        if not isinstance(size, (tuple, list)) or len(size) != 2:
+            raise TypeError("Expected a (width, height) pair")
+        spec[:] = (_layout_int("width", size[0], 0, 8192), _layout_int("height", size[1], 0, 8192))
+    rects = (C.c_uint32 * 4 * len(sizes))()
+    out = (C.c_uint32 * 4)()
+    compute = _flow_api(_library(library))
+    if not compute(area, spacing, vertical, alignment, specs, len(sizes), rects, out):
+        raise ValueError("Flow bounds must fit within 8192 columns and rows")
+    return FlowLayout(tuple(GridRect(*rect) for rect in rects), out[0], out[1], out[2], out[3])
 
 
 def _key_code(code: str) -> int:

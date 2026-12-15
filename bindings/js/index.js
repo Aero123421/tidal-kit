@@ -843,6 +843,40 @@ export class Tidal {
       gap: data.getUint32(info + 8, true), spare: data.getUint32(info + 12, true) };
   }
 
+  flow({ x, y, width, height }, items, { gap = 1, rowGap = 0, align = "left" } = {}) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_flow) throw new Error("flow requires a matching tidal.wasm");
+    const alignment = popupEnum(align, ["left", "center", "right"]);
+    uint(gap, "gap", 8192);
+    uint(rowGap, "rowGap", 8192);
+    if (!Array.isArray(items)) throw new TypeError("Expected a flow item array");
+    const count = uint(items.length, "item count", 64);
+    if (!count) throw new RangeError("Expected at least one flow item");
+    const input = [uint(x, "x", 8192), uint(y, "y", 8192),
+      uint(width, "width", 8192), uint(height, "height", 8192)];
+    // A size getter may measure text, reuse scratch or close the screen.
+    for (let i = 0; i < count; i++) {
+      const item = items[i];
+      if (!item || typeof item !== "object" || Array.isArray(item))
+        throw new TypeError("Expected a flow item object");
+      const { width, height = 1 } = item;
+      input.push(uint(width, "item width", 8192), uint(height, "item height", 8192));
+    }
+    this.#open();
+    // Bounds and size pairs, then one rectangle per item and a four-word result.
+    const ptr = this.#words(input.length + 4 * (count + 1));
+    writeWords(new DataView(w.memory.buffer, ptr, input.length * 4), 0, input);
+    const output = ptr + input.length * 4;
+    const info = 16 * count;
+    if (!w.tidal_flow(ptr, gap, rowGap, alignment, ptr + 16, count, output, output + info))
+      throw new RangeError("Bounds must end within 8192 cells");
+    const data = new DataView(w.memory.buffer, output, info + 16);
+    return { rects: Array.from({ length: count }, (_, i) => readRect(data, i * 16)),
+      height: data.getUint32(info, true), lines: data.getUint32(info + 4, true),
+      shown: data.getUint32(info + 8, true), rowGap: data.getUint32(info + 12, true) };
+  }
+
   tiles({ x, y, width, height }, count, { minWidth, minHeight, gapX = 0, gapY = 0,
     maxColumns = 0, maxRows = 0, first = 0, reveal = 0xffffffff }) {
     this.#open();

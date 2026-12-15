@@ -1,7 +1,7 @@
 use tidal_kit::{
-    arrange, Align, Axis, Button, Error, Event, Key, Modifiers, MouseKind, MultiPickResult,
-    MultiPicker, PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal, Track::*,
-    TrackSpec,
+    arrange, flow, Align, Axis, Button, Error, Event, Flow, FlowItem, Key, Modifiers, MouseKind,
+    MultiPickResult, MultiPicker, PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal,
+    Track::*, TrackSpec,
 };
 
 fn key(k: Key) -> Event {
@@ -104,6 +104,117 @@ fn arrange_rows_and_bounds_are_checked_without_a_grid() -> Result<()> {
     );
     assert!(arrange(Rect::new(8192, 0, 1, 1), Axis::Rows, 0, &[unit]).is_err());
     assert!(arrange(bounds, Axis::Rows, 8193, &[unit]).is_err());
+    Ok(())
+}
+
+fn flow_metrics(layout: &Flow) -> (u32, u32, u32, u32) {
+    (layout.height, layout.lines, layout.shown, layout.row_gap)
+}
+
+#[test]
+fn flow_rewraps_controls_and_hits_only_their_visible_cells() -> Result<()> {
+    let items = [6, 5, 6, 10].map(|width| FlowItem::new(width, 1));
+    let layout = |w, h| flow(Rect::new(2, 3, w, h), 1, 2, Align::Center, &items);
+    let wide = layout(30, 5)?;
+    assert_eq!(flow_metrics(&wide), (1, 1, 4, 0));
+    assert_eq!(
+        wide.rects,
+        [
+            Rect::new(2, 3, 6, 1),
+            Rect::new(9, 3, 5, 1),
+            Rect::new(15, 3, 6, 1),
+            Rect::new(22, 3, 10, 1)
+        ]
+    );
+    let wrapped = layout(17, 3)?;
+    assert_eq!(flow_metrics(&wrapped), (3, 2, 4, 1));
+    assert_eq!(
+        wrapped.rects,
+        [
+            Rect::new(4, 3, 6, 1),
+            Rect::new(11, 3, 5, 1),
+            Rect::new(2, 5, 6, 1),
+            Rect::new(9, 5, 10, 1)
+        ]
+    );
+    assert_eq!(wrapped.hit(4, 3), Some(0));
+    assert_eq!(wrapped.hit(10, 3), None);
+    assert_eq!(wrapped.hit(9, 4), None);
+    assert_eq!(wrapped.hit(18, 5), Some(3));
+    assert_eq!(wrapped.hit(19, 5), None);
+
+    let clipped = layout(17, 1)?;
+    assert_eq!(flow_metrics(&clipped), (1, 1, 2, 0));
+    assert_eq!(clipped.rects[..2], wrapped.rects[..2]);
+    assert_eq!(clipped.rects[2..], [Rect::default(); 2]);
+    assert_eq!(clipped.hit(18, 5), None);
+    Ok(())
+}
+
+#[test]
+fn flow_skips_hidden_items_and_clips_a_tall_oversize_item() -> Result<()> {
+    let items = [(0, 1), (3, 2), (2, 0), (4, 1), (15, 3), (1, 1)].map(|(w, h)| FlowItem::new(w, h));
+    let layout = |h| flow(Rect::new(5, 2, 10, h), 1, 2, Align::Right, &items);
+    let blank = Rect::default();
+    let short = layout(4)?;
+    assert_eq!(flow_metrics(&short), (4, 2, 3, 0));
+    assert_eq!(
+        short.rects,
+        [
+            blank,
+            Rect::new(7, 2, 3, 2),
+            blank,
+            Rect::new(11, 2, 4, 1),
+            Rect::new(5, 4, 10, 2),
+            blank
+        ]
+    );
+    assert_eq!(short.hit(0, 0), None);
+    assert_eq!(short.hit(7, 3), Some(1));
+    assert_eq!(short.hit(11, 3), None);
+    assert_eq!(short.hit(14, 5), Some(4));
+    assert_eq!(short.hit(5, 6), None);
+    let tall = layout(10)?;
+    assert_eq!(flow_metrics(&tall), (10, 3, 4, 2));
+    assert_eq!(tall.rects[..4], short.rects[..4]);
+    assert_eq!(
+        tall.rects[4..],
+        [Rect::new(5, 6, 10, 3), Rect::new(14, 11, 1, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn flow_distinguishes_empty_layouts_from_invalid_inputs() -> Result<()> {
+    let item = FlowItem::new(1, 1);
+    let bounds = Rect::new(8191, 8191, 1, 1);
+    let layout = |area, items: &[FlowItem]| flow(area, 8192, 8192, Align::Left, items);
+    let full = layout(bounds, &[FlowItem::new(8192, 8192); 64])?;
+    assert_eq!(full.rects.len(), 64);
+    assert_eq!(full.rects[0], bounds);
+    assert_eq!(full.shown, 1);
+    assert_eq!(full.hit(u32::MAX, u32::MAX), None);
+    for (area, size) in [
+        (Rect::new(0, 0, 0, 1), item),
+        (Rect::new(0, 0, 1, 0), item),
+        (bounds, FlowItem::new(0, 1)),
+    ] {
+        let empty = layout(area, &[size])?;
+        assert_eq!(flow_metrics(&empty), (0, 0, 0, 0));
+        assert_eq!(empty.rects, [Rect::default()]);
+    }
+    for result in [
+        layout(bounds, &[]),
+        layout(bounds, &[item; 65]),
+        layout(Rect::new(8192, 0, 1, 1), &[item]),
+        layout(Rect::new(0, 8192, 1, 1), &[item]),
+        layout(bounds, &[item, FlowItem::new(8193, 1)]),
+        layout(bounds, &[item, FlowItem::new(1, 8193)]),
+        flow(bounds, 8193, 0, Align::Left, &[item]),
+        flow(bounds, 0, 8193, Align::Left, &[item]),
+    ] {
+        assert_eq!(result, Err(Error::InvalidLayout));
+    }
     Ok(())
 }
 

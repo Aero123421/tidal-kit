@@ -89,6 +89,94 @@ func TestArrangeRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
+func TestFlowWrapAndClip(t *testing.T) {
+	buttons := []FlowItem{{6, 1}, {5, 1}, {6, 1}, {10, 1}}
+	mixed := []FlowItem{{0, 1}, {3, 2}, {2, 0}, {4, 1}, {15, 3}, {1, 1}}
+	empty := FlowResult{Rects: []Rect{{}, {}}}
+	for _, tc := range []struct {
+		bounds Rect
+		align  Alignment
+		items  []FlowItem
+		want   FlowResult
+	}{
+		{Rect{2, 3, 0, 5}, AlignLeft, buttons[:2], empty},
+		{Rect{2, 3, 30, 0}, AlignLeft, buttons[:2], empty},
+		{Rect{2, 3, 30, 5}, AlignLeft, []FlowItem{{0, 1}, {1, 0}}, empty},
+		{Rect{2, 3, 30, 5}, AlignCenter, buttons, FlowResult{
+			Rects:  []Rect{{2, 3, 6, 1}, {9, 3, 5, 1}, {15, 3, 6, 1}, {22, 3, 10, 1}},
+			Height: 1, Lines: 1, Shown: 4}},
+		{Rect{2, 3, 17, 3}, AlignCenter, buttons, FlowResult{
+			Rects:  []Rect{{4, 3, 6, 1}, {11, 3, 5, 1}, {2, 5, 6, 1}, {9, 5, 10, 1}},
+			Height: 3, Lines: 2, Shown: 4, RowGap: 1}},
+		{Rect{2, 3, 17, 1}, AlignCenter, buttons, FlowResult{
+			Rects:  []Rect{{4, 3, 6, 1}, {11, 3, 5, 1}, {}, {}},
+			Height: 1, Lines: 1, Shown: 2}},
+		{Rect{5, 2, 10, 4}, AlignRight, mixed, FlowResult{
+			Rects:  []Rect{{}, {7, 2, 3, 2}, {}, {11, 2, 4, 1}, {5, 4, 10, 2}, {}},
+			Height: 4, Lines: 2, Shown: 3}},
+		{Rect{5, 2, 10, 10}, AlignRight, mixed, FlowResult{
+			Rects:  []Rect{{}, {7, 2, 3, 2}, {}, {11, 2, 4, 1}, {5, 6, 10, 3}, {14, 11, 1, 1}},
+			Height: 10, Lines: 3, Shown: 4, RowGap: 2}},
+	} {
+		opts := FlowOptions{Gap: 1, RowGap: 2, Alignment: tc.align}
+		got, err := Flow(tc.bounds, opts, tc.items...)
+		check(t, err)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("bounds %+v: got %+v, want %+v", tc.bounds, got, tc.want)
+		}
+	}
+}
+
+func TestFlowHit(t *testing.T) {
+	r, err := Flow(Rect{5, 2, 10, 4}, FlowOptions{Gap: 1, RowGap: 2, Alignment: AlignRight},
+		FlowItem{}, FlowItem{3, 2}, FlowItem{4, 1}, FlowItem{15, 3})
+	check(t, err)
+	for _, tc := range []struct{ x, y, want int }{
+		{7, 2, 1}, {9, 3, 1}, {11, 2, 2}, {14, 5, 3},
+		{0, 0, -1}, {6, 2, -1}, {10, 2, -1}, {11, 3, -1}, {15, 4, -1}, {5, 6, -1},
+	} {
+		i, ok := r.Hit(tc.x, tc.y)
+		if ok != (tc.want >= 0) || ok && i != tc.want {
+			t.Fatalf("Hit(%d,%d) = %d,%t, want %d", tc.x, tc.y, i, ok, tc.want)
+		}
+	}
+}
+
+func TestFlowLimits(t *testing.T) {
+	bounds := Rect{1, 2, 65, 1}
+	items := make([]FlowItem, 64)
+	for i := range items {
+		items[i] = FlowItem{1, 1}
+	}
+	got, err := Flow(bounds, FlowOptions{}, items...)
+	check(t, err)
+	if got.Shown != 64 || got.Rects[63] != (Rect{64, 2, 1, 1}) {
+		t.Fatal(got)
+	}
+	for _, opts := range []FlowOptions{
+		{Gap: -1}, {RowGap: -1}, {Gap: MaxAxis + 1}, {RowGap: MaxAxis + 1}, {Alignment: Alignment(3)},
+	} {
+		if _, err := Flow(bounds, opts, items...); err != ErrRange {
+			t.Fatal(opts, err)
+		}
+	}
+	for _, bad := range []FlowItem{{-1, 0}, {0, -1}, {MaxAxis + 1, 0}, {0, MaxAxis + 1}} {
+		if _, err := Flow(Rect{}, FlowOptions{}, items[0], bad); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+	}
+	for _, tc := range []struct {
+		area  Rect
+		count int
+	}{
+		{bounds, 0}, {bounds, 65}, {Rect{-1, 0, 1, 1}, 1}, {Rect{0, MaxAxis, 1, 1}, 1},
+	} {
+		if _, err := Flow(tc.area, FlowOptions{}, make([]FlowItem, tc.count)...); err != ErrRange {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func TestProjectComposition(t *testing.T) {
 	s := surface(t)
 	p := newTestPicker(t, []string{"Archive", "海 Project", "Tide"})

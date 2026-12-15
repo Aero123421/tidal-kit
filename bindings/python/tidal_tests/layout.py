@@ -6,11 +6,11 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from tidal import (
-    Action, Arrangement, Attr, Cell, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
+    Action, Arrangement, Attr, Cell, FlowLayout, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
     DesignSystem, PartPatch, RowLayout, Workspace,
     GuidePosition, HintBarOptions, HintGuideLayout, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent,
     Picker, Popup, Region, Slider, SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
-    arrange, measure_form_row, measure_hint_bar, measure_hint_guide, measure_hints, place_popup,
+    arrange, flow, measure_form_row, measure_hint_bar, measure_hint_guide, measure_hints, place_popup,
 )
 
 
@@ -62,6 +62,59 @@ class TestArrange(unittest.TestCase):
                     dict(tracks=[TrackSpec(priority=True)]), dict(tracks=[TrackSpec(weight=1.5)])):
             with self.assertRaises(TypeError):
                 arrange(**{**args, **bad})
+
+
+class TestFlow(unittest.TestCase):
+    def test_buttons_reflow_and_shrink_row_gap_before_clipping(self):
+        sizes = [(6, 1), (5, 1), (6, 1), (10, 1)]
+
+        def layout(width, height):
+            return flow((2, 3, width, height), iter(sizes), row_gap=2, align="center")
+
+        hidden = GridRect(0, 0, 0, 0)
+        first = (GridRect(4, 3, 6, 1), GridRect(11, 3, 5, 1))
+        self.assertEqual(layout(30, 5), FlowLayout((
+            GridRect(2, 3, 6, 1), GridRect(9, 3, 5, 1),
+            GridRect(15, 3, 6, 1), GridRect(22, 3, 10, 1)), 1, 1, 4, 0))
+        self.assertEqual(layout(17, 3), FlowLayout(first + (
+            GridRect(2, 5, 6, 1), GridRect(9, 5, 10, 1)), 3, 2, 4, 1))
+        self.assertEqual(layout(17, 1), FlowLayout(first + (hidden, hidden), 1, 1, 2, 0))
+
+    def test_zero_sizes_and_partially_visible_items_keep_input_positions(self):
+        sizes = [[0, 1], [3, 2], [2, 0], [4, 1], [15, 3], [1, 1]]
+        hidden = GridRect(0, 0, 0, 0)
+        first = (hidden, GridRect(7, 2, 3, 2), hidden, GridRect(11, 2, 4, 1))
+        clipped = flow([5, 2, 10, 4], sizes, row_gap=2, align="right")
+        self.assertEqual(clipped, FlowLayout(first + (GridRect(5, 4, 10, 2), hidden), 4, 2, 3, 0))
+        full = flow((5, 2, 10, 10), sizes, row_gap=2, align="right")
+        self.assertEqual(full, FlowLayout(first + (
+            GridRect(5, 6, 10, 3), GridRect(14, 11, 1, 1)), 10, 3, 4, 2))
+        for bounds in ((5, 2, 0, 1), (5, 2, 1, 0)):
+            self.assertEqual(flow(bounds, sizes), FlowLayout((hidden,) * 6, 0, 0, 0, 0))
+        self.assertEqual(flow((0, 0, 10, 1), [(0, 1), (1, 0)]), FlowLayout((hidden,) * 2, 0, 0, 0, 0))
+
+    def test_defaults_and_limits(self):
+        result = flow(GridRect(1, 2, 8, 2), [(1, 1), (3, 1), (4, 1)])
+        self.assertEqual(result, FlowLayout((
+            GridRect(1, 2, 1, 1), GridRect(3, 2, 3, 1), GridRect(1, 3, 4, 1)), 2, 2, 3, 0))
+        result = flow((0, 8191, 8192, 1), [(8192, 8192)] * 64, gap=8192, row_gap=8192)
+        self.assertEqual(result.rects[0], GridRect(0, 8191, 8192, 1))
+        self.assertEqual((result.shown, len(result.rects)), (1, 64))
+        with self.assertRaises(AttributeError):
+            result.rects[0].width = 1
+
+    def test_validation(self):
+        args = dict(bounds=(0, 0, 10, 1), items=[(1, 1)])
+        for bad in (dict(bounds=(1, 0, 8192, 1)), dict(bounds=(0, 8192, 1, 1)), dict(align="end"),
+                    dict(gap=-1), dict(row_gap=8193), dict(items=[]), dict(items=[(1, 1)] * 65),
+                    dict(items=[(-1, 1)]), dict(items=[(1, 8193)])):
+            with self.assertRaises(ValueError):
+                flow(**{**args, **bad})
+        for bad in (dict(bounds=(0, 0, 1)), dict(gap=False), dict(row_gap=0.5), dict(items=""),
+                    dict(items=[{}]), dict(items=[(1,)]), dict(items=[(1, 2, 3)]),
+                    dict(items=[(True, 1)]), dict(items=[(1, 1.0)])):
+            with self.assertRaises(TypeError):
+                flow(**{**args, **bad})
 
 
 class TestSplit(unittest.TestCase):

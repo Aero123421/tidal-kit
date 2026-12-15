@@ -35,6 +35,15 @@ static go_arrangement go_arrange(tidal_rect bounds, uint32_t axis, uint32_t gap,
     return out;
 }
 
+typedef struct { tidal_flow_item items[64]; } go_flow_items;
+typedef struct { tidal_rect rects[64]; tidal_flow_result layout; uint32_t ok; } go_flow_result;
+static go_flow_result go_flow(tidal_rect bounds, uint32_t gap, uint32_t row_gap,
+        uint32_t alignment, go_flow_items items, uint32_t count) {
+    go_flow_result out = {0};
+    out.ok = tidal_flow(&bounds, gap, row_gap, alignment, items.items, count, out.rects, &out.layout);
+    return out;
+}
+
 typedef struct { tidal_tiles tiles; uint32_t ok; } go_tiles_result;
 static go_tiles_result go_tiles_layout(tidal_rect area, uint32_t count, tidal_tile_options opts,
         uint32_t first, uint32_t reveal) {
@@ -420,6 +429,69 @@ func Arrange(bounds Rect, axis SplitAxis, gap int, tracks ...TrackSpec) (Arrange
 	}, nil
 }
 
+// FlowItem is the measured size of one control in cells. Use Height: 1 for
+// a single row. A zero width or height skips the item without adding a gap.
+type FlowItem struct{ Width, Height int }
+
+// FlowOptions controls spacing and horizontal alignment. The zero value
+// packs items flush left. Use Gap: 1 for one cell between adjacent items.
+type FlowOptions struct {
+	Gap       int
+	RowGap    int       // Preferred spacing between lines. Shrinks before clipping.
+	Alignment Alignment // Align each line independently.
+}
+
+// FlowResult describes the visible part of a wrapped layout.
+type FlowResult struct {
+	Rects  []Rect // Absolute rectangles in input order. Hidden items have a zero rectangle.
+	Height int    // Occupied height, including gaps.
+	Lines  int    // Visible lines, including a clipped last line.
+	Shown  int    // Visible items, including partially clipped ones.
+	RowGap int    // Actual uniform gap, zero for fewer than two visible lines.
+}
+
+// Flow wraps 1..64 measured controls in order without a Surface. Items
+// align to the top of each line, whose height is set by its tallest item.
+// An overwide item occupies a line by itself. Empty bounds hide all items.
+// Sizes, gaps and bounds endpoints must be in 0..MaxAxis. Invalid inputs
+// return ErrRange.
+func Flow(bounds Rect, opts FlowOptions, items ...FlowItem) (FlowResult, error) {
+	if !bounds.valid() || !valid(opts.Gap, opts.RowGap) || len(items) == 0 || len(items) > 64 {
+		return FlowResult{}, ErrRange
+	}
+	var in C.go_flow_items
+	for i, item := range items {
+		if !valid(item.Width, item.Height) {
+			return FlowResult{}, ErrRange
+		}
+		in.items[i] = C.tidal_flow_item{width: C.uint32_t(item.Width), height: C.uint32_t(item.Height)}
+	}
+	out := C.go_flow(bounds.native(), C.uint32_t(opts.Gap), C.uint32_t(opts.RowGap),
+		C.uint32_t(opts.Alignment), in, C.uint32_t(len(items)))
+	if out.ok != 1 {
+		return FlowResult{}, ErrRange
+	}
+	rects := make([]Rect, len(items))
+	for i := range rects {
+		rects[i] = rectFrom(out.rects[i])
+	}
+	return FlowResult{
+		Rects: rects, Height: int(out.layout.height), Lines: int(out.layout.lines),
+		Shown: int(out.layout.shown), RowGap: int(out.layout.row_gap),
+	}, nil
+}
+
+// Hit returns the original item index at absolute cell (x, y).
+// Hidden items, gaps and unused space below shorter controls miss.
+func (r FlowResult) Hit(x, y int) (index int, ok bool) {
+	for i, b := range r.Rects {
+		if x >= b.X && y >= b.Y && x-b.X < b.Width && y-b.Y < b.Height {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // Track describes a row or column. Invalid values are rejected at layout time.
 type Track struct {
 	kind  C.uint32_t
@@ -473,7 +545,7 @@ func (s *Surface) split(area Rect, axis C.uint32_t, gap int, tracks []Track) ([]
 	return regions, nil
 }
 
-// Alignment controls the horizontal placement of a label.
+// Alignment controls the horizontal placement of a label or line.
 type Alignment uint32
 
 const (

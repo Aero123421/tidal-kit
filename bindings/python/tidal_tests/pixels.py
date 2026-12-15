@@ -16,7 +16,7 @@ from tidal import (
     GradientStop, GridRect, Hint, HintBarOptions, ImageMetrics, ImageViewport, KeyEvent, Mode, MultiPicker, Oklch,
     PaneMap, PathBounds, PathCommand as P, PathNearest, Picker, PixelSurface, PngError,
     PngStatus, Region, Sampling, Scale, Slider, Split, Style, TextArea, TextMetrics, Theme, Tidal, TrackSpec,
-    Transform, VectorPath, arrange, contrast_ratio, graphemes, indexed_color, measure_form_row,
+    Transform, VectorPath, arrange, contrast_ratio, flow, graphemes, indexed_color, measure_form_row,
     measure_hint_bar, measure_hints,
 )
 
@@ -937,7 +937,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
-                            "tidal_tiles_layout", "tidal_arrange", "tidal_scale_init",
+                            "tidal_tiles_layout", "tidal_arrange", "tidal_flow", "tidal_scale_init",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_focus_neighbor", "tidal_focus_button_caption",
                             "tidal_focus_captured",
@@ -1019,6 +1019,8 @@ class TestCellImages(unittest.TestCase):
                 self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             with self.assertRaisesRegex(NotImplementedError, "track layout"):
                 arrange((0, 0, 1, 1), "rows", 0, [TrackSpec()])
+            with self.assertRaisesRegex(NotImplementedError, "flow layout"):
+                flow((0, 0, 1, 1), [(1, 1)])
             with Picker(["one"]) as picker:
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
             with self.assertRaisesRegex(NotImplementedError, "create_multi"):
