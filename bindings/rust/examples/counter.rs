@@ -32,18 +32,27 @@ impl App for Counter {
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         let style = Style::new(0x69e1e5, 0x0b0e18);
         ui.clear(style.bg);
+        let width = ui.width();
         let mut label = format!("カウント   {}", self.0);
-        if measure(&label)? > ui.width() {
+        if measure(&label)? > width {
             label = self.0.to_string();
+            if label.len() > width as usize {
+                label = "…".into();
+            }
         }
         ui.text(0, 0, &label, style)?;
         if ui.height() > 1 {
-            let hint = match ui.width() {
-                0..=11 => "Esc",
-                12..=32 => "Enter +1 Esc",
-                _ => "Enter / click  +1       Esc  quit",
-            };
-            ui.text(0, 1, hint, Style::default())?;
+            for hint in [
+                "Enter / click  +1       Esc  quit",
+                "Enter +1 Esc",
+                "Enter Esc",
+                "Esc",
+            ] {
+                if measure(hint)? <= width {
+                    ui.text(0, 1, hint, Style::default())?;
+                    break;
+                }
+            }
         }
         Ok(())
     }
@@ -101,5 +110,43 @@ fn enter_updates_the_count() -> Result<()> {
     screen.resize(12, 2)?;
     screen.step(Duration::ZERO)?;
     assert_eq!(screen.snapshot()?, "カウント   1\nEnter +1 Esc");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_counter_keeps_whole_numbers_and_shortcuts() -> Result<()> {
+    let mut app = Counter(9);
+    let mut screen = TestScreen::new(&mut app, 1, 1, Options::default())?;
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.snapshot()?, "9");
+    screen.feed(b"\r");
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.snapshot()?, "…");
+
+    for (width, hint) in [
+        (1, ""),
+        (2, ""),
+        (3, "Esc"),
+        (8, "Esc"),
+        (9, "Enter Esc"),
+        (11, "Enter Esc"),
+        (12, "Enter +1 Esc"),
+        (13, "Enter +1 Esc"),
+        (32, "Enter +1 Esc"),
+        (33, "Enter / click  +1       Esc  quit"),
+    ] {
+        screen.resize(width, 2)?;
+        screen.step(Duration::ZERO)?;
+        let snapshot = screen.snapshot()?;
+        let (label, shortcuts) = snapshot.split_once('\n').unwrap();
+        let expected = match width {
+            1 => "…",
+            2..=12 => "10",
+            _ => "カウント   10",
+        };
+        assert_eq!(label.trim_end(), expected, "width {width}");
+        assert_eq!(shortcuts.trim_end(), hint, "width {width}");
+    }
     Ok(())
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
@@ -16,7 +17,9 @@ func (c *counter) Event(e tidal.Event) tidal.Action {
 		return tidal.Quit
 	case e.Kind == tidal.Key && e.Code == tidal.Enter,
 		e.Kind == tidal.Mouse && e.Action == tidal.Press && e.Button == tidal.MouseLeft:
-		c.count++
+		if c.count < math.MaxUint64 {
+			c.count++
+		}
 		return tidal.Redraw
 	default:
 		return tidal.Ignore
@@ -34,20 +37,25 @@ func (c *counter) Draw(ui *tidal.Surface) error {
 		return err
 	} else if columns > width {
 		label = fmt.Sprint(c.count)
+		if len(label) > width {
+			label = "…"
+		}
 	}
 	if _, err := ui.Text(0, 0, label, style); err != nil {
 		return err
 	}
 	if height > 1 {
-		hint := "Enter / click  +1       Esc  quit"
-		if width < 12 {
-			hint = "Esc"
-		} else if width < 33 {
-			hint = "Enter +1 Esc"
-		}
 		style.FG = 0xf2f1fc
-		_, err := ui.Text(0, 1, hint, style)
-		return err
+		for _, hint := range []string{"Enter / click  +1       Esc  quit", "Enter +1 Esc", "Enter Esc", "Esc"} {
+			columns, err := tidal.Width(hint)
+			if err != nil {
+				return err
+			}
+			if columns <= width {
+				_, err = ui.Text(0, 1, hint, style)
+				return err
+			}
+		}
 	}
 	return nil
 }

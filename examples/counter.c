@@ -7,18 +7,27 @@ typedef struct { uint64_t count; } Counter;
 
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     const Counter *c = model;
-    const char *hint = screen.w >= 33 ? "Enter / click  +1       Esc  quit"
-                      : screen.w >= 12 ? "Enter +1 Esc" : "Esc";
     const uint32_t bg = 0x0b0e18;
     char line[32];
     int n = snprintf(line, sizeof line, "Count   %" PRIu64, c->count);
-    if (n > 0 && (uint32_t)n > screen.w)
+    if (n < 0 || (size_t)n >= sizeof line) return 0;
+    if (tidal_width(line, (uint32_t)n) > screen.w)
         n = snprintf(line, sizeof line, "%" PRIu64, c->count);
     if (n < 0 || (size_t)n >= sizeof line) return 0;
     tidal_clear(ctx, bg);
-    tidal_text(ctx, 0, 0, screen.w, line, (uint32_t)n, 0x69e1e5, bg, TIDAL_BOLD);
-    if (screen.h > 1)
-        tidal_text(ctx, 0, 1, screen.w, hint, (uint32_t)strlen(hint), 0xf2f1fc, bg, 0);
+    const char *value = tidal_width(line, (uint32_t)n) <= screen.w ? line : "…";
+    tidal_text(ctx, 0, 0, screen.w, value, (uint32_t)strlen(value), 0x69e1e5, bg, TIDAL_BOLD);
+    if (screen.h > 1) {
+        static const char *const hints[] = {
+            "Enter / click  +1       Esc  quit", "Enter +1 Esc", "Enter Esc", "Esc"
+        };
+        for (size_t i = 0; i < sizeof hints / sizeof hints[0]; ++i) {
+            uint32_t len = (uint32_t)strlen(hints[i]);
+            if (tidal_width(hints[i], len) > screen.w) continue;
+            tidal_text(ctx, 0, 1, screen.w, hints[i], len, 0xf2f1fc, bg, 0);
+            break;
+        }
+    }
     return 1;
 }
 

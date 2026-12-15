@@ -27,15 +27,16 @@ class Counter:
 
     def draw(self, ui: Tidal) -> None:
         ui.clear()
-        label = f"カウント   {self.count}"
+        number = str(self.count)
+        label = f"カウント   {number}"
         if ui.measure(label) > ui.width:
-            label = str(self.count)
+            label = number if len(number) <= ui.width else "…"
         ui.text(0, 0, label, fg=0x69E1E5)
         if ui.height > 1:
-            hint = "Enter / click  +1       Esc  quit"
-            if ui.width < len(hint):
-                hint = "Enter +1 Esc" if ui.width >= 12 else "Esc"
-            ui.text(0, 1, hint)
+            for hint in ("Enter / click  +1       Esc  quit", "Enter +1 Esc", "Enter Esc", "Esc"):
+                if ui.measure(hint) <= ui.width:
+                    ui.text(0, 1, hint)
+                    break
 
 
 def main() -> None:

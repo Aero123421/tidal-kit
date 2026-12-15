@@ -12,22 +12,30 @@ const Counter = struct {
         return .redraw;
     }
     pub fn draw(self: *Counter, c: ui.Canvas, _: ui.app.Frame) void {
-        c.clear(.{ .bg = 0x0b0e18 });
+        const theme = ui.widgets.Theme{};
+        c.clear(theme.normal());
         var v = c;
         if (c.w >= 42 and c.h >= 7) {
-            const panel = ui.widgets.panel(ui.layout.center(c, 42, 7), "Tidal Kit", .{});
+            const panel = ui.widgets.panel(ui.layout.center(c, 42, 7), "Tidal Kit", theme);
             v = panel.view(panel.bounds().inset(2, 1));
         }
+
         const label = "カウント   ";
-        const fits = ui.unicode.width(label) + std.fmt.count("{d}", .{self.count}) <= v.w;
-        _ = v.print(0, 0, "{s}{d}", .{ if (fits) label else "", self.count }, .{ .fg = 0x69e1e5, .bg = 0x0b0e18 });
+        const digits = std.fmt.count("{d}", .{self.count});
+        const accent = ui.design.style(theme, .accent, .{});
+        if (digits > v.w) {
+            _ = v.text(0, 0, "…", accent);
+        } else {
+            const fits = ui.unicode.width(label) + digits <= v.w;
+            _ = v.print(0, 0, "{s}{d}", .{ if (fits) label else "", self.count }, accent);
+        }
         if (v.h > 1) {
-            const hint = switch (v.w) {
-                0...11 => "Esc",
-                12...32 => "Enter +1 Esc",
-                else => "Enter / click  +1       Esc  quit",
-            };
-            _ = v.text(0, @min(v.h - 1, 2), hint, .{ .bg = 0x0b0e18 });
+            const hints = [_][]const u8{ "Enter / click  +1       Esc  quit", "Enter +1 Esc", "Enter Esc", "Esc" };
+            for (hints) |hint| {
+                if (ui.unicode.width(hint) > v.w) continue;
+                _ = v.text(0, @min(v.h - 1, 2), hint, theme.normal());
+                break;
+            }
         }
     }
 };
@@ -74,4 +82,21 @@ test "the interactive model also works without a terminal" {
     _ = screen.step(0);
     try screen.expectContains("1");
     try std.testing.expect(screen.press(.escape) == .quit);
+}
+
+test "a narrow screen never shows only part of a number or key" {
+    var model = Counter{ .count = 9 };
+    var screen = try ui.testing.init(std.testing.allocator, &model, 1, 1, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectText("9");
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try screen.expectText("…");
+    try screen.resize(2, 2);
+    _ = screen.step(0);
+    try screen.expectText("10\n  ");
+    try screen.resize(9, 2);
+    _ = screen.step(0);
+    try screen.expectText("10       \nEnter Esc");
 }

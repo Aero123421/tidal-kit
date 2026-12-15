@@ -22,6 +22,17 @@ int main(void) {
     assert(tidal_test_step(&s, 0) && s.drawn);
     assert(tidal_snapshot(s.ctx, text, sizeof text) == 1 && text[0] == '2');
 
+    c.count = 9;
+    assert(tidal_test_feed(&s, "\r", 1) && c.count == 10);
+    assert(tidal_test_step(&s, 0) && s.drawn);
+    assert(tidal_snapshot(s.ctx, text, sizeof text) == 3 && !memcmp(text, "…", 3));
+    assert(tidal_test_resize(&s, 2, 2));
+    assert(tidal_test_step(&s, 0) && s.drawn);
+    assert(tidal_snapshot(s.ctx, text, sizeof text) == 5 && !memcmp(text, "10\n  ", 5));
+    assert(tidal_test_resize(&s, 9, 2));
+    assert(tidal_test_step(&s, 0) && s.drawn);
+    assert(tidal_snapshot(s.ctx, text, sizeof text) == 19 && !memcmp(text + 10, "Enter Esc", 9));
+
     /* A standalone Escape remains pending until the decoder times out. */
     assert(tidal_test_feed(&s, "\033", 1) && !s.finished);
     assert(tidal_test_timeout(&s) && s.finished && !s.error);
