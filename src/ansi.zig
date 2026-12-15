@@ -6,7 +6,6 @@
 //! unterminated control string consumes the rest of the line. Invalid UTF-8
 //! follows Canvas.text's replacement policy, except for standalone C1 bytes.
 const std = @import("std");
-const ansi = @This();
 const core = @import("core.zig");
 const uni = @import("unicode.zig");
 
@@ -87,29 +86,46 @@ const Search = struct {
     query: *const Query,
     matched: usize = 0,
     next: usize = 0,
+    result: ?Match = null,
     // KMP can keep part of a match after a mismatch. Remember each recent
     // scalar's source column so a fallback never has to rescan the input.
     starts: [Query.capacity]usize = undefined,
 
-    inline fn feed(self: *Search, cp: u21, start: usize) bool {
+    inline fn feed(self: *Search, cp: u21, start: usize, end: usize) bool {
         self.matched = self.query.advance(self.matched, cp);
         if (self.matched == 0) return false;
         self.starts[self.next] = start;
         self.next = (self.next + 1) % Query.capacity;
-        return self.matched == self.query.len;
-    }
-
-    fn hit(self: *const Search, end: usize) Match {
-        return .{ .start = self.starts[(self.next + Query.capacity - self.matched) % Query.capacity], .end = end };
+        if (self.matched != self.query.len) return false;
+        self.result = .{ .start = self.starts[(self.next + Query.capacity - self.matched) % Query.capacity], .end = end };
+        // A later occurrence can overlap the current one, as in aba in ababa.
+        self.matched = self.query.fallback[self.matched - 1];
+        return true;
     }
 };
 
-/// Find the first visible occurrence under Unicode 17.0.0 simple case folding.
+/// Find the first visible occurrence in the requested direction. By default
+/// search uses Unicode 17.0.0 simple case folding and starts at the left.
 /// A match includes every cell of each touched glyph. Tabs are searchable
 /// as spaces. An empty query matches every line at [0, 0).
 pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
     if (query.len == 0) return .{ .start = 0, .end = 0 };
+    if (query.options.backward) return findLast(bytes, query, tab_stop);
+    return scan(bytes, query, tab_stop, false);
+}
+
+// Escape sequences and tabs need a forward pass. Keep the extra pattern
+// off the stack of ordinary forward searches.
+noinline fn findLast(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
+    const forward = query.reversed();
+    return scan(bytes, &forward, tab_stop, true);
+}
+
+fn scan(bytes: []const u8, query: *const Query, tab_stop: u8, comptime last: bool) ?Match {
     var search = Search{ .query = query };
+    // Compute both possible ASCII starts once for the entire line.
+    const first = query.pattern[0];
+    const upper = if (!query.options.case_sensitive and first < 128) std.ascii.toUpper(@intCast(first)) else first;
     const options = Options{ .tab_stop = tab_stop, .colors = .plain };
     var reader = Reader{ .rest = bytes, .style = options.style };
     var buf: [uni.max_glyph_bytes]u8 = undefined;
@@ -118,16 +134,15 @@ pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
     while (reader.next(&buf, options, col, 256)) |run| {
         switch (run.kind) {
             .ascii => {
-                const first = query.pattern[0];
                 for (run.text, 0..) |cp, i| {
-                    if (search.matched == 0 and first != std.ascii.toLower(cp)) continue;
-                    if (search.feed(cp, col +| i)) return search.hit(col +| (i + 1));
+                    if (search.matched == 0 and cp != first and cp != upper) continue;
+                    if (search.feed(cp, col +| i, col +| (i + 1)) and !last) return search.result;
                 }
                 col +|= run.size;
             },
             .spaces => {
                 for (0..run.size) |_| {
-                    if (search.feed(' ', col)) return search.hit(col +| 1);
+                    if (search.feed(' ', col, col +| 1) and !last) return search.result;
                     col +|= 1;
                 }
             },
@@ -135,12 +150,12 @@ pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
                 const end = col +| run.size;
                 // Reader replaced malformed or unsafe scalars with U+FFFD.
                 var it = std.unicode.Utf8View.initUnchecked(run.text).iterator();
-                while (it.nextCodepoint()) |cp| if (search.feed(cp, col)) return search.hit(end);
+                while (it.nextCodepoint()) |cp| if (search.feed(cp, col, end) and !last) return search.result;
                 col = end;
             },
         }
     }
-    return null;
+    return search.result;
 }
 
 /// A sparse index for repeatedly panning across an immutable ANSI line.
@@ -217,9 +232,16 @@ pub const IndexedLine = struct {
     /// First nonempty highlight in display columns. A missing or empty
     /// query has no highlight. Search scans visible text from the start.
     pub fn find(self: *const IndexedLine, text: []const u8) error{ InvalidUtf8, QueryTooLong }!?Match {
+        return self.findWithOptions(text, .{});
+    }
+
+    /// Like find, optionally matching case or returning the last occurrence.
+    pub fn findWithOptions(self: *const IndexedLine, text: []const u8, options: Query.Options) error{ InvalidUtf8, QueryTooLong }!?Match {
         if (text.len == 0) return null;
-        const query = try Query.init(text);
-        return ansi.find(self.bytes, &query, self.tab_stop);
+        // Compile directly in scan order even when we want the last match.
+        const query = try Query.initWithOptions(text, .{ .case_sensitive = options.case_sensitive });
+        if (options.backward) return scan(self.bytes, &query, self.tab_stop, true);
+        return scan(self.bytes, &query, self.tab_stop, false);
     }
 
     fn seek(self: *const IndexedLine, column: usize) Point {
@@ -828,6 +850,37 @@ test "visible matching ignores hidden payloads, folds scalars and reports full g
     try t.expectError(error.InvalidUtf8, Query.init("\xff"));
     try t.expectError(error.QueryTooLong, Query.init("x" ** 513));
     try t.expectEqual(Match{ .start = 1, .end = 3 }, find("X\tY", &try Query.init(" y"), 0).?);
+}
+
+test "ANSI query options select the correct occurrence in display columns" {
+    const sensitive = Query.Options{ .case_sensitive = true };
+    const last = Query.Options{ .backward = true };
+    const exact_last = Query.Options{ .case_sensitive = true, .backward = true };
+    const cases = [_]struct { []const u8, []const u8, Query.Options, ?Match }{
+        .{ "error ERROR", "ERROR", sensitive, .{ .start = 6, .end = 11 } },
+        .{ "error", "ERROR", sensitive, null },
+        .{ "abc cba abc", "abc", last, .{ .start = 8, .end = 11 } },
+        .{ "cba", "abc", last, null },
+        .{ "海\tabc\x1b[31mabcab\x1b]0;abcab\x07", "abcab", last, .{ .start = 7, .end = 12 } },
+        .{ "X\tY", "  ", last, .{ .start = 2, .end = 4 } },
+        .{ "K海\tK\x1b[0m海", "k海", last, .{ .start = 4, .end = 7 } },
+        .{ "K海\tK\x1b[0m海", "K海", exact_last, .{ .start = 0, .end = 3 } },
+        .{ "e\u{301} e\x1b[m\u{301}", "\u{301}", exact_last, .{ .start = 2, .end = 3 } },
+    };
+    for (cases) |case| {
+        const bytes, const needle, const options, const expected = case;
+        const query = try Query.initWithOptions(needle, options);
+        try t.expectEqualDeep(expected, find(bytes, &query, 4));
+        var index = try IndexedLine.init(t.allocator, bytes, 4);
+        defer index.deinit(t.allocator);
+        try t.expectEqualDeep(expected, try index.findWithOptions(needle, options));
+    }
+}
+
+test "backward ANSI search handles a folded pattern wider in bytes than the query limit" {
+    // U+023A folds to U+2C65. Each scalar grows from two bytes to three.
+    const q = try Query.initWithOptions("Ⱥ" ** 256, .{ .backward = true });
+    try t.expectEqual(Match{ .start = 1, .end = 257 }, find("ⱥ" ** 257, &q, 4).?);
 }
 
 test "overlapping prefixes across escapes, run boundaries and history wrap" {

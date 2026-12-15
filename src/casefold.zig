@@ -274,13 +274,31 @@ pub const Pattern = struct {
         if (text.len > capacity) return error.QueryTooLong;
         var q = Pattern{ .options = options };
         var rest = text;
-        while (rest.len != 0) : (q.len += 1) {
+        while (rest.len != 0) {
             const cp = q.consume(&rest);
             if (cp > 0x10ffff) return error.InvalidUtf8;
-            q.pattern[q.len] = cp;
-            q.fallback[q.len] = if (q.len == 0) 0 else @intCast(q.step(q.fallback[q.len - 1], cp));
+            q.append(cp);
         }
         return q;
+    }
+
+    fn append(q: *Pattern, cp: u21) void {
+        q.pattern[q.len] = cp;
+        q.fallback[q.len] = if (q.len == 0) 0 else @intCast(q.step(q.fallback[q.len - 1], cp));
+        q.len += 1;
+    }
+
+    /// Compile the same query in the opposite direction. Reuse the decoded
+    /// scalars, since case folding can change the UTF-8 byte length.
+    pub fn reversed(q: *const Pattern) Pattern {
+        var result = Pattern{ .options = q.options };
+        result.options.backward = !q.options.backward;
+        var i = q.len;
+        while (i != 0) {
+            i -= 1;
+            result.append(q.pattern[i]);
+        }
+        return result;
     }
 
     inline fn consume(q: *const Pattern, bytes: *[]const u8) u21 {
@@ -551,6 +569,8 @@ test "forward and reverse KMP agree with an independent search on mixed spelling
             const right = try Pattern.initWithOptions(key, .{ .case_sensitive = sensitive, .backward = true });
             try t.expectEqualDeep(first, left.find(text));
             try t.expectEqualDeep(last, right.find(text));
+            try t.expectEqualDeep(first, right.reversed().find(text));
+            try t.expectEqualDeep(last, left.reversed().find(text));
         }
     }
 }
