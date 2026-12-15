@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
-from tidal import Action, App, DiffView, Hint, HintBarOptions, KeyEvent, MouseEvent, Theme, Tidal
+from tidal import Action, App, DiffView, HintBarOptions, KeyEvent, MouseEvent, Shortcut, Shortcuts, Theme, Tidal
 
 LIMIT = 8 << 20
 HEADER = re.compile(rb"index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)")
@@ -117,6 +117,7 @@ class Review:
         self.proposal = None
         self.confirmed = self.ready = self.ignored_stage = False
         self.pressed = None
+        self.shortcuts = None
 
     def open_view(self, stack, patch, count):
         view = stack.enter_context(DiffView(patch, split=self.split))
@@ -149,7 +150,10 @@ class Review:
             counts = f"   +{info.additions} -{info.deletions}"
             if len(title + status + counts) + 4 <= w:
                 status += counts
-            actions = [Hint("Esc", "Back", priority=10), Hint("Y", "Stage", priority=10)]
+            actions = [
+                Shortcut("back", KeyEvent("escape"), "Back", priority=10),
+                Shortcut("stage", KeyEvent("char", "Y"), "Stage", priority=10, pointer=False),
+            ]
         else:
             title = "Unstaged"
             status = f"{len(self.marked)}/{info.hunks} marked"
@@ -168,9 +172,9 @@ class Review:
                 if len(title + extra + status) + 4 <= w:
                     title += extra
                     detail = ""
-            actions = [Hint("Space", "Unmark" if marked else "Mark", priority=10)]
+            actions = [Shortcut("mark", KeyEvent("char", " "), "Unmark" if marked else "Mark", priority=10)]
             if self.marked:
-                actions.append(Hint("Enter", "Review", priority=10))
+                actions.append(Shortcut("review", KeyEvent("enter"), "Review", priority=10))
         self.view.draw(ui, 0, 1, w, h - (3 if detail else 2), dusk=True)
         ui.fill(0, 0, w, 1, bg=theme.selected)
         ui.text(1, 0, title, fg=theme.accent, bg=theme.selected)
@@ -178,20 +182,23 @@ class Review:
         if detail:
             ui.text(1, h - 2, detail, fg=theme.accent if self.proposal or marked else theme.muted, bg=theme.bg)
         if w >= 72:
-            actions.append(Hint("s", "Unified" if self.view.info.split else "Split"))
+            actions.append(Shortcut("split", KeyEvent("char", "s"), "Unified" if info.split else "Split"))
         if info.hunks > 1:
-            actions.append(Hint("n/p", "Hunk", priority=5))
-        actions.extend([Hint("↑↓", "Move"), Hint("←→", "Pan"), Hint("q", "Quit", priority=9)])
-        self.keys = [item.key for item in actions]
+            actions.append(Shortcut(caption="n/p", label="Hunk", priority=5))
+        actions.extend([Shortcut(caption="↑↓", label="Move"), Shortcut(caption="←→", label="Pan"),
+                        Shortcut("quit", KeyEvent("char", "q"), "Quit", priority=9)])
+        if self.shortcuts is None or self.shortcuts.entries != tuple(actions):
+            self.pressed = None
+            self.shortcuts = Shortcuts(actions)
         self.bottom = h - 1
-        self.bar = ui.hint_bar(0, self.bottom, w, 1, actions,
-                               HintBarOptions(theme=theme, primary=0, trailing=len(actions) - 1))
+        options = HintBarOptions(theme=theme, primary=0, trailing=len(actions) - 1)
+        self.bar = self.shortcuts.draw(ui, 0, self.bottom, w, 1, options)
 
     def event(self, event):
         pressed, self.pressed = self.pressed, None
-        if isinstance(event, KeyEvent) and not event.ctrl and not event.alt and event.text == "q":
-            return Action.QUIT
         if not self.ready:
+            if isinstance(event, KeyEvent) and not event.ctrl and not event.alt and event.text == "q":
+                return Action.QUIT
             if self.proposal and isinstance(event, KeyEvent) and event.text == "Y":
                 self.ignored_stage = True
                 return Action.REDRAW
@@ -204,34 +211,30 @@ class Review:
                     return Action.REDRAW
             if event.kind != "release" or target is None or target != pressed:
                 return
-            # Confirmation is keyboard only. Paired arrows are reminders.
-            key = self.keys[target]
-            if key == "q":
-                return Action.QUIT
-            if key not in ("Space", "Enter", "Esc", "s"):
-                return
+            action = self.shortcuts.action_at(target)
         elif isinstance(event, KeyEvent) and not event.ctrl and not event.alt:
-            key = {"enter": "Enter", "escape": "Esc"}.get(event.code, event.text)
-            if key == " ":
-                key = "Space"
+            # Terminals can report uppercase Y with or without Shift. Preserve case.
+            action = self.shortcuts.match_unhandled(KeyEvent(event.code, event.text))
+            if event.code == "escape" and not self.proposal:
+                return Action.QUIT
         else:
             return
-        if key == "Esc":
-            if not self.proposal:
-                return Action.QUIT
+        if action == "quit":
+            return Action.QUIT
+        if action == "back":
             self.preview.close()
             self.view = self.original
             self.view.set_split(self.split)
             self.proposal = None
-        elif key == "Space" and not self.proposal:
+        elif action == "mark":
             self.marked.symmetric_difference_update([self.view.info.hunk])
-        elif key == "Enter" and self.marked and not self.proposal:
+        elif action == "review":
             self.proposal = self.changes.patch(self.marked)
             self.view = self.open_view(self.preview, self.proposal, len(self.marked))
-        elif key == "Y" and self.proposal:
+        elif action == "stage":
             self.confirmed = True
             return Action.QUIT
-        elif key == "s" and "s" in self.keys:
+        elif action == "split":
             self.split = not self.split
             self.view.set_split(self.split)
         elif isinstance(event, KeyEvent) and self.view.handle(event):

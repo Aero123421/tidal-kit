@@ -306,6 +306,14 @@ enum tidal_mouse_button {
 enum tidal_mouse_kind {
     TIDAL_MOUSE_PRESS = 0, TIDAL_MOUSE_RELEASE, TIDAL_MOUSE_MOVE
 };
+/* Default legend for one exact key. cp is a printable Unicode scalar
+ * for TIDAL_KEY_CHAR and zero for a named key. Pass TIDAL_CTRL, TIDAL_ALT
+ * and TIDAL_SHIFT as a bit mask. Returns 1..24 UTF-8 bytes, or zero for
+ * an invalid key. No trailing NUL. NULL or short output only measures. */
+uint32_t tidal_key_caption(uint32_t code, uint32_t cp, uint32_t mods,
+                           char *out, uint32_t capacity);
+/* A custom legend must be visible, single-line UTF-8 up to 1 MiB. */
+uint32_t tidal_caption_valid(const char *text, uint32_t len);
 uint32_t tidal_parser_size(void);
 uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);

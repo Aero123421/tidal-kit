@@ -131,6 +131,27 @@ ui.arrange({ width: 30, height: 4 }, "rows", 1, tracks);
 // @ts-expect-error The axis must specify columns or rows.
 ui.arrange(ui.region(), "vertical", 1, tracks);
 
+import type { InputEvent, Shortcuts } from "tidal-kit";
+declare const decoded: InputEvent;
+const scope = ui.shortcuts([
+  { id: "save", key: { code: "char", text: "s", ctrl: true }, label: "Save" },
+  { id: "quit", key: { code: "escape" }, pointer: false },
+  { caption: "↑↓", label: "Move" },
+]);
+const commands: Shortcuts<"save" | "quit"> = scope;
+const shortcutBar = scope.draw(ui.region(), { y: 2, variant: "keycaps" });
+const shortcutAction: "save" | "quit" | null = scope.matchUnhandled(decoded) ?? shortcutBar.actionAt(shortcutBar.hit(1, 0));
+const numbered: 0 | 7 | null = ui.shortcuts([
+  { id: 0, key: { code: "home" } }, { id: 7, key: { code: "end" } },
+]).matchUnhandled(decoded);
+ui.hintGuide(scope.hints, { disabled: scope.disabled });
+// @ts-expect-error A character binding requires text.
+ui.shortcuts([{ id: "save", key: { code: "char" } }]);
+// @ts-expect-error A caption alone does not bind an ID.
+ui.shortcuts([{ id: "save", caption: "Save" }]);
+// @ts-expect-error Enable or disable an entry on the table for both input paths.
+scope.draw(ui, { disabled: [1] });
+
 import type { HintBarLayout, HintBarOptions, HintItem, HintPlacement, Style } from "tidal-kit";
 const shortcuts: readonly HintItem[] = [{ key: "↑↓", label: "Move" }, { key: "Q" }];
 const footer = ui.region({ y: 1 });

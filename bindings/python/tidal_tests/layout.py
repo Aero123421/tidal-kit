@@ -9,6 +9,7 @@ from tidal import (
     Action, Arrangement, Attr, Cell, FlowLayout, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
     DesignSystem, PartPatch, RowLayout, Workspace,
     GuidePosition, HintBarOptions, HintGuideLayout, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent,
+    Shortcut, Shortcuts,
     Picker, Popup, Region, Slider, SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
     arrange, flow, measure_form_row, measure_hint_bar, measure_hint_guide, measure_hints, place_popup,
 )
@@ -536,6 +537,92 @@ class TestHints(unittest.TestCase):
 
 class TestHintBar(unittest.TestCase):
     items = [Hint("F1", "Help", ""), Hint("👩‍💻", "日本語", "é", 10), Hint("q", "Quit")]
+
+    def test_scoped_shortcuts_preserve_exact_case_and_modifiers(self):
+        save = KeyEvent("char", "s", ctrl=True)
+        entries = [
+            Shortcut("save", save, "Save", compact="", priority=10),
+            Shortcut("stage", KeyEvent("char", "Y"), "Stage", pointer=False),
+            Shortcut(caption="↑↓", label="Move"),
+            Shortcut("open", KeyEvent("enter"), "Open", caption="改行", disabled=True),
+        ]
+        scope = Shortcuts(iter(entries))
+        entries.clear()
+        self.assertEqual(scope.hints, (Hint("Ctrl+s", "Save", "", 10), Hint("Y", "Stage"),
+                                       Hint("↑↓", "Move"), Hint("改行", "Open")))
+        self.assertEqual(scope.disabled, (3,))
+        self.assertEqual(scope.match_unhandled(save), "save")
+        alternate = Shortcuts([Shortcut("save", save), Shortcut("save", KeyEvent("f2"))])
+        self.assertEqual(alternate.match_unhandled(KeyEvent("f2")), "save")
+        self.assertEqual(scope.match_unhandled(KeyEvent("char", "Y")), "stage")
+        for event in (KeyEvent("char", "y"), KeyEvent("char", "S", ctrl=True), KeyEvent("char", "s"),
+                      KeyEvent("char", "Y", shift=True), KeyEvent("char", "Y", alt=True),
+                      KeyEvent("char", "Y", ctrl=True), KeyEvent("enter"), KeyEvent("up"),
+                      PasteEvent(b"Y"), FocusEvent(False), MouseEvent("left", "press", 0, 0)):
+            self.assertIsNone(scope.match_unhandled(event))
+        self.assertEqual(scope.action_at(0), "save")
+        for index in (None, False, -1, 1, 2, 3, 4, 0.0, "0"):
+            self.assertIsNone(scope.action_at(index))
+        with self.assertRaises(AttributeError):
+            scope.disabled = ()
+
+    def test_shortcut_layout_keeps_hidden_keys_and_suppresses_disabled_clicks(self):
+        items = [Shortcut("save", KeyEvent("enter"), "Save", priority=10),
+                 Shortcut("edit", KeyEvent("f2"), "Edit", disabled=True),
+                 Shortcut("quit", KeyEvent("escape"), "Quit")]
+        with Tidal(40, 3) as ui:
+            scope = Shortcuts(items, library=ui._lib._name)
+            options = HintBarOptions(primary=0)
+            bar = scope.draw(ui.view(1, 1, 38, 2), 1, 0, 36, 1, options)
+            self.assertEqual(bar, measure_hint_bar(scope.hints, 36, 1, replace(options, disabled=scope.disabled)))
+            self.assertTrue(bar.slots[1].disabled)
+            for slot, action in zip(bar.slots, ("save", None, "quit")):
+                self.assertEqual(scope.action_at(bar.hit(slot.key.x, slot.key.y)), action)
+            narrow = scope.draw(ui, 0, 0, 10, 1)
+            self.assertEqual(narrow.shown, 1)
+            self.assertEqual(narrow.slots[2].bounds.width, 0)
+            self.assertEqual(scope.match_unhandled(KeyEvent("escape")), "quit")
+            with self.assertRaises(ValueError):
+                scope.draw(ui, 0, 0, 20, 1, HintBarOptions(disabled=(0,)))
+        self.assertEqual(scope.match_unhandled(KeyEvent("enter")), "save")
+
+    def test_shortcut_captions_and_high_indices(self):
+        cases = [(KeyEvent("char", " "), "Space"), (KeyEvent("char", "海"), "海"),
+                 (KeyEvent("escape"), "Esc"), (KeyEvent("left"), "←"), (KeyEvent("f12"), "F12"),
+                 (KeyEvent("backspace", ctrl=True, alt=True, shift=True), "Ctrl+Alt+Shift+Backspace")]
+        scope = Shortcuts(Shortcut(label, key) for key, label in cases)
+        self.assertEqual([hint.key for hint in scope.hints], [label for _, label in cases])
+        scope = Shortcuts(Shortcut(str(i), KeyEvent("char", chr(0x4E00 + i)), disabled=i in (32, 63))
+                          for i in range(64))
+        self.assertEqual(scope.disabled, (32, 63))
+        with Tidal(300, 1) as ui:
+            bar = scope.draw(ui, 0, 0, 300, 1)
+            for i in (32, 63):
+                self.assertTrue(bar.slots[i].disabled)
+                self.assertIsNone(scope.action_at(i))
+
+    def test_shortcut_validation_and_legacy(self):
+        enter = KeyEvent("enter")
+        for invalid in ([], [Shortcut(caption="ok")] * 65, [Shortcut()], [Shortcut("x")],
+                        [Shortcut(key=enter)], [Shortcut("", enter)], [Shortcut("x", KeyEvent("f13"))],
+                        [Shortcut("x", KeyEvent("enter", "x"))], [Shortcut("x", KeyEvent("char", "ab"))],
+                        [Shortcut("x", enter, priority=256)],
+                        [Shortcut("x", enter), Shortcut("y", enter, caption="↵", disabled=True)]):
+            with self.assertRaises(ValueError):
+                Shortcuts(invalid)
+        for text in ("", " \u3000", "a\nb", "a\tb", "\0", "\u200b", "\u0301"):
+            with self.assertRaises(ValueError):
+                Shortcuts([Shortcut("x", enter, caption=text)])
+        for char in ("\0", "\u200b", "\x1b", "\ud800"):
+            with self.assertRaises(ValueError):
+                Shortcuts([Shortcut("x", KeyEvent("char", char), caption="valid")])
+        for item in (Hint("ok"), Shortcut("x", "enter"), Shortcut("x", enter, disabled=1),
+                     Shortcut("x", enter, pointer=0), Shortcut("x", enter, caption=b"x"),
+                     Shortcut("x", enter, label=1), Shortcut("x", replace(enter, ctrl=1))):
+            with self.assertRaises(TypeError):
+                Shortcuts([item])
+        with patch("tidal._library", return_value=object()), self.assertRaisesRegex(NotImplementedError, "shortcut"):
+            Shortcuts([Shortcut("x", enter)])
 
     def test_presets_and_states(self):
         for name, expected in (("default", Theme()), ("dusk", Theme.DUSK),

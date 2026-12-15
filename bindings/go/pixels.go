@@ -744,15 +744,6 @@ func (s *PixelSurface) HintBar(area Rect, cellWidth, cellHeight int, items []Hin
 	}, nil
 }
 
-// HintBarTarget is a *Surface or Canvas for PresentHintBar.
-type HintBarTarget interface {
-	HintBar(Rect, []Hint, HintBarOptions) (HintBarLayout, error)
-	hintBarTarget(Rect) (*Surface, Rect)
-}
-
-func (s *Surface) hintBarTarget(area Rect) (*Surface, Rect) { return s, area }
-func (c Canvas) hintBarTarget(area Rect) (*Surface, Rect)   { return &c.surface, c.absolute(area) }
-
 // PresentHintBar draws readable cells on dst and queues a high-resolution
 // overlay when the terminal supports it. Coordinates and hits follow dst's
 // HintBar method. Call on every draw with a dedicated reusable PixelSurface,

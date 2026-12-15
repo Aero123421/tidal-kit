@@ -365,3 +365,156 @@ func TestHintBarPrimaryAndTrailing(t *testing.T) {
 		}
 	}
 }
+
+func TestChordCaption(t *testing.T) {
+	for chord, want := range map[Chord]string{
+		{Code: Backspace, Mods: Ctrl | Alt | Shift}: "Ctrl+Alt+Shift+Backspace",
+		{Rune: 's', Mods: Ctrl}:                     "Ctrl+s", {Rune: '海'}: "海", {Rune: ' '}: "Space",
+		{Code: Up}: "↑", {Code: F12}: "F12", {Code: Tab}: "Tab", {Code: Escape}: "Esc",
+	} {
+		if got, err := chord.Caption(); err != nil || got != want {
+			t.Fatalf("%+v: got %q, %v, want %q", chord, got, err, want)
+		}
+	}
+	for _, chord := range []Chord{
+		{}, {Code: F12 + 1}, {Code: Tab, Rune: 'x'}, {Rune: 'q', Mods: 8},
+		{Rune: -1}, {Rune: 0xD800}, {Rune: 0x110000}, {Rune: '\x1b'}, {Rune: '\u200b'},
+	} {
+		if _, err := chord.Caption(); err != ErrRange {
+			t.Fatal(chord, err)
+		}
+		if _, err := NewShortcuts([]Shortcut[int]{{Key: chord, Caption: "Override"}}); err != ErrRange {
+			t.Fatal(chord, err)
+		}
+	}
+}
+
+func TestShortcutsScope(t *testing.T) {
+	type command int
+	const (
+		save command = iota
+		stage
+		next
+		closeDialog
+	)
+	compact := "保存"
+	entries := []Shortcut[command]{
+		{ID: save, Key: Chord{Code: Enter}, Caption: "改行", Label: "保存する", Compact: &compact, Priority: 10},
+		{Reminder: true, Caption: "↑↓", Label: "Move"},
+		{ID: stage, Key: Chord{Rune: 'Y'}, Label: "Stage", KeyboardOnly: true},
+		{ID: next, Key: Chord{Rune: '海'}, Label: "Next"},
+	}
+	keys, err := NewShortcuts(entries)
+	check(t, err)
+	entries[0].ID = next
+	compact = "changed"
+	h := keys.Hints()
+	*h[0].Compact = "changed again"
+	h[0].Key = "not enter"
+	h = keys.Hints()
+	if h[0].Key != "改行" || *h[0].Compact != "保存" || h[0].Priority != 10 {
+		t.Fatal(h)
+	}
+	s := surface(t)
+	check(t, s.Resize(65, 2))
+	bar, err := keys.Draw(s, Rect{Width: 65, Height: 1}, HintBarOptions{})
+	check(t, err)
+	if bar.Shown != 4 {
+		t.Fatal(bar)
+	}
+	for i, slot := range bar.Slots {
+		idx, hit := bar.Hit(slot.Bounds.X, slot.Bounds.Y)
+		if !hit || idx != i {
+			t.Fatal(i, slot)
+		}
+		id, ok := keys.ActionAt(idx)
+		if ok != (i == 0 || i == 3) || ok && id != []command{save, 0, 0, next}[i] {
+			t.Fatal(i, id, ok)
+		}
+	}
+	for _, i := range []int{-1, 4} {
+		if _, ok := keys.ActionAt(i); ok {
+			t.Fatal(i)
+		}
+	}
+	c, err := s.View(Rect{2, 1, 9, 1})
+	check(t, err)
+	bar, err = keys.Draw(c, c.Area(), HintBarOptions{})
+	check(t, err)
+	if bar.Shown != 1 || !bar.Slots[0].Compact {
+		t.Fatal(bar)
+	}
+	var got []command
+	var parser Parser
+	parser.Feed([]byte("\rY海\x1b[200~Y\x1b[201~"), func(e Event) {
+		if id, ok := keys.MatchUnhandled(e); ok {
+			got = append(got, id)
+		}
+	})
+	if !reflect.DeepEqual(got, []command{save, stage, next}) {
+		t.Fatal(got)
+	}
+	for _, e := range []Event{
+		{Kind: Key, Rune: 'y'}, {Kind: Key, Rune: 'Y', Mods: Shift}, {Kind: Key, Code: Enter, Mods: Ctrl},
+		{Kind: Key, Code: Enter, Rune: 'x'}, {Kind: Key, Code: Down}, {Kind: Mouse, Code: Enter},
+	} {
+		if _, ok := keys.MatchUnhandled(e); ok {
+			t.Fatal(e)
+		}
+	}
+	dialog, err := NewShortcuts([]Shortcut[command]{{ID: closeDialog, Key: Chord{Code: Enter}}})
+	check(t, err)
+	if id, ok := dialog.MatchUnhandled(Event{Kind: Key, Code: Enter}); !ok || id != closeDialog {
+		t.Fatal(id, ok)
+	}
+}
+
+func TestShortcutsDisabled(t *testing.T) {
+	s := surface(t)
+	check(t, s.Resize(400, 1))
+	entries := make([]Shortcut[int], MaxHints)
+	for i := range entries {
+		entries[i] = Shortcut[int]{Key: Chord{Rune: '海' + rune(i)}, ID: i, Disabled: i == 32 || i == 63}
+	}
+	keys, err := NewShortcuts(entries)
+	check(t, err)
+	disabled := keys.Disabled()
+	disabled[0] = 0
+	if !reflect.DeepEqual(keys.Disabled(), []int{32, 63}) {
+		t.Fatal(keys.Disabled())
+	}
+	bar, err := keys.Draw(s, s.Area(), HintBarOptions{Disabled: []int{32}})
+	check(t, err)
+	for i, p := range bar.Slots {
+		_, hit := bar.Hit(p.Bounds.X, p.Bounds.Y)
+		_, mouse := keys.ActionAt(i)
+		_, key := keys.MatchUnhandled(Event{Kind: Key, Rune: entries[i].Key.Rune})
+		if p.Disabled != entries[i].Disabled || hit == p.Disabled || mouse != hit || key != hit {
+			t.Fatal(i, p, hit, mouse, key)
+		}
+	}
+	if _, err := keys.Draw(s, s.Area(), HintBarOptions{Disabled: disabled}); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, s.Close())
+	if _, err := keys.Draw(s, Rect{}, HintBarOptions{}); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestShortcutsRejectInvalid(t *testing.T) {
+	key := Chord{Code: Enter}
+	bad := "\xff"
+	for i, entries := range [][]Shortcut[int]{
+		nil, make([]Shortcut[int], MaxHints+1),
+		{{Key: key, Disabled: true}, {Key: key, Caption: "Return"}},
+		{{Key: key, Caption: "\u3000"}}, {{Key: key, Caption: "a\nb"}},
+		{{Key: key, Priority: 256}}, {{Key: key, Label: bad}}, {{Key: key, Compact: &bad}},
+		{{Key: key, Label: strings.Repeat("x", MaxText)}},
+		{{Reminder: true}}, {{Reminder: true, Caption: "↑↓", ID: 1}}, {{Reminder: true, Caption: "↑↓", Key: key}},
+	} {
+		if table, err := NewShortcuts(entries); err != ErrRange || table != nil {
+			t.Fatal(i, err)
+		}
+	}
+}

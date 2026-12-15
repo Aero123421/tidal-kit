@@ -33,7 +33,7 @@ The **v2.0.0 release** includes the counter and snippets examples. Links marked 
 | Search and select | [Pick rows in a script](#pick-one-or-more-rows-in-a-script) · [Search a changing list](#search-a-changing-list-with-a-single-line-field) · [Check Enter eligibility](#show-what-enter-will-accept) **source** |
 | Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) **source** |
 | Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) **source** |
-| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** · [Full shortcut guide](#page-through-full-shortcut-labels) **source** |
+| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** · [Bind keys to actions](#bind-keys-to-actions) **source** · [Full shortcut guide](#page-through-full-shortcut-labels) **source** |
 | Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Test updates in CI](#test-an-asyncio-dashboard-in-ci) · [Discard stale results](#ignore-stale-field-validation) |
 | Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) **source** · [Ignore background input](#ignore-input-while-another-window-is-active) **source** |
 | Test resizing | [Responsive panes](#keep-the-main-pane-visible-on-resize) · [Simulate a resize](#resize-a-pair-of-panes) · [Test events and snapshots](#test-the-same-callbacks-without-a-terminal) |
@@ -398,6 +398,32 @@ Choose `minimal`, `keycaps`, `segmented`, `floating` or `toolbar`. The last two 
 Use `bar.hit(event.x - origin_x, event.y - origin_y)` with the absolute origin of the area passed to `hint_bar`. It skips gaps, hidden items and disabled items. Each slot has local `bounds` for clicks, a `cap` including any key padding, text rectangles `key` and `label`, and a preceding `separator`. Add the origin to visible bounds when building absolute `Region` values. Pass original zero-based indices for `hovered`, `selected`, `focused` and `pressed`. Update options with `dataclasses.replace` to change feedback without moving targets.
 
 `Theme.preset` accepts `default`, `dusk`, `high_contrast_dark`, `high_contrast_light`, `paper` or `harbor`. Use `theme.style("control", focused=True)` for custom controls. Override a bar's `key`, `label`, `surface` or `divider` with a role style or a complete `Style(fg, bg, attrs)`. These helpers and bars require a matching native library. Older builds still support the original one-row API.
+
+### Bind keys to actions
+
+Use one immutable `Shortcuts` object per screen or dialog. This requires the Python module and native library from this checkout. Older libraries raise `NotImplementedError` when you create a scope.
+
+```python
+from tidal import KeyEvent, Shortcut, Shortcuts, Tidal
+
+save = KeyEvent("char", "s", ctrl=True)
+keys = Shortcuts([
+    Shortcut("save", save, "Save", priority=10),
+    Shortcut("delete", KeyEvent("delete"), "Delete", disabled=True),
+    Shortcut(caption="↑↓", label="Move"),
+    Shortcut("quit", KeyEvent("escape"), "Quit", pointer=False),
+])
+
+with Tidal(56, 2) as ui:
+    bar = keys.draw(ui, 0, 1, ui.width, 1)
+    assert keys.match_unhandled(save) == "save"
+    assert keys.action_at(bar.hit(0, 0)) == "save"
+    print(ui.snapshot())
+```
+
+Offer keys to the focused editor first. While the window is focused, pass declined events to the active scope’s `match_unhandled(event)`. It matches code, character, case and modifiers exactly. A `caption` changes only the displayed key. Hidden bindings still work. Set `disabled=True` on a `Shortcut` to disable both keyboard and pointer input. A reminder without a key or action never fires.
+
+For a left click, use `bar.hit` with local coordinates on press and release. Pass the index to `action_at` only if both hits agree. Cancel pending clicks on focus loss, resize or a change of scope. `pointer=False` keeps a command keyboard-only. The [Git hunk review example](../../examples/git_review_stage.py) uses this for confirmation. Reuse `keys.hints` and `disabled=keys.disabled` in a [full guide](#page-through-full-shortcut-labels).
 
 ### Page through full shortcut labels
 

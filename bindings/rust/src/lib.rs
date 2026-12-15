@@ -82,9 +82,9 @@ pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
 pub use hints::{
-    layout_hints, measure_hint_bar, measure_hint_guide, GuidePosition, Hint, HintBarLayout,
-    HintBarOptions, HintGuideLayout, HintGuideOptions, HintLayout, HintPlacement, HintSpan,
-    HintStyle, HintVariant,
+    key_caption, layout_hints, measure_hint_bar, measure_hint_guide, GuidePosition, Hint,
+    HintBarLayout, HintBarOptions, HintGuideLayout, HintGuideOptions, HintLayout, HintPlacement,
+    HintSpan, HintStyle, HintVariant, Shortcut, ShortcutHints, Shortcuts,
 };
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{Gesture, GestureResult, MapMode, PaneMap, Slider, SliderResult};
@@ -228,7 +228,9 @@ impl fmt::Display for Error {
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
-            Self::InvalidHints => "invalid shortcut count, text length, index, style or dimensions",
+            Self::InvalidHints => {
+                "invalid shortcut key, caption, count, text length, index, style or dimensions"
+            }
             Self::InvalidForm => "expected form dimensions of 0..8192 and at most 1 MiB of text",
             Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",

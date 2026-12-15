@@ -15,7 +15,7 @@ import threading
 import weakref
 from array import array
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from itertools import count, islice
@@ -29,7 +29,7 @@ __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "TextFit", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color", "IndexedLine", "AnsiMatch",
-           "Hint", "HintSpan", "HintLayout", "measure_hints",
+           "Hint", "HintSpan", "HintLayout", "measure_hints", "Shortcut", "Shortcuts",
            "GuidePosition", "HintGuideLayout", "measure_hint_guide",
            "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
            "DesignPart", "PartPatch", "DesignSystem", "Workspace", "RowLayout",
@@ -4225,6 +4225,110 @@ def _event_words(event: Event) -> bytes:
         raise ValueError("Mouse pixel values must fit in 16 bits")
     return _EVENT.pack(2, _BUTTONS.index(event.button), _MOUSE_KINDS.index(event.kind),
                        mods, _uint(event.x), _uint(event.y))
+
+
+@dataclass(frozen=True)
+class Shortcut:
+    """One exact key binding, or a caption-only reminder without an action or key."""
+    action: Optional[str] = None
+    key: Optional[KeyEvent] = None
+    label: str = ""
+    caption: Optional[str] = None
+    compact: Optional[str] = None
+    priority: int = 0
+    disabled: bool = False
+    pointer: bool = True
+
+
+@lru_cache(maxsize=4)
+def _shortcut_api(lib: C.CDLL) -> C.CDLL:
+    u = C.c_uint32
+    try:
+        lib.tidal_key_caption.argtypes = (u, u, u, C.c_void_p, u)
+        lib.tidal_key_caption.restype = u
+        lib.tidal_caption_valid.argtypes = (C.c_char_p, u)
+        lib.tidal_caption_valid.restype = u
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for shortcut bindings") from err
+    return lib
+
+
+@dataclass(frozen=True, init=False)
+class Shortcuts:
+    """Immutable bindings for one scope. The application owns focus and dispatch."""
+    entries: tuple[Shortcut, ...]
+    hints: tuple[Hint, ...]
+    disabled: tuple[int, ...]
+
+    def __init__(self, entries: Iterable[Shortcut], *, library: _Library = None) -> None:
+        items = tuple(islice(entries, 65))
+        if not 1 <= len(items) <= 64:
+            raise ValueError("Expected 1..64 shortcuts")
+        lib = _shortcut_api(_library(library))
+        buf = C.create_string_buffer(24)
+        seen: set[KeyEvent] = set()
+        hints = []
+        for item in items:
+            if not isinstance(item, Shortcut):
+                raise TypeError("Expected a Shortcut")
+            _flag(item.disabled)
+            _flag(item.pointer)
+            key, caption = item.key, item.caption
+            if (key is None) != (item.action is None):
+                raise ValueError("Supply both action and key, or neither for a reminder")
+            if key is not None:
+                if not isinstance(key, KeyEvent) or type(item.action) is not str:
+                    raise TypeError("Expected a string action and a KeyEvent")
+                if not item.action:
+                    raise ValueError("Expected a nonempty shortcut action")
+                _, code, cp, mods, _, _ = _EVENT.unpack(_event_words(key))
+                size = lib.tidal_key_caption(code, cp, mods, buf, len(buf))
+                if not size:
+                    raise ValueError("Invalid shortcut key")
+                if key in seen:
+                    raise ValueError("Duplicate shortcut key")
+                seen.add(key)
+                if caption is None:
+                    caption = buf.raw[:size].decode("utf-8")
+            if item.caption is not None:
+                if type(item.caption) is not str:
+                    raise TypeError("Expected a string caption")
+                data = _encode(item.caption)
+                if not lib.tidal_caption_valid(data, len(data)):
+                    raise ValueError("Expected a visible shortcut caption without controls")
+            if caption is None:
+                raise ValueError("A reminder needs a caption")
+            hints.append(Hint(caption, item.label, item.compact, item.priority))
+        _hint_items(hints)
+        object.__setattr__(self, "entries", items)
+        object.__setattr__(self, "hints", tuple(hints))
+        object.__setattr__(self, "disabled", tuple(i for i, item in enumerate(items) if item.disabled))
+
+    def draw(self, ui: Union[Tidal, Canvas], x: int, y: int, width: int, height: int,
+             options: HintBarOptions = HintBarOptions()) -> HintBarLayout:
+        """Draw this scope. Set disabled on Shortcut so keyboard and pointer agree."""
+        if not isinstance(options, HintBarOptions):
+            raise TypeError("Expected HintBarOptions")
+        if options.disabled:
+            raise ValueError("Set disabled on Shortcut instead of HintBarOptions")
+        if self.disabled:
+            options = replace(options, disabled=self.disabled)
+        return ui.hint_bar(x, y, width, height, self.hints, options)
+
+    def match_unhandled(self, event: Event) -> Optional[str]:
+        """Look up a key declined by the focused control. Hidden keys remain active."""
+        if isinstance(event, KeyEvent):
+            for entry in self.entries:
+                if not entry.disabled and entry.key == event:
+                    return entry.action
+        return None
+
+    def action_at(self, index: Optional[int]) -> Optional[str]:
+        """Resolve a completed click after checking both ends with HintBarLayout.hit()."""
+        if type(index) is not int or not 0 <= index < len(self.entries):
+            return None
+        entry = self.entries[index]
+        return entry.action if entry.pointer and not entry.disabled else None
 
 
 def _pixel_event(event: Event) -> tuple[_Words, Optional[_Words]]:

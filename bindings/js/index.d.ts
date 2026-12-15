@@ -130,6 +130,35 @@ export interface HintItem {
   /** 0..255, higher first. Earlier items win ties. */
   priority?: number;
 }
+/** One decoded character or named key. Unspecified modifiers mean false. */
+export type ShortcutKey = Partial<Modifiers> & (
+  | { code: "char"; text: string }
+  | { code: Exclude<KeyCode, "char">; text?: "" }
+);
+export type ShortcutId = string | number;
+export type ShortcutEntry<Id extends ShortcutId = ShortcutId> = Omit<HintItem, "key"> & {
+  /** Disabled entries keep their hint, but cannot trigger either input path. */
+  disabled?: boolean;
+  /** Set false for keyboard-only actions. */
+  pointer?: boolean;
+} & (
+  | { id: Id; key: ShortcutKey; caption?: string }
+  | { id?: never; key?: never; caption: string }
+);
+export interface ShortcutLayout<Id extends ShortcutId> extends HintBarLayout {
+  /** Pass the original hint index after a completed click on this active layout.
+   * Returns null for hidden, disabled, informational and keyboard-only items. */
+  actionAt(index: number | null): Id | null;
+}
+export interface Shortcuts<Id extends ShortcutId> {
+  readonly hints: readonly Readonly<HintItem>[];
+  readonly disabled: readonly number[];
+  /** Offer keys to the focused control first. Exact case and modifiers, even
+   * for hints hidden by a narrow layout. Never consumes or dispatches events. */
+  matchUnhandled(event: InputEvent): Id | null;
+  /** Draw the active scope. Discard prior click targets on a scope change. */
+  draw(area: Tidal | Region, options?: Omit<HintBarOptions, "disabled"> & Bounds): ShortcutLayout<Id>;
+}
 export interface HintStyle {
   /** Preferred cell gap, default 2. Shrinks to 1 as needed. */
   gap?: number;
@@ -812,6 +841,18 @@ export declare class Tidal {
   hints(items: readonly HintItem[], options?: HintOptions): HintLayout;
   /** Plan the row at a given width (0..8192) without touching the screen. */
   measureHints(width: number, items: readonly HintItem[], options?: HintStyle): HintLayout;
+  /** Snapshot 1..64 shortcuts for one scope. IDs are nonempty strings or safe integers.
+   * Chords must be unique, including disabled entries. Captions only change the display.
+   * @example
+   * const commands = ui.shortcuts([
+   *   { id: "save", key: { code: "char", text: "s", ctrl: true }, label: "Save" },
+   *   { caption: "↑↓", label: "Move" }
+   * ]);
+   * const bar = commands.draw(ui, { y: ui.height - 1 });
+   * // After a completed click, use bar.actionAt(bar.hit(localX, localY)).
+   */
+  shortcuts<Id extends ShortcutId = never>(entries: readonly ShortcutEntry<Id>[]): Shortcuts<Id>;
+  shortcuts(entries: readonly ShortcutEntry[]): Shortcuts<ShortcutId>;
   readonly supportsHintBar: boolean;
   /** Paint the frame rows in clipped local bounds. At most 64 hints and 1 MiB of UTF-8 including the separator. */
   hintBar(items: readonly HintItem[], options?: HintBarOptions & Bounds): HintBarLayout;

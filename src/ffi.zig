@@ -815,6 +815,26 @@ fn endParserRead(storage: ?*anyopaque, handle: ?*const Context) callconv(.c) u32
     return 1;
 }
 
+/// Key codes, character and modifiers are host values, like the C enums.
+/// Labels are length-delimited with no terminator. An invalid key or
+/// insufficient buffer cannot result in a partial UTF-8 write.
+export fn tidal_key_caption(code: u32, cp: u32, mods: u32, out: ?[*]u8, capacity: u32) u32 {
+    const legend = @import("hints.zig");
+    const key = @import("abi_input.zig").keyFromCodes(code, cp, mods) orelse return 0;
+    var buffer: legend.KeyBuffer = undefined;
+    const text = legend.keyCaption(&buffer, key) catch return 0;
+    if (out) |dest| {
+        if (capacity >= text.len) @memcpy(dest[0..text.len], text);
+    }
+    return @intCast(text.len);
+}
+
+export fn tidal_caption_valid(ptr: ?[*]const u8, len: u32) u32 {
+    if (len == 0 or len > max_text) return 0;
+    const text = ptr orelse return 0;
+    return @intFromBool(@import("hints.zig").validCaption(text[0..len]));
+}
+
 /// Opaque byte storage. No pointers or heap allocations are held by a parser.
 export fn tidal_parser_size() u32 {
     return @sizeOf(Parser);

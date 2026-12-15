@@ -22,6 +22,12 @@ fn decode(raw: *const [6]u32) ?input.Event {
     };
 }
 
+/// Host-endian scalar fields, as in enum tidal_key_code and tidal_mod.
+pub fn keyFromCodes(code: u32, cp: u32, mods: u32) ?input.Key {
+    const event = decode(&.{ 1, code, cp, mods, 0, 0 }) orelse return null;
+    return event.key;
+}
+
 pub fn eventFromWords(in: ?*const [6]u32) ?input.Event {
     const raw = in orelse return null;
     var words: [6]u32 = undefined;

@@ -1,5 +1,8 @@
 //! Responsive shortcut rows with hit testing in terminal columns.
-use crate::{check_abi, ffi, Align, Attrs, DesignSystem, Error, Rect, Result, Style, Theme, Tidal};
+use crate::{
+    check_abi, ffi, Align, Attrs, DesignSystem, Error, Event, Key, Modifiers, Rect, Result, Style,
+    Theme, Tidal, MAX_TEXT_BYTES,
+};
 use std::ptr;
 
 /// One shortcut. Text is borrowed only until layout or drawing returns.
@@ -37,6 +40,241 @@ impl<'a> Hint<'a> {
             compact_len: self.compact.map_or(0, len),
             priority: self.priority.into(),
         }
+    }
+}
+
+/// Default legend for an exact key, such as `Ctrl+s`, `Esc` or `↑`.
+/// Character case is preserved. Invisible keys and function keys outside
+/// F1..=F12 return [Error::InvalidHints].
+pub fn key_caption(key: Key, mods: Modifiers) -> Result<String> {
+    check_abi()?;
+    let [_, code, cp, bits, ..] = Event::Key { key, mods }
+        .words()
+        .ok_or(Error::InvalidHints)?;
+    let mut buf = [0; 24];
+    // SAFETY: the native function writes at most the given byte capacity.
+    let n = unsafe { ffi::tidal_key_caption(code, cp, bits, buf.as_mut_ptr(), buf.len() as u32) };
+    if n == 0 {
+        return Err(Error::InvalidHints);
+    }
+    let bytes = buf.get(..n as usize).ok_or(Error::WrongAbi)?;
+    Ok(std::str::from_utf8(bytes)
+        .map_err(|_| Error::WrongAbi)?
+        .to_owned())
+}
+
+/// One action or display-only reminder in [Shortcuts].
+#[derive(Debug, Clone, Copy)]
+#[must_use]
+pub struct Shortcut<'a, Id> {
+    binding: Option<(Id, Key)>,
+    mods: Modifiers,
+    caption: Option<&'a str>,
+    label: &'a str,
+    compact: Option<&'a str>,
+    priority: u8,
+    disabled: bool,
+    keyboard_only: bool,
+}
+
+impl<'a, Id> Shortcut<'a, Id> {
+    /// Bind an unmodified key. Pointer activation is enabled by default.
+    pub fn new(id: Id, key: Key, label: &'a str) -> Self {
+        Self {
+            binding: Some((id, key)),
+            mods: Modifiers::default(),
+            caption: None,
+            label,
+            compact: None,
+            priority: 0,
+            disabled: false,
+            keyboard_only: false,
+        }
+    }
+
+    /// Display a reminder such as “↑↓ Move” with no binding or action.
+    pub fn reminder(caption: &'a str, label: &'a str) -> Self {
+        Self {
+            binding: None,
+            mods: Modifiers::default(),
+            caption: Some(caption),
+            label,
+            compact: None,
+            priority: 0,
+            disabled: false,
+            keyboard_only: true,
+        }
+    }
+
+    /// Require exactly these modifiers, including Shift if present.
+    pub fn modifiers(mut self, mods: Modifiers) -> Self {
+        self.mods = mods;
+        self
+    }
+
+    /// Override the displayed key without changing its binding.
+    pub fn caption(mut self, text: &'a str) -> Self {
+        self.caption = Some(text);
+        self
+    }
+
+    /// Allow a shorter label or an empty string for the key alone.
+    pub fn compact(mut self, text: &'a str) -> Self {
+        self.compact = Some(text);
+        self
+    }
+
+    /// Higher priorities fit first.
+    pub fn priority(mut self, priority: u8) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Disable both keyboard and pointer activation.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Ignore pointer activation even when this hint is visible.
+    pub fn keyboard_only(mut self) -> Self {
+        self.keyboard_only = true;
+        self
+    }
+}
+
+/// Borrowed hints for a single scope, backed by a fixed-size array.
+pub struct ShortcutHints<'a> {
+    items: [Hint<'a>; HintLayout::MAX_ITEMS],
+    len: usize,
+}
+
+impl<'a> std::ops::Deref for ShortcutHints<'a> {
+    type Target = [Hint<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.items[..self.len]
+    }
+}
+
+/// Immutable bindings for one command scope. Keep a set per screen or modal.
+/// Offer input to the focused editor first, then match only unhandled keys
+/// while focused. Discard pending clicks when the active scope changes.
+///
+/// ```
+/// use tidal_kit::{Event, HintBarOptions, Key, Modifiers, Shortcut, Shortcuts, Tidal};
+/// let ctrl = Modifiers { ctrl: true, ..Default::default() };
+/// let keys = Shortcuts::new(&[
+///     Shortcut::new("save", Key::Character('s'), "Save").modifiers(ctrl).priority(2),
+///     Shortcut::reminder("↑↓", "Move"),
+///     Shortcut::new("delete", Key::Delete, "Delete").disabled(true),
+/// ])?;
+/// let mut ui = Tidal::new(48, 1)?;
+/// let opts = HintBarOptions { disabled: keys.disabled(), ..Default::default() };
+/// let bar = ui.hint_bar(ui.area(), &keys.hints(), opts)?;
+/// let cell = bar.slots()[0].key;
+/// assert_eq!(bar.hit(cell.x, cell.y).and_then(|i| keys.action_at(i)), Some("save"));
+/// let event = Event::Key { key: Key::Character('s'), mods: ctrl };
+/// assert_eq!(keys.match_unhandled(event), Some("save"));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct Shortcuts<'a, Id> {
+    entries: Vec<(Shortcut<'a, Id>, String)>,
+    disabled: Vec<usize>,
+}
+
+impl<'a, Id: Copy> Shortcuts<'a, Id> {
+    /// Prepare 1..=64 entries with up to 1 MiB of combined hint text.
+    /// Different keys may share an ID. Duplicate chords, even disabled
+    /// ones, invalid keys and invisible captions return [Error::InvalidHints].
+    pub fn new(entries: &[Shortcut<'a, Id>]) -> Result<Self> {
+        if entries.is_empty() || entries.len() > HintLayout::MAX_ITEMS {
+            return Err(Error::InvalidHints);
+        }
+        check_abi()?;
+        let mut scope = Self {
+            entries: Vec::with_capacity(entries.len()),
+            disabled: Vec::new(),
+        };
+        let mut remaining = MAX_TEXT_BYTES;
+        for (i, &entry) in entries.iter().enumerate() {
+            let name = match entry.binding {
+                Some((_, key)) => {
+                    if entries[..i].iter().any(|prev| {
+                        prev.binding.map(|(_, k)| k) == Some(key) && prev.mods == entry.mods
+                    }) {
+                        return Err(Error::InvalidHints);
+                    }
+                    key_caption(key, entry.mods)?
+                }
+                None if entry.mods == Modifiers::default() => String::new(),
+                None => return Err(Error::InvalidHints),
+            };
+            if let Some(caption) = entry.caption {
+                // SAFETY: the bounded caption stays live through validation.
+                if caption.len() > remaining
+                    || unsafe { ffi::tidal_caption_valid(caption.as_ptr(), caption.len() as u32) }
+                        != 1
+                {
+                    return Err(Error::InvalidHints);
+                }
+            }
+            for text in [
+                entry.caption.unwrap_or(&name),
+                entry.label,
+                entry.compact.unwrap_or(""),
+            ] {
+                remaining = remaining
+                    .checked_sub(text.len())
+                    .ok_or(Error::InvalidHints)?;
+            }
+            if entry.disabled {
+                scope.disabled.push(i);
+            }
+            scope.entries.push((entry, name));
+        }
+        Ok(scope)
+    }
+
+    /// Draw with [Tidal::hint_bar] or [Tidal::hint_guide] without allocating.
+    pub fn hints(&self) -> ShortcutHints<'_> {
+        let mut items = [Hint::new("", ""); HintLayout::MAX_ITEMS];
+        for (slot, (e, name)) in items.iter_mut().zip(&self.entries) {
+            *slot = Hint {
+                key: e.caption.unwrap_or(name),
+                label: e.label,
+                compact: e.compact,
+                priority: e.priority,
+            };
+        }
+        ShortcutHints {
+            items,
+            len: self.entries.len(),
+        }
+    }
+
+    /// Supply these original indices to the bar or guide's disabled option.
+    pub fn disabled(&self) -> &[usize] {
+        &self.disabled
+    }
+
+    /// Match exactly, even when a narrow row hides the hint. No event is consumed.
+    pub fn match_unhandled(&self, event: Event) -> Option<Id> {
+        let Event::Key { key, mods } = event else {
+            return None;
+        };
+        self.entries.iter().find_map(|(e, _)| {
+            let (id, bound) = e.binding?;
+            (!e.disabled && key == bound && mods == e.mods).then_some(id)
+        })
+    }
+
+    /// Resolve a completed click using the index from [HintBarLayout::hit].
+    pub fn action_at(&self, index: usize) -> Option<Id> {
+        let (e, _) = self.entries.get(index)?;
+        let (id, _) = e.binding?;
+        (!e.disabled && !e.keyboard_only).then_some(id)
     }
 }
 

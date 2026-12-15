@@ -704,6 +704,8 @@ API(tidal_output, Bytes, Grid);
 API(tidal_snapshot, U, Grid, uint8_t *, U);
 API(tidal_snapshot_svg, U, Grid, U, uint8_t *, U);
 API(tidal_parser_size, U, void);
+API(tidal_key_caption, U, U, U, U, char *, U);
+API(tidal_caption_valid, U, Text, U);
 API(tidal_parser_reset, U, void *);
 API(tidal_parser_step, U, void *, U, U *);
 
@@ -912,6 +914,21 @@ int check_textarea(void) {
     CHECK(state[1] == 0 && state[3] == 2 && state[4] == 5);
     CHECK(tidal_textarea_insert(editor, (Bytes)"B", 1));
 
+    {
+        char key[24] = { '!' };
+        CHECK(tidal_key_caption(TIDAL_KEY_ENTER, 0, TIDAL_CTRL, NULL, 0) == 10);
+        CHECK(tidal_key_caption(TIDAL_KEY_ENTER, 0, TIDAL_CTRL, key, 9) == 10 && key[0] == '!');
+        CHECK(tidal_key_caption(TIDAL_KEY_ENTER, 0, TIDAL_CTRL, key, sizeof key) == 10);
+        CHECK(key[0] == 'C' && key[5] == 'E' && key[9] == 'r');
+        CHECK(tidal_caption_valid(key, 10) == 1);
+        CHECK(tidal_caption_valid("X\n", 2) == 0);
+        CHECK(tidal_caption_valid("　", 3) == 0);
+        CHECK(tidal_caption_valid(NULL, 0) == 0);
+        CHECK(tidal_key_caption(TIDAL_KEY_CHAR, 0xd800, 0, key, sizeof key) == 0);
+        CHECK(tidal_key_caption(TIDAL_KEY_TAB, 'a', 0, key, sizeof key) == 0);
+        CHECK(tidal_key_caption(TIDAL_KEY_TAB, 0, 8, key, sizeof key) == 0);
+        CHECK(tidal_key_caption(TIDAL_KEY_F12+1, 0, 0, key, sizeof key) == 0);
+    }
     CHECK(tidal_fitted_width("A海", 4, 2) == 1);
     CHECK(tidal_fitted_width("A海", 4, 3) == 3);
     {

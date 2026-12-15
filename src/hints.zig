@@ -16,6 +16,11 @@ pub const BarStyles = responsive.BarStyles;
 pub const Placement = responsive.Placement;
 pub const measureBar = responsive.measureBar;
 pub const bar = responsive.bar;
+const keys = @import("hint_keys.zig");
+pub const Bindings = keys.Bindings;
+pub const KeyBuffer = keys.KeyBuffer;
+pub const keyCaption = keys.keyCaption;
+pub const validCaption = keys.validCaption;
 pub const Controller = @import("hint_controller.zig").Controller;
 const guide_impl = @import("hint_guide.zig");
 pub const GuidePosition = guide_impl.Position;
@@ -27,6 +32,7 @@ pub const scrollGuide = guide_impl.scrollGuide;
 
 test {
     _ = responsive;
+    _ = keys;
     _ = @import("hint_bar_test.zig");
     _ = @import("hint_guide_test.zig");
     _ = @import("hint_controller.zig");

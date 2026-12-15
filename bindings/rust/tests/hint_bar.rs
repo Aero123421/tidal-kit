@@ -1,7 +1,131 @@
 use tidal_kit::{
-    measure_hint_bar, Align, Attrs, DesignRole, DesignState, Error, Hint, HintBarLayout,
-    HintBarOptions, HintVariant, Rect, Result, Style, Theme, ThemePreset, Tidal, MAX_TEXT_BYTES,
+    key_caption, measure_hint_bar, Align, Attrs, DesignRole, DesignState, Error, Event, Hint,
+    HintBarLayout, HintBarOptions, HintVariant, Key, Modifiers, Rect, Result, Shortcut, Shortcuts,
+    Style, Theme, ThemePreset, Tidal, MAX_TEXT_BYTES,
 };
+
+#[test]
+fn shortcut_activation_tracks_the_declared_scope_not_visible_slots() -> Result<()> {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Action {
+        Save,
+        Next,
+    }
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    let keys = Shortcuts::new(&[
+        Shortcut::new(Action::Save, Key::Enter, "保存する")
+            .caption("改行")
+            .compact("保存")
+            .priority(1),
+        Shortcut::reminder("↑↓", "Move"),
+        Shortcut::new(Action::Next, Key::Character('Y'), "Next").keyboard_only(),
+        Shortcut::new(Action::Save, Key::Character('s'), "Save").modifiers(ctrl),
+        Shortcut::new(Action::Next, Key::Character('s'), "Skip").disabled(true),
+    ])?;
+    let hints = keys.hints();
+    assert_eq!(hints[3].key, "Ctrl+s");
+    assert_eq!(keys.disabled(), &[4]);
+    let options = HintBarOptions {
+        disabled: keys.disabled(),
+        ..Default::default()
+    };
+    let bar = measure_hint_bar(80, 1, &hints, options)?;
+    for (i, slot) in bar.slots().iter().enumerate() {
+        let index = bar.hit(slot.key.x, slot.key.y);
+        assert_eq!(index, (i != 4).then_some(i));
+        assert_eq!(
+            index.and_then(|j| keys.action_at(j)),
+            matches!(i, 0 | 3).then_some(Action::Save)
+        );
+    }
+    assert_eq!(keys.action_at(4), None);
+    assert_eq!(keys.action_at(usize::MAX), None);
+    let narrow = measure_hint_bar(9, 1, &hints, options)?;
+    assert_eq!(narrow.shown, 1);
+    assert!(narrow.slots()[0].compact);
+    let plain = |key| Event::Key {
+        key,
+        mods: Modifiers::default(),
+    };
+    assert_eq!(keys.match_unhandled(plain(Key::Enter)), Some(Action::Save));
+    let next = plain(Key::Character('Y'));
+    assert_eq!(keys.match_unhandled(next), Some(Action::Next));
+    assert_eq!(
+        keys.match_unhandled(Event::Key {
+            key: Key::Character('s'),
+            mods: ctrl
+        }),
+        Some(Action::Save)
+    );
+    for event in [
+        plain(Key::Character('y')),
+        plain(Key::Character('s')),
+        Event::Key {
+            key: Key::Character('Y'),
+            mods: ctrl,
+        },
+        Event::Focus(true),
+        Event::PasteBegin,
+        Event::PasteByte(b'Y'),
+        Event::PasteEnd,
+        Event::Unknown([1, 0, b'Y' as u32, 0, 0, 0]),
+    ] {
+        assert_eq!(keys.match_unhandled(event), None);
+    }
+    let modal = Shortcuts::new(&[Shortcut::new(Action::Save, Key::Character('Y'), "Yes")])?;
+    assert_eq!(modal.match_unhandled(next), Some(Action::Save));
+    Ok(())
+}
+
+#[test]
+fn shortcuts_validate_the_entire_scope_before_use() -> Result<()> {
+    let all = Modifiers {
+        ctrl: true,
+        alt: true,
+        shift: true,
+    };
+    assert_eq!(
+        key_caption(Key::Backspace, all)?,
+        "Ctrl+Alt+Shift+Backspace"
+    );
+    let plain = Modifiers::default();
+    assert_eq!(key_caption(Key::Character('海'), plain)?, "海");
+    assert_eq!(key_caption(Key::Character(' '), plain)?, "Space");
+    assert_eq!(key_caption(Key::Function(12), plain)?, "F12");
+    let reject = |entries: &[Shortcut<'_, u8>]| {
+        assert!(matches!(Shortcuts::new(entries), Err(Error::InvalidHints)));
+    };
+    let save = Shortcut::new(0, Key::Enter, "Save");
+    reject(&[]);
+    reject(&[save.disabled(true), save.caption("OK")]);
+    for key in [
+        Key::Character('\0'),
+        Key::Character('\u{200b}'),
+        Key::Function(0),
+        Key::Function(13),
+    ] {
+        reject(&[Shortcut::new(0, key, "Save").caption("ok")]);
+    }
+    for bad in ["", "  ", "\u{200b}", "a\nb", "a\0b"] {
+        reject(&[save.caption(bad)]);
+        reject(&[Shortcut::reminder(bad, "Move")]);
+    }
+    reject(&[Shortcut::reminder("?", "Help").modifiers(all)]);
+    let large = "a".repeat(MAX_TEXT_BYTES - 1);
+    let entry = Shortcut::new(0, Key::Character('a'), &large);
+    Shortcuts::new(&[entry])?;
+    reject(&[entry.compact("x")]);
+    let mut entries = [Shortcut::reminder("?", "Help"); 65];
+    entries[63] = save.disabled(true);
+    let keys = Shortcuts::new(&entries[..64])?;
+    assert_eq!(keys.disabled(), &[63]);
+    assert_eq!(keys.hints().len(), 64);
+    reject(&entries);
+    Ok(())
+}
 
 #[test]
 fn presets_and_states_resolve_complete_styles() -> Result<()> {

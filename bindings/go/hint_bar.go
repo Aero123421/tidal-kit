@@ -7,6 +7,20 @@ package tidal
 */
 import "C"
 
+import (
+	"unicode/utf8"
+	"unsafe"
+)
+
+// HintBarTarget is a *Surface or Canvas for drawing a shortcut bar.
+type HintBarTarget interface {
+	HintBar(Rect, []Hint, HintBarOptions) (HintBarLayout, error)
+	hintBarTarget(Rect) (*Surface, Rect)
+}
+
+func (s *Surface) hintBarTarget(area Rect) (*Surface, Rect) { return s, area }
+func (c Canvas) hintBarTarget(area Rect) (*Surface, Rect)   { return &c.surface, c.absolute(area) }
+
 // HintVariant selects the presentation of a shortcut bar.
 type HintVariant uint32
 
@@ -171,4 +185,175 @@ func hintDisabledMask(disabled []int, count int) (uint64, error) {
 		mask |= 1 << i
 	}
 	return mask, nil
+}
+
+// Chord identifies one decoded key. Set Rune only for Char. Case and
+// modifier bits are independent: 'Y' does not imply Shift.
+type Chord struct {
+	Code KeyCode
+	Rune rune
+	Mods Modifiers
+}
+
+// Caption returns the default hint key, such as "Ctrl+s", "Esc" or "↑".
+// Invalid chords return ErrRange even when a custom caption is supplied.
+func (k Chord) Caption() (string, error) {
+	var buf [24]C.char
+	n := C.tidal_key_caption(C.uint32_t(k.Code), C.uint32_t(k.Rune), C.uint32_t(k.Mods), &buf[0], C.uint32_t(len(buf)))
+	if n == 0 || n > C.uint32_t(len(buf)) {
+		return "", ErrRange
+	}
+	return C.GoStringN(&buf[0], C.int(n)), nil
+}
+
+// Shortcut binds a key to an application ID. Multiple keys may share an ID.
+// For a display-only reminder, set Reminder and Caption and omit ID and Key.
+type Shortcut[ID comparable] struct {
+	ID           ID
+	Key          Chord
+	Caption      string // Overrides Key.Caption for display only.
+	Label        string
+	Compact      *string // Nil requires the full label. Point to an empty string for the key alone.
+	Priority     int
+	Disabled     bool // Visible when space permits, but never dispatches.
+	KeyboardOnly bool // Ignore pointer activation even when the hint is visible.
+	Reminder     bool
+}
+
+type shortcutTarget[ID comparable] struct {
+	id               ID
+	key              Chord
+	enabled, pointer bool
+}
+
+// Shortcuts is an immutable table for one active scope. Keep it across
+// draws. Switch tables and discard pending clicks when the scope changes.
+type Shortcuts[ID comparable] struct {
+	hints    []Hint
+	targets  []shortcutTarget[ID]
+	disabled []int
+}
+
+func copyCompact(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	v := *s
+	return &v
+}
+
+// NewShortcuts prepares 1..MaxHints entries. Invalid captions, invalid or
+// duplicate chords (including disabled ones) and invalid hint text or
+// priorities return ErrRange. A zero ID is a valid action.
+func NewShortcuts[ID comparable](entries []Shortcut[ID]) (*Shortcuts[ID], error) {
+	if len(entries) == 0 || len(entries) > MaxHints {
+		return nil, ErrRange
+	}
+	s := &Shortcuts[ID]{hints: make([]Hint, len(entries)), targets: make([]shortcutTarget[ID], len(entries))}
+	var zero ID
+	remaining := MaxText
+	for i, e := range entries {
+		caption := e.Caption
+		if e.Reminder {
+			if e.ID != zero || e.Key != (Chord{}) || caption == "" {
+				return nil, ErrRange
+			}
+		} else {
+			name, err := e.Key.Caption()
+			if err != nil {
+				return nil, err
+			}
+			if caption == "" {
+				caption = name
+			}
+			for _, prev := range s.targets[:i] {
+				if prev.key == e.Key {
+					return nil, ErrRange
+				}
+			}
+			s.targets[i] = shortcutTarget[ID]{id: e.ID, key: e.Key, enabled: !e.Disabled, pointer: !e.KeyboardOnly}
+		}
+		if e.Caption != "" && (len(caption) > remaining || C.tidal_caption_valid(
+			(*C.char)(unsafe.Pointer(unsafe.StringData(caption))), C.uint32_t(len(caption))) != 1) {
+			return nil, ErrRange
+		}
+		if e.Priority < 0 || e.Priority > 255 {
+			return nil, ErrRange
+		}
+		compact := ""
+		if e.Compact != nil {
+			compact = *e.Compact
+		}
+		for _, text := range [...]string{caption, e.Label, compact} {
+			if len(text) > remaining || !utf8.ValidString(text) {
+				return nil, ErrRange
+			}
+			remaining -= len(text)
+		}
+		s.hints[i] = Hint{Key: caption, Label: e.Label, Compact: copyCompact(e.Compact), Priority: e.Priority}
+		if e.Disabled {
+			s.disabled = append(s.disabled, i)
+		}
+	}
+	return s, nil
+}
+
+// Hints returns an independent copy in the original order, suitable for a
+// hint guide. Use Disabled for the corresponding unavailable entries.
+func (s *Shortcuts[ID]) Hints() []Hint {
+	h := append([]Hint(nil), s.hints...)
+	for i := range h {
+		h[i].Compact = copyCompact(h[i].Compact)
+	}
+	return h
+}
+
+// Disabled returns a copy of the disabled indices for a hint bar or guide.
+func (s *Shortcuts[ID]) Disabled() []int { return append([]int(nil), s.disabled...) }
+
+// Draw paints the bar with this table's disabled state. Leave opts.Disabled
+// empty. Attempting to disable extra entries returns ErrRange.
+func (s *Shortcuts[ID]) Draw(dst HintBarTarget, area Rect, opts HintBarOptions) (HintBarLayout, error) {
+	if dst == nil || dst == (*Canvas)(nil) {
+		return HintBarLayout{}, ErrClosed
+	}
+	if s == nil || len(s.hints) == 0 || !area.valid() {
+		return HintBarLayout{}, ErrRange
+	}
+	if len(opts.Disabled) > 0 {
+		want, err := hintDisabledMask(opts.Disabled, len(s.hints))
+		have, _ := hintDisabledMask(s.disabled, len(s.hints))
+		if err != nil || want&^have != 0 {
+			return HintBarLayout{}, ErrRange
+		}
+	}
+	opts.Disabled = s.disabled
+	surface, area := dst.hintBarTarget(area)
+	return surface.HintBar(area, s.hints, opts)
+}
+
+// MatchUnhandled looks up a key after the focused control has declined it.
+// Non-key events never match. Hiding a hint for lack of space keeps its key.
+func (s *Shortcuts[ID]) MatchUnhandled(e Event) (id ID, ok bool) {
+	if s != nil && e.Kind == Key {
+		key := Chord{Code: e.Code, Rune: e.Rune, Mods: e.Mods}
+		for _, t := range s.targets {
+			if t.enabled && t.key == key {
+				return t.id, true
+			}
+		}
+	}
+	return id, false
+}
+
+// ActionAt resolves an original index after a completed click. Require
+// press and release to hit the same item in the same scope and layout.
+func (s *Shortcuts[ID]) ActionAt(index int) (id ID, ok bool) {
+	if s != nil && index >= 0 && index < len(s.targets) {
+		t := s.targets[index]
+		if t.enabled && t.pointer {
+			return t.id, true
+		}
+	}
+	return id, false
 }

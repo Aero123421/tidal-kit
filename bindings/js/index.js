@@ -707,6 +707,57 @@ export class Tidal {
       messageClipped: !!result.getUint32(76, true) };
   }
 
+  shortcuts(entries) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_key_caption || !w.tidal_caption_valid)
+      throw new Error("shortcuts requires a matching tidal.wasm");
+    if (!Array.isArray(entries)) throw new TypeError("Expected a shortcut array");
+    const count = uint(entries.length, "shortcut count", 64);
+    if (!count) throw new RangeError("Expected at least one shortcut");
+    const hints = [], disabled = [], actions = [], keys = new Map();
+    let bytes = 0;
+    for (let i = 0; i < count; i++) {
+      const entry = entries[i];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        throw new TypeError("Expected a shortcut entry");
+      const { id, key, caption, label = "", compact, priority = 0, pointer = true, disabled: off = false } = entry;
+      if (typeof pointer !== "boolean" || typeof off !== "boolean")
+        throw new TypeError("Expected boolean pointer and disabled flags");
+      if ((id === undefined) !== (key === undefined) ||
+          (id !== undefined && !(typeof id === "string" && id.length) && !Number.isSafeInteger(id)))
+        throw new TypeError("Provide both a key and a shortcut ID (nonempty string or safe integer), or neither");
+      let name = caption;
+      if (key !== undefined) {
+        const chord = shortcutChord(key);
+        if (!chord) throw new RangeError("Invalid shortcut key");
+        // Read the key's getters before borrowing the screen's scratch.
+        this.#open();
+        const ptr = this.#words(6);
+        const n = w.tidal_key_caption(...chord, ptr, 24) >>> 0;
+        if (!n || n > 24) throw new RangeError("Invalid shortcut key");
+        if (name === undefined) name = snapshotDecoder.decode(new Uint8Array(w.memory.buffer, ptr, n));
+        const token = chord.join(":");
+        if (keys.has(token)) throw new RangeError("Duplicate shortcut key");
+        keys.set(token, off ? null : id);
+      }
+      this.#open();
+      checkUnicodeText(name);
+      const size = this.#encode(name);
+      if (!w.tidal_caption_valid(this.#scratch, size)) throw new RangeError("Expected a visible shortcut caption");
+      bytes += size;
+      for (const text of [label, compact === undefined ? "" : compact]) {
+        checkUnicodeText(text);
+        bytes += this.#encode(text);
+      }
+      if (bytes > MAX) throw new RangeError("UTF-8 hint text exceeds 1 MiB");
+      hints.push(Object.freeze({ key: name, label, compact, priority: uint(priority, "priority", 255) }));
+      if (off) disabled.push(i);
+      actions.push(pointer && !off && id !== undefined ? id : null);
+    }
+    return shortcutTable(Object.freeze(hints), Object.freeze(disabled), actions, keys);
+  }
+
   hintBar(items, options) { return regionHintBar(this, this, items, options); }
   measureHintBar(width, height, items, options = {}) {
     return this.#hintBar(null, prepareHintBar(items, options), {
@@ -1377,6 +1428,41 @@ function readTheme(w, ptr) {
     bg: out.getUint32(0, true), fg: out.getUint32(4, true), muted: out.getUint32(8, true),
     edge: out.getUint32(12, true), accent: out.getUint32(16, true), surface: out.getUint32(20, true),
     attrs: 0,
+  });
+}
+
+// Use the exact decoded key, including reported case and every modifier.
+function shortcutChord(key) {
+  if (!key || typeof key !== "object" || Array.isArray(key)) return;
+  const { code, text = "", ctrl = false, alt = false, shift = false } = key;
+  const index = codes.indexOf(code);
+  if (index < 0 || typeof text !== "string" || typeof ctrl !== "boolean" ||
+      typeof alt !== "boolean" || typeof shift !== "boolean") return;
+  const cp = text.codePointAt(0) ?? 0;
+  if (code === "char" ? text.length !== (cp > 0xffff ? 2 : 1) : text !== "") return;
+  return [index, cp, Number(ctrl) | (Number(alt) << 1) | (Number(shift) << 2)];
+}
+
+// No reference to the originating screen or the caller's mutable entries.
+// Pointer targets belong to each draw, while keys are independent of width.
+function shortcutTable(hints, disabled, actions, keys) {
+  return Object.freeze({
+    hints, disabled,
+    matchUnhandled(event) {
+      if (event?.type !== "key") return null;
+      const chord = shortcutChord(event);
+      return chord ? keys.get(chord.join(":")) ?? null : null;
+    },
+    draw(area, options = {}) {
+      if (!options || typeof options !== "object" || Array.isArray(options))
+        throw new TypeError("Expected hint bar options");
+      if (options.disabled !== undefined) throw new TypeError("Set disabled on the shortcut entries");
+      const bar = area.hintBar(hints, { ...options, disabled });
+      const visible = bar.slots.map(({ bounds, disabled }, i) =>
+        bounds.width && bounds.height && !disabled ? actions[i] : null);
+      bar.actionAt = index => Number.isInteger(index) && index >= 0 && index < visible.length ? visible[index] : null;
+      return bar;
+    },
   });
 }
 

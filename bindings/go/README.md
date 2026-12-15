@@ -50,7 +50,7 @@ Jobs takes tab-separated ID, name and status fields without a header. Try `print
 | Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
 | Run a CLI | [Wake the UI from a goroutine](#run-a-worker-without-polling) and [restore the terminal on exit](#restore-the-terminal-on-shutdown). |
 
-**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
+**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [scoped shortcuts](#bind-shortcuts-to-one-active-pane), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Save a screen as SVG
 
@@ -998,6 +998,38 @@ tidal.StateFocused|tidal.StatePressed)`. Pass zero for the resting style.
 Styles include terminal attributes for monochrome output. Choose a palette
 with `ThemePreset` (Default, Dusk, HighContrastDark, HighContrastLight,
 Paper or Harbor), then edit the returned theme as needed.
+
+### Bind shortcuts to one active pane
+
+**Checkout only.** Use one immutable table per pane or dialog. Build it when
+the actions change, including when a save starts or finishes. The same
+declarations supply keys, button labels and disabled state.
+
+```go
+func fileKeys(saving bool) (*tidal.Shortcuts[string], error) {
+    bare := ""
+    return tidal.NewShortcuts([]tidal.Shortcut[string]{
+        {ID: "help", Key: tidal.Chord{Code: tidal.F1}, Label: "Help"},
+        {ID: "save", Key: tidal.Chord{Rune: 's', Mods: tidal.Ctrl},
+            Label: "Save", Compact: &bare, Priority: 9, Disabled: saving},
+        {ID: "next", Key: tidal.Chord{Rune: 'n'}, Label: "Next", KeyboardOnly: true},
+        {Reminder: true, Caption: "↑↓", Label: "Move"},
+    })
+}
+```
+
+- Call `keys, err := fileKeys(saving)` and check the error.
+  Draw with `layout, err := keys.Draw(s, footer, tidal.HintBarOptions{})`.
+  Keep the successful layout. For a [help page](#show-the-shortcuts-that-did-not-fit),
+  use `keys.Hints()` and `tidal.HintGuideOptions{Disabled: keys.Disabled()}`.
+- Let the focused editor handle input first. For an unhandled event,
+  dispatch `id` only if `id, ok := keys.MatchUnhandled(event)` succeeds.
+  Even a hidden command keeps its key. `Caption` changes only the legend.
+  Matching uses the exact decoded case and modifiers. Pasted bytes never match.
+- For a click, check that press and release both hit the same index with
+  `layout.Hit(x-footer.X, y-footer.Y)` in surface coordinates. Dispatch only
+  if `id, ok := keys.ActionAt(index)` succeeds. Drop any pending press on
+  blur, resize, a layout change or a change of pane, dialog or target record.
 
 ### Make a hint clickable without moving focus
 
