@@ -117,6 +117,10 @@ To pan over the same long line repeatedly, build an `IndexedLine` once. Keep the
 
 `ui.ansi.widthAtMost(line, 4, limit)` stops measuring at the requested width. `ui.ansi.Query` owns up to 512 UTF-8 bytes of search input after compilation. It uses [simple case folding](TEXT-SEARCH.md). A malformed sequence follows the renderer’s replacement policy. Unterminated control strings consume the rest of the line. SGR payloads longer than 128 bytes are ignored.
 
+In a native binding or in Wasm, the prepared row owns a copy of the first line. Rebuild it when the text changes. The row can be up to 1 MiB and the query up to 512 UTF-8 bytes. `find` returns a half-open range of **terminal columns**. Use those columns directly for the highlight. Slicing UTF-8 at the same numbers would give the wrong text after a tab, a color change or a wide character.
+
+See the runnable examples for [C](C.md#find-and-reveal-a-match-in-an-ansi-log), [Rust](../bindings/rust/README.md#pan-to-a-match-in-a-long-log-line), [Go](../bindings/go/README.md#pan-to-a-match-in-a-long-log-line), [Python](../bindings/python/README.md#scroll-and-search-a-long-log-line), [JS and TS](../bindings/js/README.md#pan-and-search-a-long-log-line) and [Zig 0.17.1](../bindings/zig17/README.md#search-and-pan-a-styled-log-line). The [comparison test](../tests/ansi_parity.py) checks a match across two color changes and the color of a cell 12 KiB into the line.
+
 | Job | Implementation |
 | --- | --- |
 | Read and index | [One worker](../examples/log_source.zig) reads files and prioritizes the latest request. A search retains the exact snapshot on screen. Discarding a result releases its allocations. A blocked file read can delay shutdown. |

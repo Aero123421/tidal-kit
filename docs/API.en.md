@@ -29,6 +29,7 @@ Each row links to the operation and a runnable client or comparison. For backgro
 | --- | --- | --- |
 | [Select records](CHOOSE.md#embed-a-picker) | Keep original indices through filtering and multiple selection | [Picker clients](../tests/picker_parity.py) |
 | [Test a program](TEST-SCREEN.md#split-a-click-across-a-resize) | Replay a click interrupted by a resize and compare the selected file format in full-screen and inline sessions | [Test screens](../tests/screen_parity.py) |
+| [Search a log](LOGS.md#build-a-search-preview) | Skip color codes and hidden titles, then highlight the match in terminal columns | [ANSI clients](../tests/ansi_parity.py) |
 | [Review a patch](DIFF.md#attach-a-comment-to-a-source-line) | Select a side and read the original path label, line number and text | [Diff clients](../tests/diff_parity.py) |
 | [Edit a draft](TEXTAREA.md) | Preserve line breaks, query selection, undo a paste and wrap to the available width | [Editor clients](../tests/editor_parity.py) |
 | [Open a dialog over another](DIALOGS.md) | Restore the previous control and cancel stale presses when a dialog is replaced | [Nested focus tests](../tests/native_focus.c) |

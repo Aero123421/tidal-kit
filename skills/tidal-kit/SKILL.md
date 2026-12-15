@@ -25,6 +25,10 @@ license: MIT
 
 Preserve existing flags, redirected output and exit codes. Check absence of a terminal, cancellation, EOF and a closed downstream pipe. Missing input never grants approval. Render external records as data. Keep raw output bytes separate from display text. Treat paste as a single edit and dispatch shortcuts only on key events.
 
+For actions that save, submit or start work, see `docs/TERMINAL.md`. Enable focused input where available. Forward focus changes and cancel pending input on blur. In a test screen split the paste opener after `\x1b[200`, send focus-out and focus-in, then feed `~old\x1b[201~\r\n`. Verify that it neither edits nor submits. Send Enter in a separate read and check the intended action.
+
+When searching colored logs, use `docs/LOGS.md`. For repeated horizontal scrolling, prepare an indexed line once per text revision, then draw at the requested display column. In Zig keep the source bytes alive and immutable until deinit. Test a query crossing a color change and a wide character. Keep the original record for export.
+
 ## Start or extend a Zig app
 
 Use Zig 0.14.1 for the source framework. For Zig 0.17.1, check `bindings/zig17/README.md` in the full SDK for the native adapter's API and supported targets. In an existing Zig app check how `starter/build.zig` registers the module with both build and test targets.

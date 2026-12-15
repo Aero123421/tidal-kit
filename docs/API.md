@@ -29,6 +29,7 @@
 | --- | --- | --- |
 | [候補を選ぶ](CHOOSE.ja.md) | 絞り込みや複数選択の後も元の行番号を保持する | [Picker](../tests/picker_parity.py) |
 | [アプリをテストする](TEST-SCREEN.md#split-a-click-across-a-resize) | クリックの途中で端末の大きさを変え、全画面とインラインでどの形式が選ばれるかを確かめる | [テスト画面](../tests/screen_parity.py) |
+| [ログを検索する](LOGS.ja.md#検索プレビューを実装する) | 色指定や不可視のタイトルを除いて検索し、端末の列位置を使って強調する | [ANSI](../tests/ansi_parity.py) |
 | [差分を読む](DIFF.md#attach-a-comment-to-a-source-line) | 左右の行を選び、パッチ内のファイル名、元の行番号と本文を取得する | [Diff](../tests/diff_parity.py) |
 | [本文を編集する](TEXTAREA.md) | 改行を保持し、貼り付けを取り消し、表示幅に合わせて折り返す | [TextArea](../tests/editor_parity.py) |
 | [ダイアログを重ねる](DIALOGS.ja.md) | 元の操作先に戻り、画面の切り替えで押したままのボタンを解除する | [ネイティブ版のテスト](../tests/native_focus.c) |

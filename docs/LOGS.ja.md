@@ -117,6 +117,10 @@ test "reuse an index to read the end of a long line" {
 
 `ui.ansi.widthAtMost(line, 4, limit)` は指定した幅で計測を打ち切ります。`ui.ansi.Query` は最大512バイトのUTF-8を受け取り、照合に必要な情報を保持します。[Unicodeの単純なケースフォールディング](TEXT-SEARCH.md) を使います。不正な文字は描画と同じ規則で処理します。閉じられなかった制御文字列は行末まで、128バイトを超える SGR パラメーターはその指定全体を読み飛ばします。
 
+ネイティブの各バインディングと Wasm は先頭の 1 行をコピーして保持します。内容が変わったら作り直してください。上限は 1 行が 1 MiB、検索語が UTF-8 で 512 バイトです。検索結果は **端末上の列** で、開始列を含み、終了列を含みません。強調表示にはこの範囲をそのまま使います。タブや色指定、全角文字がある行ではバイト位置とは異なります。
+
+[C](C.ja.md#ansi-ログの検索結果を表示する)、[Rust](../bindings/rust/README.md#pan-to-a-match-in-a-long-log-line)、[Go](../bindings/go/README.md#pan-to-a-match-in-a-long-log-line)、[Python](PYTHON.md#長いログ行を横スクロールして検索する)、[JS と TS](../bindings/js/README.md#pan-and-search-a-long-log-line)、[Zig 0.17.1](../bindings/zig17/README.md#色付きログの検索と横スクロール) の実装例があります。[共通試験](../tests/ansi_parity.py) では検索語の途中で色が 2 回変わる場合と、行頭から 12 KiB 先の文字色を照合します。
+
 | 処理 | 実装 |
 | --- | --- |
 | 読み込み | [ワーカー](../examples/log_source.zig) は新しい要求を優先します。検索対象は画面と同じ読み込み結果です。不要な結果は解放します。ファイルの読み出しが長く止まると終了も遅れます。 |
