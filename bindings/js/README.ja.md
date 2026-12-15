@@ -1156,7 +1156,7 @@ await runApp({
 
 行は 1 セル高です。表示される行だけをその場で作り、画面外のデータはライブラリに保持しません。各フレームで自動的に件数と高さを反映します。初回描画前に行位置を指定する場合は、先に `viewport.fit(count, rows)` を呼んでから `viewport.select(index)` を使います。選択が不要なら viewport の代わりに先頭行の first を渡せます。
 
-絞り込み欄にフォーカスを残す場合は、`Focus` と `mouse: true` を使い、`virtualList({ id: "results", count, viewport, pointer: true }, renderRow)` と指定します。`focus.dispatch(e)` はクリックした行を選んでから `onActivate` を呼び、リスト上のホイール操作も処理します。リスト自体にフォーカスを移すには `focusable: true, onEvent: e => viewport.handle(e)` を使います。この場合はマウス操作も有効になります。独自に処理する場合は `pointer: false` を指定してください。
+絞り込み欄にフォーカスを残す場合は、`Focus` と `mouse: true` を使い、`virtualList({ id: "results", count, viewport, pointer: true }, renderRow)` と指定します。`focus.dispatch(e)` はクリックした行を選んでから `onActivate` を呼び、リスト上のホイール操作も処理します。リスト自体にフォーカスを移すには `focusable: true, onEvent: e => viewport.handle(e)` を使います。この場合はマウス操作も有効になります。マウス操作を `onEvent` で独自に処理する場合は `pointer: false` を指定してください。クリックしても自動で選択行は変わらず、リストの `onActivate` も呼ばれません。選択行が見えていれば Enter または Space で確定できます。
 
 移動には `viewport.selected` を使います。Enter で確定する前に `viewport.activationIndex` が `null` でないことと、絞り込み欄の `canSubmit` を確認します。行がない場合や表示領域がゼロの場合、サイズ変更直後、描画が完了していない場合は確定できません。非表示にするにはリストの高さを 0 にします。
 

@@ -455,7 +455,9 @@ export interface Virtual extends Layout {
   viewport?: Viewport;
   /** With id, viewport and Focus, select a pressed row before onActivate and
    * route wheel input over this list. Defaults to focusable. Set true without
-   * focusable to keep keyboard focus in a separate control such as a filter. */
+   * focusable to keep keyboard focus in a separate control such as a filter.
+   * With focusable and pointer: false, handle gestures in onEvent. Only
+   * keyboard input automatically invokes the list's onActivate. */
   pointer?: boolean;
 }
 /** Absolute clipped cell bounds. The painter owns only this rectangle. */

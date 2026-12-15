@@ -3408,7 +3408,9 @@ export class Focus {
         if (owner && released) syncResult(current.node.painter.cancelPointer?.(), "cancelPointer");
         return true;
       }
-      const list = current.list;
+      // A keyboard list can own its gestures through onEvent without
+      // opting into automatic selection, wheel movement or activation.
+      const list = current.customPointer ? undefined : current.list;
       const wheel = list && mouse && event.kind === "press" &&
         (event.button === "wheel_up" || event.button === "wheel_down");
       if (clicked && current.rowList && !listCurrent(current.rowList)) {
@@ -3499,8 +3501,10 @@ export class Focus {
       const commit = released && owner?.release && current.armed && eligible && liveButton(current);
       const activate = clicked || commit || (event.type === "key" && noMods(event) && !event.shift
         && (event.code === "enter" || (event.code === "char" && event.text === " ")));
-      if (activate && current.node.kind === "virtual" &&
-          (current.viewport ? current.viewport.activationIndex === null : !current.rows)) return true;
+      if (activate && current.node.kind === "virtual") {
+        if (clicked && current.customPointer) return true;
+        if (current.viewport ? current.viewport.activationIndex === null : !current.rows) return true;
+      }
       if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
         syncResult(o.onActivate(), "onActivate");
         return true;
@@ -3681,7 +3685,7 @@ export class Viewport {
   get activationIndex() {
     const list = listBindings.get(this);
     if (!this.count || !this.rows || !list?.frame.painted || !listLive(list) || list.blocked) return null;
-    if (list.pointer && !list.visible) return null;
+    if (list.routed && !list.visible) return null;
     // Keyboard navigation may jump beyond the painted page or follow a
     // filter change. Only judge rows belonging to this painted data.
     const row = this.selected - list.first;
@@ -3716,13 +3720,13 @@ export class Viewport {
     let delta;
     const list = listBindings.get(this);
     if (event.type === "mouse" && event.kind === "press") {
-      if (list === null || (list?.pointer && (!list.focus || !listLive(list) ||
+      if (list === null || (list?.routed && (!list.focus || !listLive(list) ||
           list.focus.deref()?.hit(event.x, event.y) !== list.id))) return false;
       if (list?.stale) {
         if (event.button === "left" && noMods(event) && !event.shift &&
             event.x >= list.x && event.x < list.x + list.w && event.y >= list.y && event.y < list.y + list.h)
           list.blocked = true;
-        if (list.pointer) return false;
+        if (list.routed) return false;
       }
       if (event.button === "wheel_up") delta = -3;
       if (event.button === "wheel_down") delta = 3;
@@ -4074,6 +4078,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
       if (ctx.records) {
         rec.viewport = view;
         rec.rows = rows;
+        rec.customPointer = o.pointer === false;
       }
       if (o.pointer !== undefined && typeof o.pointer !== "boolean") throw new TypeError("pointer must be a boolean");
       if (o.pointer && !view) throw new TypeError("A pointer list needs a viewport");
@@ -4085,14 +4090,16 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         if (!ctx.trace && !ctx.probe) view.fit(count, h);
         selected = Math.min(view.selected, count - 1);
         first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
-        if (ctx.probe && (o.pointer ?? o.focusable)) {
+        // Both keyboard and pointer routes need the final row visibility
+        // map, including when the application handles pointer input itself.
+        const routed = !!(ctx.records && (o.pointer || o.focusable));
+        if (ctx.probe && routed) {
           rec.rowList = true;
         } else if (!ctx.trace && !ctx.probe) {
           const frame = ctx.layout ??= layoutFrame(ctx.ui);
-          const pointer = !!(ctx.records && (o.pointer ?? o.focusable));
-          const list = { view, first, rows, x, y, w, h, frame, pointer, blocked: rec.disabled };
+          const list = { view, first, rows, x, y, w, h, frame, routed, blocked: rec.disabled };
           listBindings.set(view, list);
-          if (pointer) rec.rowList = rec.list = list;
+          if (routed) rec.rowList = rec.list = list;
         }
       }
       if (ctx.recording) ctx.recording.byNode.get(rec).virtual = Object.freeze({ first, rows, count, selected });

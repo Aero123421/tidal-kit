@@ -396,6 +396,43 @@ test("pointer routing can be disabled for applications with custom list gestures
   assert.equal(viewport.selected, 0);
 });
 
+test("custom list gestures leave activation to the keyboard and respect covered rows", async t => {
+  const ui = await screen(t, 12, 3), focus = new Focus(), viewport = new Viewport();
+  const names = ["Alpha", "Beta", "Gamma"], opened = [], presses = [];
+  const list = virtualList({
+    id: "jobs", count: names.length, focusable: true, viewport, pointer: false,
+    onEvent(e) {
+      if (e.type === "mouse") presses.push(e.y);
+      else return viewport.handle(e);
+    },
+    onActivate() { opened.push(names[viewport.selected]); },
+  }, i => text(names[i]));
+  const draw = (...layers) => ui.draw(stack({}, list, ...layers), { focus });
+  draw(text("Loading…", { height: 1 }));
+  assert.equal(focus.id, "jobs");
+  assert.equal(viewport.activationIndex, null);
+  assert.ok(focus.dispatch(key("enter")));
+  assert.ok(focus.dispatch(key("char", { text: " " })));
+  assert.ok(focus.dispatch(click(0, 2)));
+  assert.deepEqual(presses, [2]);
+  assert.equal(viewport.selected, 0);
+  assert.deepEqual(opened, []);
+  focus.dispatch(key("down"));
+  assert.equal(viewport.activationIndex, 1);
+  focus.dispatch(key("enter"));
+  draw();
+  focus.dispatch(click(1, 2));
+  assert.deepEqual(presses, [2, 2]);
+  focus.dispatch(wheel(1, 1));
+  assert.equal(viewport.selected, 1);
+  assert.deepEqual(opened, ["Beta"]);
+  draw(modal({ id: "info" }, button("Close", { id: "close" })));
+  assert.equal(viewport.activationIndex, null);
+  draw();
+  assert.equal(focus.id, "jobs");
+  assert.equal(viewport.activationIndex, 1);
+});
+
 test("a viewport activates only after a successful draw in a nonempty clip", async t => {
   const ui = await screen(t, 12, 4), viewport = new Viewport();
   const items = (count, render = i => text(String(i))) => virtualList({ count, viewport }, render);
