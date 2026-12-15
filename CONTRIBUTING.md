@@ -24,6 +24,20 @@ zig build test test-apps -Doptimize=ReleaseSafe --summary all
 
 Skip the interactive command on a headless machine. Use `zig build projects -- --snapshot 60 17` to get a text grid. The [public Zig module](src/root.zig) links to the implementations. [Projects](examples/projects.zig) includes the model, input handling, drawing and tests in one file.
 
+### Run a focused test
+
+In this checkout, use a substring of the Zig test name or module name. Use the application step name from `zig build --help`, such as `review` for the `tidal-review` executable.
+
+```sh
+zig build test -Dtest-filter=view_input_test --summary all
+zig build test-apps -Dtest-app=files -Dtest-filter=reload --summary all
+zig build test-apps -Dtest-app=files -Dtest-app=logs --summary all
+```
+
+Repeat `-Dtest-filter` to include any of several substrings. `-Dtest-app` limits only the `test-apps` step. A filtered suite fails if it runs no named tests, even if Zig ran anonymous imports. Filtered test binaries run again on a warm build. Compiled code stays cached. Run the unfiltered suites above before submitting a change.
+
+To test a starter without replacing anything in `dist/zig`, run `python3 -I tests/zig_package.py --from-source`. It builds a temporary archive, checks all four generated projects after moving them and runs the full ReleaseSafe suites. The default invocation still compares the archive with the local distribution.
+
 Choose the smallest test that can reproduce the problem.
 
 | Change | Check |

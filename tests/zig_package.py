@@ -1,4 +1,5 @@
 """Verify the vendored source package and an independent Zig 0.14.1 consumer."""
+import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import gzip
@@ -13,6 +14,11 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 from versions import sdk_version
 from zig_command import zig_command
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--from-source", action="store_true",
+                    help="test a temporary archive built from this checkout, without reading or writing dist/zig")
+options = parser.parse_args()
 
 version = sdk_version()
 name = "tidal-" + version
@@ -67,9 +73,17 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     if b"--output-dir" not in help_text or staging.exists():
         raise RuntimeError("Package help must not write an archive")
     staged = Path(subprocess.check_output(package, cwd=work, timeout=30, text=True).strip())
-    # Compare the tar streams across Python versions and compression levels.
-    if staged != staging / source.name or gzip.decompress(staged.read_bytes()) != gzip.decompress(source.read_bytes()):
-        raise RuntimeError("The staged Zig package differs from the distribution")
+    if staged != staging / source.name or not staged.is_file():
+        raise RuntimeError("The source packager did not write the requested archive")
+    if options.from_source:
+        source = staged
+        print("Testing a temporary Zig archive from this checkout", flush=True)
+    else:
+        # Compare the tar streams across Python versions and compression levels.
+        if not source.is_file():
+            raise RuntimeError("Missing distribution. Use --from-source to test the current checkout.")
+        if gzip.decompress(staged.read_bytes()) != gzip.decompress(source.read_bytes()):
+            raise RuntimeError("The staged Zig package differs from the distribution")
     subprocess.run([*zig, "fetch", source], cwd=work, check=True, timeout=60)
     with tarfile.open(source, mode="r:gz") as archive:
         archive.extractall(work, filter="data")
@@ -202,6 +216,32 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         app.rename(work / binary)
 
     check_distribution(work, work / "projects")
+
+    # Check the compiler cache too. Zig normally runs anonymous imports
+    # even when the filter has selected no named tests.
+    def selection(*args, error=None):
+        result = subprocess.run([*zig, "build", *args, "--summary", "all"], cwd=dep,
+                                timeout=420, capture_output=True, text=True)
+        output = result.stdout + result.stderr
+        if error is not None:
+            if result.returncode == 0 or error not in output:
+                raise RuntimeError(f"Expected {error} for {args}: {output}")
+        elif result.returncode != 0:
+            raise RuntimeError(f"Test selection failed for {args}: {output}")
+        return output
+
+    for _ in range(2):
+        summary = selection("test-apps", "-Dtest-app=files", "-Dtest-filter=reload")
+        if "run test-files" not in summary or "run test-logs" in summary:
+            raise RuntimeError(f"Expected only the Files test runner: {summary}")
+    summary = selection("test-apps", "-Dtest-app=files", "-Dtest-app=logs",
+                        "-Dtest-filter=reload", "-Dtest-filter=search")
+    if "run test-files" not in summary or "run test-logs" not in summary:
+        raise RuntimeError(f"Expected both application test runners: {summary}")
+    selection("test-apps", "-Dtest-app=fiels", error="Unknown -Dtest-app=fiels")
+    selection("test", "-Dtest-filter=nonexistent-tidal-case-91ff", error="no named tests matched")
+    print("PASS Zig test selection, warm runs, multiple apps and unmatched filters", flush=True)
+
     # A fresh extraction compiles both suites. Zig can schedule the library
     # tests after the last application, so allow one build budget per suite.
     subprocess.run([*zig, "build", "-Doptimize=ReleaseSafe", "test", "test-apps", "--summary", "all"],

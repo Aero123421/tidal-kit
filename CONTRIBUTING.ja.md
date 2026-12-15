@@ -24,6 +24,20 @@ zig build docs
 
 `src/root.zig` が Zig モジュール、`src/ffi.zig` と `include/tidal.h` がホスト用の境界です。Zig 内部のセル構造は ABI に露出しません。描画処理を変えるときは、未変更時の出力、全角セルの片側を上書きする場合、リサイズと出力失敗後の再送を確認します。イベントループと描画は独立してテストできます。
 
+### テストを絞り込む
+
+このソースツリーでは Zig のテスト名やモジュール名の一部を指定できます。アプリ名は `zig build --help` に表示されるステップ名です。たとえば実行ファイル `tidal-review` のステップ名は `review` です。
+
+```sh
+zig build test -Dtest-filter=view_input_test --summary all
+zig build test-apps -Dtest-app=files -Dtest-filter=reload --summary all
+zig build test-apps -Dtest-app=files -Dtest-app=logs --summary all
+```
+
+`-Dtest-filter` を繰り返すと、いずれかに一致するテストが対象になります。`-Dtest-app` が対象を絞るのは `test-apps` だけです。Zig が読み込み用の無名テストを実行しても、名前付きのテストが 1 件も一致しなければ失敗します。絞り込んだテストはコンパイル結果を再利用し、実行は毎回行います。変更を提出する前には上の全体テストも実行してください。
+
+`python3 -I tests/zig_package.py --from-source` を使うと、`dist/zig` を上書きせずに一時アーカイブから 4 種類のアプリを生成し、移動後に検証できます。ReleaseSafe での全体テストも含みます。オプションを省略した場合は、従来どおり手元の配布物と比較します。
+
 ## クライアントの検証
 
 ```sh

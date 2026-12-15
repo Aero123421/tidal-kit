@@ -18,9 +18,10 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| create.addArgs(args);
     b.step("new", "Create an offline Zig app with NAME [--template counter|projects|compose|jobs]").dependOn(&create.step);
 
-    const tests = b.addTest(.{ .root_module = mod });
+    const filters = b.option([]const []const u8, "test-filter", "Run tests matching any substring (repeatable)") orelse &.{};
+    const tests = b.addTest(.{ .root_module = mod, .filters = filters });
     const check = b.step("test", "Run library tests");
-    check.dependOn(&b.addRunArtifact(tests).step);
+    addTestRun(b, check, tests, filters);
     const api = b.addObject(.{ .name = "tidal-api", .root_module = mod });
     // Zig 0.14.1 can start collecting documentation sources before it has
     // written this target's builtin.zig on a cold cache. Check the same
@@ -68,6 +69,10 @@ pub fn build(b: *std.Build) void {
         b.step(name ++ "-web", "Build the offline " ++ name ++ " player").dependOn(&b.addInstallFile(player.getEmittedBin(), "lib/" ++ name ++ ".wasm").step);
     }
     const check_apps = b.step("test-apps", "Run standalone application tests");
+    const requested = b.option([]const []const u8, "test-app", "Limit test-apps to these application steps (repeatable)") orelse &.{};
+    const matched = b.allocator.alloc(bool, requested.len) catch @panic("OOM");
+    @memset(matched, false);
+    comptime var choices: []const u8 = "";
     const apps = b.step("apps", "Build all standalone applications");
     inline for (.{
         .{ "hello", "examples/hello.zig", false, "Draw text and a progress bar" },
@@ -111,8 +116,18 @@ pub fn build(b: *std.Build) void {
         if (macos) exe.linkLibC();
         if (windows) exe.linkSystemLibrary("kernel32");
         if (entry[2] or comptime std.mem.eql(u8, entry[0], "coast")) {
-            const cases = b.addTest(.{ .name = "test-" ++ entry[0], .root_module = exe.root_module });
-            check_apps.dependOn(&b.addRunArtifact(cases).step);
+            choices = choices ++ " " ++ entry[0];
+            var run_tests = requested.len == 0;
+            for (requested, matched) |name, *found| {
+                if (std.mem.eql(u8, name, entry[0])) {
+                    found.* = true;
+                    run_tests = true;
+                }
+            }
+            if (run_tests) {
+                const cases = b.addTest(.{ .name = "test-" ++ entry[0], .root_module = exe.root_module, .filters = filters });
+                addTestRun(b, check_apps, cases, filters);
+            }
         }
         if (entry[2]) {
             const install = b.addInstallArtifact(exe, .{});
@@ -124,6 +139,36 @@ pub fn build(b: *std.Build) void {
         if (b.args) |args| run.addArgs(args);
         b.step(entry[0], entry[3]).dependOn(&run.step);
     }
+    for (requested, matched) |name, found| {
+        if (!found) {
+            const reason = b.fmt("Unknown -Dtest-app={s}. Choose from:" ++ choices, .{name});
+            check_apps.dependOn(&b.addFail(reason).step);
+        }
+    }
+}
+
+fn addTestRun(b: *std.Build, suite: *std.Build.Step, artifact: *std.Build.Step.Compile, filters: []const []const u8) void {
+    const run = b.addRunArtifact(artifact);
+    if (filters.len != 0) {
+        // Zig keeps anonymous import tests even if a filter matches no
+        // names. Always query the filtered runner, including on cache hits.
+        // Compilation and all unfiltered runs keep their normal cache.
+        run.has_side_effects = true;
+        suite.makeFn = requireNamedTest;
+    }
+    suite.dependOn(&run.step);
+}
+
+fn requireNamedTest(suite: *std.Build.Step, _: std.Build.Step.MakeOptions) !void {
+    for (suite.dependencies.items) |step| {
+        const run = step.cast(std.Build.Step.Run) orelse continue;
+        const meta = run.cached_test_metadata orelse continue;
+        for (0..meta.names.len) |i| {
+            const name = meta.testName(@intCast(i));
+            if (std.mem.indexOf(u8, name, ".test.") != null) return;
+        }
+    }
+    return suite.fail("{s}: no named tests matched -Dtest-filter. Try a shorter substring or omit the filter.", .{suite.name});
 }
 
 fn staticLibraries(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builtin.OptimizeMode) void {
