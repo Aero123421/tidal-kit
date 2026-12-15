@@ -204,3 +204,101 @@ test("terminal blur retains picker selection, scroll and warnings without active
     }
   }
 });
+
+test("direct and composed editors apply the field patch once across regions and palettes", async t => {
+  const ui = await screen(t), focus = new Focus();
+  const line = new LineEditor({ value: "東京X" }), area = ui.textArea({ value: "東京X" });
+  assert.equal(area.supportsStyled, true);
+  line.select(0, 2);
+  area.selectBytes(0, 6);
+  const pane = ui.region({ x: 2, y: 1, width: 18 }).region({ x: 1, height: 2 });
+  const field = { bg: 0x203040, opacity: 90, add: Attr.bold };
+  const cells = () => [3, 5, 7, 19].map(x => ui.cellAt(x, 1));
+  for (const [width, height] of [[24, 6], [80, 24]]) {
+    ui.resize(width, height);
+    for (const theme of [ui.themePreset("harbor"), ui.themePreset("paper"), themes.highContrastDark]) {
+      const system = ui.designSystem({ theme, styles: { field } });
+      for (const editor of [line, area]) {
+        const input = editor.inputKey;
+        ui.fill(0, 0, width, height, ".");
+        editor.draw(pane, { theme, height: 2 });
+        pane.restyle({ ...field, height: editor === line ? 1 : 2 });
+        const expected = cells();
+        editor.draw(pane, { system, height: 2 });
+        assert.deepEqual(cells(), expected);
+        assert.equal(ui.cellAt(3, 1).attrs, Attr.bold | Attr.underline);
+        assert.ok(ui.cellAt(7, 1).attrs & Attr.reverse);
+        assert.deepEqual(ui.textCursor, { x: 7, y: 1 });
+        assert.equal(ui.cellAt(2, 1).text, ".");
+        assert.equal(ui.cellAt(20, 1).text, ".");
+        if (editor === line) assert.equal(ui.cellAt(3, 2).text, ".");
+        pane.draw(view(editor, { id: "edit" }), { focus, system });
+        assert.deepEqual(cells(), expected);
+        assert.equal(focus.hit(3, 1), "edit");
+        assert.deepEqual(ui.textCursor, { x: 7, y: 1 });
+        pane.draw(view(editor, { id: "edit", disabled: true }), { focus, system });
+        assert.equal(ui.textCursor, null);
+        assert.equal(focus.hit(3, 1), undefined);
+        assert.equal(ui.cellAt(7, 1).attrs, Attr.bold | (theme === themes.highContrastDark ? Attr.italic : Attr.dim));
+        if (editor === line) assert.equal(ui.cellAt(3, 2).attrs, 0);
+        assert.equal(editor.inputKey, input);
+        assert.equal(editor.selectedText, "東京");
+      }
+    }
+  }
+  area.destroy();
+  assert.equal(area.supportsStyled, false);
+});
+
+test("disabled cues precede explicit field edits and preserve the placeholder and caret owner", async t => {
+  const ui = await screen(t), line = new LineEditor(), area = ui.textArea();
+  const system = ui.designSystem({ styles: { field: { add: Attr.bold, remove: Attr.dim } } });
+  ui.setMode("mono");
+  for (const editor of [line, area]) {
+    editor.draw(ui, { system: {}, height: 1 });
+    assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
+    editor.draw(ui, { theme: themes.highContrastDark, height: 1, disabled: true });
+    assert.equal(ui.cellAt(0, 0).attrs, Attr.dim);
+    editor.draw(ui, { system: { theme: themes.highContrastDark }, height: 1, disabled: true });
+    assert.equal(ui.cellAt(0, 0).attrs, Attr.italic);
+    editor.draw(ui, { system: {}, height: 1, disabled: true });
+    assert.equal(ui.textCursor, null);
+    assert.equal(ui.cellAt(0, 0).attrs, Attr.dim);
+    editor.draw(ui, { system, height: 1, disabled: true, placeholder: "東京" });
+    assert.equal(ui.cellAt(0, 0).attrs, Attr.bold);
+    if (editor === line) {
+      assert.equal(ui.cellAt(0, 0).text, "東");
+      assert.equal(ui.cellAt(0, 0).fg, system.theme.muted);
+    }
+    const before = ui.cellAt(0, 0);
+    assert.throws(() => editor.draw(ui, { theme: {}, system }), /either system or theme/);
+    assert.throws(() => editor.draw(ui, { system, disabled: 1 }), TypeError);
+    assert.throws(() => editor.draw(ui, { system: { styles: { field: { fg: -1 } } } }), RangeError);
+    assert.deepEqual(ui.cellAt(0, 0), before);
+  }
+  line.draw(ui, { system, x: 2, y: 1 });
+  area.draw(ui, { system, disabled: true, y: 2 });
+  assert.deepEqual(ui.textCursor, { x: 2, y: 1 });
+  assert.throws(() => area.draw(ui, { get system() { area.destroy(); return system; } }), /closed/);
+});
+
+test("older workspace modules keep TextArea field patches with restyle", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_textarea_draw_styled: undefined } };
+  });
+  const ui = await screen(t), area = ui.textArea({ value: "東京" });
+  assert.equal(area.supportsStyled, false);
+  ui.setMode("mono");
+  area.draw(ui, { system: { theme: themes.highContrastLight }, disabled: true });
+  assert.equal(ui.cellAt(0, 0).attrs, Attr.italic);
+  const system = ui.designSystem({ theme: ui.themePreset("paper"),
+    styles: { field: { bg: 7, add: Attr.italic, remove: Attr.dim } } });
+  area.draw(ui, { system, disabled: true });
+  assert.equal(ui.textCursor, null);
+  assert.deepEqual(style(ui, 0, 0), { fg: system.theme.fg, bg: 7, attrs: Attr.italic });
+  ui.draw(view(area, { id: "note" }), { focus: new Focus(), system });
+  assert.equal(ui.cellAt(0, 0).bg, 7);
+  assert.equal(ui.cellAt(4, 0).attrs, Attr.italic | Attr.reverse);
+});

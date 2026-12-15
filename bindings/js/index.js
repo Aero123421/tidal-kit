@@ -4,7 +4,8 @@ import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, 
   workspaceOptions, workspaceHeading, workspaceRow, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts,
-  blurredFrames, retainCaretSpace, canvasWheels, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
+  blurredFrames, retainCaretSpace, editorSystem, restyleField, lineEditors, canvasWheels,
+  clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { DiffView, createDiffView } from "./diff-view.js";
@@ -401,6 +402,26 @@ export class Tidal {
     this.#revision++;
   }
 
+  static [editorSystem](area, theme, requested, focused, disabled) {
+    if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
+    if (typeof disabled !== "boolean") throw new TypeError("Expected boolean disabled");
+    if (requested === undefined) return;
+    // ViewBounds passes both the resolved system and its own palette.
+    if (theme !== undefined && (!systemConfig.has(requested) || requested.theme !== theme))
+      throw new TypeError("Use either system or theme for an editor");
+    return area.designSystem(requested);
+  }
+
+  static [restyleField](area, bounds, disabled, theme, system) {
+    if (!area.supportsRestyle) return;
+    if (disabled) {
+      const ui = area instanceof Region ? regionScreen(area) : area;
+      const colors = system?.theme ?? palette(defaultTheme, theme);
+      area.restyle({ ...bounds, add: disabledAttrs(ui, colors, !!system) });
+    }
+    if (system?.styles.field) area.restyle({ ...system.styles.field, ...bounds });
+  }
+
   #controlOwner(kind) {
     this.#open();
     return {
@@ -424,17 +445,9 @@ export class Tidal {
       // Both editors own a native scroll position and caret. Read user
       // options before borrowing scratch for either ABI.
       drawEditor(area, options, cursorToken, draw, drawStyled) {
-        const { focused = true, theme } = options;
-        if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
-        const requested = drawStyled && options.system;
-        const disabled = drawStyled && options.disabled;
-        if (disabled !== undefined && typeof disabled !== "boolean") throw new TypeError("Expected boolean disabled");
-        // ViewBounds passes both the resolved system and its own palette.
-        if (requested !== undefined && theme !== undefined &&
-            (!systemConfig.has(requested) || requested.theme !== theme))
-          throw new TypeError("Use either system or theme for a picker");
-        const system = requested === undefined ? undefined : this.ui.designSystem(requested);
-        const styled = system && this.wasm.tidal_picker_draw_styled;
+        const { focused = true, theme, system: requested, disabled = false } = options;
+        const system = Tidal[editorSystem](this.ui, theme, requested, focused, disabled);
+        const styled = system && drawStyled;
         const colors = styled ? undefined : this.theme(system?.theme ?? theme);
         const r = this.bounds(area, options);
         const active = focused && !disabled;
@@ -442,14 +455,13 @@ export class Tidal {
           const state = designState({ focused, disabled });
           const frame = workspaceFrame(system, r);
           this.ui._editorCursor(cursorToken);
-          if (!drawStyled(frame.box, frame.system, state)) throw new Error("Cannot draw styled picker");
+          if (!drawStyled(frame.box, frame.system, state)) throw new Error("Cannot draw styled " + kind);
         } else {
           const ptr = this.words([r.x, r.y, r.width, r.height,
             colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
           this.ui._editorCursor(cursorToken);
           if (!draw(ptr, Number(active), ptr + 16)) throw new Error("Cannot draw " + kind);
-          if (disabled && this.ui.supportsRestyle)
-            this.ui.restyle({ ...r, add: disabledAttrs(this.ui, colors) });
+          Tidal[restyleField](this.ui, r, disabled, colors, kind === "TextArea" ? system : undefined);
         }
         const cursor = active && this.ui.textCursor;
         if (cursor && cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height)
@@ -3889,8 +3901,9 @@ function paintLayout(ctx, node, options) {
   if (recording) finishRecording(ctx, focus);
 }
 
-function disabledAttrs(ui, { bg, surface, muted }) {
-  if (screenMode(ui) === "mono") return Attr.dim;
+function disabledAttrs(ui, { bg, surface, muted }, styled = false) {
+  // Native system fields choose the cue from the palette even in mono.
+  if (!styled && screenMode(ui) === "mono") return Attr.dim;
   // Preserve contrast even if a caller copied a generated theme. The
   // built-in high-contrast palettes also work on older Wasm.
   if (!inputCore(ui).tidal_contrast_ratio) {
@@ -3987,16 +4000,15 @@ function paint(ctx, rec, focused) {
         if (state === "unreadable") item.reason ??= "caption";
       }
     }
-    // Picker owns disabled styling, including the legacy Wasm fallback.
-    // Custom views get disabled in their bounds and choose their own cue.
+    // Built-in editors apply their own patches even when drawn directly.
+    // A second opacity blend would change the resolved colors.
+    if (painter instanceof TextArea || lineEditors.has(painter)) return;
     if (rec.disabled && ui.supportsRestyle &&
         (typeof painter.inputKey === "symbol" || painter instanceof Slider))
       ui.restyle({ x, y, width: w, height: h, add: disabledAttrs(ui, theme) });
-    // Apply only the requested patch. The editor owns caret and selection.
     const field = rec.system?.styles.field;
-    if (field && (painter instanceof TextArea ||
-        (typeof painter.inputKey === "symbol" && typeof painter.canSubmit === "boolean")))
-      ui.restyle({ ...field, x, y, width: w, height: painter instanceof TextArea ? h : 1 });
+    if (field && typeof painter.inputKey === "symbol" && typeof painter.canSubmit === "boolean")
+      ui.restyle({ ...field, x, y, width: w, height: 1 });
     return;
   }
   if (node.kind === "text") {

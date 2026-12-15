@@ -1001,13 +1001,8 @@ export interface PickerOptions {
   /** Enable independent checks, retained when filtering. Default false. */
   multiple?: boolean;
 }
-export interface PickerDrawOptions extends TextAreaDrawOptions {
-  /** Use a design system instead of theme. Older workspace modules fall
-   * back to system.theme without part patches. See picker.supportsStyled. */
-  system?: DesignSystem | DesignSystemOptions;
-  /** A disabled picker has no caret. The host still routes events. */
-  disabled?: boolean;
-}
+/** Older workspace modules fall back to system.theme without picker part patches. */
+export interface PickerDrawOptions extends TextAreaDrawOptions {}
 export type PickerConfirmation = "current" | "checked" | "pendingPaste" | "rejected"
   | "tooSmall" | "stale" | "noMatches" | "unreadable";
 export type PickerEffect =
@@ -1075,6 +1070,10 @@ export interface TextAreaDrawOptions extends Bounds {
   /** Defaults to true. */
   focused?: boolean;
   theme?: Theme;
+  /** Use a design system instead of theme. */
+  system?: DesignSystem | DesignSystemOptions;
+  /** Hide the caret and apply disabled styling. The host still routes input. */
+  disabled?: boolean;
 }
 export interface TextAreaState {
   /** Zero-based logical line and terminal cell column, independent of soft wrapping. */
@@ -1091,6 +1090,8 @@ export type TextAreaSubmissionState = "ready" | "rejected";
 
 export declare class TextArea {
   private constructor();
+  /** True for native styled drawing. Older workspace modules use restyle when available. */
+  readonly supportsStyled: boolean;
   /** Replaced on value assignment. Undefined after destruction. */
   readonly inputKey: symbol | undefined;
   /** Assignment resets history, selection and the editor's private clipboard. */

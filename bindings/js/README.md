@@ -1004,7 +1004,7 @@ await runApp({
 
 Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: themes.dusk }, ...)`. React and Solid both export `themes`. Use `<Column theme={themes.dusk}>` in React and the same `column` call in Solid. The presets are frozen. Copy one to customize it, for example `{ ...themes.dusk, accent: 0xffdfaa }`.
 
-The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons, editors, pickers and sliders use italics in these presets to preserve contrast. Other presets and monochrome use dim text. Custom views receive `bounds.disabled` and choose their own cue. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
+The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons, editors, pickers and sliders use italics in these presets to preserve contrast. Other presets use dim text. In monochrome, `theme` alone keeps the dim cue. Custom views receive `bounds.disabled` and choose their own cue. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
 
 To use your own colors, create a theme once per palette change on a screen or region.
 
@@ -1014,6 +1014,34 @@ ui.draw(tree, { theme, focus });
 ```
 
 The frozen theme keeps `bg` and adjusts `fg` and `accent` when needed. Text colors meet 4.5:1 against both `bg` and `surface` in RGB and xterm indexed color. Progress fill meets 3:1 against its track. With `highContrast: true`, text meets 7:1 and borders meet 3:1 against `bg`. If the background cannot support the requested contrast, the method throws `RangeError`. Try a lighter or darker background.
+
+### Share a design system across editors
+
+With the current checkout, pass one `system` to `LineEditor`, `TextArea` and `Picker`. Here the search box stays active while the note is disabled. Omit the system’s `theme` for Harbor.
+
+```js
+import { Attr, Tidal, themes } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const ui = await Tidal.create(24, 6);
+try {
+  const system = ui.designSystem({
+    theme: themes.highContrastDark,
+    styles: { field: { add: Attr.bold } },
+  });
+  const query = new LineEditor();
+  const note = ui.textArea({ value: "東京" });
+  query.draw(ui, { system, placeholder: "Search notes" });
+  note.draw(ui, { system, y: 1, disabled: true });
+  console.log(ui.snapshot());
+} finally {
+  ui.destroy();
+}
+```
+
+The `field` patch applies last, after the selection, caret and disabled cue. A single-line field styles only its first row. The high-contrast presets use italics for disabled system fields even in monochrome. Text snapshots omit these attributes. Inspect `ui.cellAt(0, 1).attrs` to check them.
+
+With direct drawing, `disabled` hides the caret. Send events only to enabled controls. With `view(editor, { id, disabled })`, `Focus` handles that routing. Use either `theme` or `system` per draw. `note.supportsStyled` reports native support. Older Wasm with workspace support uses `restyle` when available.
 
 ### Color a reading and scroll its details
 

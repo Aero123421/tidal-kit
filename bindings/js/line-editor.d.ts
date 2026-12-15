@@ -1,4 +1,4 @@
-import type { Color, Colors, InputEvent, Theme, Tidal } from "./index.js";
+import type { Color, Colors, InputEvent, TextAreaDrawOptions, Tidal } from "./index.js";
 
 export type LineEditError = "control" | "unicode" | "truncated" | "too_long";
 export interface LineEditorOptions {
@@ -9,15 +9,8 @@ export interface LineEditorOptions {
   /** 0–256 snapshots, default 64. Also capped at floor(1 MiB / maxBytes). */
   historyLimit?: number;
 }
-export interface LineEditorView extends Colors {
-  /** Automatically inherited inside view(editor). Individual color options take priority. */
-  theme?: Theme;
-  /** Local terminal cells, relative to the screen or region. */
-  x?: number;
-  y?: number;
-  width?: number;
-  /** Hides the caret when false. The host decides whether to dispatch input. */
-  focused?: boolean;
+/** Draw at most one row. Explicit colors override the palette before the field patch. */
+export interface LineEditorView extends Colors, TextAreaDrawOptions {
   placeholder?: string;
   placeholderFg?: Color;
   selectionFg?: Color;

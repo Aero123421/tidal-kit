@@ -237,7 +237,8 @@ export class Picker {
     if (this.#revision !== undefined && this.#revision !== owner.revision()) this.cancelPointer();
     owner.drawEditor(area, options, this.#cursor,
       (rect, focused, colors) => this.#open().wasm.tidal_picker_draw(this.#ptr, owner.ctx, rect, focused, colors),
-      (rect, system, state) => this.#open().wasm.tidal_picker_draw_styled(this.#ptr, owner.ctx, rect, system, state));
+      owner.wasm.tidal_picker_draw_styled && ((rect, system, state) =>
+        this.#open().wasm.tidal_picker_draw_styled(this.#ptr, owner.ctx, rect, system, state)));
     this.#revision = owner.revision();
   }
 }

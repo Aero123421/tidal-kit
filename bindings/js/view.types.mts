@@ -168,3 +168,14 @@ ui.draw(view(diff, { id: "patch", onActivate() { diff.clearMatch(); } }));
 diff.selectedRow.path;
 // @ts-expect-error The copied row is immutable.
 if (diff.selectedRow) diff.selectedRow.text = "changed";
+
+const note = ui.textArea({ value: "東京" });
+const nameField = new LineEditor();
+const fieldSystem = ui.designSystem({ styles: { field: { add: 1 } } });
+const nativeField: boolean = note.supportsStyled;
+note.draw(ui, { system: fieldSystem, disabled: true });
+nameField.draw(ui.region({}), { system: {}, disabled: false, placeholder: "名前", height: 2 });
+// @ts-expect-error Disabled is a boolean.
+note.draw(ui, { disabled: 1 });
+// @ts-expect-error Field patches use numeric colors.
+nameField.draw(ui, { system: { styles: { field: { fg: "green" } } } });

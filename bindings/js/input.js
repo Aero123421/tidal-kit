@@ -112,6 +112,11 @@ export function disposeScreen(ui, onDispose, completed) {
 export const blurredFrames = new WeakSet();
 // Preserve the keyboard owner's viewport while its caret is hidden.
 export const retainCaretSpace = Symbol("retainCaretSpace");
+// The optional line editor shares the screen's field styling without a
+// dependency from the core entry point back to the line editor.
+export const lineEditors = new WeakSet();
+export const restyleField = Symbol("restyleField");
+export const editorSystem = Symbol("editorSystem");
 
 // The host owns the clock. A draw can request just one continuation, shared
 // by all animated controls. A saved callback cannot restart an idle session.

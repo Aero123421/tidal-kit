@@ -1,7 +1,7 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
-import { Attr, Region, defaultTheme } from "./index.js";
-import { inputSequence, inputStarts, retainCaretSpace } from "./input.js";
+import { Attr, Region, Tidal, defaultTheme } from "./index.js";
+import { inputSequence, inputStarts, retainCaretSpace, editorSystem, restyleField, lineEditors } from "./input.js";
 
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
@@ -126,6 +126,7 @@ export class LineEditor {
     this.#max = limit(maxBytes, "maxBytes", MAX_LINE, 1);
     this.#depth = Math.min(limit(historyLimit, "historyLimit", 256), Math.floor(1048576 / this.#max));
     this.value = value;
+    lineEditors.add(this);
   }
   get value() { return this.#s; }
   get inputKey() { return this.#inputKey; }
@@ -324,15 +325,20 @@ export class LineEditor {
     return true;
   }
 
-  draw(ui, { x = 0, y = 0, width = Math.max(0, ui.width - x), focused = true,
-    theme = defaultTheme, style, fg = style?.fg ?? theme.fg ?? defaultTheme.fg,
-    bg = style?.bg ?? theme.bg ?? defaultTheme.bg, selectionFg, selectionBg,
+  draw(ui, { x = 0, y = 0, width = Math.max(0, ui.width - x), height = 1, focused = true,
+    theme, system: requested, disabled = false, style, fg, bg, selectionFg, selectionBg,
     cursorFg, cursorBg, placeholder = "", placeholderFg, [retainCaretSpace]: retained = false } = {}) {
+    const system = Tidal[editorSystem](ui, theme, requested, focused, disabled);
+    theme = system?.theme ?? theme ?? defaultTheme;
+    fg ??= style?.fg ?? theme.fg ?? defaultTheme.fg;
+    bg ??= style?.bg ?? theme.bg ?? defaultTheme.bg;
+    focused = focused && !disabled;
     limit(x, "x", 8192);
     limit(y, "y", 8192);
     limit(width, "width", 8192);
+    limit(height, "height", 8192);
     width = Math.min(width, ui.width - x);
-    if (width <= 0 || y >= ui.height) {
+    if (width <= 0 || !height || y >= ui.height) {
       ui._editorCursor?.(this.#cursorToken);
       this.#bounds = undefined;
       this.cancelPointer();
@@ -404,6 +410,8 @@ export class LineEditor {
         }
       } else ui.text(x + cell.col, y, value, { ...style, maxWidth });
     }
+    if (disabled || system?.styles.field)
+      Tidal[restyleField](ui, { x, y, width, height: 1 }, disabled, theme, system);
     ui._editorCursor?.(this.#cursorToken, caretX, y);
   }
 }

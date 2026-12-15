@@ -1001,7 +1001,7 @@ await runApp({
 
 画面全体には `ui.draw(tree, { theme })`、一部だけには `column({ theme: themes.dusk }, ...)` を使います。React では `<Column theme={themes.dusk}>`、Solid では `column({ theme: themes.dusk }, ...)` と書けます。どちらも各アダプターから `themes` を読み込めます。プリセットは変更できません。色を調整するには `{ ...themes.dusk, accent: 0xffdfaa }` のようにコピーします。
 
-高コントラストの 2 配色は、RGB と標準の xterm 256 色で文字を 7:1 以上、枠と進捗バーを 3:1 以上にしています。無効なボタン、入力欄、ピッカー、スライダーはコントラストを保つため斜体で示します。他の配色やモノクロでは減光します。独自ビューでは `bounds.disabled` を使って表示を切り替えます。独自配色ではコントラストを再確認してください。`edge` を指定すると枠と進捗バーの背景に使われ、進捗部分は `accent` になります。`surface` はボタンと選択範囲の背景です。`view(editor, { id: "query" })` 内の `LineEditor` にも配色が引き継がれます。モノクロでもフォーカス中のボタンとカーソルは反転、選択部分は下線で区別できます。`SessionView` は独自の `"light"`、`"dark"` を使います。
+高コントラストの 2 配色は、RGB と標準の xterm 256 色で文字を 7:1 以上、枠と進捗バーを 3:1 以上にしています。無効なボタン、入力欄、ピッカー、スライダーはコントラストを保つため斜体で示します。他の配色では減光します。モノクロで `theme` だけを使う場合も減光します。独自ビューでは `bounds.disabled` を使って表示を切り替えます。独自配色ではコントラストを再確認してください。`edge` を指定すると枠と進捗バーの背景に使われ、進捗部分は `accent` になります。`surface` はボタンと選択範囲の背景です。`view(editor, { id: "query" })` 内の `LineEditor` にも配色が引き継がれます。モノクロでもフォーカス中のボタンとカーソルは反転、選択部分は下線で区別できます。`SessionView` は独自の `"light"`、`"dark"` を使います。
 
 独自の色を使う場合は、配色を変更するたびに画面または領域で一度だけテーマを作成します。
 
@@ -1011,6 +1011,34 @@ ui.draw(tree, { theme, focus });
 ```
 
 戻り値は変更できないテーマです。`bg` を維持し、必要に応じて `fg` と `accent` を調整します。RGB と xterm のインデックス色で、文字色は `bg` と `surface` の両方に対して 4.5:1 以上、進捗バーの塗りと背景は 3:1 以上になります。`highContrast: true` では文字色が 7:1 以上、枠と `bg` が 3:1 以上になります。指定の背景色で条件を満たせない場合は `RangeError` になります。より明るい背景か暗い背景を指定してください。
+
+### 入力欄でデザインシステムを共有する
+
+現在のチェックアウトでは `LineEditor`、`TextArea`、`Picker` に同じ `system` を渡せます。次の例では検索欄を使える状態に保ち、メモの編集欄を無効にします。`ui.designSystem` の `theme` を省略すると Harbor になります。
+
+```js
+import { Attr, Tidal, themes } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const ui = await Tidal.create(24, 6);
+try {
+  const system = ui.designSystem({
+    theme: themes.highContrastDark,
+    styles: { field: { add: Attr.bold } },
+  });
+  const query = new LineEditor();
+  const note = ui.textArea({ value: "東京" });
+  query.draw(ui, { system, placeholder: "Search notes" });
+  note.draw(ui, { system, y: 1, disabled: true });
+  console.log(ui.snapshot());
+} finally {
+  ui.destroy();
+}
+```
+
+`field` の指定は、選択範囲、カーソル、無効状態の装飾の後に適用します。単行の入力欄は先頭の 1 行だけが対象です。`system` で高コントラストの配色を使うと、モノクロでも無効な入力欄を斜体で示します。文字だけのスナップショットには装飾が残らないので、`ui.cellAt(0, 1).attrs` で確認できます。
+
+直接描画では `disabled` でカーソルが消えます。入力イベントは有効な部品だけに渡してください。`view(editor, { id, disabled })` では `Focus` が振り分けます。描画時には `theme` と `system` のどちらかを指定します。`note.supportsStyled` でネイティブの描画機能の有無を確認できます。ワークスペース対応の旧 Wasm では `restyle` があれば装飾に使います。
 
 ### 使用率を色で示し、詳細をスクロールする
 

@@ -86,6 +86,10 @@ export class TextArea {
     return this.#owner;
   }
 
+  get supportsStyled() {
+    return !!(this.#owner?.ui.supportsWorkspace && this.#owner.wasm.tidal_textarea_draw_styled);
+  }
+
   get wrap() {
     const { wasm } = this.#open();
     if (!wasm.tidal_textarea_wrap) throw new Error("TextArea wrap requires a matching tidal.wasm");
@@ -291,8 +295,10 @@ export class TextArea {
   draw(area, options = {}) {
     const owner = this.#open();
     if (this.#screenRevision !== undefined && this.#screenRevision !== owner.revision()) this.cancelPointer();
-    owner.drawEditor(area, options, this.#cursor, (rect, focused, colors) =>
-      this.#open().wasm.tidal_textarea_draw(this.#ptr, owner.ctx, rect, focused, colors));
+    owner.drawEditor(area, options, this.#cursor,
+      (rect, focused, colors) => this.#open().wasm.tidal_textarea_draw(this.#ptr, owner.ctx, rect, focused, colors),
+      owner.wasm.tidal_textarea_draw_styled && ((rect, system, state) =>
+        this.#open().wasm.tidal_textarea_draw_styled(this.#ptr, owner.ctx, rect, system, state)));
     this.#screenRevision = owner.revision();
   }
 }
