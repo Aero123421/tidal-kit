@@ -17,7 +17,28 @@ With Node.js 20+ in the SDK root, use `node tools/help.mjs --json go TextArea` t
 
 Use [the toolchain check](DOCTOR.md) and [starter guide](STARTERS.md) from the full SDK. Choose the smallest starter that has the desired interaction, run its tests and keep the results as a baseline. The [documentation map](README.md) describes the host APIs.
 
+## Check a generated app in the current checkout
+
+The [project launcher](PROJECT-CLI.md) requires Python 3.9+ and is absent from the published v2.0.0 ZIP. From the checkout root, try the file viewer with Node.js 20+ and npm. Choose a fresh directory. Even previews run project code, so use trusted projects only. On Windows use `python tidal` for `./tidal`.
+
+```sh
+./tidal new js viewer
+./tidal test viewer
+./tidal inspect viewer --size 44 8 -- README.md
+./tidal inspect viewer --size 45 8 -- README.md
+```
+
+The viewer reads its own README. The second data row starts at `00000004` at 44 columns and `00000008` at 45. Save a reviewed frame for CI and compare it with `--check FILE` before `--`. For a live preview in a terminal try `./tidal dev viewer --fit -- README.md`. Each save starts a fresh process.
+
+To test continuity, ask for an addition to `viewer/viewer.test.js`. Rerun `./tidal test viewer`, or use `node --test viewer/viewer.test.js` to run just that file.
+
+> On one TestScreen at 45×8, render, press Down and render again. Resize to 44×8 and back. After each resize render and assert that the selected offset stays `00000008`. The row number should change.
+
 ## Requests to try
+
+**A list and preview in the current checkout**
+
+> Share one [design system](DESIGN.md) between the list and preview. Keep the selected row marked when focus moves to the preview. Reserve space for [wrapped buttons](FLOW.md) and give the remaining rows to the list. Use the same [active commands](SHORTCUTS.md) for key handling and footer labels. Press Quit, open Help with F1 and release over Close. Assert that Help stays open and the app keeps running.
 
 **Zig**
 
