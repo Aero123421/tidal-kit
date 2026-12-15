@@ -39,6 +39,12 @@ export interface AnsiLineOptions extends Style {
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
 /** Zero-based terminal columns before scrolling. The end is exclusive. */
 export interface AnsiColumns { start: number; end: number }
+export interface IndexedAnsiLineFindOptions {
+  /** Match case exactly. Default false uses Unicode simple case folding. */
+  caseSensitive?: boolean;
+  /** Return the last visible occurrence, including overlaps. Default false. */
+  backward?: boolean;
+}
 export interface IndexedAnsiLineDrawOptions extends Bounds, Omit<AnsiLineOptions, "tabStop"> {
   /** Set tab spacing only when calling indexAnsiLine, even when reusing options. */
   tabStop?: never;
@@ -54,9 +60,9 @@ export declare class IndexedAnsiLine {
   private constructor();
   /** Full width in terminal cells up to the first LF. */
   readonly width: number;
-  /** First visible literal match, using Unicode simple case folding. The query
-   * must be valid UTF-8, at most 512 bytes. Empty queries and misses return null. */
-  find(query: string | Uint8Array): AnsiColumns | null;
+  /** First visible literal match by default. Queries must be valid UTF-8,
+   * at most 512 bytes. Empty queries and misses return null. */
+  find(query: string | Uint8Array, options?: IndexedAnsiLineFindOptions): AnsiColumns | null;
   /** Draw at most one row, clipped to the bounds and maxWidth. Returns cells painted. */
   draw(area: Tidal | Region, options?: IndexedAnsiLineDrawOptions): number;
   /** Idempotent. Destroying the screen also releases the line. */

@@ -1550,14 +1550,22 @@ export class IndexedAnsiLine {
 
   get width() { this.#open(); return this.#width; }
 
-  find(query) {
+  find(query, options = {}) {
+    const { caseSensitive = false, backward = false } = ansiOptions(options);
+    if (typeof caseSensitive !== "boolean" || typeof backward !== "boolean")
+      throw new TypeError("Expected boolean caseSensitive and backward");
     const { wasm, scratch } = this.#open();
+    if ((caseSensitive || backward) && !wasm.tidal_ansi_index_find_ex)
+      throw new Error("IndexedAnsiLine.find with caseSensitive or backward requires a matching tidal.wasm");
     const limit = searchSize(query, QUERY_BYTES);
     const ptr = scratch(SEARCH_HEADER / 4);
     const n = writeSearch(new Uint8Array(wasm.memory.buffer), ptr, query, limit);
     const out = ptr + QUERY_BYTES;
     this.#open();
-    return readHit(wasm, out, wasm.tidal_ansi_index_find(this.#ptr, ptr, n, out));
+    const flags = (backward ? 1 : 0) | (caseSensitive ? 0 : 2);
+    return readHit(wasm, out, wasm.tidal_ansi_index_find_ex
+      ? wasm.tidal_ansi_index_find_ex(this.#ptr, ptr, n, flags, out)
+      : wasm.tidal_ansi_index_find(this.#ptr, ptr, n, out));
   }
 
   draw(area, options = {}) {

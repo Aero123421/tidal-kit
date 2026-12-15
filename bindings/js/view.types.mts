@@ -200,7 +200,7 @@ nameField.draw(textSurface, styled);
 // @ts-expect-error The options might contain a system.
 nameField.draw(textSurface, optionalStyle);
 
-import type { AnsiColumns, AnsiLineOptions, IndexedAnsiLine, IndexedAnsiLineDrawOptions } from "tidal-kit";
+import type { AnsiColumns, AnsiLineOptions, IndexedAnsiLine, IndexedAnsiLineDrawOptions, IndexedAnsiLineFindOptions } from "tidal-kit";
 const logPane = ui.region({ y: 1, height: 1 });
 if (logPane.supportsIndexedAnsiLine) {
   const options: AnsiLineOptions = { tabStop: 8, colors: "plain", maxWidth: 16 };
@@ -210,6 +210,12 @@ if (logPane.supportsIndexedAnsiLine) {
   const { tabStop, ...drawOptions } = options;
   log.draw(logPane, drawOptions);
   const hit: AnsiColumns | null = log.find(Uint8Array.of(97));
+  const search: IndexedAnsiLineFindOptions = { caseSensitive: true, backward: true };
+  log.draw(logPane, { highlight: log.find("東京", search) });
+  // @ts-expect-error Search flags are booleans.
+  log.find("東京", { backward: 1 });
+  // @ts-expect-error Match case with caseSensitive.
+  log.find("東京", { caseSensitive: "true" });
   const paint: IndexedAnsiLineDrawOptions = { scroll: 1, colors: "plain", highlight: hit, ellipsis: true };
   const columns: number = log.draw(ui, paint);
   log.draw(logPane, { highlight: hit && { ...hit, attrs: 1 } });

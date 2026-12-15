@@ -66,6 +66,25 @@ test("indexed panning across checkpoints preserves ansiLine styles, clipping and
   assert.equal(line.draw(pane, { scroll: 2 }), 1);
 });
 
+test("indexed search can choose the last overlapping match and preserve case", async t => {
+  const ui = await screen(t);
+  const line = ui.indexAnsiLine("aba\x1b[31mba ABA\x1b]0;aba\x07\naba");
+  assert.deepEqual(line.find("aba"), { start: 0, end: 3 });
+  assert.deepEqual(line.find("ABA", { caseSensitive: true }), { start: 6, end: 9 });
+  assert.deepEqual(line.find("aba", { backward: true }), { start: 6, end: 9 });
+  const exact = { caseSensitive: true, backward: true };
+  assert.deepEqual(line.find(Buffer.from("aba"), exact), { start: 2, end: 5 });
+  assert.equal(line.find("Aba", exact), null);
+  assert.equal(line.find("", exact), null);
+  assert.throws(() => line.find(Uint8Array.of(255), exact), RangeError);
+  const wide = ui.indexAnsiLine("K海\tK\x1b[0m海");
+  assert.deepEqual(wide.find("K海", exact), { start: 0, end: 3 });
+  assert.deepEqual(wide.find("K海", { backward: true }), { start: 4, end: 7 });
+  for (const invalid of [true, null, [], { backward: 1 }, { caseSensitive: "false" }])
+    assert.throws(() => line.find("aba", invalid), TypeError);
+  assert.throws(() => line.find("aba", { get backward() { line.destroy(); return true; } }), /closed/);
+});
+
 test("indexed draws respect adjacent controls, hit targets and the editor caret", async t => {
   const ui = await screen(t, 16, 1), focus = new Focus();
   const line = ui.indexAnsiLine("lengthy message");
@@ -143,6 +162,21 @@ test("repeated ANSI draws reuse one index and release it once even through reent
     handle.destroy();
   }
   assert.deepEqual(calls, ["create", "draw", "draw", "destroy", "create", "destroy"]);
+});
+
+test("older ANSI indexes keep folded forward search without extended search", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_ansi_index_find_ex: undefined } };
+  });
+  const ui = await screen(t);
+  assert.ok(ui.supportsIndexedAnsiLine);
+  const line = ui.indexAnsiLine("LOG log");
+  for (const options of [{ caseSensitive: true }, { backward: true }])
+    assert.throws(() => line.find("log", options), /requires a matching tidal.wasm/);
+  assert.deepEqual(line.find("log"), { start: 0, end: 3 });
+  assert.deepEqual(line.find("log", { backward: false, caseSensitive: false }), { start: 0, end: 3 });
 });
 
 test("older Wasm still measures and draws ordinary ANSI lines", async t => {
