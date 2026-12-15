@@ -74,7 +74,8 @@ export function reader(manual, initial = "") {
     if (body && active) {
       if (!state.page) {
         state.page = article(ui, manual, active, body.width);
-        state.page.hits = matches(state.page.doc, term);
+        // A section can quote its own location deep in an example.
+        state.page.hits = manual.locate(term) ? [] : matches(state.page.doc, term);
         if (state.match < 0 && state.page.hits.length) state.match = 0;
       }
       const { doc, hits } = state.page;
@@ -191,7 +192,8 @@ export function reader(manual, initial = "") {
     if (e.type === "mouse") return pointer(e);
     if (e.type === "paste") {
       edit();
-      return search({ ...e, text: e.text.replace(/\s+/g, " ").trim() });
+      const text = e.text.trim();
+      return search({ ...e, text: manual.locate(text) ? text : text.replace(/\s+/g, " ") });
     }
     if (e.type !== "key") return;
     if (e.code === "escape") {

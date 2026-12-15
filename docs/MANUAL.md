@@ -42,6 +42,16 @@ node tools/help.mjs --snapshot 42 12 python pick_many
 - `--snapshot` draws a plain text frame of a given size, including in CI.
 - A noninteractive search with `--list`, `--json` or `--print` exits with 1 on no matches. Usage errors exit with 2. Keep the query to one line of at most 512 UTF-8 bytes.
 
+In this checkout, pass a result's location as the entire query to reopen it. For example, print the second result for Go, then open a section by its Markdown link. These lookups are newer than the v2.0.0 SDK.
+
+```sh
+ref=$(node tools/help.mjs --list go TextArea | sed -n '2p' | cut -f1)
+test -n "$ref" && node tools/help.mjs --print "$ref"
+node tools/help.mjs --print 'docs/DOCTOR.md#fix-a-blocked-result'
+```
+
+For JSON results, join `file` and `line` with `:`. In the reader, press `/`, paste the location and press Enter. Keep the path's original case. Only indexed sections open. A line number must point to the heading itself. If an edit moved it, run `--list` again.
+
 ## Build your own reader
 
 [Article layout](../tools/manual/article.mjs) converts Markdown tokens to styled UTF-8 ranges with link tags. [Navigation](../tools/manual/reader.mjs) stores a byte offset across resizes. It follows a selected match until the reader scrolls away. [The view](../tools/manual/view.mjs) uses weighted [tracks](ARRANGE.md) and adapts the [key hints](HINTS.md) to the available width. The [document guide](DOCUMENT.md) covers wrapping, hit tests and reflow.

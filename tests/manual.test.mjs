@@ -40,10 +40,22 @@ test("the installed manual lists, locates and returns real sections offline", ()
   assert.equal(screen.status, 0, screen.stderr);
   assert.ok(screen.stdout.includes("from tidal import pick_many"));
   assert.doesNotMatch(listed.stdout + printed.stdout + screen.stdout, /\x1b/);
+  const second = JSON.parse(cli("--json", "go", "TextArea").stdout)[1];
+  const address = cli("--list", "go", "TextArea").stdout.split("\n")[1].split("\t")[0];
+  assert.equal(address, second.file + ":" + second.line);
+  assert.deepEqual(JSON.parse(cli("--json", address).stdout), [second]);
+  const entry = loadManual().entries.find(e => e.file === second.file && e.line === second.line);
+  assert.equal(cli("--print", address).stdout, entry.text + "\n");
+  const fragment = "docs/DOCTOR.ja.md#問題の解決";
+  assert.match(cli("--snapshot", "56", "12", fragment).stdout, /1 \/ 1[\s\S]*docs\/DOCTOR\.ja\.md:\d+/);
+  assert.match(cli("--print", fragment).stdout, /^## 問題の解決\n/);
+  const stale = cli("--print", "docs/DOCTOR.ja.md:999999");
+  assert.equal(stale.status, 1);
+  assert.equal(stale.stdout, "");
   const missing = cli("--json", "unlisted-test-token-671b");
   assert.equal(missing.status, 1);
   assert.equal(missing.stdout, "[]\n");
-  for (const arg of ["--other", "\x1b[2J", "海".repeat(171)]) {
+  for (const arg of ["--other", "\x1b[2J", "docs/DOCTOR.md:1\x1b[2J", "海".repeat(171)]) {
     const result = cli("--list", arg);
     assert.equal(result.status, 2);
     assert.equal(result.stdout, "");
@@ -56,6 +68,7 @@ test("every bundled section has drawable spans and links into this catalog", asy
   t.after(() => ui.destroy());
   const manual = loadManual(), entries = new Set(manual.entries);
   for (const entry of manual.entries) {
+    assert.deepEqual(manual.search(entry.file + ":" + entry.line), [entry]);
     const { doc, links, paint } = article(ui, manual, entry, 50);
     try {
       assert.ok(doc.rows > 0, entry.file + ":" + entry.line);
@@ -210,4 +223,45 @@ test("normalizing a valid compatibility spelling can exceed the document query l
   const screen = await TestScreen.create({ ...reader(manual, term), width: 60, height: 10 });
   t.after(() => screen.close());
   assert.match((await screen.render()).text, /Length/);
+});
+
+test("exact locations cannot fall back to a mention or a nearby heading", () => {
+  const file = "docs/手順  書.md";
+  const { entries, search } = indexManual(new Map([
+    [file, "# 見出し\r\n\r\n## 同じ\r\n前\r\n## 同じ\r\n後"],
+    ["README.md", "# Links\n" + file + ":4 " + file + "#missing unlisted.md:1 docs/a.md#other"],
+  ]));
+  const second = entries.find(e => e.line === 5);
+  for (const query of [file + ":5", file + "#同じ-1", "docs/手順%20%20書.md#" + encodeURIComponent("同じ-1")]) {
+    assert.deepEqual(search(query), [second]);
+    assert.equal(search(query)[0], second);
+  }
+  for (const tail of [":0", ":-5", ":4", ":5x", ":5.0", ":999999999999999999", "#", "#missing", "#%ff", "#同じ%00"])
+    assert.deepEqual(search(file + tail), [], tail);
+  for (const query of ["unlisted.md:1", "docs/a.md#other", "readme.md:1", "../README.md:1", "/README.md#links",
+    "file:///README.md#links", "https://example.org/README.md#links", "README.md:1\x1b[2J"])
+    assert.deepEqual(search(query), [], query);
+  assert.equal(search("Links docs/a.md#other")[0].file, "README.md");
+});
+
+test("pasting a location opens the heading even when the same location appears below the fold", async t => {
+  const path = "docs/手順  書.md";
+  const manual = indexManual(new Map([[path, "# Home\n## 戻る\nFirst\n## 戻る\nSecond\n" +
+    "body\n".repeat(60) + path + ":4\n" + path + "#戻る-1"]]));
+  const app = reader(manual);
+  const screen = await TestScreen.create({ ...app, width: 60, height: 10 });
+  t.after(() => screen.close());
+  await screen.render();
+  for (const location of [path + ":4", path + "#戻る-1"]) {
+    screen.paste(location + "\r\n");
+    screen.press("enter");
+    assert.match((await screen.render()).text, /Second/);
+    screen.paste(path + ":3");
+    screen.press("enter");
+    assert.match((await screen.render()).text, /No results/);
+    screen.press("escape");
+    assert.match((await screen.render()).text, /Second/);
+  }
+  screen.press("p");
+  assert.equal(app.picked, manual.entries[2]);
 });

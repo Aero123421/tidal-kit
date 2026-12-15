@@ -34,6 +34,7 @@ const first = ["docs/README.md", "docs/STARTERS.md", "docs/STARTERS.ja.md", "REA
 const priority = new Map(first.map((file, index) => [file, index]));
 const fold = text => text.normalize("NFKC").toLowerCase();
 const japanese = /[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}]/u;
+const fragmentKey = text => fold(decodeURIComponent(text)).replaceAll(" ", "-");
 const slug = title => fold(title).replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").replaceAll(" ", "-");
 
 function printable(raw) {
@@ -150,7 +151,7 @@ export function indexManual(files) {
     const path = fold(file), book = fold(parts[0].book);
     const stem = posix.basename(path).replace(/(?:\.(?:ja|en))?\.md$/, "");
     const guides = hints(path + " " + book);
-    books.set(file, { first: parts[0], anchors });
+    books.set(file, { first: parts[0], anchors, parts });
     for (const entry of parts) {
       const base = slug(entry.title);
       let anchor = base;
@@ -164,7 +165,26 @@ export function indexManual(files) {
   const entries = rows.map(row => row.entry);
   const known = new Set(entries);
 
+  // Undefined leaves an ordinary word query alone. A missing destination
+  // returns null so even a literal mention elsewhere cannot become a hit.
+  function locate(query) {
+    const match = /^(.+\.md)([:#])(\S*)$/i.exec(query.trim());
+    if (!match) return;
+    const [, path, separator, target] = match;
+    const book = books.get(path);
+    if (!book && /\s/.test(path)) return;
+    if (!target || /[\x00-\x1f\x7f-\x9f]/.test(query)) return null;
+    if (separator === ":")
+      return book?.parts.find(entry => String(entry.line) === target) ?? null;
+    try {
+      const guide = book ?? books.get(decodeURIComponent(path));
+      return guide?.anchors.get(fragmentKey(target)) ?? null;
+    } catch { return null; }
+  }
+
   function search(query) {
+    const exact = locate(query);
+    if (exact !== undefined) return exact ? [exact] : [];
     const terms = [...new Set(fold(query).split(/\s+/).filter(Boolean))];
     if (!terms.length) return entries.slice();
     const results = [];
@@ -190,7 +210,7 @@ export function indexManual(files) {
     let relative, anchor;
     try {
       relative = decodeURIComponent(path.split("?", 1)[0]);
-      anchor = fold(decodeURIComponent(fragment.join("#"))).replaceAll(" ", "-");
+      anchor = fragmentKey(fragment.join("#"));
     } catch { return null; }
     if (/^(?:\/|[a-z][a-z\d+.-]*:)|[\\\x00-\x1f]/i.test(relative)) return null;
     const file = relative ? posix.join(posix.dirname(from.file), relative) : from.file;
@@ -199,5 +219,5 @@ export function indexManual(files) {
     return anchor ? book.anchors.get(anchor) ?? null : book.first;
   }
 
-  return { entries, search, resolve };
+  return { entries, search, resolve, locate };
 }

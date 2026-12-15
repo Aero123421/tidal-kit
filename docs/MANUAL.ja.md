@@ -42,6 +42,16 @@ node tools/help.mjs --snapshot 42 12 python pick_many
 - `--snapshot` は指定サイズの画面をプレーンテキストとして出力します。CI でも使えます。
 - `--list`、`--json`、`--print` で一致する節がなければ終了コードは 1、引数の誤りは 2 です。検索語は 1 行、UTF-8 で合計 512 バイトまでです。
 
+このソース版では、検索結果の位置を指定して同じ節を開けます。次の例では Go の検索結果の 2 件目を取り出し、続いて Markdown のリンク先を開きます。v2.0.0 の SDK にはまだこの機能がありません。
+
+```sh
+ref=$(node tools/help.mjs --list go TextArea | sed -n '2p' | cut -f1)
+test -n "$ref" && node tools/help.mjs --print "$ref"
+node tools/help.mjs --print 'docs/DOCTOR.ja.md#問題の解決'
+```
+
+JSON の結果なら `file` と `line` を `:` でつなぎます。閲覧中は `/` を押し、位置を貼り付けて Enter を押します。パスの大文字と小文字は区別されます。開けるのは検索対象の節だけです。行番号には見出しの行を指定します。編集で位置が変わったら `--list` で探し直してください。
+
 ## 自分のアプリで文書を表示する
 
 [本文の処理](../tools/manual/article.mjs)は Markdown を UTF-8 のバイト範囲に変換し、スタイルとリンクのタグを付けます。[移動の処理](../tools/manual/reader.mjs)はリサイズ前後で元のバイト位置を保ちます。検索結果を表示した直後は一致箇所を追い、自分でスクロールした後は読んでいる位置を優先します。[画面の実装](../tools/manual/view.mjs)では[列ごとの幅](ARRANGE.ja.md)と[キーの案内](HINTS.ja.md)を端末の幅に合わせています。折り返しとリンク位置の計算は[長文の扱い](DOCUMENT.ja.md)を参照してください。
