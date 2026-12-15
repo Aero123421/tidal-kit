@@ -62,11 +62,15 @@ Download the [standalone HTML guide](https://github.com/Aero123421/tidal-kit/rel
 
 Choose **Terminal gallery** to compare screenshots at different widths and color depths. Click an image to open it and click again to see its original size. **Download** saves a copy of the current file. The gallery also links to four interactive HTML demos that run separately. External links marked ↗ leave the guide.
 
+The **source edition** also links each capture to its guide and implementation. Open **Files → Layout** to see which label fell four cells short, then choose **Source** to inspect the layout recorder. In **Sheet → Full cell**, **Guide** opens the section about finding a note. Browser Back restores your choice. Copy the address fragment to open the same view and language in another copy of this guide.
+
 To rebuild the guide from a trusted checkout, install Pandoc on your PATH and lxml in your Python environment. The reference build uses Pandoc 3.1.11.1, Python 3.12 and lxml 6.1.1. Run from the root of a Git checkout with the changes committed.
 
 ```sh
 git archive --format=tar.gz --prefix=tidal-kit/ -o source.tar.gz HEAD
-python3 -I tools/guide/build.py source.tar.gz Guide.html
+python3 -I tools/guide/build.py source.tar.gz Guide.html --checkout
 ```
+
+`--checkout` shows the archived commit in the header. The published v2.0.0 HTML predates Files, Preferences and search in Sheet. Uncommitted edits stay out of the archive.
 
 The [generator](../tools/guide/build.py) checks local references and converts Markdown with Pandoc. To run the optional [offline browser test](../tools/guide/check.py), install Playwright and Chromium, then run `python3 -I tools/guide/check.py Guide.html`. Set `CHROMIUM` to use an existing Chromium executable. Set `TIDAL_IN_MEMORY=1` to test the contents in environments without local file navigation.

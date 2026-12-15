@@ -7,6 +7,7 @@ const en="en",ja="ja";
 let language=navigator.language.startsWith("ja")?ja:en;
 let current="", anchors=[], visible="", pageVersion=0, mode="", active=-1;
 const t=(english,japanese)=>language===ja?japanese:english;
+const edition=()=>book.checkout?t("Source ","開発版 ")+book.revision.slice(0,7):book.version;
 const nf=s=>String(s).normalize("NFKC").toLowerCase();
 const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
 const known=p=>p==="gallery"||p==="index"||[book.docs,book.files,book.media,book.dirs].some(obj=>own(obj,p));
@@ -77,6 +78,7 @@ function languages(){
 }
 function nav(){
   document.documentElement.lang=language;
+  document.querySelector('.version').textContent=edition();
   $('brand').href=url(docFor("README.md"));
   nameControl($("browse"),t("Menu","メニュー"));
   nameControl($("shade"),t("Close menu","メニューを閉じる"));
@@ -104,7 +106,7 @@ function nav(){
     }
   }
   $('toIndex').textContent=t("All documents","全文書の一覧")+' · '+Object.keys(book.docs).length;
-  $('revision').textContent='Tidal Kit '+book.version+(book.revision?' / '+book.revision.slice(0,7):'');
+  $('revision').textContent='Tidal Kit '+edition()+(!book.checkout&&book.revision?' / '+book.revision.slice(0,7):'');
 }
 function toggleMenu(on){
   sidebar.classList.toggle('on',on);
@@ -123,6 +125,11 @@ root.dataset.mode=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"ligh
 $("theme").onclick=()=>{root.dataset.mode=root.dataset.mode==="light"?"dark":"light"};
 $("language").onclick=()=>{
   language=language===ja?en:ja;
+  if(current==="gallery"){
+    const section=galleryInView();
+    if(section)rememberGallery(section);
+    else history.replaceState(history.state,"",url("gallery"));
+  }
   const peer=docFor(current);
   if(peer!==current)go(url(peer));
   else render();
@@ -204,11 +211,92 @@ function insertImage(pic){
   }
 }
 const gallerySelections=new Map();
+
+// Changing a view should not add a new Back step for each button press.
+// Keep the original #/gallery@files form valid for links to a heading.
+function rememberGallery(section){
+  const {example,view}=section.dataset;
+  gallerySelections.set(example,view);
+  const href=url("gallery",example)+"/"+view+"/"+language;
+  if(location.hash!==href)history.replaceState(history.state,"",href);
+}
+function galleryInView(){
+  const top=document.querySelector("header").getBoundingClientRect().bottom;
+  if(article.querySelector("h1").getBoundingClientRect().bottom>top)return null;
+  const active=route()[1].split("/")[0];
+  let chosen=null, amount=0;
+  for(const section of article.querySelectorAll("section")){
+    if(section.dataset.example===active){
+      const button=section.querySelector('[aria-pressed=true]').getBoundingClientRect();
+      if(button.top>=top&&button.bottom<=innerHeight)return section;
+    }
+    const box=section.getBoundingClientRect();
+    const shown=Math.min(innerHeight,box.bottom)-Math.max(top,box.top);
+    if(shown>amount){chosen=section;amount=shown}
+  }
+  return chosen;
+}
+function galleryRoute(fragment){
+  const [key,view,lang]=fragment.split("/");
+  if(lang!==en&&lang!==ja)return null;
+  const group=galleryExamples().find(g=>g.key===key);
+  if(!group?.options.some(v=>v.id===view))return null;
+  language=lang;
+  gallerySelections.set(key,view);
+  return key;
+}
+function gallerySection({key,name,options,compact}){
+  const section=node("section"), heading=node("h2",name);
+  section.dataset.example=heading.id=key;
+  const modes=node("div",null,"demoModes"), frame=node("div",null,"demoImage");
+  const caption=node("div",null,"demoCaption"), note=node("p");
+  const guide=node("a",t("Guide","手順")), source=node("a",t("Source","実装"));
+  modes.setAttribute("role","group");
+  modes.setAttribute("aria-label",name);
+  note.setAttribute("aria-live","polite");
+  caption.append(note,guide,source);
+  section.append(heading,modes,frame,caption);
+
+  function show(option){
+    const path="docs/"+option.image+".png";
+    if(!book.media[path])throw Error("Missing gallery image "+path);
+    if(!own(book.files,option.source))throw Error("Missing gallery source "+option.source);
+    section.dataset.view=option.id;
+    for(const button of modes.children)button.setAttribute("aria-pressed",String(button.value===option.id));
+    const image=node("img");
+    [image.width,image.height]=book.dimensions[path];
+    image.dataset.image=path;
+    image.alt=name+" · "+option.label;
+    frame.replaceChildren(image);
+    insertImage(frame);
+    note.textContent=option.note;
+    guide.href=url(docFor("docs/"+option.guide+".md"),option.section);
+    source.href=url(option.source);
+    nameControl(guide,name+" · "+guide.textContent);
+    nameControl(source,name+" · "+source.textContent+" · "+option.source);
+  }
+  for(const option of options){
+    const button=node("button",option.label);
+    button.value=option.id;
+    button.onclick=()=>{show(option);rememberGallery(section)};
+    modes.append(button);
+  }
+  section.addEventListener("click",e=>{
+    if(e.target.closest("img,a"))rememberGallery(section);
+  },true);
+  const initial=gallerySelections.get(key)??(matchMedia("(max-width:680px)").matches?compact:null);
+  show(options.find(v=>v.id===initial)||options[0]);
+  return section;
+}
 function gallery(){
   const title=t("Terminal gallery","端末の表示を比較");
-  article.append(node("h1",title),node("p",t(
-    "These screenshots come from running terminal apps. Switch the size or drawing method to see what changes. Open an image and select it again to see it at full size.",
-    "実際の端末で撮影した画面です。表示幅や描画方式を選んで、文字セルと画像の違いを見比べられます。画像を開いてもう一度選ぶと、原寸で表示します。")));
+  article.className="terminalGallery";
+  const intro=book.checkout?t(
+    "Open a capture to zoom in. Files, Preferences and search in Sheet were added after v2.0.0.",
+    "実際の端末画面です。画像を開くと拡大できます。Files、Preferences、Sheet の検索は v2.0.0 公開後の追加です。"):t(
+    "Compare a task at different widths and with different renderers. Open a terminal capture to zoom in.",
+    "実際の端末で撮影した画面です。同じ作業を異なる幅や描画方式で比べられます。画像を開くと拡大できます。");
+  article.append(node("h1",title),node("p",intro));
   const demos=node("details");
   demos.append(node("summary",t("Try four demos in a browser","ブラウザーで動くデモを試す")));
   demos.append(node("p",t("Choose a demo, download its HTML file and open it offline.",
@@ -221,45 +309,7 @@ function gallery(){
     item.append(link(label,path));list.append(item);
   }
   demos.append(list);article.append(demos);
-  const sets=[
-    ["inspect","Inspect",t("Find a moved trail on a map.","地図で遊歩道の変更を探す。"),"INSPECT",["","cells","narrow","sixel","difference","help"]],
-    ["plot","Plot",t("Read a value at the probe and zoom into a range.","観測点の値を読み、選んだ区間を拡大する。"),"PLOT",["","cells","narrow","sixel"]],
-    ["quiet-hours","Quiet Hours",t("Set an interval across midnight.","日付をまたぐ時間帯を指定する。"),"QUIET-HOURS",["","cells","narrow","sixel"]],
-    ["palette","Palette",t("Compare color and contrast on different displays.","端末の色数による配色とコントラストの違いを確かめる。"),"PALETTE",["","cells","narrow","indexed","mono"]],
-    ["labels","Labels",t("Measure translated station names in pixels.","翻訳した駅名の幅をピクセル単位で確認する。"),"LABELS",["","cells","narrow","sixel"]],
-    ["sheet","Sheet",t("Move between months and compare daylight.","月を移動して日照時間を比較する。"),"SHEET",["","cells","narrow","mono"]],
-    ["easing","Easing",t("Edit a Bézier curve by moving its handles.","ハンドルでベジェ曲線を調整する。"),"MOTION",["","cells","narrow"]],
-    ["contact-sheet","Contact sheet",t("Mark images and preview a selection.","画像を選択してプレビューする。"),"TILES",["","cells","narrow","mono"]],
-    ["logs","Logs",t("Locate errors in a file.","ファイル内のエラーを探す。"),"LOGS",["","narrow"]],
-    ["timings","Timings",t("Isolate a slow frame.","処理の遅いフレームを特定する。"),"TRACE",["","narrow"]],
-    ["manual",t("Terminal manual","端末内マニュアル"),t("Search in English and Japanese.","日英のガイドを検索する。"),"MANUAL",["","narrow"]]
-  ];
-  const captions={"":t("Default","標準"),narrow:t("Narrow","狭い幅"),cells:t("Cells","文字セル"),sixel:"SIXEL",
-    mono:t("Monochrome","単色"),indexed:t("256 colors","256 色"),difference:t("Difference","差分"),help:t("Help","ヘルプ")};
-  for(const [key,name,desc,guide,options] of sets){
-    const section=node('section'), heading=node('h2',name);
-    heading.id=key;
-    const row=node('p',desc+" "), modes=node("div",null,"demoModes"), frame=node("div",null,"demoImage");
-    row.append(link(t("Read the guide","ガイドを読む"),docFor("docs/"+guide+".md")));
-    modes.setAttribute("role","group");modes.setAttribute("aria-label",name);
-    for(const v of options){
-      const btn=node("button",captions[v]),path="docs/"+key+(v?"-"+v:"")+".png";
-      if(!book.media[path])throw Error("No screenshot for "+path);
-      modes.append(btn);
-      btn.onclick=()=>{
-        gallerySelections.set(key,v);
-        for(const b of modes.children)b.setAttribute("aria-pressed",String(b===btn));
-        const image=node("img");
-        image.dataset.image=path;
-        image.alt=name+" · "+captions[v];
-        frame.replaceChildren(image);insertImage(frame);
-      };
-      btn.setAttribute("aria-pressed","false");
-    }
-    section.append(heading,row,modes,frame);
-    article.append(section);
-    modes.children[Math.max(0,options.indexOf(gallerySelections.get(key)))].click();
-  }
+  for(const group of galleryExamples())article.append(gallerySection(group));
   return title;
 }
 function indexPage(){
@@ -340,7 +390,9 @@ function markOutline(){
   }
 }
 function render(){
-  const [p,id]=route();
+  const [p,fragment]=route();
+  const selected=p==="gallery"?galleryRoute(fragment):null;
+  const id=selected||fragment;
   const data=book.docs[p];
   const version=++pageVersion;
   const beforeLang=book.docs[current]?.lang;
@@ -350,7 +402,8 @@ function render(){
   toggleMenu(false);
   if(finder.open)finder.close();
   const computed=p==="gallery"||p==="index";
-  $("location").textContent=computed?t("Tidal Kit  /  Manual","Tidal Kit  /  マニュアル"):p;
+  const heading=book.checkout?edition():t("Tidal Kit  /  Manual","Tidal Kit  /  マニュアル");
+  $("location").textContent=computed?heading:p;
   $("save").hidden=computed||own(book.dirs,p);
   article.className="";article.replaceChildren();
   article.lang=data?.lang||language;
@@ -364,7 +417,7 @@ function render(){
   }else if(p==="gallery")title=gallery();
   else if(p==="index")title=indexPage();
   else title=attachment(p);
-  document.title=title==="Tidal Kit"?"Tidal Kit "+book.version:title+" · Tidal Kit";
+  document.title=title==="Tidal Kit"?"Tidal Kit "+edition():title+" · Tidal Kit";
   const all=Array.from(article.querySelectorAll("h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]"),el=>{
     const id=el.id;
     el.id="section-"+id;
@@ -393,7 +446,8 @@ function render(){
       if(up.localName==="details")up.open=true;
     }
     target.tabIndex=-1;
-    target.focus({preventScroll:true});
+    const focus=selected?target.closest("section").querySelector('[aria-pressed=true]'):target;
+    focus.focus({preventScroll:true});
     requestAnimationFrame(()=>{
       if(pageVersion===version){
         target.scrollIntoView({block:"start"});

@@ -7,6 +7,7 @@ import json
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import struct
 import subprocess
 import tarfile
 import unicodedata
@@ -70,8 +71,10 @@ def local(source, url):
     return path, unquote(parsed.fragment)
 
 
-def compile_book(archive, jobs):
+def compile_book(archive, jobs, *, checkout=False):
     revision, files = read_source(archive)
+    if checkout and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', revision):
+        raise ValueError('Use git archive on a commit to identify this source checkout')
     sources = sorted((p, d) for p, d in files.items() if p.endswith('.md'))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         pages = dict(pool.map(convert, sources))
@@ -215,16 +218,20 @@ def compile_book(archive, jobs):
         if doc['other'] and docs[doc['other']]['lang'] == doc['lang']:
             doc['other'] = None
 
+    # Reserve space above deep links before the browser decodes the gallery.
+    dimensions = {}
     for filename in files:
         if filename.startswith('docs/') and filename.endswith('.png'):
             embed(filename)
+            dimensions[filename] = struct.unpack_from('>II', files[filename], 16)
     print('Docs', len(docs), 'sections', len(index), 'media', len(media),
           'sources', len(copies), 'folders', len(dirs), 'links', stats)
     print('Folders', ', '.join(dirs)[:240])
     version = json.loads(files["bindings/js/package.json"])["version"]
     if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
         raise ValueError("Expected a numeric SDK version")
-    return dict(revision=revision, version=version, docs=docs, index=index, media=media, files=copies, dirs=dirs, stats=stats)
+    return dict(revision=revision, version=version, checkout=checkout, docs=docs, index=index,
+                media=media, dimensions=dimensions, files=copies, dirs=dirs, stats=stats)
 
 
 def main():
@@ -232,11 +239,15 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--checkout', action='store_true',
+                        help='label an unreleased guide with the Git revision in the source archive')
     args = parser.parse_args()
-    data = compile_book(args.archive, args.jobs)
+    data = compile_book(args.archive, args.jobs, checkout=args.checkout)
     viewer = (HERE/'viewer.html').read_text(encoding='utf-8')
+    viewer = viewer.replace('@@GALLERY@@', (HERE/'gallery.js').read_text(encoding='utf-8'))
     viewer = viewer.replace('@@VIEWER@@', (HERE/'viewer.js').read_text(encoding='utf-8'))
-    viewer = viewer.replace('@@VERSION@@', data['version'])
+    label = 'Source ' + data['revision'][:7] if args.checkout else data['version']
+    viewer = viewer.replace('@@VERSION@@', label)
     if viewer.count('@@BOOK@@') != 1:
         raise ValueError('Missing or repeated manual placeholder')
     payload = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')

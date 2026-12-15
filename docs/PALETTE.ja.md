@@ -1,6 +1,6 @@
 # RGB 端末と 256 色端末の両方で読める配色を作る
 
-[English](PALETTE.md) · [エディターの実装](../examples/palette.zig) · [各言語の色変換](../tests/color_parity.py) · [コントラストの基準](ACCESSIBILITY.md)
+[English](PALETTE.md) · [エディター](../examples/palette.zig) · [プレビューの描画](../examples/palette_paint.zig) · [各言語の色変換](../tests/color_parity.py) · [コントラストの基準](ACCESSIBILITY.md)
 
 ![Kitty で動かした Palette。アクセントの #FF9364 は RGB で 6.21、256 色で 5.58 のコントラスト比になる](palette.png)
 

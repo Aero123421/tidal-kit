@@ -109,6 +109,13 @@ article>.figure.actual img{max-width:none;cursor:zoom-out}
 .demoModes button[aria-pressed=true]{color:var(--paper);background:var(--brand);border-color:var(--brand)}
 .demoImage{background:var(--base);display:flex;align-items:center;justify-content:center;min-height:100px}
 .demoImage img{margin:0}
+.terminalGallery h2{margin-top:1.3em;padding-top:.76em}
+.terminalGallery details+section h2{margin-top:9px}
+.demoCaption{margin-top:12px;line-height:1.55}
+.demoCaption a{white-space:nowrap}
+.demoCaption a+a{margin-inline-start:14px}
+.demoCaption p{margin:0 0 5px}
+.demoModes button:focus-visible{outline-offset:2px}
 footer{margin-top:42px;border-top:1px solid var(--line);padding:21px 0;color:var(--muted);font-size:13px;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
 footer span{font-family:var(--mono)}
 dialog{margin:8vh auto auto;width:min(740px,94vw);max-height:83dvh;padding:0;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:9px}
@@ -211,6 +218,9 @@ mark{color:var(--ink);background:var(--spot)}
 </dialog>
 <noscript>Enable JavaScript to read these local files. オフラインでの閲覧には JavaScript を有効にしてください。</noscript>
 <script id="book" type="application/json">@@BOOK@@</script>
+<script>
+@@GALLERY@@
+</script>
 <script>
 @@VIEWER@@
 </script>

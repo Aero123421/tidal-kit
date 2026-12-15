@@ -1,6 +1,6 @@
 # Design a theme for RGB and 256-color terminals
 
-[日本語](PALETTE.ja.md) · [Run the editor](../examples/palette.zig) · [Try the color API](../tests/color_parity.py) · [Contrast rules](ACCESSIBILITY.md)
+[日本語](PALETTE.ja.md) · [Editor](../examples/palette.zig) · [Draw the preview](../examples/palette_paint.zig) · [Try the color API](../tests/color_parity.py) · [Contrast rules](ACCESSIBILITY.md)
 
 ![Palette in Kitty. The accent is #FF9364. Its contrast drops from 6.21 in RGB to 5.58 in 256 colors.](palette.png)
 

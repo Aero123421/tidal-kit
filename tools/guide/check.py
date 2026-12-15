@@ -42,20 +42,34 @@ PAGES = r"""async includeFiles => {
 }"""
 
 GALLERY = r"""async () => {
-  let images = 0;
   const sections = article.querySelectorAll('section');
+  const paths = new Set();
+  const historyStart = history.length;
+  const readLink = a => a.getAttribute('href').slice(2).split('@').map(decodeURIComponent);
   for (const section of sections) {
+    const key = section.dataset.example;
+    const captions = new Set();
     for (const button of section.querySelectorAll('button')) {
       button.click();
       const img = section.querySelector('img');
       await img.decode();
+      const path = img.dataset.image;
+      const note = section.querySelector('.demoCaption p').textContent;
+      const [guide,source] = Array.from(section.querySelectorAll('.demoCaption a'), readLink);
       if (section.querySelectorAll('[aria-pressed=true]').length !== 1 ||
           button.getAttribute('aria-pressed') !== 'true' || !img.naturalWidth ||
-          document.documentElement.scrollWidth > innerWidth) throw Error(img.alt);
-      images++;
+          img.naturalWidth !== book.dimensions[path][0] || img.naturalHeight !== book.dimensions[path][1] ||
+          paths.has(path) || !note || captions.has(note) ||
+          !book.docs[guide[0]] || docFor(guide[0]) !== guide[0] || !book.files[source[0]] ||
+          (guide[1] && !book.index.some(([p,id]) => p === guide[0] && id === guide[1])) ||
+          (key === 'preferences' && path !== 'docs/preferences-'+language+'-'+button.value+'.png') ||
+          document.documentElement.scrollWidth > innerWidth) throw Error([key,button.value,path,guide,source]);
+      paths.add(path);
+      captions.add(note);
     }
   }
-  return [sections.length,images];
+  if (history.length !== historyStart) throw Error('The view buttons added a Back step');
+  return [sections.length, paths.size];
 }"""
 
 
@@ -68,6 +82,66 @@ def visit(page, path):
       }
       if (path !== current) throw Error(path);
     }""", path)
+
+
+def gallery_navigation(page):
+    page.set_viewport_size({'width': 320, 'height': 690})
+    visit(page, 'gallery')
+    assert page.locator('#section-inspect + .demoModes [aria-pressed=true]').get_attribute('value') == 'narrow'
+    assert page.locator('section[data-example=files] img').get_attribute('data-image') == 'docs/files-list.png'
+
+    def select(group, view):
+        section = page.locator(f'section[data-example="{group}"]')
+        button = section.locator(f'button[value="{view}"]')
+        button.focus()
+        page.keyboard.press('Enter')
+        assert button.get_attribute('aria-pressed') == 'true'
+        return section
+
+    def restored(group, view):
+        page.wait_for_function("""([key,view]) => {
+          const section = article.querySelector('section[data-example="' + key + '"]');
+          const button = section?.querySelector('[aria-pressed=true]');
+          const heading = section?.querySelector('h2').getBoundingClientRect();
+          return current === 'gallery' && button?.value === view && document.activeElement === button &&
+            heading.top >= document.querySelector("header").getBoundingClientRect().bottom - 1 &&
+            button.getBoundingClientRect().bottom <= innerHeight;
+        }""", arg=[group, view])
+
+    files = select('files', 'layout')
+    assert files.locator('img').get_attribute('data-image') == 'docs/layout-viewer.png'
+    assert files.locator('.demoCaption a').last.get_attribute('href') == '#/examples/files_layout.zig'
+    files.locator('img').press('Enter')
+    page.wait_for_selector('.figure img')
+    page.go_back()
+    restored('files', 'layout')
+
+    prefs = select('preferences', 'confirm')
+    before = page.locator('html').get_attribute('lang')
+    page.click('#language')
+    restored('preferences', 'confirm')
+    lang = page.locator('html').get_attribute('lang')
+    assert lang != before
+    assert prefs.locator('img').get_attribute('data-image') == f'docs/preferences-{lang}-confirm.png'
+    # The in-memory harness has no file URL to reload. Drop all in-memory
+    # selection and language state to exercise restoration from the fragment.
+    if os.environ.get('TIDAL_IN_MEMORY') == '1':
+        page.evaluate('gallerySelections.clear(); language = language === ja ? en : ja; render()')
+    else:
+        page.reload()
+    restored('preferences', 'confirm')
+    assert page.locator('html').get_attribute('lang') == lang
+
+    sheet = select('sheet', 'detail')
+    sheet.locator('.demoCaption a').last.click()
+    page.wait_for_function("current === 'examples/sheet_view.zig'")
+    page.go_back()
+    restored('sheet', 'detail')
+    sheet.locator('.demoCaption a').first.click()
+    page.wait_for_function("current === docFor('docs/SHEET.md') && document.activeElement.localName === 'h2'")
+    page.go_back()
+    restored('sheet', 'detail')
+    print('Gallery view, language, source, section links, Back and focus verified')
 
 
 def picture_tables(page, width):
@@ -101,6 +175,10 @@ def run(page, file):
     page.wait_for_selector('article h1')
     assert page.evaluate('current') == 'README.md'
     print('Loaded', page.title())
+    assert page.evaluate("""() => {
+        const label = book.checkout ? "Source " + book.revision.slice(0,7) : book.version;
+        return document.querySelector('.version').textContent === label && document.title.includes(label);
+    }""")
     page.click('#language')
     page.wait_for_selector('html[lang=ja] article[lang=ja] h1')
     assert page.evaluate('current') == 'README.ja.md'
@@ -114,6 +192,7 @@ def run(page, file):
     assert item.path().read_bytes() == page.evaluate('book.docs[current].raw').encode()
     print('Language, theme and original Markdown download verified')
 
+    gallery_navigation(page)
     for width in [1440, 320, 768, 390]:
         page.set_viewport_size({'width': width, 'height': 820})
         result = page.evaluate(PAGES, width in (320, 1440))
@@ -121,11 +200,12 @@ def run(page, file):
         assert not result['problems'], result['problems']
         picture_tables(page, width)
         visit(page, 'gallery')
-        states = page.evaluate(GALLERY)
-        print('Gallery', states)
-        assert states == [11, 40]
-        if width in (1440, 768):
-            page.click('#language')
+        for lang in ('en', 'ja'):
+            if page.locator('html').get_attribute('lang') != lang:
+                page.click('#language')
+            states = page.evaluate(GALLERY)
+            print('Gallery', lang, states)
+            assert states == [13, 50]
 
     if page.locator('html').get_attribute('lang') != 'ja':
         page.click('#language')
