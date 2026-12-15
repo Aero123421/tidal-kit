@@ -63,6 +63,8 @@ zig-out/bin/inspect --check --threshold 2 before.png after.png
 
 `--check` prints one JSON object. Status **0** means no differences exceeded the threshold. **1** means at least one change. **2** means an input, usage or output error. Without a TTY the default action also prints JSON and returns **0** for a successful comparison, including a difference. No terminal controls or filenames appear in JSON.
 
+If a file cannot be read or decoded, stderr identifies **A (before)** or **B (after)**. With two invalid inputs, A is reported first. No partial JSON or PNG is written for these errors.
+
 For example, changing only the blue byte of a single black pixel to 3 produces this result at threshold 2.
 
 ```json

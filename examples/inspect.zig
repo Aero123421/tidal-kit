@@ -5,7 +5,7 @@ const ImageMode = @import("image_mode.zig");
 const Viewer = @import("inspect_view.zig");
 const map = @import("inspect_map.zig");
 const eq = std.mem.eql;
-const Allocator = std.mem.Allocator;
+const allocator = std.heap.page_allocator;
 
 const help =
     \\usage: inspect [options] [--] [BEFORE.png AFTER.png]
@@ -94,14 +94,38 @@ const Config = struct {
     }
 };
 
-fn read(a: Allocator, path: []const u8) !ui.png.Bitmap {
-    const bytes = try std.fs.cwd().readFileAlloc(a, path, 16 * 1024 * 1024);
-    defer a.free(bytes);
-    return ui.png.decodeExact(a, bytes, 0xffffff);
-}
+const Input = struct {
+    path: ?[]const u8,
+    result: anyerror!ui.png.Bitmap = error.NotLoaded,
 
-fn blank(a: Allocator) !ui.png.Bitmap {
-    return .{ .width = map.width, .height = map.height, .rgb = try a.alloc(u8, map.width * map.height * 3) };
+    fn load(self: *Input) void {
+        self.result = self.decode();
+    }
+
+    fn decode(self: Input) !ui.png.Bitmap {
+        const path = self.path orelse return .{
+            .width = map.width,
+            .height = map.height,
+            .rgb = try allocator.alloc(u8, map.width * map.height * 3),
+        };
+        const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 16 * 1024 * 1024);
+        defer allocator.free(bytes);
+        return ui.png.decodeExact(allocator, bytes, 0xffffff);
+    }
+
+    fn deinit(self: *Input) void {
+        if (self.result) |*bitmap| bitmap.deinit(allocator) else |_| {}
+    }
+};
+
+fn overlap(paths: [2][]const u8) bool {
+    // Avoid thread setup for icons and holding two large compressed files
+    // at once. Pipes and other special inputs must be read in argument order.
+    for (paths) |path| {
+        const stat = std.fs.cwd().statFile(path) catch return false;
+        if (stat.kind != .file or stat.size < 64 * 1024 or stat.size > 1024 * 1024) return false;
+    }
+    return (std.Thread.getCpuCount() catch 1) > 1;
 }
 
 fn report(writer: anytype, pair: ui.compare.Pair, threshold: u8) !bool {
@@ -132,17 +156,27 @@ fn mask(writer: anytype, pair: ui.compare.Pair, threshold: u8) !void {
     try encoder.finish(writer);
 }
 
-fn run(a: Allocator, config: Config) !u8 {
+fn run(config: Config) !u8 {
     const stdout = std.io.getStdOut();
     if (config.output == .help) {
         try stdout.writeAll(help);
         return 0;
     }
     if (config.output == .diff_png and stdout.isTty()) return error.RedirectPng;
-    var before = if (config.sample) try blank(a) else try read(a, config.paths[0]);
-    defer before.deinit(a);
-    var after = if (config.sample) try blank(a) else try read(a, config.paths[1]);
-    defer after.deinit(a);
+    var first = Input{ .path = if (config.sample) null else config.paths[0] };
+    var second = Input{ .path = if (config.sample) null else config.paths[1] };
+    defer first.deinit();
+    defer second.deinit();
+    const worker = if (!@import("builtin").single_threaded and !config.sample and overlap(config.paths))
+        std.Thread.spawn(.{ .stack_size = 1024 * 1024 }, Input.load, .{&second}) catch null
+    else
+        null;
+    first.load();
+    if (worker) |thread| thread.join();
+    // Always report the first failing input, regardless of completion order.
+    const before = first.result catch |err| return failure("A (before): ", err);
+    if (worker == null) second.load();
+    const after = second.result catch |err| return failure("B (after): ", err);
     const options = ui.app.Options{
         .mode = if (config.mono) .mono else null,
         .focused_input = true,
@@ -179,25 +213,25 @@ fn run(a: Allocator, config: Config) !u8 {
         try out.flush();
         return 0;
     }
-    var view = try Viewer.init(a, pair, config.mode, config.threshold);
+    var view = try Viewer.init(allocator, pair, config.mode, config.threshold);
     view.hover = config.hover;
     defer view.deinit();
     view.map_legend = config.sample and portable;
-    var names = if (config.sample) null else try @import("inspect_names.zig").init(a, config.paths);
+    var names = if (config.sample) null else try @import("inspect_names.zig").init(allocator, config.paths);
     defer if (names) |*pair_names| pair_names.deinit();
     if (names) |*pair_names| view.names = pair_names;
     if (config.output == .auto) {
-        try ui.panes.run(a, &view, .{ .protocol = config.images.protocol, .sixel_cell = config.images.cell, .app = options });
+        try ui.panes.run(allocator, &view, .{ .protocol = config.images.protocol, .sixel_cell = config.images.cell, .app = options });
     } else {
-        var screen = try ui.testing.init(a, &view, config.w, config.h, options);
+        var screen = try ui.testing.init(allocator, &view, config.w, config.h, options);
         defer screen.deinit();
         _ = screen.step(0);
         if (config.output == .svg) {
             try screen.writeSvg(writer);
             try out.flush();
         } else {
-            const text = try screen.text(a);
-            defer a.free(text);
+            const text = try screen.text(allocator);
+            defer allocator.free(text);
             try ui.terminal.writeUtf8(stdout, text);
         }
     }
@@ -205,27 +239,29 @@ fn run(a: Allocator, config: Config) !u8 {
 }
 
 fn start() !u8 {
-    const a = std.heap.page_allocator;
-    const args = try std.process.argsAlloc(a);
-    defer std.process.argsFree(a, args);
-    return run(a, try Config.parse(args[1..]));
+    const args = try std.process.argsAlloc(allocator);
+    defer std.process.argsFree(allocator, args);
+    return run(try Config.parse(args[1..]));
+}
+
+fn failure(input: []const u8, err: anyerror) u8 {
+    const message = switch (err) {
+        error.Usage => "expected two PNG paths or the sample, see --help",
+        error.RedirectPng => "redirect --diff-png to a file",
+        error.FileTooBig, error.StreamTooLong => "PNG file exceeds 16 MiB",
+        error.ImageTooLarge => "full-resolution input exceeds 8192 per axis or 8388608 pixels",
+        error.InvalidPng => "invalid PNG data",
+        error.UnsupportedPng, error.AnimatedPng => "expected a static non-interlaced 8-bit PNG",
+        else => @errorName(err),
+    };
+    std.debug.print("inspect: {s}{s}\n", .{ input, message });
+    return 2;
 }
 
 pub fn main() u8 {
-    return start() catch |err| {
-        const message = switch (@as(anyerror, err)) {
-            error.Usage => "expected two PNG paths or the sample, see --help",
-            error.RedirectPng => "redirect --diff-png to a file",
-            error.FileTooBig, error.StreamTooLong => "PNG file exceeds 16 MiB",
-            error.ImageTooLarge => "full-resolution input exceeds 8192 per axis or 8388608 pixels",
-            error.InvalidPng => "invalid PNG data",
-            error.UnsupportedPng, error.AnimatedPng => "expected a static non-interlaced 8-bit PNG",
-            else => @errorName(err),
-        };
-        std.debug.print("inspect: {s}\n", .{message});
-        return 2;
-    };
+    return start() catch |err| failure("", err);
 }
+
 test {
     _ = Viewer;
 }

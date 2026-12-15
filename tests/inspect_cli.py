@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import random
 import re
 import select
 import struct
@@ -128,19 +129,37 @@ class Inspect(unittest.TestCase):
 
     def test_input_errors_do_not_emit_png_or_modify_sources(self):
         original = self.a.read_bytes()
-        self.cli("--check", "missing.png", self.a, status=2)
+        self.assertIn(b"A (before)", self.cli("--check", "missing.png", self.a, status=2))
         for malformed, message in ((b"", b"invalid PNG"), (b"not a png", b"invalid PNG"),
                                    (original[:-3], b"invalid PNG"), (original[:-1] + b"x", b"invalid PNG"),
                                    (png(8193, 1, BLACK), b"8192"), (png(4096, 2049, BLACK), b"8388608")):
             self.b.write_bytes(malformed)
             error = self.cli("--diff-png", self.a, self.b, status=2)
             self.assertIn(message, error)
+            self.assertIn(b"B (after)", error)
             self.assertEqual(self.b.read_bytes(), malformed)
         with self.b.open("wb") as file:
             file.truncate(16 * 1024 * 1024 + 1)
         self.assertIn(b"16 MiB", self.cli("--diff-png", self.b, self.a, status=2))
         self.assertEqual(self.a.read_bytes(), original)
         self.assertCountEqual(self.cwd.iterdir(), [self.a, self.b])
+
+    def test_two_screenshot_inputs_keep_order_on_success_and_failure(self):
+        # Large enough to exercise the worker on multi-core hosts. The same
+        # assertions apply to sequential builds and a single available CPU.
+        pixels = random.Random(7).randbytes(256 * 128 * 3)
+        good = png(256, 128, pixels)
+        self.assertGreater(len(good), 64 * 1024)
+        self.a.write_bytes(good)
+        self.b.write_bytes(good)
+        self.assertEqual(json.loads(self.cli("--check", self.a, self.b))["changed"], 0)
+        self.b.write_bytes(png(256, 128, bytes([pixels[0] ^ 255]) + pixels[1:]))
+        self.assertEqual(json.loads(self.cli("--check", self.a, self.b, status=1))["changed"], 1)
+        self.a.write_bytes(good[:-1])
+        self.assertIn(b"A (before)", self.cli("--diff-png", self.a, self.b, status=2))
+        self.assertIn(b"B (after)", self.cli("--diff-png", self.b, self.a, status=2))
+        self.b.write_bytes(bytes(len(good)))
+        self.assertIn(b"A (before)", self.cli("--check", self.a, self.b, status=2))
 
     def test_portable_exports(self):
         for width, height in ((1, 1), (12, 3), (48, 7), (96, 10)):
