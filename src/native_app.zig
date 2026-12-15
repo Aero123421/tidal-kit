@@ -129,7 +129,7 @@ pub const Session = struct {
                     wait = @min(wait, terminal.pollDelay(now, end));
                     polled = true;
                 }
-                const event = (self.events.next(&self.tty, self.size, wait, waker, &self.clock) catch |err| switch (err) {
+                const event = (self.events.next(&self.tty, self.size, wait, waker, &self.clock, &self.loop) catch |err| switch (err) {
                     error.EndOfStream => return .done,
                     else => return err,
                 }) orelse {

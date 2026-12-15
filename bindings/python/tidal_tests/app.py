@@ -107,14 +107,67 @@ class TestApp(unittest.TestCase):
                     screen.feed(b"\x1b[200~ber")
                     screen.send(FocusEvent(False))
                     screen.send(FocusEvent(True))
-                    screen.feed(b"ry\x1b[201~\r")
+                    before = len(results)
+                    screen.feed(b"ry\x1b[201~\r\n")
+                    self.assertEqual(len(results), before)
                     self.assertEqual(picker.confirmation, tidal.PickConfirmation.REJECTED)
+                    screen.feed(b"\r")
                     self.assertEqual(results[-1], tidal.Choice.REJECTED)
                     self.assertNotIn(tidal.Choice.CHOSEN, results)
                     self.assertEqual(picker.query, "")
                     screen.feed(b"\x1b[B\r")
                     self.assertEqual(results[-1], tidal.Choice.CHOSEN)
                     self.assertEqual(picker.selected, 1)
+
+    def test_paste_crossing_refocus_cannot_submit_the_previous_choice(self):
+        # A paste started in the background has no rejection for the picker
+        # to act on. Its trailing Enter must be filtered by the input loop.
+        for rows in (0, 3):
+            with self.subTest(rows=rows), tidal.Picker(["apple", "berry"]) as picker:
+                results = []
+                with TestScreen(24, 6, picker.draw, lambda e: results.append(picker.handle(e)),
+                                focused_input=True, inline_rows=rows) as screen:
+                    screen.send(FocusEvent(False))
+                    screen.feed(b"\x1b[200~ber")
+                    screen.send(FocusEvent(True))
+                    results.clear()
+                    screen.feed(b"ry\x1b[201~\r\n")
+                    self.assertEqual(results, [])
+                    self.assertEqual(picker.query, "")
+                    screen.feed(b"\r")
+                    self.assertEqual(results, [tidal.Choice.CHOSEN])
+                    self.assertEqual(picker.selected, 0)
+
+    def test_split_paste_opener_across_focus_records(self):
+        opener = b"\x1b[200~"
+        blur, resume = FocusEvent(False), FocusEvent(True)
+        enter = KeyEvent("enter")
+        for cut in range(1, len(opener)):
+            for guard in (False, True):
+                seen = []
+                with self.subTest(cut=cut, guard=guard), TestScreen(
+                        8, 2, lambda ui: None, seen.append, focused_input=guard) as screen:
+                    screen.feed(opener[:cut])
+                    screen.send(blur)
+                    screen.send(resume)
+                    screen.feed(opener[cut:] + b"old\x1b[201~\r\n")
+                    expected = [] if guard else [PasteEvent(b"old"), enter, enter]
+                    self.assertEqual(seen, [blur, resume, *expected])
+                    seen.clear()
+
+                    screen.send(blur)
+                    screen.feed(opener[:cut])
+                    screen.send(resume)
+                    screen.feed(opener[cut:] + b"old\x1b[201~\x1b[13;5u\r")
+                    expected = [] if guard else [PasteEvent(b"old")]
+                    self.assertEqual(seen, [blur, resume, *expected, KeyEvent("enter", ctrl=True), enter])
+                    seen.clear()
+
+                    # A duplicate focus-in leaves the prefix intact.
+                    screen.feed(opener[:cut])
+                    screen.send(resume)
+                    screen.feed(opener[cut:] + b"ok\x1b[201~\r")
+                    self.assertEqual(seen, [resume, PasteEvent(b"ok"), enter])
 
     def test_an_interrupted_paste_leaves_editors_unchanged_and_allows_a_new_paste(self):
         with self.assertRaises(ValueError):
@@ -260,6 +313,22 @@ class TestApp(unittest.TestCase):
                         seen.clear()
                         screen.feed(press[cut:] + drag + release + b"q" + press + release)
                         self.assertEqual(seen, [KeyEvent("char", "q"), *click])
+
+    def test_focus_still_retires_mouse_on_a_pointer_only_library(self):
+        lib = tidal._library(None)
+        step = lib.tidal_parser_step
+
+        def legacy_step(state, action, out):
+            return 0 if action == 260 else step(state, action, out)
+
+        seen = []
+        with patch.object(lib, "tidal_parser_step", legacy_step), TestScreen(
+                8, 2, lambda ui: None, seen.append, focused_input=True) as screen:
+            screen.feed(b"\x1b[<0;2;1")
+            screen.send(FocusEvent(False))
+            screen.send(FocusEvent(True))
+            screen.feed(b"Mq")
+            self.assertEqual(seen, [FocusEvent(False), FocusEvent(True), KeyEvent("char", "q")])
 
     def test_retiring_pointer_preserves_keys_paste_text_and_existing_release(self):
         decoder = tidal.Decoder()

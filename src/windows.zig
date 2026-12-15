@@ -63,6 +63,7 @@ comptime {
 }
 extern "kernel32" fn ReadConsoleInputW(console: win.HANDLE, records: [*]Record, capacity: u32, read: *u32) callconv(.winapi) win.BOOL;
 extern "kernel32" fn PeekConsoleInputW(console: win.HANDLE, records: [*]Record, capacity: u32, read: *u32) callconv(.winapi) win.BOOL;
+extern "kernel32" fn GetNumberOfConsoleInputEvents(console: win.HANDLE, count: *u32) callconv(.winapi) win.BOOL;
 extern "kernel32" fn GetConsoleCursorInfo(console: win.HANDLE, cursor: *Cursor) callconv(.winapi) win.BOOL;
 extern "kernel32" fn SetConsoleCursorInfo(console: win.HANDLE, cursor: *const Cursor) callconv(.winapi) win.BOOL;
 
@@ -146,6 +147,7 @@ pub const Terminal = struct {
     input_generation: usize = 0,
     cursor: usize = 0,
     used: usize = 0,
+    queued_tail: u32 = 0,
     last_input: u64 = 0,
     active: bool = true,
     repaint: bool = false,
@@ -278,7 +280,16 @@ pub const Terminal = struct {
         const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
         var polled = false;
         while (try self.readEvent(deadline, &polled, waker)) |ev| {
-            if (try self.decoder.deliver(ev)) return ev;
+            const guarding = self.decoder.boundary.skip_enter;
+            const deliver = try self.decoder.deliver(ev);
+            // A private reader takes only one record per syscall. Snapshot
+            // the pending suffix when a stale gesture ends, before invoking
+            // user code. Never peek past this snapshot or drain typeahead.
+            if (self.owns_handles and !guarding and self.decoder.boundary.skip_enter) {
+                if (GetNumberOfConsoleInputEvents(self.in, &self.queued_tail) == 0)
+                    self.queued_tail = 0;
+            }
+            if (deliver) return ev;
         }
         return null;
     }
@@ -368,7 +379,10 @@ pub const Terminal = struct {
             if (ReadConsoleInputW(self.in, &self.records, capacity, &n) == 0 or n == 0) return error.EndOfStream;
             self.used = n;
             self.cursor = 0;
+            const adjacent = self.decoder.boundary.skip_enter and self.queued_tail != 0;
+            self.queued_tail -|= n;
             self.decoder.boundary.beginRead();
+            self.decoder.boundary.skip_enter = adjacent;
             self.input_generation +%= 1;
         }
     }

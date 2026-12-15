@@ -7425,7 +7425,11 @@ class TestScreen:
                 event = received
             if isinstance(event, FocusEvent):
                 if self._focused != event.focused:
-                    self._decoder.retire_pointer()
+                    decoder = self._decoder
+                    # Keep 258 for libraries predating TIDAL_RETIRE_FOCUS.
+                    decoder.retire_pointer()
+                    if self._foreground is not None:
+                        decoder._lib.tidal_parser_step(decoder._state, 260, decoder._out)
                 self._focused = event.focused
                 if self._focused:
                     self._ui.invalidate()

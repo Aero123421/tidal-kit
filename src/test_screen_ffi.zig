@@ -48,10 +48,10 @@ pub fn dispatch(surface: ?*Context, words: ?*const [6]u32) callconv(.c) u32 {
     const ev = eventFromWords(words) orelse return failed;
     if (driver.loop.finished) return done;
     if (driver.inline_output and ev == .mouse) return idle;
-    // A direct focus change may interrupt a partial mouse report in the
-    // host's decoder. The next parser_begin_read observes this change.
+    // Direct focus changes can interrupt a mouse report or bracketed
+    // paste. The decoder sees these epochs on its next begin_read.
     if (ev == .focus and ev.focus != driver.loop.frame.focused)
-        ctx.lifetime.changed(true, false);
+        ctx.lifetime.changed(true, driver.loop.foreground != null);
     const backend = runtime.CellBackend{ .r = &ctx.renderer };
     return switch (driver.loop.receive(backend, ev)) {
         .deliver => event,

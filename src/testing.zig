@@ -73,7 +73,7 @@ pub fn Screen(comptime ModelPtr: type) type {
                 return if (self.finished()) .quit else .ignore;
             input_boundary.routing(self, ev, .host);
             if (ev == .focus and ev.focus != self.loop.frame.focused)
-                input_boundary.retire(self, true, false);
+                input_boundary.retire(self, true, self.loop.foreground != null);
             return self.loop.dispatch(self.model, runtime.CellBackend{ .r = &self.renderer }, ev);
         }
 
@@ -822,6 +822,36 @@ test "split clicks discard only adjacent plain submits, including a later unmark
             s.feed(down ++ release ++ "\r");
             try t.expectEqual(5, model.keys);
             try t.expectEqual(2, model.pointer);
+        }
+    }
+}
+
+test "focus transitions retire stale paste openers and adjacent submits at every byte boundary" {
+    const t = std.testing;
+    const paste = "\x1b[200~apple\x1b[201~";
+    for ([_]bool{ true, false }) |guarded| {
+        for ([_]bool{ true, false }) |started_focused| {
+            for (1..paste.len) |split| {
+                var model = Probe{};
+                var s = try init(t.allocator, &model, 5, 1, .{ .focused_input = guarded });
+                defer s.deinit();
+                _ = s.step(0);
+                if (!started_focused) _ = s.dispatch(.{ .focus = false });
+                s.feed(paste[0..split]);
+                const received = model.pasted;
+                if (started_focused) _ = s.dispatch(.{ .focus = false });
+                _ = s.dispatch(.{ .focus = true });
+                _ = s.step(0);
+                s.feed((paste ++ "\r\n")[split..]);
+                try t.expectEqual(if (guarded) received else 5, model.pasted);
+                try t.expectEqual(@as(usize, if (guarded) 0 else 2), model.keys);
+                s.feed("\r");
+                try t.expectEqual(@as(usize, if (guarded) 1 else 3), model.keys);
+                const before = model.pasted;
+                s.feed(paste ++ "\r");
+                try t.expectEqual(before + 5, model.pasted);
+                try t.expectEqual(@as(usize, if (guarded) 2 else 4), model.keys);
+            }
         }
     }
 }

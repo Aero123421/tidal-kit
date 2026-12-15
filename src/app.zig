@@ -231,7 +231,7 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
         events.reset();
         while (true) {
             const wait = if (events.count == 0) delay else 0;
-            const ev = (events.next(tty, painted, wait, options.waker, &clock) catch |err| switch (err) {
+            const ev = (events.next(tty, painted, wait, options.waker, &clock, &loop) catch |err| switch (err) {
                 error.EndOfStream => break :main,
                 else => {
                     const reason: anyerror = err;

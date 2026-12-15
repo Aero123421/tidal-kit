@@ -66,7 +66,7 @@ pub const Boundary = struct {
     stale_press: bool = false,
     // A standalone byte decoder has no read boundary. Only a terminal
     // or a host that marks each read can associate an adjacent Enter.
-    guard_click: bool = true,
+    guard_submit: bool = true,
     inline_input: bool = false,
     skip_enter: bool = false,
 
@@ -88,7 +88,7 @@ pub const Boundary = struct {
     pub fn finishPaste(self: *Boundary, end: enum { delimiter, gesture }) bool {
         const dropped = self.dropping;
         self.dropping = false;
-        self.skip_enter = (dropped or self.orphaned) and end == .delimiter;
+        self.skip_enter = self.guard_submit and (dropped or self.orphaned) and end == .delimiter;
         self.orphaned = false;
         return !dropped;
     }
@@ -124,7 +124,7 @@ pub const Boundary = struct {
         const lost_left = self.blocked.buttons & 1 != 0;
         const left = m.button == .left or (m.kind == .release and m.button == .none and lost_left);
         const accepted = self.blocked.accept(m, retired);
-        self.skip_enter = self.guard_click and !accepted and left and (m.kind == .press or lost_left);
+        self.skip_enter = self.guard_submit and !accepted and left and (m.kind == .press or lost_left);
         return accepted;
     }
 };

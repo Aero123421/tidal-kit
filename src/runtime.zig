@@ -27,9 +27,14 @@ pub const InputBatch = struct {
         return self.count >= limit or (self.count != 0 and now >= self.deadline);
     }
 
-    pub fn next(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker, clock: *std.time.Timer) !?input.Event {
+    pub fn next(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker, clock: *std.time.Timer, loop: *const Loop) !?input.Event {
         const event = (try self.read(tty, painted, wait, waker)) orelse return null;
         self.received(clock);
+        // Win32 focus records can interrupt a partial VT packet. POSIX
+        // focus reports are ordered bytes and may precede an already
+        // decoded paste in the output-backpressure queue.
+        if (@import("builtin").os.tag == .windows and event == .focus and event.focus != loop.frame.focused)
+            boundary.retire(tty, true, loop.foreground != null);
         boundary.routing(tty, event, .terminal);
         return event;
     }

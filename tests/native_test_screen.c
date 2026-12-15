@@ -126,6 +126,35 @@ static void terminal_input(void) {
     tidal_test_deinit(s);
 }
 
+static void split_paste(void) {
+    Probe p;
+    tidal_test_screen *s = &p.screen;
+    const tidal_event in = tidal_event_from_fields(TIDAL_FOCUS, 0, 1, 0, 0, 0);
+    const tidal_event out = tidal_event_from_fields(TIDAL_FOCUS, 0, 0, 0, 0, 0);
+    for (int guarded = 0; guarded < 2; ++guarded) {
+        start(&p, guarded ? TIDAL_FOCUSED_INPUT : 0, 0);
+        assert(tidal_test_step(s, 0));
+        /* A complete native focus record can interrupt a VT paste. */
+        feed(s, "\033[200");
+        assert(tidal_test_send(s, out) && tidal_test_send(s, in));
+        feed(s, "~x\033[201~\r\n");
+        assert(tidal_test_send(s, out));
+        feed(s, "\033[200~x");
+        assert(tidal_test_send(s, in) && tidal_test_step(s, 0));
+        feed(s, "y\033[201~\r\n");
+        assert(p.enters == (guarded ? 0u : 4u));
+        assert(p.pasted == (guarded ? 0u : 3u));
+        assert(p.begins == (guarded ? 0u : 2u) && p.ends == p.begins);
+        feed(s, "\r");
+        feed(s, "\033[200");
+        assert(tidal_test_send(s, in));
+        feed(s, "~x\033[201~\r");
+        assert(p.enters == (guarded ? 2u : 6u));
+        assert(p.pasted == (guarded ? 1u : 4u));
+        tidal_test_deinit(s);
+    }
+}
+
 static void split_press(void) {
     Probe p;
     tidal_test_screen *s = &p.screen;
@@ -297,6 +326,7 @@ static void invalid_inputs(void) {
 int main(void) {
     invalid_inputs();
     terminal_input();
+    split_paste();
     split_press();
     inline_input();
     read_boundaries();

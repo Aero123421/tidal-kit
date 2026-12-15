@@ -387,13 +387,16 @@ def windows_worker(exe, queue_preview=False):
     def vt(data):
         return b"".join(key(unit) for unit in data)
 
+    def await_input(proc):
+        count = DWORD()
+        end = time.monotonic() + TIMEOUT
+        while check(pending(hi, c.byref(count))) and count.value:
+            require(proc.poll() is None and time.monotonic() < end, "Input queue did not drain")
+            time.sleep(.01)
+
     def check_paste_recovery(gesture):
         def quiet():
-            count = DWORD()
-            end = time.monotonic() + TIMEOUT
-            while check(pending(hi, c.byref(count))) and count.value:
-                require(proc.poll() is None and time.monotonic() < end, "Input queue did not drain")
-                time.sleep(.01)
+            await_input(proc)
             time.sleep(.65)  # The recovery gesture requires at least 500 ms of silence.
 
         before = state()
@@ -424,7 +427,7 @@ def windows_worker(exe, queue_preview=False):
             require(path.read_bytes() == b"x!" + START.encode(), "Paste recovery lost the draft")
         require(before == state(), "Paste recovery changed console settings")
 
-    def check_pipeline(command, data, keys, expected, *, mouse=False):
+    def check_pipeline(command, data, keys, expected, *, mouse=False, later=None):
         before = state()
         source = subprocess.PIPE if data is None or isinstance(data, bytes) else data
         destination = handles[1] if expected is None else subprocess.PIPE
@@ -435,6 +438,9 @@ def windows_worker(exe, queue_preview=False):
                     proc.stdin.close()
                     proc.stdin = None
                 deliver(proc, keys, mouse=mouse)
+                if later is not None:
+                    await_input(proc)
+                    deliver(proc, later, mouse=mouse)
                 if data is None:
                     # Keep the input pipe open and empty during the entire interaction.
                     proc.wait(timeout=TIMEOUT)
@@ -535,6 +541,17 @@ def windows_worker(exe, queue_preview=False):
         hidden = vt(b"\x1b[200~alpha\x1b[201~") + shortcut("T") + key(13, vk=13)
         check_pipeline(choose + ["--multi"], lines,
                        focus_event(False) + hidden + focus_event(True) + select_second, "東京\n".encode())
+        # FOCUS_EVENT can split a forwarded VT opener. A stale "alpha"
+        # filter would hide Tokyo before the deliberate Down and Enter.
+        prefix = vt(b"\x1b[200") + focus_event(False) + focus_event(True)
+        check_pipeline(choose, lines, prefix + vt(b"~alpha\x1b[201~") + select_second, "東京\n".encode())
+        started_away = (focus_event(False) + vt(b"\x1b[200~al") + focus_event(True) +
+                        vt(b"pha\x1b[201~") + key(13, vk=13))
+        check_pipeline(choose, lines, started_away + key(10) + select_second, "東京\n".encode())
+        # The key-up follows the canceled Enter in the private console.
+        # After the queue drains a fresh Enter must work on its own.
+        check_pipeline(choose, lines, started_away + key(13, vk=13, down=False), b"alpha\n",
+                       later=key(13, vk=13))
         # Files reads the console with both standard streams redirected.
         # CP437 cannot represent this filename, including its surrogate pair.
         with TemporaryDirectory(prefix="tidal files ") as folder:

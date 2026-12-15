@@ -241,9 +241,15 @@ uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
  * Unused fields are zero. */
 /* For an inline prompt, send INLINE_INPUT once after reset, before
  * the first byte. Until the next reset mouse reports have no effect.
- * Older ABI 1 libraries ignore this action. */
+ * When filtering background input, send RETIRE_FOCUS on an actual
+ * window focus change. It also retires a partial paste opener. Discard
+ * the tail of a paste already delivered through PASTE_END. With marked
+ * reads, adjacent plain Enter keys are ignored through the end of this
+ * read. Without read markers the caller decides which keys to drop.
+ * Older ABI 1 libraries ignore unsupported actions. */
 enum tidal_parser_action {
-    TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257, TIDAL_RETIRE_POINTER = 258, TIDAL_INLINE_INPUT = 259
+    TIDAL_DRAIN = 256, TIDAL_TIMEOUT = 257, TIDAL_RETIRE_POINTER = 258, TIDAL_INLINE_INPUT = 259,
+    TIDAL_RETIRE_FOCUS = 260
 };
 enum tidal_event_kind {
     TIDAL_KEY = 1, TIDAL_MOUSE, TIDAL_FOCUS, TIDAL_PASTE_BEGIN,
