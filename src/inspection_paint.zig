@@ -62,19 +62,29 @@ fn readout(v: *const Viewer, c: Canvas) void {
         c.print(0, 0, "Frozen {d}×{d}", .{ v.frame.w, v.frame.h }, title)
     else
         c.text(0, 0, "Frozen", title);
-    x += 2 + c.print(x + 2, 0, "{d},{d}  {s}", .{ v.x, v.y, glyph(cell, &buf) }, title);
     const info = sys.style(.accent, .{});
     const record = v.selection();
+    const choice = if (record) |r| r.selection else null;
+    if (choice) |item| {
+        // On a narrow screen the choice and its space budget take priority.
+        x += 2 + c.print(x + 2, 0, "{s}{d}/{d}", .{
+            if (c.w >= 44) @as(Text, "Selected ") else "", item.index + 1, item.count,
+        }, title);
+    } else {
+        x += 2 + c.print(x + 2, 0, "{d},{d}  {s}", .{ v.x, v.y, glyph(cell, &buf) }, title);
+    }
     if (record != null and record.?.text_cells != null) {
         const r = record.?;
         x += 2 + c.print(x + 2, 0, "{s}{d} in {d}", .{
-            if (c.w >= 44) @as(Text, "Text ") else "", r.text_cells.?, r.content.w,
+            if (c.w >= 44) @as(Text, "Text ") else "", r.text_cells.?, r.textWidth(),
         }, info);
     } else if (record != null and record.?.reason != null) {
         x += 2 + c.text(x + 2, 0, @tagName(record.?.reason.?), info);
     } else {
         x += 2 + c.print(x + 2, 0, "{d} cell{s}", .{ cells(cell), if (cell.tail.wide) @as(Text, "s") else "" }, info);
     }
+    if (choice != null and c.w >= x + 16)
+        x += 2 + c.print(x + 2, 0, "{d},{d}  {s}", .{ v.x, v.y, glyph(cell, &buf) }, title);
     if (v.viewport.w == v.frame.w and v.viewport.h == v.frame.h) return;
     var line: [64]u8 = undefined;
     const message = if (v.viewport.w < v.frame.w or v.bounds.y != 0)
@@ -131,20 +141,22 @@ const Properties = struct {
                 .unreadable => "label not visible",
             }, true);
         } else if (!r.caption_visible) self.row("Enter", "label not visible", true);
+        if (r.selection) |item| self.pair("Selected", "{d}/{d}", .{ item.index + 1, item.count });
         if (r.text_cells) |len| {
             var buf: [64]u8 = undefined;
             const clipped = r.reason == .text;
             const label = if (!clipped) "Text" else if (self.c.w >= 32) "Text clipped" else "Clipped";
             const value = if (self.c.w >= 32)
-                fmt(&buf, "{d} cell{s} in {d}", .{ len, if (len == 1) @as(Text, "") else "s", r.content.w }) catch "…"
+                fmt(&buf, "{d} cell{s} in {d}", .{ len, if (len == 1) @as(Text, "") else "s", r.textWidth() }) catch "…"
             else
-                fmt(&buf, "{d} in {d}", .{ len, r.content.w }) catch "…";
+                fmt(&buf, "{d} in {d}", .{ len, r.textWidth() }) catch "…";
             self.row(label, value, clipped);
         }
         if (r.reason) |reason| {
             if (reason != .text or r.text_cells == null) self.row("Clipped", @tagName(reason), true);
         }
         if (r.offscreen) self.row("Viewport", "outside", true) else {
+            if (r.selection) |item| self.rect("Slot", item.slot);
             self.rect("Bounds", r.outer);
             if (!std.meta.eql(r.content, r.outer)) self.rect("Content", r.content);
             if (r.clip) |clip| {

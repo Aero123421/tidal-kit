@@ -486,12 +486,16 @@ pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme)
     listFocused(c, names, selection, theme, true);
 }
 
-/// The same width is used to validate keyboard activation in ui.view.
-pub fn listLabelWidth(columns: usize, overflow: bool) usize {
+/// Widths shared by the painter, keyboard checks and layout recorder.
+pub fn listLayout(columns: usize, overflow: bool) struct { row: usize, label: usize } {
     const w = columns - @as(usize, @intFromBool(overflow and columns >= 3));
     // At six cells fit only the marker. Spend the seventh on padding.
     // Growing the window must never take a cell away from a caption.
-    return if (w <= 5) w else @max(5, w - 2);
+    return .{ .row = w, .label = if (w <= 5) w else @max(5, w - 2) };
+}
+
+pub fn listLabelWidth(columns: usize, overflow: bool) usize {
+    return listLayout(columns, overflow).label;
 }
 
 /// Keep the selected item identifiable while keyboard focus moves elsewhere.
@@ -522,9 +526,10 @@ pub fn listStyled(c: Canvas, names: []const Text, selection: *Selection, theme: 
     selection.fit(names.len, c.h);
     c.clear(styles.surface);
     if (c.w == 0 or c.h == 0) return;
-    const scroll = names.len > c.h and c.w >= 3;
-    const w = c.w - @as(usize, @intFromBool(scroll));
-    const width = listLabelWidth(c.w, scroll);
+    const layout = listLayout(c.w, names.len > c.h);
+    const w = layout.row;
+    const scroll = w != c.w;
+    const width = layout.label;
     const pad = w - width;
     const selected_label = if (pad == 0) styles.compact_label orelse styles.selected_label else styles.selected_label;
     for (0..@min(c.h, names.len)) |y| {

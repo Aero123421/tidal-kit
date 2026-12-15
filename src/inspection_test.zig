@@ -274,3 +274,46 @@ test "a multiline save reads current input even if the last frame offered Save" 
     try t.expect(sink.records()[1].input_issue == .rejected);
     try t.expect(model.first.submission() == null);
 }
+
+test "inspection separates a clipped selected caption from an unreadable action" {
+    const Selection = @import("widgets.zig").Selection;
+    var model = struct { first: Selection = .{ .index = 1 } }{};
+    const sys = @import("design.zig").System{};
+    var recorder = inspection.Recorder(1){};
+    const sink = recorder.sink();
+    var ui = V{ .inspector = sink, .system = &sys };
+    var grid = try core.Grid.init(t.allocator, 64, 8);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 50, .h = 6 });
+    const labels = &.{ "請求書作成", "請求書履歴", "設定" };
+    const tabs = V.tabs(.first, labels);
+    const enter = @import("input.zig").Event{ .key = .{ .code = .enter } };
+    try ui.tryDraw(&model, c.view(.{ .w = 16, .h = 1 }), tabs, null);
+    const tab = sink.records()[0];
+    const item = tab.selection.?;
+    try t.expectEqual(1, item.index);
+    try t.expectEqual(3, item.count);
+    try t.expectEqual(core.Rect{ .x = 10, .y = 1, .w = 8, .h = 1 }, item.slot);
+    try t.expect(tab.text_cells == 10 and tab.textWidth() == 8 and tab.reason == .text);
+    try t.expect(tab.input_issue == null and tab.style.?.attrs.reverse);
+    try t.expect(ui.handle(&model, enter).activated == .first);
+    try ui.tryDraw(&model, c.view(.{ .w = 24, .h = 1 }), tabs, null);
+    try t.expect(sink.records()[0].textWidth() == 12 and sink.stats.clipped == 0);
+
+    try ui.tryDraw(&model, c.view(.{ .w = 1, .h = 1 }), tabs, null);
+    const tiny = sink.records()[0];
+    try t.expect(tiny.textWidth() == 1 and tiny.reason == .caption and tiny.input_issue == .unreadable);
+    try t.expect(ui.handle(&model, enter).rejected == .first);
+    model.first.first = 0;
+    const list = V.list(.first, labels).padding(1, 0).disabled(true);
+    try ui.tryDraw(&model, c.view(.{ .w = 9, .h = 2 }), list, null);
+    const row = sink.records()[0];
+    try t.expectEqual(core.Rect{ .x = 3, .y = 2, .w = 6, .h = 1 }, row.selection.?.slot);
+    try t.expect(row.disabled and !row.focused and row.style.?.attrs.underline);
+    try t.expect(row.text_cells == 10 and row.textWidth() == 5 and row.reason == .text);
+    try t.expectEqual(2, row.sample_x);
+    try t.expectEqual(1, row.sample_y);
+    try ui.tryDraw(&model, c, V.list(.first, &.{}), null);
+    const empty = sink.records()[0];
+    try t.expect(empty.selection == null and empty.text_cells == null and empty.input_issue == .no_matches);
+}

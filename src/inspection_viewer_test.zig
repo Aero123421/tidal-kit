@@ -243,3 +243,35 @@ test "disjoint custom content to the left is hidden without an invalid sample of
     try t.expect(sink.records()[0].hidden and sink.hit(8, 9) == null);
     try t.expect(sink.stats.clipped == 1);
 }
+
+test "viewer opens on the selected tab and compares the label with its own slot" {
+    var v = blk: {
+        const V = @import("view.zig").UI(enum { account });
+        var model = struct { account: @import("widgets.zig").Selection = .{ .index = 1 } }{};
+        var recorder = inspection.Recorder(1){};
+        const sink = recorder.sink();
+        var ui = V{ .inspector = sink };
+        var grid = try core.Grid.init(t.allocator, 24, 5);
+        defer grid.deinit();
+        const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 16, .h = 1 });
+        const tabs = V.tabs(.account, &.{ "請求書作成", "請求書履歴", "設定" });
+        try ui.tryDraw(&model, c, tabs, null);
+        break :blk try Viewer.capture(t.allocator, c, sink);
+    };
+    defer v.deinit();
+    try t.expectEqual(10, v.x);
+    try t.expectEqual(1, v.y);
+    try t.expectEqual(@as(u21, '請'), v.cell().cp);
+    var buf: [8192]u8 = undefined;
+    var target = try core.Grid.init(t.allocator, 24, 9);
+    defer target.deinit();
+    v.draw(target.canvas());
+    try t.expect(std.mem.indexOf(u8, contents(&target, &buf), "Frozen  2/3  10 in 8") != null);
+    key(&v, .tab);
+    v.draw(target.canvas());
+    const text = contents(&target, &buf);
+    try t.expect(std.mem.indexOf(u8, text, "Selected   2/3") != null);
+    try t.expect(std.mem.indexOf(u8, text, "Clipped    10 in 8") != null);
+    try t.expect(std.mem.indexOf(u8, text, "Slot       10,1  8×1") != null);
+    try t.expect(std.mem.indexOf(u8, text, "label not visible") == null);
+}

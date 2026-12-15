@@ -73,6 +73,38 @@ test "a narrow pane still has a usable Save button" {
 
 For a live Zig app, capture after the draw and pass all events exclusively to `frozen.event`. A `.quit` result closes the viewer. Redraw the app to restore its input regions before processing another command. A capture with a null sink still exposes glyphs, colors and attributes. A pending image placement needs a cell fallback. Use `deinit` to free the frame and records.
 
+### Measure the selected caption
+
+In the current checkout, a selected tab or list row has its own width. In the frozen view, `Frozen  2/3  10 in 8` means the second of three items needs ten cells and has eight. Press **Tab** to see the absolute slot rectangle. The viewer opens on the selected label when the control has focus.
+
+Append this test to the Zig file above. At 16 columns, a caption can still show a prefix. At 24 columns, the same name fits in full.
+
+```zig
+test "a tab reveals its full name as the pane grows" {
+    const V = ui.view.UI(enum { page });
+    var model = struct { page: ui.widgets.Selection = .{ .index = 1 } }{};
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 1);
+    defer grid.deinit();
+    var recorder = ui.inspection.Recorder(1){};
+    const sink = recorder.sink();
+    var view = V{ .inspector = sink };
+    const tabs = V.tabs(.page, &.{ "請求書作成", "請求書履歴", "設定" });
+
+    const narrow = grid.canvas().view(.{ .w = 16, .h = 1 });
+    try view.tryDraw(&model, narrow, tabs, null);
+    const before = sink.records()[0];
+    try std.testing.expect(before.selection.?.index == 1);
+    try std.testing.expect(before.text_cells == 10 and before.textWidth() == 8);
+    try std.testing.expect(before.reason == .text and before.input_issue == null);
+
+    try view.tryDraw(&model, grid.canvas(), tabs, null);
+    const after = sink.records()[0];
+    try std.testing.expect(after.textWidth() == 12 and after.reason == null);
+}
+```
+
+`selection.index` starts at zero. `selection.slot` excludes a list scrollbar. `textWidth()` also excludes the marker and its spacing. A clipped but legible name can still accept Enter. When no identifying character fits, `input_issue` is `.unreadable`. Use short, distinct names for actions that could be mistaken for each other.
+
 ## Record a JavaScript or TypeScript view
 
 The JS recorder returns immutable metadata from one draw. You can use it on a full screen or a region. It uses absolute cell coordinates and keeps IDs, geometry and sampled styles. Give controls stable IDs that contain no user data.

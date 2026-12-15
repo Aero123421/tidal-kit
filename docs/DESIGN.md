@@ -95,6 +95,12 @@ zig test --dep tidal -Mroot=design_test.zig -Mtidal=src/root.zig
 | Fields and text areas | `.field` patches the cells after the editor draws them |
 | Shortcut bars | Use bar options for separate key and label styles. The final `.footer` patch applies to the whole bar |
 
+### Keep a value visible while saving
+
+Disable a control while a save is in progress. A selected tab or list label keeps its underline even in monochrome. The focus cue moves to the next enabled control. Pass both `.selected` and `.disabled` when drawing this state yourself. You can remove the underline with `.styles.tab.remove.underline` if you supply another selection cue.
+
+For **請求書作成**, **請求書履歴** and **設定**, a 24-column `V.tabs` strip shows two 12-cell targets. Move right to reveal the third. At 33 columns each name fits with at least one spare cell, so all three appear. The same rectangles drive clicks. The [layout recorder](LAYOUT-INSPECTION.md#measure-the-selected-caption) reports which tab is selected and how much of its name fits.
+
 ## Fit the available columns
 
 Density controls horizontal spacing. Regular uses one cell of inset and two cells between panes. Compact uses zero and one, spacious uses two and three. Override either with `.inset_cells` or `.gap_cells`. For typed layouts, set padding and gaps explicitly with `.padding(system.inset(c.w), 0)` and `.gap = system.gap(c.w)`. Pass the local width so spacing can shrink inside a narrow pane.

@@ -69,6 +69,16 @@ pub const PickerInfo = struct {
     }
 };
 
+/// The selected item of a drawn list or tab strip. The index is zero-based.
+/// The slot is the absolute row (excluding any scrollbar) or tab rectangle.
+/// Label width excludes a row marker and its padding. No label is retained.
+pub const SelectionInfo = struct {
+    index: usize,
+    count: usize,
+    slot: core.Rect,
+    label_width: usize,
+};
+
 pub const Record = struct {
     kind: Kind,
     /// Static enum tag, independent of sparse numeric values.
@@ -99,6 +109,7 @@ pub const Record = struct {
     reason: ?ClipReason = null,
     input_issue: ?InputIssue = null,
     picker: ?PickerInfo = null,
+    selection: ?SelectionInfo = null,
     focused: bool = false,
     captured: bool = false,
     pressed: bool = false,
@@ -115,6 +126,11 @@ pub const Record = struct {
     /// or border, a label its first cell, most controls their content origin.
     sample_x: usize = 0,
     sample_y: usize = 0,
+
+    /// Available cells for the selected caption, or the inner control width.
+    pub fn textWidth(self: *const Record) usize {
+        return if (self.selection) |s| s.label_width else self.content.w;
+    }
 
     /// Read only the state produced by this draw. A checked set can be
     /// submitted when none of its items match the current filter.
@@ -373,6 +389,10 @@ pub const Sink = struct {
                 r.disabled = region.disabled;
                 r.caption_visible = ctrl.caption_visible;
                 if (ctrl.kind == .multi_picker) r.kind = .multi_picker;
+                if (r.selection) |item| {
+                    if (r.kind == .list and r.part != null)
+                        r.part = if (r.focused and item.label_width == item.slot.w) .marker else .body;
+                }
                 if (!r.hidden) r.clip = region.clip;
                 if (!r.offscreen and r.reason == null) {
                     if (region.clipped) r.reason = .empty else if (region.hidden or !r.caption_visible) r.reason = .covered;

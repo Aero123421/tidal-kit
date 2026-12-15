@@ -73,6 +73,38 @@ test "a narrow pane still has a usable Save button" {
 
 対話アプリでは描画後に画面を固定し、検査中のイベントはすべて `frozen.event` だけに渡します。`.quit` が返ったら検査を閉じ、次の操作を受ける前にアプリを再描画して入力領域を復元します。記録先が null でも文字、色、属性は調べられます。未描画の画像配置がある場合はセル表示へ切り替えます。最後に `deinit` で画面と記録を解放してください。
 
+### 選択中のタブや行の文字幅を調べる
+
+現行のチェックアウトでは、選択中のタブやリストの行に何列使えるかを確認できます。固定画面の `Frozen  2/3  10 in 8` は「3 件中 2 件目の名前に 10 列必要で、使えるのは 8 列」という意味です。**Tab** を押すと、その項目の絶対座標と大きさを確認できます。フォーカスがある場合は選択中の名前から検査が始まります。
+
+上の Zig ファイルに次のテストを追加します。16 列の画面では先頭部分だけ、24 列の画面では同じ名前が最後まで表示されます。
+
+```zig
+test "a tab reveals its full name as the pane grows" {
+    const V = ui.view.UI(enum { page });
+    var model = struct { page: ui.widgets.Selection = .{ .index = 1 } }{};
+    var grid = try ui.Grid.init(std.testing.allocator, 24, 1);
+    defer grid.deinit();
+    var recorder = ui.inspection.Recorder(1){};
+    const sink = recorder.sink();
+    var view = V{ .inspector = sink };
+    const tabs = V.tabs(.page, &.{ "請求書作成", "請求書履歴", "設定" });
+
+    const narrow = grid.canvas().view(.{ .w = 16, .h = 1 });
+    try view.tryDraw(&model, narrow, tabs, null);
+    const before = sink.records()[0];
+    try std.testing.expect(before.selection.?.index == 1);
+    try std.testing.expect(before.text_cells == 10 and before.textWidth() == 8);
+    try std.testing.expect(before.reason == .text and before.input_issue == null);
+
+    try view.tryDraw(&model, grid.canvas(), tabs, null);
+    const after = sink.records()[0];
+    try std.testing.expect(after.textWidth() == 12 and after.reason == null);
+}
+```
+
+`selection.index` は 0 始まりです。`selection.slot` はスクロールバーを除いた範囲です。`textWidth()` では、さらに選択マークと余白を除きます。末尾が省略されても先頭の文字が読めれば Enter で確定できます。項目を識別できる文字が一つも収まらない場合は `input_issue` が `.unreadable` になります。取り違えるおそれのある操作には、短く区別しやすい名前を付けてください。
+
 ## JavaScript / TypeScript のビューを記録する
 
 JS では 1 回の描画結果を読み取り専用のデータとして取得できます。画面全体にも、一部の領域にも使えます。座標は画面の左上が原点です。ID、配置、描画したスタイルのサンプルが残るので、ID には利用者の情報を含まない固定値を使ってください。

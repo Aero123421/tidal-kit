@@ -97,7 +97,14 @@ pub fn select(self: *Self, index: usize) void {
     if (index >= self.metadata.records().len) return;
     const r = self.metadata.records()[index];
     const area = self.bounds.intersect(r.content);
-    if (!r.offscreen and area.w > 0 and area.h > 0) self.selectAt(area.x, area.y);
+    if (!r.offscreen and area.w > 0 and area.h > 0) {
+        const x = r.outer.x +| r.sample_x;
+        const y = r.outer.y +| r.sample_y;
+        if (r.selection != null and contains(area, x, y))
+            self.selectAt(x, y)
+        else
+            self.selectAt(area.x, area.y);
+    }
     self.selected = index;
     self.detail_top = 0;
 }

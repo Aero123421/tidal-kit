@@ -1199,6 +1199,28 @@ pub fn UI(comptime Id: type) type {
             }
         }
 
+        // Use the same fitted selection as the painter. Measure the complete
+        // caption only for a retained record. Never store borrowed text.
+        noinline fn inspectChoice(r: *inspection.Record, c: Canvas, labels: []const Text, sel: widgets.Selection, visible: usize) void {
+            if (labels.len == 0 or r.offscreen or r.hidden) return;
+            const index = sel.index - sel.first;
+            const is_tab = r.kind == .tabs;
+            const sizes = widgets.listLayout(c.w, labels.len > c.h);
+            const slot = if (is_tab) tabArea(c, index, visible) else c.view(.{ .y = index, .w = sizes.row, .h = 1 });
+            const width = if (is_tab) slot.w else sizes.label;
+            const caption = labels[sel.index];
+            const needed = unicode.width(caption);
+            const readable = widgets.actionCaption(caption, width);
+            const offset = if (is_tab) widgets.fitLabel(readable orelse caption, width, .center).x else sizes.row - sizes.label;
+            r.selection = .{ .index = sel.index, .count = labels.len, .slot = areaOf(slot), .label_width = width };
+            r.text_cells = needed;
+            r.sample_x = slot.ox - r.outer.x + offset;
+            r.sample_y = slot.oy - r.outer.y;
+            if (r.reason == null) {
+                if (readable == null) r.reason = .caption else if (needed > width) r.reason = .text;
+            }
+        }
+
         fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Appearance, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
@@ -1445,6 +1467,10 @@ pub fn UI(comptime Id: type) type {
                     // navigation + Enter without retaining borrowed captions.
                     const page = control.visible;
                     sel.fit(control.count, page);
+                    if (pass.inspector) |sink| {
+                        if (sink.stats.omitted == 0)
+                            inspectChoice(&sink.storage[sink.stats.seen - 1], c, labels, sel, page);
+                    }
                     control.readable_first = sel.first -| page;
                     control.readable_end = @min(control.count, sel.first +| page +| page);
                     for (control.readable_first..control.readable_end) |i| {
