@@ -242,6 +242,9 @@ jobs:
       - name: Check the standalone Zig 0.17.1 adapter
         if: matrix.target == 'linux-x64'
         run: |
+          export ZIG17_WINDOWS_SDK="$RUNNER_TEMP/zig17-win"
+          python -m ziglang build native-static -Doptimize=ReleaseSafe -Dtarget=x86_64-windows --prefix "$ZIG17_WINDOWS_SDK"
+          python tools/normalize_archive.py "$ZIG17_WINDOWS_SDK/lib/tidal_static.lib"
           python -m pip install --only-binary=:all: --target "$RUNNER_TEMP/zig17" ziglang==0.17.1
           export ZIG17="$RUNNER_TEMP/zig17/ziglang/zig"
           export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig17-cache"

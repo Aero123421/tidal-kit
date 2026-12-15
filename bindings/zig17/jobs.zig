@@ -98,14 +98,23 @@ const Jobs = struct {
 
 pub fn main(init: std.process.Init) !void {
     var model = Jobs{};
-    var args = init.minimal.args.iterate();
+    var args = try init.minimal.args.iterateAllocator(init.gpa);
+    defer args.deinit();
     _ = args.skip();
     if (args.next()) |arg| {
-        if (!std.mem.eql(u8, arg, "--workspace") or args.next() != null) return error.Usage;
+        if (!std.mem.eql(u8, arg, "--workspace")) return error.Usage;
         if (!has_workspace) {
             std.process.fatal("Jobs --workspace needs a newer Tidal SDK. Pass -Dsdk with matching headers and library.", .{});
         }
         model.workspace = true;
+        if (args.next()) |option| {
+            if (!std.mem.eql(u8, option, "--snapshot") or args.next() != null) return error.Usage;
+            const canvas = try t.Canvas.init(80, 6);
+            defer canvas.deinit();
+            try model.draw(canvas);
+            var buf: [4096]u8 = undefined;
+            return std.Io.File.stdout().writeStreamingAll(init.io, try canvas.snapshot(&buf));
+        }
     }
     try t.App.run(.{ .standalone = true, .controlling_tty = true, .mouse = true }, &model);
     if (model.choice) |index| {

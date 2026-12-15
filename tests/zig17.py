@@ -1,6 +1,7 @@
 """Offline Zig 0.17.1 checks on Linux x64. Set ZIG17 to the compiler.
-Cross-link available ARM64 SDKs. Set QEMU_AARCH64 to run the Linux ARM64
-examples too (QEMU_LD_PREFIX can select the guest sysroot).
+Cross-link available ARM64 and Windows x64 SDKs. Set WINE64 to run
+the Windows snapshots under Wine. ZIG17_WINDOWS_SDK overrides dist/windows-x64.
+Set QEMU_AARCH64 to run the Linux ARM64 examples too (QEMU_LD_PREFIX can select the guest sysroot).
 """
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ os.execv(sys.argv[2], sys.argv[2:])
 
 
 class Zig17(TerminalTest):
-    def test_detached_sdk(self):
+    def adapter(self):
         zig = shutil.which(os.environ.get("ZIG17", "zig"))
         self.assertIsNotNone(zig, "Set ZIG17 to Zig 0.17.1")
         zig = Path(zig).resolve()
@@ -48,6 +49,57 @@ class Zig17(TerminalTest):
                      "jobs.zig", "tidal.zig", "README.md", "LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / "bindings/zig17" / name, binding / name)
 
+        return zig, env, packages, binding, build
+
+    def test_windows_sdk(self):
+        source = Path(os.environ.get("ZIG17_WINDOWS_SDK", ROOT / "dist/windows-x64"))
+        if "ZIG17_WINDOWS_SDK" not in os.environ and not (source / "lib/tidal_static.lib").is_file():
+            self.skipTest("Windows x64 static SDK absent")
+        _, env, _, binding, build = self.adapter()
+        for name in ("include/tidal.h", "lib/tidal_static.lib"):
+            path = self.cwd / "dist/windows-x64" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name, path)
+        build(binding, "-Dtarget=x86_64-windows", "-Doptimize=ReleaseSmall")
+        binaries = binding / "zig-out/bin"
+        for name in ("counter", "projects", "compose", "jobs"):
+            data = (binaries / (name + ".exe")).read_bytes()
+            self.assertEqual(data[:2], b"MZ")
+            pe = int.from_bytes(data[60:64], "little")
+            self.assertEqual(data[pe:pe + 6], b"PE\0\0\x64\x86")
+            self.assertNotIn(b"tidal.dll", data.lower())
+
+        if env.get("WINE64"):
+            wine = shutil.which(env["WINE64"])
+            self.assertIsNotNone(wine, "WINE64 must name an executable")
+
+            def rejected(message, *args):
+                result = subprocess.run([wine, *args], cwd=binaries, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(message, result.stderr)
+
+            def snapshot(name, *args):
+                output = subprocess.check_output([wine, name + ".exe", *args, "--snapshot"], cwd=binaries,
+                                                 env=env, stdin=subprocess.DEVNULL, timeout=60)
+                self.assertNotIn(b"\x1b", output)
+                return output.decode("utf-8")
+
+            self.assertEqual(snapshot("counter"), "Count 0      \n+ add  q quit")
+            self.assertIn("日本語ガイド", snapshot("projects"))
+            self.assertIn("日本語のガイド", snapshot("compose"))
+            rejected(b"Windows requires full-screen mode", "projects.exe", "--inline")
+            if b"tidal_workspace_split(" in (source / "include/tidal.h").read_bytes():
+                jobs = snapshot("jobs", "--workspace")
+                self.assertIn("Preview", jobs)
+                self.assertIn("東京テ\u3099モ-1.txt", jobs)
+            else:
+                rejected(b"needs a newer Tidal SDK", "jobs.exe", "--workspace", "--snapshot")
+
+    def test_detached_sdk(self):
+        zig, env, packages, binding, build = self.adapter()
+
         def stage(platform):
             sdk = self.cwd / "dist" / platform
             for name in ("include/tidal.h", "lib/libtidal_static.a"):
@@ -63,10 +115,10 @@ class Zig17(TerminalTest):
         self.assertEqual(preview, b"Count 0      \n+ add  q quit")
         snapshot = self.exercise_apps(binding / "zig-out/bin", env)
         unsupported = subprocess.run(
-            [zig, "build", "--system", packages, "-Dtarget=x86_64-windows"],
+            [zig, "build", "--system", packages, "-Dtarget=aarch64-windows"],
             cwd=binding, env=env, capture_output=True, timeout=60)
         self.assertNotEqual(unsupported.returncode, 0)
-        self.assertIn(b"unsupported Tidal SDK target x86_64-windows", unsupported.stderr)
+        self.assertIn(b"unsupported Tidal SDK target aarch64-windows", unsupported.stderr)
 
         # Compile the guide as a separate local dependency with no dist/ fallback.
         app = self.cwd / "consumer"

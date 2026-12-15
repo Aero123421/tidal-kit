@@ -7,8 +7,9 @@ fn sdkDirectory(target: std.Target) []const u8 {
         if (arch == .x86_64) return "../../dist/linux-x64";
         if (arch == .aarch64) return "../../dist/linux-arm64";
     }
+    if (os == .windows and arch == .x86_64) return "../../dist/windows-x64";
     if (os == .macos and arch == .aarch64) return "../../dist/macos-arm64";
-    std.process.fatal("unsupported Tidal SDK target {t}-{t}-{t}. Use x86_64-linux-gnu, aarch64-linux-gnu or aarch64-macos.", .{ arch, os, target.abi });
+    std.process.fatal("unsupported Tidal SDK target {t}-{t}-{t}. Use x86_64-linux-gnu, aarch64-linux-gnu, x86_64-windows or aarch64-macos.", .{ arch, os, target.abi });
 }
 
 pub fn build(b: *std.Build) void {
@@ -19,6 +20,7 @@ pub fn build(b: *std.Build) void {
 
     const header = b.addTranslateC(.{
         .root_source_file = sdk.path(b, "include/tidal.h"),
+        .link_libc = target.result.os.tag != .windows,
         .target = target,
         .optimize = optimize,
     });
@@ -27,8 +29,20 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    tidal.addImport("c", header.createModule());
-    tidal.addObjectFile(sdk.path(b, "lib/libtidal_static.a"));
+    const c = header.createModule();
+    tidal.addImport("c", c);
+    if (target.result.os.tag == .windows) {
+        c.link_libc = null; // Windows apps can opt into the C runtime.
+        // The SDK .lib also bundles Zig 0.14's compiler_rt for C clients.
+        // Link just the terminal object to use Zig 0.17's runtime once.
+        const extract = b.addSystemCommand(&.{ b.graph.zig_exe, "ar", "x", "--output" });
+        const objects = extract.addOutputDirectoryArg2("objects", .{});
+        extract.addFileArg(sdk.path(b, "lib/tidal_static.lib"));
+        extract.addArg("tidal_static.lib.obj");
+        tidal.addObjectFile(objects.path(b, "tidal_static.lib.obj"));
+    } else {
+        tidal.addObjectFile(sdk.path(b, "lib/libtidal_static.a"));
+    }
 
     const test_step = b.step("test", "Run headless tests");
     for ([_]struct { name: []const u8, file: []const u8, step: []const u8, help: []const u8 }{

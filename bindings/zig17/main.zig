@@ -36,7 +36,8 @@ pub fn main(init: std.process.Init) !void {
     const usage = "usage: counter [--snapshot]\n" ++
         "Press + to count. Press q to quit.\n" ++
         "--snapshot  Print a plain preview without opening a terminal.\n";
-    var args = init.minimal.args.iterate();
+    var args = try init.minimal.args.iterateAllocator(init.gpa);
+    defer args.deinit();
     _ = args.skip();
     var counter: Counter = .{};
     const arg = args.next() orelse return t.App.run(.{ .standalone = true }, &counter);

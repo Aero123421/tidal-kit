@@ -1,9 +1,10 @@
 # Tidal Kit for Zig 0.17.1
 
 Use the packaged SDK for your target to build an app with Zig 0.17.1 alone.
-The build translates `include/tidal.h` in Zig's cache and links
-`lib/libtidal_static.a`. The executable needs the system C runtime.
-It needs no Tidal shared library or Zig compiler at runtime.
+The build translates `include/tidal.h` in Zig's cache and links the terminal
+code from `lib/libtidal_static.a` or `lib/tidal_static.lib` on Windows.
+Linux and macOS use the system C runtime. No target needs a Tidal shared
+library or Zig compiler at runtime.
 
 This adapter covers native ABI 1. It provides a Zig event loop, canvas,
 searchable picker, multiline editor, virtual list, headless app tests and
@@ -58,6 +59,7 @@ archive must be from the same release and match the target.
 | --- | --- | --- |
 | `x86_64-linux-gnu` | `dist/linux-x64` | Native Linux tests and terminal sessions |
 | `aarch64-linux-gnu` | `dist/linux-arm64` | Linked on Linux x86-64, executed under QEMU |
+| `x86_64-windows` | `dist/windows-x64` | Cross-linked on Linux x86-64, headless snapshots under Wine |
 | `aarch64-macos` | `dist/macos-arm64` | Cross-linked ARM64 Mach-O executables only |
 
 From `bindings/zig17`, build all four examples into separate directories.
@@ -65,6 +67,7 @@ From `bindings/zig17`, build all four examples into separate directories.
 ```sh
 zig build -Dtarget=aarch64-linux-gnu -Doptimize=ReleaseSmall --prefix zig-out/linux-arm64
 zig build -Dtarget=aarch64-macos -Doptimize=ReleaseSmall --prefix zig-out/macos-arm64
+zig build -Dtarget=x86_64-windows -Doptimize=ReleaseSmall --prefix zig-out/windows-x64
 ```
 
 Use `zig build test` and `zig build run` on a compatible host. The
@@ -73,6 +76,30 @@ each ARM64 SDK when its static archive is present. To exercise the Linux
 ARM64 binaries as well, set `QEMU_AARCH64` to the path to `qemu-aarch64`
 and `QEMU_LD_PREFIX` to a sysroot containing `lib/ld-linux-aarch64.so.1`.
 The macOS check inspects executable headers without running the binaries.
+
+### Windows x64 preview
+
+Use this checkout's adapter with a matching Windows header and static
+library. The v2.0.0 SDK files also work with this adapter. For a source
+build, run `zig build native-static -Dtarget=x86_64-windows -Doptimize=ReleaseSafe`
+at the repository root with Zig 0.14.1. Then switch to Zig 0.17.1 and run
+`zig build -Dtarget=x86_64-windows -Doptimize=ReleaseSmall -Dsdk=../../zig-out` in `bindings/zig17`.
+The adapter uses `zig ar` to extract `tidal_static.lib.obj` from
+`tidal_static.lib` into its cache. It depends on this archive member name
+and skips the older compiler runtime bundled for C clients. The four
+ReleaseSmall examples import only Kernel32 and Ntdll.
+
+On Windows, try `.\zig-out\bin\projects.exe --snapshot` in PowerShell.
+For interactive use, choose an attached Windows console with VT output.
+Windows uses full-screen mode only. The standalone option installs no
+POSIX signal handlers. The Linux cross-build and Wine checks cover
+redirected UTF-8 snapshots. Native Windows console input, display and
+restoration have not been tested with this adapter.
+
+On Linux x86-64, set `ZIG17` to the Zig 0.17.1 executable and run
+`python3 tests/zig17.py Zig17.test_windows_sdk` from the repository root.
+Set `ZIG17_WINDOWS_SDK` to a build prefix to override `dist/windows-x64`.
+Set `WINE64` to a Wine launcher to run the snapshots too.
 
 ## Write progress to stderr
 
@@ -136,10 +163,11 @@ sessions require a foreground controlling terminal. Type or paste a filter,
 move with the arrow keys and press Enter. The app restores the terminal,
 then writes the original label and a newline to stdout. Esc or Ctrl+C
 cancels with empty stdout. The full-screen example enables the mouse.
-The inline example reserves up to eight rows below the prompt.
+On Linux and macOS the inline example reserves up to eight rows below the prompt.
 
-- Set `.controlling_tty = true` in `t.App.run` to use `/dev/tty` and leave
-  stdin and stdout free. Combine this with `.inline_rows = 1` through
+- Set `.controlling_tty = true` in `t.App.run` to use `/dev/tty` or the attached
+  Windows console and leave stdin and stdout free. On Linux and macOS,
+  combine this with `.inline_rows = 1` through
   `8192` for an inline session. Zero selects the alternate screen.
   Inline mode requires `.mouse = false`. Invalid combinations return
   `error.InvalidOptions` before opening the terminal.
@@ -279,10 +307,12 @@ Then switch to Zig 0.17.1 and run the following commands.
 ```sh
 cd bindings/zig17
 zig build test -Dsdk=../../zig-out
+zig build jobs -Dsdk=../../zig-out -- --workspace --snapshot
 zig build jobs -Dsdk=../../zig-out -- --workspace
 ```
 
-Select a file with the arrow keys. At 79 columns the list fills the
+The snapshot prints an 80×6 preview without opening a terminal. In the
+interactive app, select a file with the arrow keys. At 79 columns the list fills the
 screen. At 80 the list takes 32 columns, followed by a four-cell gap and
 a 44-column preview. Shrink to 13 columns to see the highlighted `京デ`
 stay visible while the filename is clipped.
@@ -324,8 +354,9 @@ changes, stream redirection and restoration require a real terminal or PTY.
 ## Add the module to an app
 
 For an empty project, run `zig init --minimal`. Copy this binding directory
-to `vendor/tidal` and the two files from the matching SDK directory to
-`vendor/sdk/include/tidal.h` and `vendor/sdk/lib/libtidal_static.a`.
+to `vendor/tidal`. Copy the matching header to `vendor/sdk/include/tidal.h`
+and the static archive to `vendor/sdk/lib/libtidal_static.a` (Windows x64
+uses `vendor/sdk/lib/tidal_static.lib`).
 Keep the release's LICENSE and NOTICE with redistributed copies.
 
 Add this field inside the top-level object in `build.zig.zon`. If a

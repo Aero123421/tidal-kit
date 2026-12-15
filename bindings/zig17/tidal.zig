@@ -186,7 +186,7 @@ pub const App = struct {
         /// Use the foreground terminal or attached Windows console.
         controlling_tty: bool = false,
         /// Reserve up to 8192 rows below the prompt. Requires mouse off.
-        /// Zero uses the alternate screen.
+        /// Zero uses the alternate screen. Windows requires zero.
         inline_rows: u32 = 0,
     };
     pub const Action = enum { keep, redraw, quit };
@@ -229,7 +229,9 @@ pub const App = struct {
     /// Manual loop. Pair each successful open with exactly one close.
     pub fn open(options: Options) !App {
         try checkAbi();
-        if (options.inline_rows > 8192 or (options.inline_rows != 0 and options.mouse)) return error.InvalidOptions;
+        if (options.inline_rows != 0 and
+            (options.inline_rows > 8192 or options.mouse or @import("builtin").os.tag == .windows))
+            return error.InvalidOptions;
         var flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
         if (options.standalone) flags |= c.TIDAL_STANDALONE;
         if (!options.quit_on_ctrl_c) flags |= c.TIDAL_HANDLE_CTRL_C;

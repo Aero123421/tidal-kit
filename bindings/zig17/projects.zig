@@ -49,12 +49,15 @@ const Projects = struct {
 };
 
 pub fn main(init: std.process.Init) !void {
-    var args = init.minimal.args.iterate();
+    var args = try init.minimal.args.iterateAllocator(init.gpa);
+    defer args.deinit();
     _ = args.skip();
     const arg = args.next();
     const flag = arg orelse "";
     const snapshot = std.mem.eql(u8, flag, "--snapshot");
     const in_place = std.mem.eql(u8, flag, "--inline");
+    if (in_place and @import("builtin").os.tag == .windows)
+        std.process.fatal("Windows requires full-screen mode. Run projects without --inline.", .{});
     if ((arg != null and !snapshot and !in_place) or args.next() != null) return error.Usage;
 
     var model = Projects{ .picker = try t.Picker.init(init.gpa, &labels) };
@@ -189,6 +192,8 @@ test "empty picker, invalid labels and session validation" {
     try std.testing.expectError(error.InvalidLabel, t.Picker.init(std.testing.allocator, &.{"\xff"}));
     try std.testing.expectError(error.InvalidOptions, t.App.open(.{ .inline_rows = 1, .mouse = true }));
     try std.testing.expectError(error.InvalidOptions, t.App.open(.{ .inline_rows = 8193 }));
+    if (@import("builtin").os.tag == .windows)
+        try std.testing.expectError(error.InvalidOptions, t.App.open(.{ .inline_rows = 1 }));
 }
 
 // A separate example using the translated C API directly. The app owns
