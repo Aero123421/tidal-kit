@@ -496,6 +496,12 @@ fn dispatch(self: *View, ev: Event) Action {
                     self.notice = "Resize to export";
                     return .redraw;
                 }
+                // An End/Enter burst may cross the edge of the painted table.
+                // Show the new record before sending it down the pipe.
+                if (self.grid.cursorBounds() == null) {
+                    self.notice = "Review, then Enter";
+                    return .redraw;
+                }
                 self.accepted = true;
                 return .quit;
             }

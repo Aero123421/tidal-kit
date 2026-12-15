@@ -134,6 +134,8 @@ cat routes.csv | zig-out/bin/sheet --tty - > chosen.csv
 
 Press **g**, type `A1:B2`, press Enter to select the range and press Enter again after the view updates to export it. The app restores the terminal before writing. With a terminal on stdout, Enter inspects the cell. With redirected stdout and `--tty`, Enter writes data rows in display order. **Space** always inspects without exporting. In this checkout, you can also press and release on **Enter Export**. Releasing outside the shortcut or dragging a selection over it leaves the app open. A cancelled selection produces no output. Use a foreground controlling terminal on Linux or macOS, or an attached console on Windows.
 
+If you jump beyond the last displayed row and press Enter in the same burst, Sheet shows the new selection first. Check the highlighted cell, then press Enter again to export.
+
 - `-` reads stdin. Select tab-separated data with `--tsv` or a `.tsv` extension. `--csv` overrides the extension.
 - `--print` requires redirected stdout. With no range it writes every data row. Original field bytes, quoting and embedded newlines survive. Record endings become LF. Missing fields are padded with empty cells. The file BOM and headings are omitted.
 - Raw exports may contain control bytes or spreadsheet formulas. Send them to a data consumer that treats the fields appropriately. Use `--snapshot` to inspect the text.

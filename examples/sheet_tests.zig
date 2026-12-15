@@ -503,3 +503,24 @@ test "inspection follows the original source record across a sort and long Unico
         try screen.expectContains("駅");
     }
 }
+
+test "a navigation burst cannot pipe a record that has never appeared in the grid" {
+    var table = try Table.init(t.allocator, "station\n" ++ ("local\n" ** 30) ++ "terminal\n", ',', true, null);
+    defer table.deinit();
+    var storage = View.Storage{};
+    var v = try View.init(t.allocator, &table, &storage, null, .{ .emit = true });
+    defer v.deinit();
+    var screen = try ui.testing.init(t.allocator, &v, 70, 9, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try t.expect(v.export_visible and v.grid.cursorBounds() != null);
+    _ = screen.press(.end);
+    try t.expect(v.grid.cursorBounds() == null);
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished() and !v.accepted);
+    _ = screen.step(0);
+    try screen.expectContains("terminal");
+    try t.expect(v.grid.cursorBounds() != null);
+    _ = screen.press(.enter);
+    try t.expect(screen.finished() and v.accepted);
+}
