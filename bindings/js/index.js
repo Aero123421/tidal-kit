@@ -3,7 +3,7 @@ import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, 
   prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
   workspaceOptions, workspaceHeading, workspaceRow, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
-import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts,
+import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, createDecoder,
   blurredFrames, retainCaretSpace, editorSystem, restyleField, lineEditors, canvasWheels,
   clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
@@ -133,6 +133,11 @@ export class Tidal {
   get supportsLayers() {
     const w = this.#wasm;
     return !!(w?.tidal_layer_capture && w.tidal_layer_draw && w.tidal_layer_destroy);
+  }
+
+  [createDecoder](factory, emit, limit) {
+    this.#open();
+    return factory(this.#wasm, emit, limit);
   }
 
   // Shared Node and TestScreen bridge. Keep the plain browser path free of

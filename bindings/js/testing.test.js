@@ -644,3 +644,148 @@ test("blur keeps scrolled editors in place and hides their carets even with a ke
     assert.equal(focus.id, "custom");
   }
 });
+
+test("VT reads share the live decoder, preserve split UTF-8 and expire Escape manually", async t => {
+  const events = [];
+  const s = await TestScreen.create({ draw() {}, onEvent(e) { events.push(e); }, maxPasteBytes: 4 });
+  t.after(() => s.close());
+  const frame = s.render();
+  assert.throws(() => s.timeout(), /busy/);
+  assert.throws(() => s.feed(Buffer.from("x")), /busy/);
+  await frame;
+  assert.throws(() => s.feed("x"), TypeError);
+  s.timeout();
+  s.feed(new Uint8Array());
+  s.feed(Uint8Array.of(27));
+  assert.equal(s.pending, false);
+  s.timeout();
+  s.timeout();
+  assert.equal(s.pending, true);
+  for (const byte of Buffer.from("東京\x1b[A\x1b[200~🦊x\x1b[201~!")) s.feed(Uint8Array.of(byte));
+  assert.deepEqual(events.map(e => e.text || e.code), ["escape", "東", "京", "up", "🦊", "!"]);
+  assert.equal(events[4].truncated, true);
+  s.paste("unbounded");
+  assert.equal(events.at(-1).truncated, false);
+  assert.equal((await s.render()).time, 0);
+  for (const maxPasteBytes of [-1, 1.5, 1048577])
+    await assert.rejects(TestScreen.create({ draw() {}, maxPasteBytes }), /maxPasteBytes/);
+});
+
+test("a stale VT paste and adjacent CRLF never submit a replacement field", async t => {
+  const focus = new Focus(), submitted = [], original = new LineEditor(), next = new LineEditor();
+  let line = original;
+  const s = await TestScreen.create({
+    draw(ui) {
+      ui.draw(view(line, { id: line === original ? "one" : "two",
+        onSubmit() { submitted.push(line.value); } }), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  });
+  t.after(() => s.close());
+  const send = data => s.feed(Buffer.from(data));
+  await s.render();
+  send("\x1b[20");
+  line = next;
+  s.resize(40, 5);
+  await s.render();
+  send("0~OLD\x1b[201~\r\n!");
+  assert.equal(next.value, "!");
+  send("\x1b[200~");
+  focus.invalidate();
+  await s.render();
+  send("OLD\x1b[201~\r\n");
+  assert.deepEqual(submitted, []);
+  send("\r"); // A later read may confirm.
+  send("\x1b[200~new");
+  s.resize(22, 3);
+  await s.render();
+  send("\x1b[201~\r");
+  assert.deepEqual(submitted, ["!", "!new"]);
+  assert.equal(original.value, "");
+});
+
+test("a split VT click belongs to the painted frame and a held press cancels on resize", async t => {
+  const focus = new Focus(), clicked = [], cancelled = [];
+  let id = "a";
+  const s = await TestScreen.create({
+    draw(ui) {
+      ui.draw(column({},
+        button("Run", { id, activateOn: "release", onActivate() { clicked.push(id); } }),
+        button("Other", { id: "other", onActivate() { clicked.push("other"); } }),
+      ), { focus });
+    },
+    onEvent(e) {
+      if (e.cancelled) cancelled.push([e.x, e.y]);
+      focus.dispatch(e);
+    },
+  });
+  t.after(() => s.close());
+  const down = "\x1b[<0;1;1M", up = "\x1b[<0;1;1m";
+  const send = data => s.feed(Buffer.from(data));
+  for (const change of ["startup", "resize", "replace", "focus"]) {
+    send(down.slice(0, -1));
+    if (change === "resize") s.resize(30, 4);
+    if (change === "replace") { focus.invalidate(); id = "b"; }
+    if (change === "focus") {
+      s.dispatch({ type: "focus", focused: false });
+      s.dispatch({ type: "focus", focused: true });
+    }
+    await s.render();
+    send("M" + up + "\r\n");
+    assert.deepEqual(clicked, [], change);
+    assert.equal(focus.pressedId, undefined);
+  }
+  send(down.slice(0, -1));
+  focus.focus("other");
+  send("M" + up + "\r");
+  assert.equal(focus.id, "other");
+  assert.deepEqual(clicked, []);
+  focus.focus("b");
+  send(down.slice(0, -1));
+  await s.render();
+  send("M" + up);
+  assert.deepEqual(clicked, ["b"]);
+  send(down + "\x1b[<32;2;1M");
+  s.resize(31, 4);
+  assert.deepEqual(cancelled, [[1, 0]]);
+  await s.render();
+  send(up);
+  send(down + up);
+  assert.deepEqual(clicked, ["b", "b"]);
+  send(down);
+  s.dispatch({ type: "mouse", kind: "release", button: "left", x: 0, y: 0, cancelled: true });
+  s.resize(32, 4);
+  assert.deepEqual(cancelled, [[1, 0], [0, 0]]); // No duplicate after a direct release.
+});
+
+test("focusedInput guards incomplete raw paste across direct focus changes and inline ignores mice", async t => {
+  const seen = [];
+  const s = await TestScreen.create({ inlineRows: 1, focusedInput: true, draw() {},
+    onEvent(e) { seen.push(e.focused ?? (e.text || e.code)); } });
+  t.after(() => s.close());
+  await s.render();
+  s.feed(Buffer.from("\x1b[<0;1;1M\x1b[<0;1;1m\x1b[200~hidden"));
+  s.dispatch({ type: "focus", focused: false });
+  s.dispatch({ type: "focus", focused: true });
+  s.feed(Buffer.from("\x1b[201~\r!\x1b[Ox\x1b[Iy"));
+  assert.deepEqual(seen, [false, true, "!", false, true, "y"]);
+});
+
+test("VT decoding stops at Ctrl+C or stop(), rejects reentry and closes once", async () => {
+  for (const quitOnCtrlC of [true, false]) {
+    const seen = [];
+    const s = await TestScreen.create({ draw() {}, quitOnCtrlC, onEvent(e, controls) {
+      assert.throws(() => s.feed(Buffer.from("x")), /busy/);
+      assert.throws(() => s.timeout(), /busy/);
+      seen.push(e.text);
+      if (e.ctrl) controls.stop();
+    } });
+    s.feed(Buffer.from("a\x03tail"));
+    assert.deepEqual(seen, quitOnCtrlC ? ["a"] : ["a", "c"]);
+    assert.ok(s.stopped);
+    assert.throws(() => s.timeout(), /stopped/);
+    await s.close();
+    await s.close();
+    assert.throws(() => s.feed(new Uint8Array()), /stopped/);
+  }
+});

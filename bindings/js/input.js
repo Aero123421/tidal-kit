@@ -24,6 +24,7 @@ let sequence = 0;
 export function inputSequence() { return ++sequence; }
 // Private ownership tags for terminal paste and presses, browser composition and beforeinput.
 export const inputStarts = new WeakMap();
+export const createDecoder = Symbol("createDecoder");
 // Internal route for a browser clipboard event. A control ID alone does
 // not distinguish different documents or modal scopes.
 export const clipboardEditor = Symbol("clipboardEditor");

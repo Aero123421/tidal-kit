@@ -148,13 +148,25 @@ node query.mjs
 node query.mjs --stderr > result.txt
 ```
 
-Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses decoded events and a manual clock. Await each render before the next operation. It does not emulate terminal input parsing or an IME.
+Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses a manual clock. Await each render before the next operation.
 
 Check `line.canSubmit` before accepting Enter. A rejected edit or truncated paste keeps it false across cursor movement and selection changes. A successful edit, undo, redo or assignment to `value` enables submission again.
 
 ### Test input and resizing without a terminal
 
 In the [prompt test](#add-a-prompt-to-a-typescript-cli), insert `screen.resize(12, 2)` just after `screen.press("backspace")`. Recompile `query.mts` and run `node query.mjs --check` again. The next `await screen.render()` should still show `検索` with the caret at `x: 4`. To test a list that changes layout with the terminal width, see `run.mjs` in the [generated picker](#build-a-typescript-color-picker).
+
+With the current checkout, use `press`, `paste` or `dispatch` for decoded events. To test the same VT decoder as `runApp`, call `screen.feed(bytes)` once per terminal read. Each call accepts a `Uint8Array` or Node `Buffer` and delivers complete events synchronously.
+
+```js
+await screen.render(); // Establish focus and mouse targets.
+screen.feed(Buffer.from("\x1b["));
+screen.feed(Buffer.from("D")); // Left arrow across two reads
+screen.feed(Uint8Array.of(27));
+screen.timeout(); // Resolve a lone Escape without advancing frame time.
+```
+
+No timer runs. Render again after resizing before clicking. Inline prompts ignore mouse input. Bracketed paste uses `maxPasteBytes` (default 65,536, range 0–1,048,576). Direct `paste(text, truncated)` supplies its own truncation flag.
 
 ## Show progress without reading stdin
 
@@ -626,7 +638,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - At startup and after a size change, `runApp` delivers keys, paste and focus events in order after writing the new grid. Ctrl+C still stops immediately by default. The session rejects if more than 4,096 events or 1,048,576 UTF-16 code units of paste accumulate while waiting.
 - Pass the original event to `focus.dispatch(event)`. A redraw can replace the focused control while earlier keys from the same read are still running. `Focus` rejects a buffered paste or left press for that replacement, even if it looks identical. An ordinary Tab followed by a paste still works. Raw `onEvent` callbacks can see the paste before dispatch. If `Focus` or an editor rejects it because the owner or selection changed, `runApp` ignores only the plain Enter keys (including CR/LF) immediately after the terminator in that read. Any other event or a later read ends this guard.
 - Even at the same size, a new control can replace one still on screen. While a grid update is waiting on the terminal writer, `runApp` ignores new left clicks, their drags and releases, and any Enter after a discarded press until the write completes. A late release from a discarded click also suppresses Enter in the same input chunk. Existing drags, typing and Escape still work. Image transfers alone do not block clicks. The writer cannot confirm when a terminal displays the update.
-- A resize cancels a held left button at its last valid cell. Raw handlers receive `kind: "release", cancelled: true`. Check `event.cancelled` before committing on release. `Focus` routes cancellation to the captured control’s cancellation hooks, bypassing normal release handlers. `Split` and `DataGrid` roll back previews. Until the new grid is written, `runApp` ignores mouse reports and any Enter following a discarded left press. A fresh press starts a new drag. To simulate this cancellation with normalized events in `TestScreen`, dispatch the cancelled release yourself before calling `resize`.
+- A resize cancels a held left button at its last valid cell. Raw handlers receive `kind: "release", cancelled: true`. Check `event.cancelled` before committing on release. `Focus` routes cancellation to the captured control’s cancellation hooks, bypassing normal release handlers. `Split` and `DataGrid` roll back previews. Until the new grid is written, `runApp` ignores mouse reports and any Enter following a discarded left press. A fresh press starts a new drag. In `TestScreen`, `resize` cancels a press received through `feed`. For a press sent with `dispatch`, dispatch the cancelled release yourself before calling `resize`.
 - Add `hover: true` alongside `mouse: true` to request unpressed motion on supporting terminals. Look for `event.type === "mouse" && event.kind === "move" && event.button === "none"`. Drags identify the held button. For busy views, try `maxRedrawFps: 30` to limit repaint work while `runApp` continues delivering input.
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.

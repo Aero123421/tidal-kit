@@ -3,7 +3,7 @@ import { Focus, view, type Arrangement, type Region, type Tidal, type TrackSpec,
 import { LineEditor, type LineEditorView } from "tidal-kit/line-editor";
 import type { DiffView, DiffInfo, DiffRow, DiffDrawOptions } from "tidal-kit";
 import type { Bounds, LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
-import type { TestScreen } from "tidal-kit/testing";
+import type { TestScreen, TestOptions } from "tidal-kit/testing";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
@@ -23,6 +23,11 @@ choices.reviewing = true;
 const svgOptions: SnapshotSvgOptions = { vectorDots: true };
 const svg: string = ui.supportsSnapshotSvg ? ui.snapshotSvg(svgOptions) : ui.snapshot();
 const screenSvg: string = screen.snapshotSvg();
+const rawInput: TestOptions = { draw() {}, maxPasteBytes: 64 };
+screen.feed(Uint8Array.of(27));
+screen.timeout();
+// @ts-expect-error Terminal reads must be bytes.
+screen.feed("x");
 // @ts-expect-error Vector dots are a boolean option.
 ui.snapshotSvg({ vectorDots: 1 });
 // @ts-expect-error TestScreen uses the same SVG options as Tidal.

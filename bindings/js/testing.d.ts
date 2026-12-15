@@ -1,7 +1,7 @@
 import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, SnapshotSvgOptions, TextCursor } from "./index.js";
 
 export interface TestOptions extends Pick<AppOptions,
-  "draw" | "onEvent" | "onDispose" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "focusedInput" | "inlineRows"> {
+  "draw" | "onEvent" | "onDispose" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "focusedInput" | "inlineRows" | "maxPasteBytes"> {
   /** Defaults to false independently of the environment. */
   reducedMotion?: boolean;
   width?: number;
@@ -20,7 +20,7 @@ export interface TestFrame {
   /** Highest accepted requestFrame rate in this draw, or 0 for none. */
   requestedFps: number;
 }
-/** Node. No scheduler or terminal. Input events are already decoded. */
+/** Node. No scheduler or terminal. Accepts decoded events or VT bytes. */
 export declare class TestScreen {
   private constructor();
   static create(options: TestOptions): Promise<TestScreen>;
@@ -36,6 +36,10 @@ export declare class TestScreen {
   readonly textCursor: TextCursor | null;
   resize(width: number, height: number): void;
   dispatch(event: InputEvent): void;
+  /** Decode one terminal read synchronously. Partial reports continue in the next call. */
+  feed(bytes: Uint8Array): void;
+  /** Expire a pending input sequence, e.g. a lone Escape. Does not advance frame time. */
+  timeout(): void;
   /** One Unicode scalar or a named key such as "page_down". */
   press(key: Exclude<KeyCode, "char"> | (string & {}), modifiers?: Partial<Modifiers>): void;
   paste(text: string, truncated?: boolean): void;
