@@ -494,6 +494,11 @@ class Command(unittest.TestCase):
             for template in ("agent", "session", "pixels", "embed"):
                 result = doctor.check("js", template)
                 self.assertEqual(result["status"], "ready", result)
+            (package / "tidal.wasm").write_bytes(core.replace(b"tidal_hints", b"Xidal_hints"))
+            result = doctor.check("js", "pixels")
+            self.assertEqual(result["status"], "blocked", result)
+            self.assertIn("tidal_hints", result["details"][-1])
+            self.assertEqual(result["commands"], [])
             (package / "tidal.wasm").write_bytes(core)
             manifest["files"].remove("starter.js")
             path.write_text(json.dumps(manifest), encoding="utf-8")

@@ -162,7 +162,7 @@ async function init(args) {
   const target = resolve(args[0]);
   const dashboard = !pixels && !agent && !session && !embed && !typescript;
   const files = new Map();
-  const starterExports = typescript ? paletteExports : dashboard ? dashboardExports : [];
+  const starterExports = typescript ? paletteExports : dashboard ? dashboardExports : pixels ? ["hints"] : [];
   const required = dashboard || typescript ? ["testing.js"] : ["pixel.wasm", "pixels.js"];
   if (typescript) required.push("line-editor.js", "index.d.ts", "line-editor.d.ts", "batch.d.ts");
   if (agent || session || embed) required.push("attachments.js");

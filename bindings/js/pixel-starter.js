@@ -20,6 +20,20 @@ export function paint(s, seconds, theme = 0) {
   s.text(71, 164, "Halo", { size: 56, bold: true, tracking: -1 });
 }
 
+export function drawControls(ui, theme, paused) {
+  const y = ui.height - 1, wide = ui.width >= 42;
+  const bg = 0x071226, label = { fg: 0xd0d9ea, bg };
+  if (wide) ui.text(1, y, "Halo", label);
+
+  // Reserve the same width for both states so the other keys stay put.
+  const items = [
+    { key: "Space", label: paused ? "play " : "pause", priority: 1 },
+    { key: "Q", label: "quit", compact: "", priority: 2 },
+  ];
+  if (ui.width >= 22) items.unshift({ key: "1–3", label: "color " + (theme + 1), compact: "" });
+  ui.hints(items, { x: wide ? 9 : 0, y, key: { fg: tones[theme], bg }, label });
+}
+
 export async function start() {
   const s = await PixelSurface.create(640, 360);
   let theme = 0, time = 0, paused;
@@ -29,8 +43,7 @@ export async function start() {
     paint(s, time, theme);
     ui.clear(0x071226);
     if (ui.height > 2) s.drawTo(ui, { height: ui.height - 2, monochrome: !!process.env.NO_COLOR });
-    ui.text(1, ui.height - 1, "Halo    1–3 color    Space " + (paused ? "play" : "pause") + "    Q quit",
-      { fg: tones[theme], bg: 0x071226 });
+    drawControls(ui, theme, paused);
   }
   try {
     if (process.argv.includes("--frame")) {
@@ -47,7 +60,7 @@ export async function start() {
         console.log(JSON.stringify({ bytes, width: s.width, height: s.height }));
       } finally { ui.destroy(); }
     } else await runApp({
-      images: "auto", interruptPaste: true,
+      images: "auto", interruptPaste: true, focusedInput: true,
       fps: 18, focus: true, draw, animating: () => !paused,
       onEvent(event, { stop }) {
         if (event.type !== "key" || event.ctrl || event.alt) return;

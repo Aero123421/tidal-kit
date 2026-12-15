@@ -200,6 +200,11 @@ test("init checks installed and local Wasm before writing, without importing loc
   }
   for (const name of ["agent", "session", "pixels", "embed"])
     run("init", join(scratch, name), "--" + name, "--local", sdk);
+  const missingHints = Buffer.from(original);
+  missingHints.write("X", missingHints.indexOf("tidal_hints"));
+  writeFileSync(path, missingHints);
+  assert.throws(() => run("init", project, "--pixels", "--local", sdk), /tidal_hints/);
+  assert.equal(existsSync(project), false);
 });
 
 test("init checks an npm archive before creating a project, even with spaces in the path", t => {

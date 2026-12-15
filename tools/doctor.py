@@ -425,7 +425,7 @@ def node_project(language, template, details, commands):
         if path.suffix == ".wasm" and path.read_bytes()[:8] != b"\0asm\1\0\0\0":
             raise ValueError(f"Invalid WebAssembly file {path}. Restore the matching package.")
     details.append("Node.js " + minimum("Node.js", query("node", "--version").lstrip("v"), "20.0"))
-    exports = {"dashboard": DASHBOARD_EXPORTS, "palette": PALETTE_EXPORTS}.get(template, ())
+    exports = {"dashboard": DASHBOARD_EXPORTS, "palette": PALETTE_EXPORTS, "pixels": ("hints",)}.get(template, ())
     invalid = query("node", "--input-type=commonjs", "-e", WASM_CHECK, *exports)
     if invalid != "ok":
         raise ValueError(f"Invalid WebAssembly module or incompatible exports in {invalid}. Reinstall the matching tidal-kit package.")

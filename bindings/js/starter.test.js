@@ -1,8 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Attr } from "./index.js";
+import { Attr, Tidal } from "./index.js";
 import { TestScreen } from "./testing.js";
 import { createViewer } from "./starter.js";
+import { drawControls } from "./pixel-starter.js";
+
+test("pixel controls keep complete keys in place when playback changes", async t => {
+  const ui = await Tidal.create(1, 1);
+  t.after(() => ui.destroy());
+  const row = (width, paused, theme) => {
+    ui.resize(width, width % 3 + 1);
+    ui.clear(0x071226);
+    drawControls(ui, theme, paused);
+    const lines = ui.snapshot().split("\n");
+    assert.ok(lines.slice(0, -1).every(line => !line.trim()));
+    return lines.at(-1).trimEnd();
+  };
+  for (let width = 1; width <= 96; width++) {
+    const playing = row(width, false, 0);
+    const paused = row(width, true, 2);
+    assert.equal(playing.replace("pause", "play ").replace("color 1", "color 3"), paused);
+    assert.match(playing, /Q( quit)?$/);
+    assert.equal(playing.includes("Space pause"), width >= 13);
+    assert.equal(playing.includes("1–3"), width >= 22);
+    assert.equal(playing.includes("color 1"), width >= 30);
+    assert.equal(playing.includes("Halo"), width >= 42);
+  }
+  assert.equal(row(42, false, 1), " Halo    1–3 color 2  Space pause  Q quit");
+  assert.equal(row(24, true, 1), "1–3  Space play   Q quit");
+  assert.equal(row(18, false, 2), "Space pause Q quit");
+  assert.equal(row(13, false, 2), "Space pause Q");
+  assert.equal(row(6, true, 2), "Q quit");
+  assert.equal(row(1, true, 2), "Q");
+});
 
 async function viewer(t, { size = 4096, name, preset, mode = "rgb" } = {}) {
   const reads = [];
