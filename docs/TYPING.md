@@ -4,10 +4,11 @@ How long does it take a running application to read a keystroke and write the co
 
 ## Run it
 
-Use Linux x86-64 and Python 3.11 or later. Start in an extracted SDK. When working from a checkout, first create the Linux distribution using `sh tools/build_dist.sh`. Close other CPU-intensive workloads before recording timings.
+Use Linux x86-64 and Python 3.11 or later. Close other CPU-intensive workloads before recording timings. In an extracted SDK, run `python3 bench/typing.py`. To test a source change, build just Compose and point the driver at that binary.
 
 ```sh
-python3 bench/typing.py
+zig build apps -Dapp=compose -Doptimize=ReleaseSafe
+python3 -I bench/typing.py --zig zig-out/bin/compose
 ```
 
 To include Rust and Go with static linkage, use the same SDK archive for both. Use a freshly extracted copy without `zig-out` so cgo links the shipped archive. Empty build caches keep Cargo and Go from reusing an earlier library.

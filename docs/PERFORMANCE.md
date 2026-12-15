@@ -1,5 +1,23 @@
 # Tidal Kit の性能
 
+[English](PERFORMANCE.en.md) · [入力の遅延](TYPING.md) · [画像転送](SESSION-PERFORMANCE.md)
+
+## 開発中の二つの版を比較する
+
+Linux x86-64、Zig 0.14.1、Python 3.11 以降で実行します。まず比較する版を隣の `previous` ディレクトリで、現在の版を作業ディレクトリで、それぞれ `zig build apps -Doptimize=ReleaseSafe` によりビルドします。次のコマンドはすべて現在の版のルートから実行します。
+
+```sh
+python3 -I bench/launch.py --prefix zig-out --baseline ../previous/zig-out --rounds 60 > launch.json
+python3 -I bench/typing.py --zig zig-out/bin/compose > typing.json
+zig build bench-data -Doptimize=ReleaseSafe
+```
+
+- **起動**　`apps` が現在の版、`baseline` が比較する版です。実行順は毎回入れ替わります。`p50ms` は起動から擬似端末で最初の画面を最後の 1 バイトまで受け取る時間の中央値、`p95ms` は 95 パーセンタイル、`p50rssKiB` はその時点の常駐メモリの中央値です。`sameFirstFrame` が `false` の作例では表示内容も確認してください。描く情報が増えた場合も時間は変わります。
+- **入力**　短い文書、960 行の文書、1 行に 60 KiB を収めた文書の末尾に漢字を 1 文字ずつ追加し、入力してから出力に現れるまでの時間を測ります。実際の画面に映るまでの遅延は含みません。
+- **再描画**　`bench-data` の `log` では索引の構築時間と横移動の時間を分けて比較します。`hints` は画面幅を 24 列から 120 列まで変え、表示中の操作のクリック範囲と、非表示の操作に反応が残っていないことを検査します。その後、4 項目のガイドを 24〜120 列の各幅で描く作業を 17 回繰り返し、各回の平均描画時間の中央値を示します。
+
+繰り返し操作でメモリが増える場合は、`zig build native -Doptimize=ReleaseSafe` の後、`python3 -I bench/interactive.py --prefix zig-out --seconds 60 --rate 25` で貼り付け、保存、取り消し、一覧の選択、リサイズを行います。完了した操作数、常駐メモリ、開いたファイル記述子数を時系列で見ます。RSS と記述子数は、Python ランタイムとワーカーを含むアプリ側のプロセスで計測します。
+
 ## 2.0.0 の開発時の実測
 
 Linux x86-64、Zig 0.14.1 ReleaseSafe で計測しました。CPU 内の描画、擬似端末への出力、画像を読み込むアプリの処理時間は異なる尺度です。エミュレーターが表示し終えるまでの時間は含みません。 短時間の測定中も連続運転の試験を並行していました。

@@ -22,6 +22,8 @@ We plan to ship compatible fixes in patch releases and compatible additions in m
 
 ## Launch time and memory
 
+These figures describe the published SDK. To compare builds from source, use the [paired launch test](PERFORMANCE.en.md#compare-two-revisions).
+
 How quickly can you open a list of 100,000 jobs? [Jobs](JOBS.md) generates labels for just the visible rows. [Inspect](INSPECT.md) does more work before drawing. It computes a terrain map, draws two revisions and indexes their differences. Both examples run locally without downloading data.
 
 | Linux x86-64 program | Executable bytes | Median ms | p95 ms | Median RSS (KiB) |

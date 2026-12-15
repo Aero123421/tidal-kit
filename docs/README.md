@@ -76,7 +76,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 - **Access and input.** [Keyboard navigation and color](ACCESSIBILITY.md), [search across scripts](TEXT-SEARCH.md), [text width and editing boundaries](TEXT-WIDTH.md), [Japanese IME](IME.md).
 - **Terminal behavior.** [xterm](XTERM.md), [tmux](TMUX.md), [SSH](SSH.md) and [libvterm](VTERM.md) cover different parts of a terminal session. [ARM64](ARM64.md) documents emulated runs.
 - **Visual checks.** [Reproduce terminal screenshots](TERMINAL-CAPTURES.md) and [compare the same layout at multiple sizes](TEST-SCREEN.md).
-- **Performance.** [Measure launch time and memory](VALIDATION.md#launch-time-and-memory), [time a keystroke](TYPING.md), [type during image updates](SESSION-PERFORMANCE.md) and [compare JS buffer operations](COMPARISON.md). Each measures a different workload. See [raw reports](../reports) and [design tradeoffs](ECOSYSTEM.md) when evaluating a fit.
+- **Performance.** [Compare launch time and memory](PERFORMANCE.en.md#compare-two-revisions), [time a keystroke](TYPING.md), [type during image updates](SESSION-PERFORMANCE.md) and [compare JS buffer operations](COMPARISON.md). Each measures a different workload. See [raw reports](../reports) and [design tradeoffs](ECOSYSTEM.md) when evaluating a fit.
 - **Releases.** [Compatibility and validation](VALIDATION.md), [security policy](../SECURITY.md), [licensing](../NOTICE), [workflow](../.github/workflows/ci.yml).
 
 ## 日本語のガイド

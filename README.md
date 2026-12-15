@@ -272,7 +272,7 @@ For a browser preview, download a raw HTML file and open it locally. [Horizon](T
 ## Before you ship
 
 - Design for [keyboard and color accessibility](docs/ACCESSIBILITY.md), [IME input](docs/IME.md), [text width](docs/TEXT-WIDTH.md) and [small windows](docs/ARRANGE.md).
-- Check [measurements](docs/PERFORMANCE.md), [typing latency](docs/TYPING.md), [design choices](docs/ECOSYSTEM.md) and the [migration guide](docs/PORTING.md).
+- Check [performance measurements](docs/PERFORMANCE.en.md), [typing latency](docs/TYPING.md), [design choices](docs/ECOSYSTEM.md) and the [migration guide](docs/PORTING.md).
 - Run `zig build test test-apps` before [contributing](CONTRIBUTING.md). See the [AI coding guide](docs/AI.md), [agent skill](skills/tidal-kit/SKILL.md), [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
 
 [MIT license](LICENSE) · [Third-party notices](NOTICE)
