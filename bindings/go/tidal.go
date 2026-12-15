@@ -276,7 +276,7 @@ type TextFit struct {
 // Each malformed byte stands alone. Set reserveEllipsis to leave one cell
 // for a marker only on overflow. Draw it separately if Clipped and limit > 0.
 func FitText(text string, limit int, reserveEllipsis bool) (TextFit, error) {
-	if !valid(limit) || len(text) > MaxText {
+	if uint64(limit) > math.MaxUint32 || len(text) > MaxText {
 		return TextFit{}, ErrRange
 	}
 	var fit C.tidal_text_fit

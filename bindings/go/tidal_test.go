@@ -489,6 +489,15 @@ func TestFitText(t *testing.T) {
 	if _, err := FitText("", -1, false); err != ErrRange {
 		t.Fatal(err)
 	}
+	if math.MaxInt > math.MaxInt32 {
+		limit := uint64(math.MaxUint32)
+		if got, err := FitText("海", int(limit), true); err != nil || got != (TextFit{"海", 2, false}) {
+			t.Fatal(got, err)
+		}
+		if _, err := FitText("海", int(limit+1), false); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
 	text := strings.Repeat("x", MaxText)
 	if got, err := FitText(text, 2, true); err != nil || got != (TextFit{"x", 1, true}) {
 		t.Fatal(got, err)
