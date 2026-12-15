@@ -476,6 +476,7 @@ extern "C" {
     pub fn tidal_grid_set_width(grid: Context, column: u32, width: u32) -> u32;
     pub fn tidal_grid_width(grid: *const c_void, column: u32) -> u32;
     pub fn tidal_grid_get_state(grid: *const c_void, out: *mut GridState) -> u32;
+    pub fn tidal_grid_cursor_bounds(grid: *const c_void, out: *mut Rect) -> u32;
     pub fn tidal_grid_event(grid: Context, words: *const [u32; 6], out: *mut GridEffect) -> u32;
     pub fn tidal_grid_begin(
         grid: Context,

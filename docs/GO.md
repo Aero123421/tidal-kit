@@ -175,6 +175,20 @@ func main() {
 - [コマンドパレットと差分表示](../bindings/go/README.md#choose-a-command-and-review-a-patch) では `CommandChosen` のときだけコマンドを実行します。`CommandDisabled` でも元の添字が返ります。`DiffView.SetSplit(true)` で左右分割を指定しても、表示幅が 72 列未満になると 1 列に戻ります。描画後の `Info()` で現在の表示方式を確認できます。
 - [画面部品のガイド](GO-COMPONENTS.md) では複数行の編集、仮想リスト、TSV の入力形式も扱います。
 
+### 表で表示中のセルだけを確定する
+
+このチェックアウトの [ジョブ選択の例](../bindings/go/README.md#select-cells-in-a-data-grid) で、`GridActivate` の `q.chosen = q.rows[result.Row][0]` の直前に次のコードを追加します。カーソルが表示範囲を外れているときは、最初の Enter で再描画を求めます。表示された行を確認してから、もう一度 Enter で確定します。
+
+```go
+_, visible, err := q.grid.CursorBounds()
+if err != nil { q.err = err; return tidal.Quit }
+if !visible { return tidal.Redraw }
+```
+
+ポップアップを置くときは、第 1 戻り値をアンカーに使えます。固定列も含めて、現在のセルが占める範囲を画面上の絶対座標で返します。画面サイズが変わったら再描画してください。`CursorBounds` は最後に確定した配置を参照します。端末への出力完了は確認できません。
+
+初回のレイアウト前は `visible` が偽でも Enter が使えます。描画済みの行を `SetRows` で差し替えた後は、キーで別のセルに移動するか再描画すると確定できます。`Draw` や `WithLayout` で配置処理が始まると、カーソルのセルが表示範囲に入った状態で処理が正常に完了するまで Enter による確定はできません。描画を中断した場合も、表を非表示にした場合も同様です。
+
 ## 描画だけを組み込む
 
 ```go

@@ -67,7 +67,9 @@ published_rows: usize = 0,
 serial: u32 = 0,
 pending: bool = false,
 painted: bool = false,
-stale_press: bool = false,
+// Navigation stays live between paints. A replaced data set needs a
+// new keyboard choice or a repaint. A failed paint always needs a repaint.
+enter: enum { live, replaced, wait_for_paint } = .live,
 drag: ?Drag = null,
 
 /// Copy widths in display cells, excluding the separator. The frozen
@@ -85,6 +87,15 @@ pub fn init(rows: usize, widths: []const u32, frozen: usize) error{InvalidDimens
 
 pub fn selected(self: *const Grid) ?Cell {
     return if (self.rows == 0) null else self.cursor;
+}
+
+/// Absolute cells occupied by the live cursor in the last committed frame.
+/// Use this before anchoring a popup or acting on a record that must be
+/// visible. A changed data set, an unfinished frame or an off-screen
+/// cursor returns null. No state changes and no layout is recomputed.
+pub fn cursorBounds(self: *const Grid) ?Rect {
+    if (!self.painted or self.enter != .live or self.rows == 0) return null;
+    return self.window.frame(self.serial).cell(self.cursor.row, self.cursor.column);
 }
 
 pub fn selection(self: *const Grid) Selection {
@@ -108,6 +119,7 @@ pub fn dragging(self: *const Grid) bool {
 pub fn setRows(self: *Grid, rows: usize) bool {
     if (rows > max_rows) return false;
     self.invalidate();
+    if (self.serial != 0 and self.enter == .live) self.enter = .replaced;
     self.rows = rows;
     self.cursor.row = @min(self.cursor.row, rows -| 1);
     self.anchor = self.cursor;
@@ -181,6 +193,7 @@ pub fn begin(self: *Grid, area: Rect) Frame {
     if (self.serial == 0) self.serial = 1;
     self.pending = true;
     self.painted = false;
+    self.enter = .wait_for_paint;
     self.window.compute(bounds, self.rows, self.widths[0..self.columns], self.frozen, self.cursor.row, self.cursor.column, &self.scroll);
     return self.window.frame(self.serial);
 }
@@ -191,12 +204,12 @@ pub fn pendingFrame(self: *const Grid, ticket: u32) ?Frame {
 }
 
 pub fn commit(self: *Grid, ticket: u32) bool {
-    if (self.pendingFrame(ticket) == null) return false;
+    const frame = self.pendingFrame(ticket) orelse return false;
     self.published = self.window.bounds;
     self.published_rows = self.rows;
     self.pending = false;
     self.painted = true;
-    self.stale_press = false;
+    self.enter = if (frame.cell(self.cursor.row, self.cursor.column) != null) .live else .wait_for_paint;
     return true;
 }
 
@@ -266,13 +279,14 @@ fn key(self: *Grid, k: input.Key) Result {
                     return self.move(next, false);
                 },
                 .enter => {
-                    if (k.mods.shift or self.rows == 0 or self.stale_press) return .ignored;
+                    if (k.mods.shift or self.rows == 0 or self.enter != .live) return .ignored;
                     return .{ .activate = next };
                 },
                 else => return .ignored,
             }
         },
     }
+    if (self.enter == .replaced and !std.meta.eql(next, self.cursor)) self.enter = .live;
     return self.move(next, k.mods.shift and self.rows != 0);
 }
 
@@ -360,13 +374,13 @@ fn pointer(self: *Grid, m: input.Mouse) Result {
     const stale_end = !self.painted and (m.kind == .release or (m.kind == .press and m.button == .left));
     if (self.drag != null and (lost_release or stale_end)) {
         _ = self.cancelDrag();
-        if (!self.painted) self.stale_press = true;
+        if (!self.painted) self.enter = .wait_for_paint;
         return .changed;
     }
     if (!self.painted) {
         if (m.kind == .press and m.button == .left and
             (inside(self.published, m.x, m.y) or inside(self.window.bounds, m.x, m.y)))
-            self.stale_press = true;
+            self.enter = .wait_for_paint;
         return .ignored;
     }
     const frame = self.window.frame(self.serial);
@@ -378,7 +392,7 @@ fn pointer(self: *Grid, m: input.Mouse) Result {
     // window. Never silently publish a resize preview on the next press.
     if (m.button == .left and self.drag != null and self.drag.?.kind == .resize) {
         _ = self.cancelDrag();
-        self.stale_press = true;
+        self.enter = .wait_for_paint;
         return .changed;
     }
     if (m.mods.alt or m.mods.ctrl or !inside(frame.bounds, m.x, m.y)) return .ignored;

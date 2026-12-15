@@ -434,7 +434,7 @@ await runApp({
       table.setRows(records.length);
       table.setSort(column, order);
       table.select(records.indexOf(selected), column);
-    } else if (action.type === "activate") {
+    } else if (action.type === "activate" && table.cursorBounds()) {
       picked = records[action.row];
       stop();
     } else if (action.type === "ignored" && event.type === "key" && event.code === "escape") {
@@ -452,7 +452,10 @@ if (picked.length) console.log(picked.join("\t"));
 - `table.state` gives the active `row` and `column`. Its selection covers `[rowStart, rowEnd)` × `[columnStart, columnEnd)`. Coordinates and indices start at zero. A grid with zero records still supports sorting by header.
 - `draw` requests plain strings only for visible cells and sends a single batch of up to 16 MiB of UTF-8, including headers. Use 1–256 widths of 1–8192 cells each, excluding separators. The host can supply up to 4,294,967,295 rows. A narrow screen can temporarily unpin columns to keep the active cell visible.
 - `table.draw(ui.region(bounds), options)` clips to a pane. The returned frame uses **absolute** coordinates. Its `spans` give the visible columns, and rows run from `first` up to but excluding `end`. For custom painting use `table.withLayout(pane, frame => { … })`. Finish synchronously. Throwing abandons the pointer targets. Custom drawing already performed remains on the screen.
-- Route events to the active grid, including pointer release and blur during a drag. `handle` returns an object. Test `action.type` for `"ignored"` before handling shortcuts. For a keyboard-only burst, movement and Enter work immediately. A press on outdated rows blocks Enter until repaint.
+- Route events to the active grid, including pointer release and blur during a drag. `handle` returns an object. Test `action.type` for `"ignored"` before handling shortcuts.
+- Keyboard navigation and Enter work before the first draw. After replacing painted rows with `setRows`, move to a different cell with the keyboard or redraw before confirming. Once a new layout starts, Enter waits for a successful draw that includes the cursor. This also applies after resizing or pressing on stale rows.
+
+The example checks `table.cursorBounds()` before opening a record so a quick End then Enter cannot open an off-screen row. It returns the current cell’s absolute `{ x, y, width, height }` in the last committed layout, or `null` if unavailable, including during painting. This checks layout only. Terminal output may still be pending.
 
 ## Start from a working application
 

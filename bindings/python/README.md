@@ -1216,10 +1216,24 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
 
 The snapshot shows plain text. The active cell uses reverse video on a focused grid. Inspect `cell_at()` to test that emphasis.
 
+To open a popup only for a visible cell, add this after the Enter event inside the `with` block above, before printing. With a matching checkout, `grid.cursor_bounds` returns the current cell’s absolute, clipped `GridRect` in the last committed layout. It checks geometry only, even before terminal output. Older libraries raise `NotImplementedError` on this property.
+
+```python
+    from tidal import place_popup
+
+    anchor = grid.cursor_bounds
+    if effect.kind == "activate" and anchor is not None:
+        popup = place_popup(ui.bounds, anchor, 16, 1)
+        if popup is not None:
+            ui.text(popup.area.x, popup.area.y, "Job details", max_width=popup.area.width)
+```
+
+Keyboard navigation and Enter work in one batch, even before the first draw. The bounds are `None` until the cell is visible, including when navigation moves it off screen. After replacing displayed rows with `set_rows`, Enter requires a keyboard move to another cell or a redraw. Once a layout starts, Enter waits for a successful draw or normal exit from `grid.layout` with a visible cell. A failed or hidden frame, resize or closed surface clears the bounds and blocks activation until then.
+
 Use `grid.draw(ui, headers, cell, x, y, width, height)` inside a pane. The rectangle defaults to the whole surface. Provide one header and, optionally, one alignment (`"left"`, `"center"`, `"right"`) per column. The callback gets the current zero-based row and column, once per visible body cell in row order. Use plain `str` or UTF-8 `bytes`. Visible labels including headers share a 16 MiB limit. The grid paints the batch in one native call and retains its largest buffers for reuse until `close()`.
 
 - **Selection.** `grid.state.row` and `column` identify the active cell when `rows` is nonzero. `selection` is a pair of half-open ranges, both empty for an empty grid. Pass keys only to the focused grid and draw inactive grids with `focused=False`. Arrows move, Shift extends, Ctrl+Home and Ctrl+End jump to opposite corners. Esc cancels a drag or collapses the range. Use the original absolute mouse events, including releases outside the pane.
-- **Responses.** Inspect `grid.handle(event).kind`. Forward `"ignored"` to other shortcuts. `"handled"` consumes a key at a limit. Redraw on `"changed"` or `"resized"`. The latter reports the new `column` and `width` after Alt+Left/Right or a header separator drag. Enter returns `"activate"` with the target cell.
+- **Responses.** Inspect `grid.handle(event).kind`. Forward `"ignored"` to other shortcuts. `"handled"` consumes a key at a limit. Redraw on `"changed"` or `"resized"`. The latter reports the new `column` and `width` after Alt+Left/Right or a header separator drag. When Enter activates a cell, `"activate"` includes its row and column.
 - **Streaming.** After appending new records, call `grid.append_rows(added_count)` and redraw. This keeps selections and live drags intact. Mouse hits use the last painted rows until the redraw. If any existing record changed position or identity, use `set_rows` instead.
 - **Capture.** Register a `Region` with `capture=True`. When `focus.route(event).target == region.id`, pass the original event to `grid.handle(event)` first, including the release that commits a new width. Then, and after each `focus.sync`, check `grid.state.dragging and focus.captured != region.id`. If true, call `grid.cancel_drag()` and redraw to undo the preview. Capture continues outside a region even when `focus.pressed` is `None`.
 - **Sorting.** Pressing **s** or clicking a heading returns `"sort"` with `column` and `order` (`"ascending"` or `"descending"`). Apply that order to your records, call `grid.set_rows(len(records))` even if the count stayed the same, then `grid.set_sort(effect.column, effect.order)` and redraw. To follow a record, select its new position by stable ID. `grid.set_sort()` clears the marker. Old mouse targets remain disabled until the next successful frame.

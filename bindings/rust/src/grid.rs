@@ -271,6 +271,8 @@ impl DataGrid {
 
     /// Call after filtering, sorting or replacing the source, even when the
     /// count stays the same. Redraw before accepting pointer hits again.
+    /// After replacing painted rows, Enter waits for a successful visible
+    /// draw or a keyboard move to a different cell.
     pub fn set_rows(&mut self, rows: usize) -> Result<()> {
         // SAFETY: a live exclusive handle and a checked scalar.
         check(unsafe { ffi::tidal_grid_set_rows(self.handle.as_ptr(), word(rows)?) })
@@ -358,8 +360,24 @@ impl DataGrid {
         })
     }
 
+    /// Absolute bounds of the current cell in the last committed grid layout.
+    /// Returns `None` before drawing, after an invalidation or failed draw,
+    /// and when the current cell is outside that layout. Redraw after resizing.
+    /// This checks geometry only. It cannot tell whether terminal output
+    /// finished or another control covers the cell.
+    pub fn cursor_bounds(&self) -> Option<Rect> {
+        let mut area = Rect::default();
+        // SAFETY: the live grid is read-only and the repr(C) output is disjoint.
+        let ok = unsafe { ffi::tidal_grid_cursor_bounds(self.handle.as_ptr(), &mut area) };
+        (ok == 1).then_some(area)
+    }
+
     /// Route focused keys and absolute pointer events. Forward releases,
     /// focus loss and paste start during a drag. Tab belongs to the host.
+    /// Keyboard activation works before the first draw. Once a draw starts,
+    /// Enter waits for a successful layout with a visible cursor. Navigation
+    /// can then move past that layout before the next draw. For actions that
+    /// require a visible cell, also check [Self::cursor_bounds].
     pub fn handle(&mut self, event: Event) -> Result<GridEffect> {
         let Some(words) = event.words() else {
             return Ok(GridEffect::Ignored);

@@ -867,10 +867,18 @@ uint32_t tidal_grid_set_sort(tidal_grid *grid, uint32_t column, uint32_t order);
 uint32_t tidal_grid_set_width(tidal_grid *grid, uint32_t column, uint32_t width);
 uint32_t tidal_grid_width(const tidal_grid *grid, uint32_t column);
 uint32_t tidal_grid_get_state(const tidal_grid *grid, tidal_grid_state *out);
+/* Absolute bounds of the current cell in the last committed layout, including
+ * frozen columns. Returns 1 with a nonempty rect. Returns 0 without writing
+ * when off-screen, unpainted, invalidated, pending, or given a NULL argument.
+ * Begin a new layout after a resize. This does not inspect terminal output. */
+uint32_t tidal_grid_cursor_bounds(const tidal_grid *grid, tidal_rect *out);
 /* The six input words are little endian. Returns a tidal_grid_result or
  * UINT32_MAX on invalid input. ACTIVATE gives row and column. SORT gives
  * column and desired order in value. RESIZED gives column and width in
- * value. CHANGED requests a repaint. HANDLED consumes an event at a limit. */
+ * value. CHANGED requests a repaint. HANDLED consumes an event at a limit.
+ * After a layout begins, Enter waits for a visible commit. Replacing painted
+ * rows requires a repaint or an explicit keyboard move. For an action that
+ * requires a visible cell, also check tidal_grid_cursor_bounds. */
 uint32_t tidal_grid_event(tidal_grid *grid, const uint32_t words[6], tidal_grid_effect *out);
 /* Begin computes absolute clipped rectangles, [first,end) body rows, count
  * visible spans and the effective number frozen. Zero-sized areas are

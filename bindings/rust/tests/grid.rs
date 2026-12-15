@@ -294,6 +294,130 @@ fn two_panes_use_absolute_hits_and_drag_cancel_restores_width() -> Result<()> {
 }
 
 #[test]
+fn cursor_bounds_follow_the_current_cell_in_the_committed_layout() -> Result<()> {
+    let mut grid = DataGrid::new(5, &[3, 8, 5], 1)?;
+    let mut ui = Tidal::new(16, 5)?;
+    let area = Rect::new(3, 2, 30, 6);
+    let enter = key(Key::Enter);
+    assert_eq!(grid.cursor_bounds(), None);
+    grid.handle(key(Key::Down))?;
+    assert_eq!(
+        grid.handle(enter)?,
+        GridEffect::Activate { row: 1, column: 0 }
+    );
+
+    grid.select(1, 2, false)?;
+    let frame = grid.draw(
+        &mut ui,
+        area,
+        &["ID", "Job", "State"],
+        Default::default(),
+        |_, _| Ok("x"),
+    )?;
+    assert_eq!(frame.frozen, 1);
+    assert_eq!(frame.cell(1, 1), None);
+    let active = frame.cell(1, 2).unwrap();
+    assert_eq!(active, Rect::new(7, 4, 5, 1));
+    assert_eq!(grid.cursor_bounds(), Some(active));
+    grid.handle(key(Key::Up))?;
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(7, 3, 5, 1)));
+    grid.handle(key(Key::Left))?;
+    assert_eq!(grid.cursor_bounds(), None);
+    grid.handle(key(Key::Left))?;
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(3, 3, 3, 1)));
+    grid.append_rows(1)?;
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(3, 3, 3, 1)));
+    grid.handle(key(Key::End))?;
+    assert_eq!(grid.cursor_bounds(), None);
+    assert_eq!(
+        grid.handle(enter)?,
+        GridEffect::Activate { row: 5, column: 0 }
+    );
+
+    grid.with_layout(&mut ui, area, |ui, frame| {
+        ui.fill(frame.cell(5, 0).unwrap(), 'x', Style::default());
+        Ok(())
+    })?;
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(3, 4, 3, 1)));
+    grid.set_width(0, 2)?;
+    assert_eq!(grid.cursor_bounds(), None);
+    Ok(())
+}
+
+#[test]
+fn failed_or_hidden_draw_requires_a_visible_repaint_even_after_navigation() -> Result<()> {
+    let mut ui = Tidal::new(12, 3)?;
+    let area = ui.area();
+    let mut grid = DataGrid::new(2, &[10], 0)?;
+    let headers = ["ID"];
+    let enter = key(Key::Enter);
+    let paint = |grid: &mut DataGrid, ui: &mut Tidal, area, jobs: [&str; 2]| {
+        grid.draw(ui, area, &headers, Default::default(), |row, _| {
+            Ok(jobs[row])
+        })
+        .map(|_| ())
+    };
+    paint(&mut grid, &mut ui, area, ["a/1", "b/2"])?;
+    let before = ui.snapshot()?;
+    grid.set_rows(2)?;
+    assert_eq!(grid.cursor_bounds(), None);
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    grid.select(1, 0, false)?; // Restoring a record ID isn't a keyboard choice.
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    grid.select(0, 0, false)?;
+    grid.handle(key(Key::Up))?; // Already at the edge.
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    grid.handle(key(Key::Down))?;
+    assert_eq!(
+        grid.handle(enter)?,
+        GridEffect::Activate { row: 1, column: 0 }
+    );
+    assert_eq!(grid.cursor_bounds(), None);
+
+    assert_eq!(
+        grid.draw(&mut ui, area, &headers, Default::default(), |row, _| {
+            if row == 0 {
+                Ok("c/3")
+            } else {
+                Err(Error::Render)
+            }
+        }),
+        Err(Error::Render)
+    );
+    assert_eq!(ui.snapshot()?, before);
+    assert_eq!(grid.cursor_bounds(), None);
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    grid.set_rows(2)?;
+    grid.handle(key(Key::Up))?;
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+
+    let jobs = ["c/3", "d/4"];
+    paint(&mut grid, &mut ui, area, jobs)?;
+    assert_eq!(
+        grid.handle(enter)?,
+        GridEffect::Activate { row: 0, column: 0 }
+    );
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(0, 1, 10, 1)));
+    paint(&mut grid, &mut ui, Rect::new(12, 0, 5, 3), jobs)?;
+    grid.handle(key(Key::Down))?;
+    assert_eq!(grid.cursor_bounds(), None);
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    ui.resize(4, 1)?;
+    paint(&mut grid, &mut ui, area, jobs)?;
+    // One column is reserved for the scrollbar.
+    assert_eq!(grid.cursor_bounds(), Some(Rect::new(0, 0, 3, 1)));
+    assert_eq!(
+        grid.handle(enter)?,
+        GridEffect::Activate { row: 1, column: 0 }
+    );
+    grid.set_rows(0)?;
+    paint(&mut grid, &mut ui, area, jobs)?;
+    assert_eq!(grid.cursor_bounds(), None);
+    assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
+    Ok(())
+}
+
+#[test]
 fn failed_paint_and_source_replacement_block_stale_activation() -> Result<()> {
     let mut ui = Tidal::new(16, 4)?;
     let mut grid = DataGrid::new(3, &[8], 0)?;
@@ -303,6 +427,8 @@ fn failed_paint_and_source_replacement_block_stale_activation() -> Result<()> {
     let click = mouse(MouseKind::Press, 1, 2);
     let enter = key(Key::Enter);
     let assert_stale = |grid: &mut DataGrid, ui: &mut Tidal| -> Result<()> {
+        assert_eq!(grid.cursor_bounds(), None);
+        assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
         grid.handle(click)?;
         assert_eq!(grid.handle(enter)?, GridEffect::Ignored);
         grid.draw(ui, area, &headers, options, |_, _| Ok("shown"))?;

@@ -851,6 +851,23 @@ For a growing feed, append the records in your model and call `grid.append_rows(
 
 Register the grid with `.capture()`. Forward each event to its routed target first so a normal release commits the change. Then check `if focus.captured() != Some(GRID) && grid.cancel_drag() { /* request redraw */ }`. Check again after `focus.sync` before painting. This rolls back a resize interrupted by Tab or a lost release. The pointer can leave the grid during a drag, so use `captured()` here even when `pressed()` is empty.
 
+### Review only a visible grid cell
+
+**Checkout only.** Pass the result of `grid.handle(event)?` to this helper. On `Some((row, anchor))`, look up the record ID in display order and use `anchor` to [place a popup](#anchor-a-popup-to-a-button).
+
+```rust
+use tidal_kit::{DataGrid, GridEffect, Rect};
+
+fn review_target(grid: &DataGrid, effect: GridEffect) -> Option<(usize, Rect)> {
+    let GridEffect::Activate { row, .. } = effect else { return None };
+    Some((row, grid.cursor_bounds()?))
+}
+```
+
+Keyboard navigation and Enter work before the first draw. After `set_rows` replaces painted rows, Enter waits for a keyboard move to another cell or a repaint. Once a draw starts, even a failed or hidden frame blocks activation until a successful draw includes the cursor.
+
+`cursor_bounds()` returns the current cell’s absolute rectangle in the last committed layout. It returns `None` if the layout is invalid or the cell is outside it. Redraw after resizing. The query cannot detect overlays or confirm delivery to the terminal.
+
 ## Build a theme from your colors
 
 Call `Theme::from_colors(0xffffff, 0x333333, 0xffc18f, true)?` once at startup. Keep the returned theme and use its adjusted colors for both widgets and custom rows. The background stays fixed. Foreground, accent and muted text meet 7:1 against both the background and selected rows in RGB and xterm indexed output. Set the last argument to `false` for 4.5:1.

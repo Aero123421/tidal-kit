@@ -408,7 +408,7 @@ await runApp({
       table.setRows(records.length);
       table.setSort(column, order);
       table.select(records.indexOf(selected), column);
-    } else if (action.type === "activate") {
+    } else if (action.type === "activate" && table.cursorBounds()) {
       picked = records[action.row];
       stop();
     } else if (action.type === "ignored" && event.type === "key" && event.code === "escape") {
@@ -426,7 +426,10 @@ if (picked.length) console.log(picked.join("\t"));
 - `table.state` で現在の `row` と `column` を取得できます。選択範囲は `[rowStart, rowEnd)` × `[columnStart, columnEnd)` です。座標と添字は 0 から始まります。データが 0 行でも見出しを操作できます。
 - `draw` は表示中のセルだけに文字列を要求し、見出しを含めて UTF-8 で最大 16 MiB を一括送信します。列数は 1～256、列幅は区切りを除く 1～8192 セル、行数は最大 4,294,967,295 です。狭い画面では現在のセルが見えるように列の固定を一時的に解除します。
 - `table.draw(ui.region(bounds), options)` で領域内に描画します。戻り値のフレームは画面の**絶対座標**を使います。`spans` は表示中の列、`first` 以上 `end` 未満が表示中の行です。独自の描画には `table.withLayout(pane, frame => { … })` を使い、同期的に描き終えます。例外が発生した場合、そのフレームのポインター操作は無効になります。独自の描画で書き込んだ内容は残ります。
-- 操作中の表にはドラッグ中のボタン解放やフォーカス喪失も渡してください。`handle` はオブジェクトを返します。`action.type` が `"ignored"` のときだけショートカットを処理します。キーボードだけで移動と確定を続けて行えます。更新前の行をクリックした場合は再描画まで Enter を無視します。
+- 操作中の表にはドラッグ中のボタン解放やフォーカス喪失も渡してください。`handle` はオブジェクトを返します。`action.type` が `"ignored"` のときだけショートカットを処理します。
+- 初回描画前からキーで移動し、Enter で確定できます。描画済みの行を `setRows` で入れ替えた後は、キーで別のセルに移動するか再描画してから確定します。新しいレイアウトの計算が始まると、現在のセルを含む描画が成功するまで Enter は無効です。画面サイズの変更後や更新前の行をクリックした後も同様です。
+
+上の例では End と Enter を続けて押しても画面外の行を開かないように、確定時に `table.cursorBounds()` を確認します。最後に確定したレイアウトに現在のセルがあれば、画面上の絶対座標とサイズ `{ x, y, width, height }` を返します。描画中や位置を取得できない場合は `null` です。端末への出力完了は保証しません。
 
 ## 画像にメモを付ける画面を組み込む
 

@@ -43,6 +43,10 @@ int main(void) {
         CHECK(tidal_grid_paint(grid, ui, f.ticket, text, offsets[count], offsets,
                                count, align, i != 1, &dusk));
         putchar(0);
+        tidal_rect cursor;
+        CHECK(tidal_grid_cursor_bounds(grid, &cursor));
+        printf("%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32, cursor.x, cursor.y, cursor.w, cursor.h);
+        putchar(0);
         uint32_t n = tidal_snapshot(ui, text, sizeof text);
         CHECK(n && n <= sizeof text && fwrite(text, 1, n, stdout) == n);
         putchar(0);
@@ -64,6 +68,32 @@ int main(void) {
     }
     CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
     CHECK(out.row == UINT32_MAX - 1 && out.column == 3);
+    /* Reject Enter after a failed replacement, even without a pointer event.
+     * Keep outputs intact when recovery needs a new frame. */
+    tidal_rect cell = {71, 29, 5, 7};
+    CHECK(tidal_grid_set_rows(grid, UINT32_MAX));
+    CHECK(!tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_IGNORED);
+    tidal_grid_frame f;
+    tidal_grid_span spans[4];
+    CHECK(tidal_grid_begin(grid, ui, &area, &f, spans, 4));
+    CHECK(!tidal_grid_paint(grid, ui, f.ticket, NULL, 0, NULL, 0, NULL, 1, NULL));
+    CHECK(!tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(!tidal_grid_cursor_bounds(NULL, &cell));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_IGNORED);
+    const tidal_rect hidden = {2, 1, 0, 1};
+    CHECK(tidal_grid_begin(grid, ui, &hidden, &f, spans, 4));
+    CHECK(tidal_grid_commit(grid, f.ticket));
+    CHECK(!tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_IGNORED);
+    CHECK(cell.x == 71 && cell.y == 29 && cell.w == 5 && cell.h == 7);
+    CHECK(tidal_grid_begin(grid, ui, &area, &f, spans, 4));
+    const uint32_t offsets[] = {0, 1};
+    CHECK(tidal_grid_paint(grid, ui, f.ticket, (const uint8_t *)"7", 1, offsets, 1, NULL, 1, NULL));
+    CHECK(!tidal_grid_cursor_bounds(grid, NULL));
+    CHECK(tidal_grid_cursor_bounds(grid, &cell));
+    CHECK(cell.x == 2 && cell.y == 1 && cell.w == 1 && cell.h == 1);
+    CHECK(tidal_grid_event(grid, enter, &out) == TIDAL_GRID_ACTIVATE);
     tidal_grid_destroy(grid);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;

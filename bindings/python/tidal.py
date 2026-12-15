@@ -1396,7 +1396,7 @@ class Layer(_Owned):
 class Tidal(_Owned, _Controls):
     """An owned drawing surface. Use as a context manager or call close()."""
 
-    __slots__ = ("_width", "_height", "_mode", "_revision", "_frames")
+    __slots__ = ("_width", "_height", "_mode", "_revision", "_size_token", "_frames")
 
     def __init__(self, width: int, height: int, *, library: _Library = None,
                  mode: _Mode = Mode.RGB) -> None:
@@ -1404,6 +1404,8 @@ class Tidal(_Owned, _Controls):
         self._lib = _library(library)
         self._width, self._height = width, height
         self._revision = 0
+        # Grid anchors survive the end of a draw callback, unlike borrowed canvases.
+        self._size_token = object()
         self._frames: Optional[Union[App, TestScreen]] = None
         handle = self._lib.tidal_create(width, height)
         if not handle:
@@ -1492,6 +1494,7 @@ class Tidal(_Owned, _Controls):
             raise MemoryError("Tidal resize failed")
         self._width, self._height = width, height
         self._revision += 1
+        self._size_token = object()
 
     def clear(self, bg: int = _BG) -> None:
         self._lib.tidal_clear(self._ctx, _rgb(bg))
@@ -4150,6 +4153,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("set_width", u, p, u, u)
         bind("width", u, p, u)
         bind("get_state", u, p, p)
+        bind("cursor_bounds", u, p, p, optional=True)
         bind("event", u, p, p, p)
         bind("begin", u, p, p, p, p, p, u)
         bind("commit", u, p, u)
@@ -6700,7 +6704,7 @@ class GridFrame:
 
 class DataGrid(_Owned):
     """Native virtual grid. Keep your records and sort order in Python."""
-    __slots__ = ("_api", "_columns", "_busy", "_data", "_offsets")
+    __slots__ = ("_api", "_columns", "_busy", "_data", "_offsets", "_surface")
 
     def __init__(self, rows: int, widths: Sequence[int], *, frozen: int = 0,
                  library: _Library = None) -> None:
@@ -6713,6 +6717,7 @@ class DataGrid(_Owned):
         if not all(sizes):
             raise ValueError("Column widths must be in 1..8192")
         self._busy = False
+        self._surface: Optional[tuple[weakref.ReferenceType[Tidal], object]] = None
         self._data = bytearray()
         self._offsets = (C.c_uint32 * 1)()
         self._lib = _library(library)
@@ -6743,6 +6748,25 @@ class DataGrid(_Owned):
         return GridState(words[0], words[1], words[2], words[3], words[4],
                          words[5], words[6], words[7], words[8],
                          words[9] if order else None, order, bool(words[11]))
+
+    def _stale_surface(self) -> bool:
+        if self._surface is None:  # Preserve keyboard-only batches before the first paint.
+            return False
+        ref, token = self._surface
+        ui = ref()
+        return ui is None or not ui._cleanup.alive or ui._size_token is not token
+
+    @property
+    def cursor_bounds(self) -> Optional[GridRect]:
+        """Absolute cells of the current cursor in the last committed layout.
+
+        None while drawing, after invalidation or resize, or outside the visible
+        cells. This checks geometry only. Older libraries raise NotImplementedError.
+        """
+        rect = (C.c_uint32 * 4)()
+        if not self._api.cursor_bounds(self._ctx, rect) or self._stale_surface():
+            return None
+        return GridRect(*rect)
 
     def width(self, column: int) -> int:
         """Configured width, excluding the separator and before clipping."""
@@ -6790,6 +6814,10 @@ class DataGrid(_Owned):
     def handle(self, event: Event) -> GridEffect:
         """Route focused keys and absolute mouse events, including drag releases."""
         data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
+        targets_cell = isinstance(event, MouseEvent) or (isinstance(event, KeyEvent) and event.code == "enter")
+        if targets_cell and self._stale_surface():
+            # Lost capture. Roll back a drag without acting on stale coordinates.
+            data = _event_words(FocusEvent(False))
         words = (C.c_uint32 * 6).from_buffer_copy(data)
         out = (C.c_uint32 * 3)()
         kind = self._api.event(self._idle(), words, out)
@@ -6812,6 +6840,8 @@ class DataGrid(_Owned):
         rect = (C.c_uint32 * 4)(*area)
         words = (C.c_uint32 * 21)()  # Five scalars, then four host-endian rectangles.
         spans = (C.c_uint32 * 4 * self._columns)()
+        if self._surface is not None and self._surface[1] is not ui._size_token:
+            self.handle(FocusEvent(False))  # Same rectangle on a new surface still loses capture.
         if not self._api.begin(self._idle(), ui._ctx, rect, words, spans, self._columns):
             raise ValueError("Invalid grid layout")
         ticket, first, end, count, frozen = words[:5]
@@ -6836,6 +6866,8 @@ class DataGrid(_Owned):
                                      length, self._offsets, n, *paint)
             if not ok:
                 raise RuntimeError("Cannot publish grid layout")
+            if self._surface is None or self._surface[1] is not ui._size_token:
+                self._surface = weakref.ref(ui), ui._size_token
         finally:
             self._busy = False
 

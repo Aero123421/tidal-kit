@@ -27,6 +27,10 @@ function gridRead(wasm, ptr) {
   return i => view.getUint32(4 * i, true);
 }
 
+function gridRect(at, i) {
+  return { x: at(i), y: at(i + 1), width: at(i + 2), height: at(i + 3) };
+}
+
 export function createDataGrid(owner, options) {
   return new DataGrid(gridToken, owner, options);
 }
@@ -54,7 +58,6 @@ export class DataGrid {
     if (!this.#ptr) throw new Error("Tidal grid allocation failed");
     this.#columns = columns;
     this.#owner = owner;
-    this.#revision = owner.revision();
     owner.owned.add(this.#release);
   }
 
@@ -83,6 +86,14 @@ export class DataGrid {
     return { rows: at(0), columns: at(1), frozen: at(2), row: at(3), column: at(4),
       rowStart: at(5), rowEnd: at(6), columnStart: at(7), columnEnd: at(8),
       sortColumn: at(10) ? at(9) : null, order: gridOrders[at(10)], dragging: !!at(11) };
+  }
+
+  cursorBounds() {
+    const { wasm, scratch, revision } = this.#open();
+    if (!wasm.tidal_grid_cursor_bounds) throw new Error("DataGrid.cursorBounds requires a matching tidal.wasm");
+    if (this.#revision !== revision()) return null;
+    const ptr = scratch(4);
+    return wasm.tidal_grid_cursor_bounds(this.#ptr, ptr) ? gridRect(gridRead(wasm, ptr), 0) : null;
   }
 
   #change(method, ...args) {
@@ -131,7 +142,8 @@ export class DataGrid {
     const words = this.#open(true).eventWords(event);
     const owner = this.#open(true);
     // A resize can arrive before the next draw. Retire the old pointer map.
-    if (!cancel && this.#revision !== owner.revision()) this.#begin({ x: 0, y: 0, width: 0, height: 0 });
+    if (!cancel && this.#revision !== undefined && this.#revision !== owner.revision())
+      this.#begin({ x: 0, y: 0, width: 0, height: 0 });
     const ptr = owner.scratch(9);
     gridWrite(owner.wasm, ptr, words);
     const result = owner.wasm.tidal_grid_event(this.#ptr, ptr, ptr + 24);
@@ -156,7 +168,6 @@ export class DataGrid {
       throw new Error("Tidal grid layout failed");
     this.#revision = owner.revision();
     const at = gridRead(w, ptr + 16);
-    const rect = i => ({ x: at(i), y: at(i + 1), width: at(i + 2), height: at(i + 3) });
     const spans = [];
     for (let i = 0; i < at(3); i++) {
       const p = 21 + i * 4, separator = at(p + 3);
@@ -164,7 +175,7 @@ export class DataGrid {
         separator: separator === 0xffffffff ? null : separator });
     }
     return { ticket: at(0), frame: { first: at(1), end: at(2), frozen: at(4), spans,
-      header: rect(5), body: rect(9), track: rect(13), thumb: rect(17) } };
+      header: gridRect(at, 5), body: gridRect(at, 9), track: gridRect(at, 13), thumb: gridRect(at, 17) } };
   }
 
   draw(area, options) {

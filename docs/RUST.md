@@ -176,6 +176,23 @@ fn main() -> tidal_kit::Result<()> {
 
 Enter に対応する `GridEffect::Activate` の行番号は表示順で 0 から始まります。`s` または見出しのクリックで `GridEffect::Sort(sort)` を受け取ったら、アプリ側で並べ替えます。件数が変わらなくても `grid.set_rows(order.len())?` を呼び、`grid.set_sort(Some(sort))?` で見出しの矢印を更新します。選択を保つには元のレコードの ID から新しい行番号を調べ、`select(row, column, false)` で選択して再描画します。
 
+### 表示中のセルから確認画面を開く
+
+**開発版限定。** `grid.handle(event)?` の結果を次の関数に渡します。`Some((row, anchor))` なら表示順の `row` からレコードの ID を取得し、`anchor` をポップアップの基準にできます。
+
+```rust
+use tidal_kit::{DataGrid, GridEffect, Rect};
+
+fn review_target(grid: &DataGrid, effect: GridEffect) -> Option<(usize, Rect)> {
+    let GridEffect::Activate { row, .. } = effect else { return None };
+    Some((row, grid.cursor_bounds()?))
+}
+```
+
+初回描画前でもキーで移動・確定できます。描画済みの行を `set_rows` で差し替えると、別のセルへキーで移動するか再描画に成功するまで Enter は確定しません。描画を始めた後は、失敗した場合や表が隠れた場合も、選択セルを表示できる描画が成功するまで確定を保留します。
+
+`cursor_bounds()` は最後に確定したレイアウト内で現在のセルが占める絶対座標の矩形を返します。範囲外や無効なレイアウトでは `None` です。リサイズ後は再描画してください。端末への出力完了や他の部品との重なりは判定しません。
+
 ## 対話アプリを書く
 
 [カウンター](../bindings/rust/examples/counter.rs) は `App` を実装し、`run_standalone` で起動します。既存のアプリに組み込む場合は `run(&mut model, Options::default())?` を使えます。

@@ -40,6 +40,9 @@ test "scroll to the last record" {
     try std.testing.expectEqual(6, labels.calls);
     try std.testing.expect(frame.cell(999_999, 1) != null);
     try std.testing.expectEqual(999_999, grid.selected().?.row);
+    try std.testing.expectEqual(frame.cell(999_999, 0), grid.cursorBounds());
+    _ = grid.handle(.{ .key = .{ .code = .home } });
+    try std.testing.expect(grid.cursorBounds() == null);
 }
 ```
 
@@ -90,6 +93,27 @@ Sheet は[行番号の配列](../examples/sheet_order.zig)を使い、[遅れて
 2. `frame.cell(row, column)` でセルの矩形を取得します。子キャンバスに描く場合は、キャンバスの原点を引いてローカル座標に直します。行番号が `null` なら見出しです。高さ1行ではデータを優先します。
 3. 全セルを描き終えたら `grid.commit(frame.ticket)` を呼びます。グリッドの変更や次の `begin` でチケットは失効します。列の情報を借りられるのは次の `begin` までです。C の `tidal_grid_paint` は成功時に確定します。独自描画なら `tidal_grid_commit` を呼びます。
 
-描画に失敗すると、次の描画が成功するまでクリック先は無効です。独自描画で描きかけの内容が残った場合は、そのフレームを破棄するか消去してください。無効になった表を左クリックすると、再描画まで Enter による確定も防ぎます。通常のキーボード操作は描画を待たずに連続して行えます。
-
 列幅の単位は区切りを除いた端末のセルです。1列から256列、各列の幅は1から8,192セル、行数の上限は4,294,967,295行です。表示幅が不足すると、現在のセルが見えるように固定列を一時的に減らします。空の表でも見出しを移動できます。他言語からの一括描画では、見出しと本文を合わせて1回あたり16 MiB まで渡せます。
+
+## 操作中のセルにメニューを添える
+
+v2.0.0 より後のこのソースでは、`grid.cursorBounds()` を使えます。直近の描画で確定した配置から、今カーソルがあるセルの絶対座標と大きさを返します。[メニューの配置](POPOVERS.ja.md)にそのまま渡せます。列が途中で切れていれば見えている幅だけを返し、空の表や画面外のセル、描画途中の表では矩形を返しません。
+
+たとえば **End** に続けて **Enter** を押すと、最終行がまだ画面に出ていないことがあります。選んだレコードを別のプロセスに渡す場合は、確定イベントを受けた時点で矩形を調べます。矩形がなければ選択位置を描き直し、もう一度 Enter が押されるまで出力を待ちます。[Sheet](../examples/sheet_view.zig) のパイプ出力もこの手順です。
+
+| 言語 | セルの矩形を取得する |
+| --- | --- |
+| Zig | `grid.cursorBounds()` |
+| C | `tidal_grid_cursor_bounds(grid, &rect)` |
+| Rust | `grid.cursor_bounds()` |
+| Go | `rect, visible, err := grid.CursorBounds()` |
+| Python | `grid.cursor_bounds` |
+| JavaScript、TypeScript | `grid.cursorBounds()` |
+
+サイズ変更後は表を描き直します。この矩形で分かるのは描画側で確定した配置までです。端末への出力エラーやレコード ID の変化はアプリ側で確認します。
+
+### Enter で確定できる条件
+
+- 最初の描画前はキーボードだけでも操作できます。通常の画面でも、移動と確定を連続して受け取れます。
+- 表示済みのレコードを差し替えた後は、行数が同じでも一度描き直すか、キー操作で別のセルに移動すると確定できます。プログラムから選択位置を指定しただけでは確定できません。
+- 描画を開始すると確定を一時停止します。描画に失敗した場合、表示範囲が空の場合、古い表示をクリックした場合は、カーソルが見える状態で描画を完了するまで Enter を無効にします。描画途中のフレームは破棄するか消去します。

@@ -28,6 +28,8 @@ pub fn main() !void {
         _ = grid.draw(area, .{ .focused = w != 11, .theme = .dusk, .alignments = &.{ .left, .left, .center, .right } }, &labels, Labels.label);
         for (labels.visits[0..labels.n]) |cell| try out.print("{d}:{d} ", .{ cell.row, cell.column });
         try out.writeByte(0);
+        const cursor = grid.cursorBounds().?;
+        try out.print("{d},{d},{d},{d}\x00", .{ cursor.x, cursor.y, cursor.w, cursor.h });
         try t.snapshot.write(&ui.grid, out);
         try out.writeByte(0);
         _ = try ui.present(out);

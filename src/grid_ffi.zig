@@ -114,6 +114,12 @@ export fn tidal_grid_get_state(grid: ?*const Grid, out: ?*State) u32 {
     return 1;
 }
 
+export fn tidal_grid_cursor_bounds(grid: ?*const Grid, out: ?*Rect) u32 {
+    const bounds = (grid orelse return 0).cursorBounds() orelse return 0;
+    (out orelse return 0).* = Rect.fromRect(bounds);
+    return 1;
+}
+
 export fn tidal_grid_event(grid: ?*Grid, words: ?*const [6]u32, out: ?*Effect) u32 {
     const g = grid orelse return failed;
     const ev = input.eventFromWords(words) orelse return failed;

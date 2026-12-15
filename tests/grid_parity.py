@@ -1,4 +1,4 @@
-"""Compare seven public data grid clients without a TTY or network.
+"""Compare public data grid clients without a TTY or network.
 
 Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, Go and
 Rust link archives. Python still loads the shared library. Provide tsc on
@@ -15,7 +15,7 @@ from tidal import Attr, DataGrid, KeyEvent, MouseEvent, Theme, Tidal
 
 ROWS = 0xFFFFFFFF
 FRAMES = ("wide", "frozen", "one cell")
-RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("callbacks", "text", "ANSI")]
+RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("callbacks", "cursor", "text", "ANSI")]
 
 
 def python_client(library):
@@ -50,6 +50,9 @@ def python_client(library):
             else:
                 assert ui.cell_at(2, frame.body.y).attrs == Attr.REVERSE | Attr.BOLD
             yield "".join(f"{r}:{c} " for r, c in visits).encode()
+            cursor = grid.cursor_bounds
+            assert cursor == {24: (2, 2, 3, 1), 11: (6, 4, 4, 1), 3: (2, 1, 1, 1)}[w], (w, cursor)
+            yield ",".join(map(str, cursor)).encode()
             yield ui.snapshot().encode()
             ansi = ui.render()
             assert b"38;2;" in ansi and b"48;2;" in ansi
@@ -68,5 +71,5 @@ def python_client(library):
 
 
 if __name__ == "__main__":
-    compare(ROOT / "tests/grid", python_client, RECORDS)
-    print("PASS Zig, C, Rust, Go, Python, JS and compiled TS: matching grid callbacks, text and ANSI")
+    compare(ROOT / "tests/grid", python_client, RECORDS, cpp=True)
+    print("PASS matching grid cursor, callbacks, text and ANSI across Zig, C, C++, Rust, Go, Python, JS and TS")

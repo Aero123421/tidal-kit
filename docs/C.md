@@ -170,6 +170,8 @@ When validation runs in a worker, copy the text and record `tidal_field_revision
 
 For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.
 
+To anchor a menu or require a visible record before export, call `tidal_grid_cursor_bounds(grid, &rect)` after handling the event. It returns zero if no cell is available. The [C client](../tests/grid/main.c) covers a failed paint, a zero-width viewport and recovery. This call requires the header and library from this checkout.
+
 For long descriptions, choose `TIDAL_WRAP_WORD` for prose or `TIDAL_WRAP_GLYPH` to keep spaces. Pass the clipped width and the same wrap mode to `tidal_wrapped_height` and `tidal_wrapped_text`. The latter starts at a zero-based wrapped row. Fill the area first if shorter text must erase an older value. Both return a row count or `TIDAL_RENDER_ERROR`.
 
 For a heatmap, sample an array of RGB stops once with `tidal_color_scale`. For each background, use `tidal_color_ink` to choose the foreground with higher contrast. `tidal_contrast_ratio` uses the standard xterm palette in indexed mode. A zero result means contrast is unknown. Keep a label, marker or underline visible [without color](ACCESSIBILITY.md).

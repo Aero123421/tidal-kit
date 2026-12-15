@@ -1,6 +1,7 @@
 """Reading, reviewing, searching and tabulating data."""
 import copy
 import unittest
+import weakref
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -452,6 +453,126 @@ class TestSearch(unittest.TestCase):
 
 
 class TestDataGrid(unittest.TestCase):
+    def test_cursor_bounds_track_the_live_cell_in_the_last_layout(self):
+        with DataGrid(8, [4, 12, 8], frozen=1) as grid, Tidal(14, 6) as ui:
+            self.assertIsNone(grid.cursor_bounds)
+            grid.set_rows(8)
+            grid.handle(KeyEvent("down"))
+            self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 1, 0))
+            grid.draw(ui, ["A", "B", "C"], lambda *_: "x", 2, 1, 50, 4)
+            self.assertEqual(grid.cursor_bounds, GridRect(2, 3, 4, 1))
+            grid.handle(KeyEvent("right"))
+            self.assertEqual(grid.cursor_bounds, GridRect(7, 3, 6, 1))  # clipped before scrollbar
+            grid.append_rows(1)
+            self.assertEqual(grid.cursor_bounds, GridRect(7, 3, 6, 1))
+            grid.handle(KeyEvent("right"))
+            self.assertIsNone(grid.cursor_bounds)
+            grid.handle(KeyEvent("end"))
+            self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 8, 2))
+            self.assertIsNone(grid.cursor_bounds)
+            with grid.layout(ui, 2, 1, 50, 4):
+                self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.cursor_bounds, GridRect(2, 4, 8, 1))
+            grid.select(0, 2)
+            self.assertIsNone(grid.cursor_bounds)
+            grid.select(8, 2)
+            self.assertIsInstance(grid.cursor_bounds, GridRect)
+            grid.set_width(2, 7)
+            self.assertIsNone(grid.cursor_bounds)
+
+    def test_enter_after_replacement_failure_and_hidden_frames(self):
+        enter = KeyEvent("enter")
+        with DataGrid(3, [4]) as grid, Tidal(8, 4) as ui:
+            def draw(width=8):
+                grid.draw(ui, ["A"], lambda *_: "new", width=width)
+
+            draw()
+            grid.set_rows(3)
+            grid.select(0, 0)
+            grid.handle(KeyEvent("up"))  # Already at the limit.
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(enter).kind, "ignored")
+            grid.handle(KeyEvent("down"))
+            self.assertEqual(grid.handle(enter), GridEffect("activate", 1, 0))
+            self.assertIsNone(grid.cursor_bounds)
+            draw()
+            self.assertEqual(grid.cursor_bounds, GridRect(0, 2, 4, 1))
+            with self.assertRaisesRegex(ValueError, "abort"):
+                with grid.layout(ui):
+                    self.assertIsNone(grid.cursor_bounds)
+                    raise ValueError("abort")
+            grid.set_rows(3)
+            grid.handle(KeyEvent("up"))
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(enter).kind, "ignored")
+            draw(0)
+            grid.handle(KeyEvent("down"))
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(enter).kind, "ignored")
+            draw()
+            self.assertEqual(grid.handle(enter), GridEffect("activate", 1, 0))
+            grid.set_rows(0)
+            draw()
+            grid.append_rows(3)
+            grid.handle(KeyEvent("down"))
+            self.assertEqual(grid.handle(enter).kind, "ignored")
+            self.assertIsNone(grid.cursor_bounds)
+
+    def test_cursor_bounds_require_live_surface_without_retaining_it(self):
+        with DataGrid(3, [4]) as grid:
+            def draw(ui):
+                grid.draw(ui, ["A"], lambda *_: "x")
+
+            with Tidal(8, 4) as ui:
+                draw(ui)
+                ui.resize(8, 4)
+                self.assertEqual(grid.cursor_bounds, GridRect(0, 1, 4, 1))
+                ui.resize(6, 2)
+                ui.resize(8, 4)
+                self.assertIsNone(grid.cursor_bounds)
+                self.assertEqual(grid.handle(MouseEvent("left", "press", 0, 2)).kind, "ignored")
+                self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
+                draw(ui)
+                self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 0, 0))
+                grid.handle(MouseEvent("left", "press", 4, 0))
+                grid.handle(MouseEvent("left", "move", 6, 0))
+                self.assertTrue(grid.state.dragging)
+                ui.resize(9, 4)
+                self.assertEqual(grid.handle(MouseEvent("left", "release", 6, 0)).kind, "changed")
+                self.assertFalse(grid.state.dragging)
+                self.assertEqual(grid.width(0), 4)
+                draw(ui)
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
+            ui = Tidal(8, 4)
+            draw(ui)
+            ref = weakref.ref(ui)
+            del ui
+            self.assertIsNone(ref())
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
+            with TestScreen(8, 4, draw, lambda _: Action.IGNORE) as screen:
+                self.assertEqual(grid.cursor_bounds, GridRect(0, 1, 4, 1))
+                screen.resize(2, 1)
+                self.assertEqual(grid.cursor_bounds, GridRect(0, 0, 2, 1))
+            self.assertIsNone(grid.cursor_bounds)
+
+    def test_cursor_bounds_optional_export(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name == "tidal_grid_cursor_bounds":
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), Tidal(8, 3) as ui, DataGrid(2, [4]) as grid:
+            grid.draw(ui, ["A"], lambda *_: "x")
+            with self.assertRaisesRegex(NotImplementedError, "grid.cursor_bounds"):
+                _ = grid.cursor_bounds
+            grid.handle(KeyEvent("down"))
+            self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 1, 0))
+
     def test_only_visible_labels_are_requested(self):
         headers = ["Job", "City", "Stage", "Seconds"]
         calls = []
@@ -675,6 +796,8 @@ class TestDataGrid(unittest.TestCase):
 
             with self.assertRaisesRegex(LookupError, "unavailable"):
                 grid.draw(ui, headers, broken)
+            self.assertIsNone(grid.cursor_bounds)
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
             self.assertEqual(ui.snapshot(), before)
             press = MouseEvent("left", "press", 1, 2)
             self.assertEqual(grid.handle(press).kind, "ignored")
@@ -716,6 +839,10 @@ class TestDataGrid(unittest.TestCase):
                     fn()
             with self.assertRaisesRegex(RuntimeError, "creating thread"):
                 pool.submit(grid.select, 0, 0).result()
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                pool.submit(lambda: grid.cursor_bounds).result()
         grid.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            _ = grid.cursor_bounds
         with self.assertRaisesRegex(RuntimeError, "closed"):
             grid.width(0)

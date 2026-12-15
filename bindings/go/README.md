@@ -1419,6 +1419,30 @@ func main() {
   painting to enable clicks. The callback can read state and draw on
   the surface. Nested draws on the same grid return `ErrGridBusy`.
 
+### Confirm only a visible grid cell
+
+**Checkout only.** To require a visible job before printing its ID, insert
+this check just before `q.chosen = q.rows[result.Row][0]` in the
+`GridActivate` case above. If the cursor has moved off screen, the first
+Enter asks for a redraw. Press Enter again to confirm the visible row.
+
+```go
+_, visible, err := q.grid.CursorBounds()
+if err != nil { q.err = err; return tidal.Quit }
+if !visible { return tidal.Redraw }
+```
+
+For a popup, keep the first return value as the anchor. It is the current
+cell's clipped rectangle in absolute surface coordinates, including cells
+in frozen columns. Redraw after resizing. The check uses the last committed
+layout and cannot confirm delivery to a terminal.
+
+Enter works before the first layout, when `visible` is still false.
+After `SetRows` replaces painted records, an explicit keyboard move or a
+successful redraw restores activation. Once `Draw` or `WithLayout` starts a
+layout, Enter waits for a successful commit with the cursor in view.
+An aborted draw or a hidden grid keeps activation blocked.
+
 ### Route a grid alongside other controls
 
 Register the grid with `Capture: true`. Forward each event targeted at the

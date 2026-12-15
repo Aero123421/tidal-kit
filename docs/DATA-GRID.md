@@ -38,6 +38,9 @@ test "scroll to the last record" {
     try std.testing.expectEqual(6, labels.calls);
     try std.testing.expect(frame.cell(999_999, 1) != null);
     try std.testing.expectEqual(999_999, grid.selected().?.row);
+    try std.testing.expectEqual(frame.cell(999_999, 0), grid.cursorBounds());
+    _ = grid.handle(.{ .key = .{ .code = .home } });
+    try std.testing.expect(grid.cursorBounds() == null);
 }
 ```
 
@@ -86,6 +89,27 @@ The selection uses zero-based half-open row and column ranges. Unsorted data has
 2. Look up a cell with `frame.cell(row, column)`. Subtract the canvas origin when drawing into a nested Zig view. Its coordinates are local. A null row requests the header. At height one, data takes priority.
 3. Call `grid.commit(frame.ticket)` only after a successful custom paint. Grid mutation or another begin expires the ticket. The spans borrow the controller until the next begin. In C, `tidal_grid_paint` commits on success. Use `tidal_grid_commit` for your own renderer.
 
-A failed frame leaves pointer targeting disabled until a successful frame. Custom paint can leave partial drawing on the host surface, so discard or clear that frame. A left press on invalidated content also suppresses Enter until repaint. In a valid frame, consecutive key events move and activate the current cursor without waiting for another draw.
-
 Widths are **terminal cells**, excluding separators. Supply 1–256 columns of 1–8,192 cells each and up to 4,294,967,295 rows. The grid relaxes frozen columns when needed to keep the active cell visible. Empty data still supports heading navigation. Packed visible labels across a foreign call have a shared 16 MiB limit. Choose explicit colors and alignment when matching screens across languages.
+
+## Open a menu at the active cell
+
+In builds from this checkout after v2.0.0, `grid.cursorBounds()` returns the absolute rectangle of the current cell in the last committed layout. Pass it to an [anchored menu](POPOVERS.md). A cropped cell uses only its visible columns. There is no rectangle for an empty table, a cell outside the viewport or an unfinished paint.
+
+The cursor and the screen can advance at different times. A user can press **End** and **Enter** before the last record comes into view. If Enter sends a record to another process, check the bounds again when you receive the activation. When the rectangle is missing, draw the new selection and wait for another Enter. [Sheet](../examples/sheet_view.zig) does this before writing to a pipe.
+
+| Host | Read the current rectangle |
+| --- | --- |
+| Zig | `grid.cursorBounds()` |
+| C | `tidal_grid_cursor_bounds(grid, &rect)` |
+| Rust | `grid.cursor_bounds()` |
+| Go | `rect, visible, err := grid.CursorBounds()` |
+| Python | `grid.cursor_bounds` |
+| JavaScript and TypeScript | `grid.cursorBounds()` |
+
+Redraw after a resize. The rectangle describes the layout committed by your painter. Your app still handles output failures and checks that the record ID has not changed.
+
+### When Enter takes effect
+
+- Before the first layout you can drive a grid entirely by keyboard. In a working grid, movement and activation can share one batch of events.
+- After replacing painted rows, even with the same count, repaint or move to a different cell with the keyboard before activating. Programmatic selection alone cannot confirm a replacement.
+- Starting a layout suspends activation. A failed paint, an empty viewport or a click on stale geometry keeps it suspended until a visible frame commits. Clear or discard any partially drawn frame.

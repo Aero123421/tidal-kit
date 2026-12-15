@@ -31,6 +31,60 @@ func gridState(t *testing.T, g *DataGrid) GridState {
 	return st
 }
 
+func checkGridCursor(t *testing.T, g *DataGrid, want Rect) {
+	t.Helper()
+	got, ok, err := g.CursorBounds()
+	if err != nil || ok != (want != (Rect{})) || got != want {
+		t.Fatalf("cursor bounds = %+v, %t, %v; want %+v", got, ok, err, want)
+	}
+}
+
+func TestGridCursorActivation(t *testing.T) {
+	s, g := surface(t), testGrid(t, 5, 6)
+	enter := func(kind GridKind) {
+		t.Helper()
+		if got := gridEvent(t, g, Event{Kind: Key, Code: Enter}); got.Kind != kind {
+			t.Fatalf("Enter = %+v, want kind %d", got, kind)
+		}
+	}
+	down := func() { gridEvent(t, g, Event{Kind: Key, Code: Down}) }
+	paint := func(area Rect) {
+		t.Helper()
+		check(t, g.WithLayout(s, area, func(GridFrame) error {
+			checkGridCursor(t, g, Rect{})
+			return nil
+		}))
+	}
+	check(t, g.SetRows(5))
+	checkGridCursor(t, g, Rect{})
+	enter(GridActivate)
+	paint(s.Area())
+	checkGridCursor(t, g, Rect{0, 1, 6, 1})
+
+	check(t, g.SetRows(5))
+	checkGridCursor(t, g, Rect{})
+	enter(GridIgnored)
+	gridEvent(t, g, Event{Kind: Key, Code: Up}) // Already at the top.
+	enter(GridIgnored)
+	down()
+	enter(GridActivate)
+	checkGridCursor(t, g, Rect{})
+	paint(s.Area())
+	checkGridCursor(t, g, Rect{0, 2, 6, 1})
+
+	paint(Rect{})
+	checkGridCursor(t, g, Rect{})
+	down()
+	enter(GridIgnored)
+	paint(s.Area())
+	enter(GridActivate)
+	checkGridCursor(t, g, Rect{0, 3, 6, 1})
+	check(t, g.Close())
+	if got, ok, err := g.CursorBounds(); err != ErrGridClosed || ok || got != (Rect{}) {
+		t.Fatal(got, ok, err)
+	}
+}
+
 func TestGridViewport(t *testing.T) {
 	s := surface(t)
 	check(t, s.Resize(80, 5))
@@ -62,13 +116,21 @@ func TestGridViewport(t *testing.T) {
 	draw(n-4, n, 0, 1, 2, 3)
 	check(t, s.Resize(20, 5))
 	draw(n-4, n, 0, 3)
+	checkGridCursor(t, g, Rect{9, 4, 10, 1})
+	check(t, g.Select(n-1, 0, false))
+	checkGridCursor(t, g, Rect{0, 4, 8, 1})
+	check(t, g.Select(n-1, 2, false))
+	checkGridCursor(t, g, Rect{})
+	check(t, g.Select(n-1, 3, false))
 	check(t, s.Resize(1, 1))
 	draw(n-1, n, 3)
+	checkGridCursor(t, g, Rect{0, 0, 1, 1})
 	if got := gridEvent(t, g, Event{Kind: Key, Code: Enter}); got != (GridResult{Kind: GridActivate, Row: n - 1, Column: 3}) {
 		t.Fatal(got)
 	}
 	check(t, g.SetRows(0))
 	draw(0, 0)
+	checkGridCursor(t, g, Rect{})
 	if st := gridState(t, g); st.Rows != 0 || st.RowEnd != 0 || st.ColumnEnd != 0 || st.Column != 3 {
 		t.Fatal(st)
 	}
@@ -97,6 +159,7 @@ func TestGridClipAndLayout(t *testing.T) {
 			t.Fatalf("at %+v: %+v %v", v, c, err)
 		}
 	}
+	checkGridCursor(t, g, Rect{30, 5, 4, 1})
 	var saved GridFrame
 	check(t, g.WithLayout(s, area, func(f GridFrame) error {
 		saved = f
@@ -111,6 +174,7 @@ func TestGridClipAndLayout(t *testing.T) {
 	if st := gridState(t, g); st.Row != 2 || st.Column != 1 {
 		t.Fatal(st)
 	}
+	checkGridCursor(t, g, Rect{35, 7, 4, 1})
 	check(t, g.WithLayout(s, Rect{}, func(f GridFrame) error {
 		if len(f.Spans) != 0 || f.First != f.End || f.Header.Height != 0 || f.Body.Height != 0 {
 			t.Fatalf("%+v", f)
@@ -192,6 +256,7 @@ func TestGridCallbackLifetime(t *testing.T) {
 	calls := 0
 	err = draw(func(row, col int) (string, error) {
 		calls++
+		checkGridCursor(t, &other, Rect{})
 		if st := gridState(t, &other); st.Rows != 10 {
 			t.Fatal(st)
 		}
@@ -213,6 +278,13 @@ func TestGridCallbackLifetime(t *testing.T) {
 	if gridState(t, g).Row != 0 || gridEvent(t, g, Event{Kind: Key, Code: Enter}).Kind == GridActivate {
 		t.Fatal("aborted draw had live targets")
 	}
+	checkGridCursor(t, g, Rect{})
+	check(t, g.SetRows(10))
+	gridEvent(t, g, Event{Kind: Key, Code: Down})
+	if got := gridEvent(t, g, Event{Kind: Key, Code: Enter}); got.Kind != GridIgnored {
+		t.Fatal("movement reactivated an aborted draw", got)
+	}
+	check(t, draw(value))
 	func() {
 		defer func() {
 			if recover() != errStop {
@@ -221,10 +293,12 @@ func TestGridCallbackLifetime(t *testing.T) {
 		}()
 		_ = g.WithLayout(s, s.Area(), func(GridFrame) error { panic(errStop) })
 	}()
+	checkGridCursor(t, g, Rect{})
 	check(t, draw(value))
 	if err := g.WithLayout(s, s.Area(), func(GridFrame) error { return other.SetRows(9) }); err != ErrGridStale {
 		t.Fatal(err)
 	}
+	checkGridCursor(t, g, Rect{})
 	if err := g.WithLayout(s, s.Area(), func(GridFrame) error { return s.Resize(10, 3) }); err != ErrGridStale {
 		t.Fatal(err)
 	}
@@ -288,7 +362,9 @@ func TestGridBounds(t *testing.T) {
 	if c, ok, err := s.CellAt(0, 2); err != nil || !ok || c.Style.Attrs&Reverse == 0 {
 		t.Fatal(c, ok, err)
 	}
+	checkGridCursor(t, g, Rect{0, 2, 4, 1})
 	check(t, g.Select(int(max)-3, 0, true))
+	checkGridCursor(t, g, Rect{})
 	if st := gridState(t, g); st.RowStart != int(max)-3 || st.RowEnd != int(max) {
 		t.Fatal(st)
 	}

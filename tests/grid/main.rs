@@ -40,7 +40,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(labels[c])
             },
         )?;
-        write!(out, "{visits}\0{}\0", ui.snapshot()?)?;
+        let cursor = grid.cursor_bounds().unwrap();
+        write!(
+            out,
+            "{visits}\0{},{},{},{}\0{}\0",
+            cursor.x,
+            cursor.y,
+            cursor.w,
+            cursor.h,
+            ui.snapshot()?
+        )?;
         out.write_all(ui.render()?)?;
         out.write_all(&[0])?;
         if w == 24 {

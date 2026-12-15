@@ -422,3 +422,67 @@ test "grid thumb uses the painted count and adapts when appending shrinks it" {
     try t.expectEqual(94, g.cursor.row);
     try t.expect(!g.dragging());
 }
+
+test "Enter waits for a visible commit after a failed or hidden frame" {
+    var g = try Grid.init(40, &.{ 3, 5, 6 }, 1);
+    const area = Rect{ .x = 7, .y = 8, .w = 10, .h = 4 };
+    try t.expect(g.cursorBounds() == null);
+    try t.expect(key(&g, .enter, .{}) == .activate); // A keyboard-only controller.
+    const first = try publish(&g, area);
+    try t.expectEqual(first.cell(0, 0), g.cursorBounds());
+    try t.expect(g.setRows(40));
+    try t.expect(g.cursorBounds() == null and key(&g, .enter, .{}) == .ignored);
+    try t.expect(key(&g, .up, .{}) == .handled);
+    try t.expect(key(&g, .enter, .{}) == .ignored);
+    try t.expect(key(&g, .down, .{}) == .changed);
+    try t.expectEqual(1, key(&g, .enter, .{}).activate.row);
+    try t.expect(g.cursorBounds() == null);
+
+    const abandoned = g.begin(area);
+    try t.expect(g.cursorBounds() == null and key(&g, .enter, .{}) == .ignored);
+    try t.expect(key(&g, .down, .{}) == .changed);
+    try t.expect(!g.commit(abandoned.ticket));
+    try t.expect(key(&g, .enter, .{}) == .ignored);
+    try t.expect(g.setRows(40));
+    try t.expect(key(&g, .home, .{}) == .changed);
+    try t.expect(key(&g, .enter, .{}) == .ignored);
+    for ([_]Rect{ .{ .w = 0, .h = 7 }, .{ .w = 80, .h = 0 }, .{ .x = 8192, .w = 3, .h = 3 } }) |hidden| {
+        _ = try publish(&g, hidden);
+        try t.expect(g.cursorBounds() == null and key(&g, .enter, .{}) == .ignored);
+        _ = key(&g, .down, .{});
+        try t.expect(key(&g, .enter, .{}) == .ignored);
+    }
+    const recovered = try publish(&g, area);
+    try t.expectEqual(recovered.cell(3, 0), g.cursorBounds());
+    try t.expectEqual(3, key(&g, .enter, .{}).activate.row);
+}
+
+test "a visible cursor follows navigation through frozen and clipped columns without another layout" {
+    var g = try Grid.init(120, &.{ 3, 5, 6, 4 }, 1);
+    const area = Rect{ .x = 7, .y = 8, .w = 11, .h = 4 };
+    const frame = try publish(&g, area);
+    try t.expectEqual(@as(usize, 1), frame.frozen);
+    const original = g.cursorBounds().?;
+    try t.expectEqual(Rect{ .x = 7, .y = 9, .w = 3, .h = 1 }, original);
+    try t.expect(g.appendRows(4));
+    try t.expectEqual(original, g.cursorBounds().?);
+    _ = key(&g, .right, .{});
+    _ = key(&g, .down, .{});
+    try t.expectEqual(frame.cell(1, 1).?, g.cursorBounds().?);
+    _ = key(&g, .right, .{ .ctrl = true });
+    try t.expect(g.cursorBounds() == null);
+    try t.expectEqual(Grid.Cell{ .row = 1, .column = 3 }, key(&g, .enter, .{}).activate);
+    const scrolled = try publish(&g, area);
+    try t.expectEqual(scrolled.cell(1, 3).?, g.cursorBounds().?);
+    try t.expect(g.select(.{ .row = 1, .column = 0 }, true));
+    try t.expectEqual(scrolled.cell(1, 0).?, g.cursorBounds().?);
+    try t.expect(g.select(.{ .row = 123, .column = 0 }, true));
+    try t.expect(g.cursorBounds() == null);
+    const last = try publish(&g, area);
+    try t.expectEqual(last.cell(123, 0).?, g.cursorBounds().?);
+    try t.expect(g.setWidth(0, 2) and g.cursorBounds() == null);
+    _ = try publish(&g, area);
+    try t.expect(g.setRows(0));
+    _ = try publish(&g, area);
+    try t.expect(g.cursorBounds() == null and key(&g, .enter, .{}) == .ignored);
+}

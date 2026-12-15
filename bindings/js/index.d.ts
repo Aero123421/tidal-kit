@@ -1192,6 +1192,8 @@ export type DataGridEffect =
 export declare class DataGrid {
   private constructor();
   readonly state: DataGridState;
+  /** Absolute screen cells for the current cursor, or null without a valid, visible layout. */
+  cursorBounds(): Required<Bounds> | null;
   /** Call after replacing or reordering records, even when the count stays the same. */
   setRows(rows: number): void;
   /** Add rows at the end, preserving selection, drags and old pointer targets until redraw. */

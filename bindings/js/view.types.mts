@@ -1,13 +1,17 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
 import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
-import type { LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
+import type { Bounds, LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
 import type { TestScreen } from "tidal-kit/testing";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
 
 declare const ui: Tidal, screen: TestScreen;
+const grid = ui.dataGrid({ rows: 2, widths: [8] });
+const cursorRect: Required<Bounds> | null = grid.cursorBounds();
+// @ts-expect-error A pending layout has no cursor rectangle.
+grid.cursorBounds().x;
 const svgOptions: SnapshotSvgOptions = { vectorDots: true };
 const svg: string = ui.supportsSnapshotSvg ? ui.snapshotSvg(svgOptions) : ui.snapshot();
 const screenSvg: string = screen.snapshotSvg();

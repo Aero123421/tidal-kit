@@ -88,6 +88,7 @@ type gridHandle struct {
 	mu     sync.Mutex
 	ptr    *C.tidal_grid
 	state  C.tidal_grid_state
+	cursor C.tidal_rect
 	event  [6]C.uint32_t
 	effect C.tidal_grid_effect
 	batch  *gridBatch // nil while borrowed by Draw or WithLayout
@@ -170,6 +171,23 @@ func (g *DataGrid) State() (GridState, error) {
 		RowStart: int(v.row_start), RowEnd: int(v.row_end), ColumnStart: int(v.column_start), ColumnEnd: int(v.column_end),
 		SortColumn: int(v.sort_column), Order: GridOrder(v.order), Dragging: v.dragging != 0,
 	}, nil
+}
+
+// CursorBounds returns the current cell's absolute, clipped rectangle in
+// the last committed layout, excluding the separator. A hidden or off-screen
+// cell, missing layout, pending draw or invalidated layout returns Rect{},
+// false, nil. Redraw after a resize. This checks geometry only and cannot
+// confirm that a terminal received the frame.
+func (g *DataGrid) CursorBounds() (Rect, bool, error) {
+	st, err := g.acquire()
+	if err != nil {
+		return Rect{}, false, err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_grid_cursor_bounds(st.ptr, &st.cursor) == 0 {
+		return Rect{}, false, nil
+	}
+	return rectFrom(st.cursor), true, nil
 }
 
 // SetRows updates the count and invalidates pointer targets. Call this
@@ -291,7 +309,11 @@ func (g *DataGrid) SetWidth(column, width int) error {
 }
 
 // Handle routes a decoded event. Pass absolute pointer coordinates and
-// send motion and release throughout a drag. Enter activates a cell.
+// send motion and release throughout a drag. Enter works before the first
+// layout. Once a layout starts, Enter waits for a successful commit with
+// a visible cursor. After SetRows replaces painted records, move with the
+// keyboard or redraw to restore activation. For actions requiring a visible
+// cell, also check CursorBounds.
 // The s key or a header click requests a sort without changing the marker.
 func (g *DataGrid) Handle(e Event) (GridResult, error) {
 	st, err := g.acquire()

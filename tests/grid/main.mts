@@ -19,7 +19,9 @@ export async function run(wasm = new Uint8Array()) {
         return ["7", "海e\u0301", "π", "42"][col];
       },
     });
-    result.push(visits, ui.snapshot(), ui.render().slice());
+    const cursor = grid.cursorBounds();
+    if (!cursor) throw Error("no visible cursor");
+    result.push(visits, [cursor.x, cursor.y, cursor.width, cursor.height].join(","), ui.snapshot(), ui.render().slice());
     if (width === 24) {
       const sort = grid.handle({ type: "mouse", kind: "press", button: "left", x: 19, y: 1, ...mods });
       if (sort.type !== "sort" || sort.column !== 3 || sort.order !== "ascending") throw Error("sort");

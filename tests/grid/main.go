@@ -39,7 +39,12 @@ func main() {
 		check(grid.Draw(ui, t.Rect{2, 1, 80, 12}, headers, cell, opts))
 		text, err := ui.Snapshot()
 		check(err)
-		fmt.Print("\x00", text, "\x00")
+		cursor, ok, err := grid.CursorBounds()
+		check(err)
+		if !ok {
+			panic("no visible cursor")
+		}
+		fmt.Printf("\x00%d,%d,%d,%d\x00%s\x00", cursor.X, cursor.Y, cursor.Width, cursor.Height, text)
 		ansi, err := ui.Render()
 		check(err)
 		_, err = os.Stdout.Write(ansi)

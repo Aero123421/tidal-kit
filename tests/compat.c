@@ -306,6 +306,7 @@ API(tidal_grid_set_sort, U, tidal_grid *, U, U);
 API(tidal_grid_set_width, U, tidal_grid *, U, U);
 API(tidal_grid_width, U, const tidal_grid *, U);
 API(tidal_grid_get_state, U, const tidal_grid *, tidal_grid_state *);
+API(tidal_grid_cursor_bounds, U, const tidal_grid *, tidal_rect *);
 API(tidal_grid_event, U, tidal_grid *, const U [6], tidal_grid_effect *);
 API(tidal_grid_begin, U, tidal_grid *, Grid, const tidal_rect *, tidal_grid_frame *, tidal_grid_span *, U);
 API(tidal_grid_commit, U, tidal_grid *, U);

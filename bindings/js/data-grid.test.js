@@ -54,6 +54,7 @@ test("a million records produce only visible labels, including at the far corner
   assert.equal(last.thumb.y + last.thumb.height, last.track.y + last.track.height);
   ui.resize(1, 1);
   const tiny = draw();
+  assert.deepEqual(grid.cursorBounds(), { x: 0, y: 0, width: 1, height: 1 });
   assert.equal(tiny.header.height, 0);
   assert.equal(tiny.frozen, 0);
   assert.deepEqual(headings, []);
@@ -72,6 +73,7 @@ test("nested regions clip an aligned and themed grid using absolute hit targets"
   const opts = { x: 1, y: 1, width: 100, headers: ["名前", "ID", "Unit"],
     alignments: ["left", "right", "center"], theme, cell: (r, c) => ["海風", "42", "A"][c] };
   const frame = grid.draw(pane, opts);
+  assert.deepEqual(grid.cursorBounds(), { x: 5, y: 4, width: 6, height: 1 });
   assert.deepEqual(frame.header, { x: 5, y: 3, width: 18, height: 1 });
   assert.deepEqual(frame.body, { x: 5, y: 4, width: 18, height: 2 });
   assert.equal(ui.cellAt(4, 4).text, ".");
@@ -85,6 +87,7 @@ test("nested regions clip an aligned and themed grid using absolute hit targets"
   assert.equal(grid.handle(mouse(0, 1)).type, "ignored");
   grid.handle(mouse(12, 5));
   grid.handle(mouse(12, 5, "release", "none"));
+  assert.deepEqual(grid.cursorBounds(), { x: 12, y: 5, width: 5, height: 1 });
   grid.select(0, 0, true);
   const state = grid.state;
   assert.deepEqual([state.rowStart, state.rowEnd, state.columnStart, state.columnEnd], [0, 2, 0, 2]);
@@ -185,12 +188,62 @@ test("selection drag, resize, scrolling and cancellation use published geometry"
   assert.equal(draw().end, 100);
 });
 
+test("activation can precede layout, but cursor bounds require a visible committed cell", async t => {
+  const ui = await screen(t);
+  const grid = ui.dataGrid({ widths: [6], rows: 10 });
+  const enter = () => grid.handle(key("enter")).type;
+  grid.setRows(12);
+  ui.resize(10, 3);
+  assert.equal(grid.cursorBounds(), null);
+  grid.handle(key("down"));
+  assert.equal(enter(), "activate");
+  grid.draw(ui, { cell() {
+    assert.equal(grid.cursorBounds(), null);
+    return "row";
+  } });
+  const rect = grid.cursorBounds();
+  assert.deepEqual(rect, { x: 0, y: 2, width: 6, height: 1 });
+  grid.handle(key("up"));
+  assert.deepEqual(grid.cursorBounds(), { ...rect, y: 1 });
+  grid.handle(key("end"));
+  assert.equal(grid.cursorBounds(), null);
+  assert.equal(enter(), "activate");
+  grid.draw(ui, { cell });
+  assert.deepEqual(grid.cursorBounds(), rect);
+
+  for (const hide of [
+    () => ui.resize(11, 3),
+    () => grid.draw(ui, { cell, height: 0 }),
+    () => assert.throws(() => grid.withLayout(ui, () => { throw Error("cancel"); }), /cancel/),
+    () => assert.throws(() => grid.draw(ui, { cell() { throw Error("abort"); } }), /abort/),
+  ]) {
+    hide();
+    assert.equal(grid.cursorBounds(), null);
+    assert.equal(enter(), "ignored");
+    grid.handle(key("up"));
+    assert.equal(enter(), "ignored");
+    grid.withLayout(ui, () => assert.equal(grid.cursorBounds(), null));
+    assert.ok(grid.cursorBounds());
+    assert.equal(enter(), "activate");
+  }
+  grid.setRows(0);
+  grid.draw(ui, { cell });
+  assert.equal(grid.cursorBounds(), null);
+  assert.equal(enter(), "ignored");
+  grid.destroy();
+  assert.throws(() => grid.cursorBounds(), /closed/);
+});
+
 test("replacing records and resizing block stale press plus Enter but allow keyboard selection", async t => {
   const ui = await screen(t);
   const grid = ui.dataGrid({ rows: 10, widths: [8, 12] });
   grid.draw(ui, { cell });
   grid.setRows(10);
+  assert.equal(grid.cursorBounds(), null);
+  grid.handle(key("up")); // No movement at the first row.
+  assert.equal(grid.handle(key("enter")).type, "ignored");
   grid.handle(key("down"));
+  assert.equal(grid.cursorBounds(), null);
   assert.deepEqual(grid.handle(key("enter")), { type: "activate", row: 1, column: 0 });
   for (const invalidate of [() => grid.setRows(10), () => ui.resize(40, 4)]) {
     grid.draw(ui, { cell });
@@ -399,11 +452,13 @@ test("row append limits, ownership and old grid cancellation fallback", async t 
   const instantiate = WebAssembly.instantiate;
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
     const { exports } = await instantiate(...args);
-    return { exports: { ...exports, tidal_grid_append_rows: undefined, tidal_grid_cancel_drag: undefined } };
+    return { exports: { ...exports, tidal_grid_append_rows: undefined, tidal_grid_cancel_drag: undefined,
+      tidal_grid_cursor_bounds: undefined } };
   });
   const legacy = await screen(t), old = legacy.dataGrid({ rows: 2, widths: [6, 8] });
   assert.throws(() => old.appendRows(1), /matching/);
   old.draw(legacy, { cell });
+  assert.throws(() => old.cursorBounds(), /matching/);
   old.handle(mouse(6, 0));
   old.handle(mouse(8, 0, "move"));
   assert.equal(old.width(0), 8);

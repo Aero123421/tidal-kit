@@ -650,10 +650,24 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
 
 スナップショットは文字だけを返します。フォーカスのある表では現在のセルを反転表示します。反転は `cell_at()` で確認できます。
 
+表示中のセルだけにポップアップを開くには、上の `with` ブロックで Enter を処理した後、`print` の前に次のコードを挿入します。同じソースからビルドしたライブラリでは、`grid.cursor_bounds` は最後に確定した配置で現在のセルが占める範囲を、表示領域に収めた絶対座標の `GridRect` で返します。端末への出力完了は確認しません。旧ライブラリでこのプロパティを読むと `NotImplementedError` になります。
+
+```python
+    from tidal import place_popup
+
+    anchor = grid.cursor_bounds
+    if effect.kind == "activate" and anchor is not None:
+        popup = place_popup(ui.bounds, anchor, 16, 1)
+        if popup is not None:
+            ui.text(popup.area.x, popup.area.y, "Job details", max_width=popup.area.width)
+```
+
+初回描画前でも移動キーと Enter をまとめて処理できます。未描画や画面外への移動でセルが見えない間は `None` です。描画後に `set_rows` でレコードを入れ替えた場合、キーで別のセルへ移動するか再描画すると Enter が有効になります。配置の開始後は、現在のセルが見える状態で `draw` または `grid.layout` のブロックが正常終了するまで Enter は無効です。描画失敗、非表示、画面のサイズ変更や終了でも座標は無効になり、再描画まで確定できません。
+
 画面の一部に描くには `grid.draw(ui, headers, cell, x, y, width, height)` を使います。領域を省略すると画面全体に描きます。全列分の見出しと、必要に応じて各列の配置（`"left"`、`"center"`、`"right"`）を渡してください。画面に入る本文のセルだけを行ごとに左から順に処理し、現在の 0 始まりの行番号と列番号をコールバックに渡します。装飾のない `str` または UTF-8 の `bytes` を返してください。見出しを含めて表示するラベルの合計は 16 MiB までです。ネイティブ関数 1 回でまとめて描画します。拡張したバッファは再利用のため `close()` まで保持します。
 
 - **選択**　`rows` が 0 でなければ `grid.state.row` と `column` が現在のセルです。`selection` は終端を含まない行と列の range の組です。空の表ならどちらも空です。キー入力はフォーカスのある表だけに渡し、非アクティブな表は `focused=False` で描きます。矢印キーで移動、Shift 併用で範囲選択、Ctrl+Home と Ctrl+End で左上と右下に移動します。Esc でドラッグを取り消すか範囲を解除します。マウスは領域外でボタンを離したときも画面の絶対座標で渡します。
-- **応答**　`grid.handle(event).kind` を確認します。`"ignored"` は別のショートカットに回せます。`"handled"` は端に達して入力を消費した状態です。`"changed"` と `"resized"` は再描画します。Alt+左右キーや見出しの区切りのドラッグで幅が変わると、後者には `column` と新しい `width` が入ります。Enter で `"activate"` と対象セルが返ります。
+- **応答**　`grid.handle(event).kind` を確認します。`"ignored"` は別のショートカットに回せます。`"handled"` は端に達して入力を消費した状態です。`"changed"` と `"resized"` は再描画します。Alt+左右キーや見出しの区切りのドラッグで幅が変わると、後者には `column` と新しい `width` が入ります。Enter で確定すると `"activate"` と対象セルが返ります。
 - **並べ替え**　**s** キーまたは見出しのクリックで `"sort"` と `column`、`order`（`"ascending"`、`"descending"`）が返ります。レコードを並べ替え、件数が変わらなくても `grid.set_rows(len(records))` を呼び、その後で `grid.set_sort(effect.column, effect.order)` を呼んで再描画します。同じレコードを追うには固定 ID から新しい位置を調べて選択し直してください。`grid.set_sort()` で印を消します。次の描画が成功するまで以前のクリック位置は無効です。
 - **寸法**　行数は 0〜4,294,967,295、列数は 1〜256 です。`grid.width(i)` と `grid.set_width(i, n)` は区切りを除いた 1〜8192 セルの列幅を扱います。`grid.freeze(n)` は先頭の列を固定します。幅が足りなければ現在のセルを優先し、1 行しかなければデータがある限り本文を表示します。
 
