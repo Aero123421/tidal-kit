@@ -243,6 +243,28 @@ class Doctor(unittest.TestCase):
         self.blocked("rust", "zig build native-static")
         self.assertNotIn("passed these checks", " ".join(doctor.check("rust")["details"]))
 
+    def test_alternate_spellings_of_the_same_sdk_keep_the_recovery_hint(self):
+        self.sdk()
+        self.sdk("zig-out")
+        (self.root / "tools").mkdir(exist_ok=True)
+        self.write("dist/linux-x64/lib/" + doctor.LIB, b"invalid")
+        for lang in ("rust", "go"):
+            original = self.root / "dist/linux-x64"
+            alias = self.root / "tools" / ".." / "dist/linux-x64"
+            for prefix in (original, alias):
+                with self.subTest(lang=lang, prefix=prefix):
+                    result = doctor.check(lang, prefix=prefix)
+                    self.assertEqual(result["status"], "blocked", result)
+                    self.assertIn("retry with --prefix zig-out", " ".join(result["details"]))
+                    self.assertEqual(result["commands"], [])
+        # Same directory name in a custom build tree does not make it
+        # the checkout's own archive.
+        custom = self.root / "other/dist/linux-x64"
+        self.sdk("other/dist/linux-x64")
+        self.write(custom / "lib" / doctor.LIB, b"invalid")
+        result = doctor.check("go", prefix=custom)
+        self.assertNotIn("--prefix zig-out", " ".join(result["details"]))
+
     def test_explicit_prefix_never_substitutes_a_default_or_source_build(self):
         self.sdk()
         prefix = self.root / "builds" / "today's SDK"

@@ -227,7 +227,16 @@ def starter_inputs(language, prefix, target):
         # Never switch a requested build or target. A stale dist/ can
         # otherwise conceal a successful local build in a source checkout.
         local = ROOT / "zig-out"
-        if prefix not in (ROOT / "dist" / target, local):
+        def is_selected(directory):
+            if prefix == directory:
+                return True
+            try:
+                return prefix.samefile(directory)
+            except OSError:
+                return False
+
+        is_local = is_selected(local)
+        if not is_local and not is_selected(ROOT / "dist" / target):
             raise
         try:
             host = native_host()[0]
@@ -235,7 +244,7 @@ def starter_inputs(language, prefix, target):
             host = None
         if host != target:
             raise
-        if prefix != local:
+        if not is_local:
             try:
                 read(local)
             except (ValueError, OSError):
