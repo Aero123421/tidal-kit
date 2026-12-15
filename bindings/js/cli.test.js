@@ -62,6 +62,48 @@ test("CLI doctor and inspect work headlessly", () => {
   assert.ok(trace.every(n => n.x + n.width <= 60 && n.y + n.height <= 20));
 });
 
+test("generated image and session guides take the reader through a tested edit", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-edits-"));
+  try {
+    for (const [name, file, before, after] of [
+      ["pixels", "main.js", "0x86ecfd", "0xeab968"],
+      ["agent", "main.js", "Sample sheet", "Print proof"],
+      ["session", "session-sample.js", "src/Gallery.css", "src/Print.css"],
+      ["embed", "review.test.js", "位置を確認", "Check margin"],
+    ]) {
+      const project = join(scratch, name);
+      run("init", project, "--" + name);
+      linkVendor(project);
+      const read = path => readFileSync(join(project, path), "utf8");
+      const guide = read("README.md");
+      for (const term of [file, before, after]) assert.ok(guide.includes(term), term);
+      for (const [, link] of guide.matchAll(/\]\(([^)]+)\)/g))
+        assert.ok(existsSync(join(project, link)), link);
+      // The generated project runs its own test runner, outside this parent suite.
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      const node = (...args) => execFileSync(process.execPath, args, { cwd: project, stdio: "pipe", env });
+      const original = name === "pixels" ? node("main.js", "--frame") : undefined;
+      const source = read(file);
+      assert.ok(source.includes(before));
+      writeFileSync(join(project, file), source.replaceAll(before, after));
+      if (name === "embed") {
+        assert.match(node("--test", "--test-reporter=tap", file).toString(), /ok 1 - adding a note/);
+      } else if (name === "pixels") {
+        const frame = node("main.js", "--frame");
+        assert.ok(frame.subarray(0, 15).equals(Buffer.from("P6\n640 360\n255\n")));
+        assert.equal(frame.length, 15 + 640 * 360 * 3);
+        assert.ok(!frame.equals(original));
+        assert.ok(JSON.parse(node("main.js", "--snapshot")).bytes > 0);
+      } else {
+        const snapshot = node("main.js", "--snapshot").toString();
+        assert.ok(snapshot.includes(after), name);
+        assert.ok(!snapshot.includes(before), name);
+      }
+    }
+  } finally { rmSync(scratch, { recursive: true }); }
+});
+
 test("CLI init produces an offline starter and refuses an existing path", () => {
   const scratch = mkdtempSync(join(tmpdir(), "tidal-init-"));
   try {

@@ -222,20 +222,60 @@ async function init(args) {
   files.set("package.json", JSON.stringify(project, null, 2) + "\n");
   files.set(".gitignore", "node_modules/\ndist/\n" + (args[2] ? "" :
     "!/vendor/\n!/vendor/tidal-kit/\n!/vendor/tidal-kit/tidal.wasm\n!/vendor/tidal-kit/pixel.wasm\n"));
-  let guide = "Edit main.js to customize this example.";
-  if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
+  let guide;
+  if (pixels) guide = `# Halo
+
+Press **1**, **2** or **3** to change the rings. **Space** pauses or resumes
+the animation. **Q** quits. The animation starts paused when reduced motion is on.
+
+In [main.js](main.js), replace the first color in \`tones\`, \`0x86ecfd\`, with
+\`0xeab968\`. Run \`npm test\` to check the 640 × 360 frame, then \`npm start\` to see
+the gold rings. Run \`node main.js --frame > halo.ppm\` to save the first frame
+without opening a terminal.`;
+  if (agent) guide = `# Screenshot review
+
+Start with the sample, or open two PNGs with
+\`node main.js before.png after.png\`. Use the left and right arrows to switch
+images. At 72 columns or more, **C** compares them side by side. **Z** zooms
+and **Q** quits.
+
+In [main.js](main.js), change \`Sample sheet\` to \`Print proof\`. Run \`npm test\`
+to see the new filename in the header. Passing a PNG uses its filename instead.`;
+  if (session) guide = `# Session replay
+
+Press **/** to find text, **Enter** on a tool entry to fold it, and **End**
+to follow new entries. **Q** exits when the search field is closed.
+
+In [session-sample.js](session-sample.js), change \`src/Gallery.css\` to
+\`src/Print.css\`. Run \`npm test\` and look for the new path above the patch.
+To replay a local log instead, run \`node main.js --events run.jsonl\` with
+one JSON object per line, such as \`{"agent":"Tests","text":"3 passed"}\`.`;
+  if (embed) guide = `# Screenshot notes
+
+Run \`node main.js proof.png\` with a local PNG. Press **:** to write a note,
+**Enter** to keep it and **q** to finish. The app prints up to 512 recent
+notes as JSON lines. A note attached to a screenshot carries its SHA-256.
+
+In [review.test.js](review.test.js), replace both occurrences of
+\`位置を確認\` with \`Check margin\`. Keep the final \`q\` in the expected text.
+Run \`npm test\` to verify that a newer image does not take the note.
+[review.js](review.js) tracks the target. Replace \`onNote\` in
+[main.js](main.js) to store the result in your app.`;
+  if (typescript) guide = `# Color picker
+
+Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
 
 Try blue at 24 columns by 4 rows. Press Down to switch from 1/2 to 2/2. Enter prints #96e4ff. For a light theme, pass "paper" as the second argument to createPicker in run.mjs.
 
 Use Node 22.18+ with type stripping or install TypeScript 5.5+ in this project or on PATH. With tsc available, run npm run typecheck or npm run build.`;
-  if (dashboard) guide = `The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
+  if (dashboard) guide = `# File viewer
+
+The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
 
 The viewer reads visible rows on demand from regular files up to 4 GiB. At 24 columns by 6 rows, press Home and then Down. Widen the terminal to 80 columns, then return to 24. The same byte is back at the start of the selected row. For a light background add preset: "paper" beside name: basename(path) in main.js.
 
 Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
-  files.set("README.md", `# Tidal app
-
-${guide}
+  files.set("README.md", `${guide}
 
 ## Run offline
 
