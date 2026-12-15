@@ -97,7 +97,9 @@ python3 -I tests/cross_language.py --prefix zig-out
 sh tests/packages.sh
 ```
 
-[Portable output checks](tests/portable_outputs.py) compile nine C clients and run the same scenarios in Node with Wasm. They compare bytes, including editing results, pointer events, SVG, RGB and PNG output. Run this on any of the four native targets with Zig 0.14.1, Python and Node. It needs no npm install or terminal. For a static release build, pass `--prefix dist/linux-x64 --static` with your target directory.
+On Linux x86-64, test the C, Rust, Go and Python starters from a local SDK with `python3 -I tests/native_starters.py --prefix zig-out`. The tests move the projects to paths with spaces and Japanese text before building them offline. For a Python CLI change, run `python3 -I tests/python_widgets.py --prefix zig-out` and `python3 -I tests/python_cli.py --prefix zig-out`.
+
+[Portable output checks](tests/portable_outputs.py) compile C clients and run the same scenarios in Node with Wasm. They compare bytes, including full-screen and inline test sessions, editing results, pointer events, SVG, RGB and PNG output. Run this on any of the four native targets with Zig 0.14.1, Python and Node. It needs no npm install or terminal. For a static release build, pass `--prefix dist/linux-x64 --static` with your target directory.
 
 [Cross-language checks](tests/cross_language.py) use Linux, Zig 0.14.1, C11, C++17, Rust, cgo, Python and Node.js 24. Set `TSC` to the path to `tsc` or install the React development dependencies as above. Run `python3 -I tests/cross_language.py --list` for the cases. To check a change to editing and layout with just the shared library use `python3 -I tests/cross_language.py --only editor --only arrange --link shared`. Python always loads the shared library. JavaScript and TypeScript use Wasm.
 

@@ -1,4 +1,5 @@
 """Relocate and test standalone C, Python, Rust and Go apps offline on Linux x64."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / "dist/linux-x64"
+USE_PREFIX = False
 ARCHIVE = Path("lib/libtidal_static.a")
 COUNTER_FRAME = ("カウント   0" + " " * 21 + "\nEnter / click  +1       Esc  quit\n").encode()
 
@@ -32,6 +34,10 @@ class NativeStarters(unittest.TestCase):
             self.env.pop(key, None)
 
     def generate(self, language, dest, *args, reject=False):
+        # Default runs exercise SDK discovery. A source-only run selects
+        # one build, except for tests that deliberately pass another path.
+        if USE_PREFIX and "--prefix" not in args:
+            args = (*args, "--prefix", PREFIX)
         result = subprocess.run([sys.executable, "-I", ROOT / "tools/new.py", language,
                                  dest, *args], cwd=self.work, env=self.env,
                                 capture_output=True, timeout=30)
@@ -323,4 +329,10 @@ class NativeStarters(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--prefix", type=Path)
+    options, remaining = parser.parse_known_args()
+    if options.prefix is not None:
+        PREFIX = options.prefix.resolve()
+        USE_PREFIX = True
+    unittest.main(argv=[sys.argv[0], *remaining])

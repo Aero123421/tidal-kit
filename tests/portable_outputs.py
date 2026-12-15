@@ -18,7 +18,7 @@ from link_clients import LIBRARIES, ROOT, TARGETS, TESTS, host
 from doctor import archive_names
 from zig_command import zig_command
 
-CASES = ("document", "editor", "interaction", "live", "picker", "diff", "scale", "svg", "trace", "image")
+CASES = ("document", "editor", "interaction", "live", "picker", "diff", "screen", "scale", "svg", "trace", "image")
 
 
 def wasm_clients(work, prefix):
