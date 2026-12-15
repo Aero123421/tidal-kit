@@ -991,6 +991,8 @@ fn main() -> tidal_kit::Result<()> {
 }
 ```
 
+To select the final `OK`, use `line.find_with_options("ok", tidal_kit::AnsiFindOptions { backward: true, ..Default::default() })?`. Set `case_sensitive: true` as well to select the lowercase `ok` at the start.
+
 `width` and `find` work without a screen. The index owns the bytes before the first LF. The full input must fit 1 MiB. Search accepts up to 512 UTF-8 bytes, folds case and skips hidden links. An empty query returns `None`. Keep the half-open display columns as returned when you change `scroll`. Set `highlight_style` to override the default swapped base colors. A clipped `Canvas` supports the same call. Dropping the line frees the index.
 
 ## Track hover and subcell motion

@@ -996,6 +996,8 @@ try {
 }
 ```
 
+Use `entry.find("東京", { backward: true })` for the final occurrence. Add `caseSensitive: true` to distinguish `deploy` from `DEPLOY`. Both options default to `false`. If an older Wasm build only supports the default search, requesting either option throws.
+
 `entry.width` and the range returned by `find` count terminal cells before scrolling. The end is exclusive. A search ignores styling and hidden commands, treats expanded tabs as spaces and uses Unicode simple case folding. Pass a UTF-8 query of at most 512 bytes. Empty queries and misses return `null`.
 
 `highlight` accepts the range directly. By default it swaps the base foreground and background and clears attributes. Supply `fg`, `bg` or `attrs` on the range to customize it. `ellipsis: true` puts … in the last cell when more text follows. Use the original screen or any region of it. Destroying the screen releases its indexes. On older Wasm check `ui.supportsIndexedAnsiLine` and use `ansiLine` for one-off draws.

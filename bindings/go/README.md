@@ -1756,6 +1756,8 @@ func showLogMatch(s *tidal.Surface) error {
 }
 ```
 
+Use `line.FindWithOptions("ok", tidal.ANSIFindOptions{Backward: true})` for the last match. In the example that selects the final `OK`. Add `CaseSensitive: true` to select the first lowercase `ok` instead.
+
 `Width` and `Find` work without a surface. The index copies the bytes before
 the first LF. The full input must fit 1 MiB. `Find` accepts up to 512 UTF-8
 bytes, folds case, skips hidden links and matches across style changes.

@@ -82,6 +82,8 @@ test "find a word across a style change and highlight it in a narrow pane" {
     const hit = ui.ansi.find(text, &pattern, 4).?;
     try std.testing.expectEqual(4, hit.start);
     try std.testing.expectEqual(9, hit.end);
+    const exact = try ui.ansi.Query.initWithOptions("ERROR", .{ .case_sensitive = true });
+    try std.testing.expect(ui.ansi.find(text, &exact, 4) == null);
 
     var grid = try ui.Grid.init(std.testing.allocator, 8, 1);
     defer grid.deinit();
@@ -103,6 +105,9 @@ test "reuse an index to read the end of a long line" {
     const text = "\x1b[33m" ++ "東京\t" ** 4096 ++ "done";
     var line = try ui.ansi.IndexedLine.init(a, text, 4);
     defer line.deinit(a);
+    const last = (try line.findWithOptions("東京", .{ .backward = true })).?;
+    try std.testing.expectEqual(line.columns - 12, last.start);
+    try std.testing.expectEqual(line.columns - 8, last.end);
 
     var grid = try ui.Grid.init(a, 4, 1);
     defer grid.deinit();
@@ -112,6 +117,8 @@ test "reuse an index to read the end of a long line" {
     try std.testing.expectEqual('e', c.get(3, 0).cp);
 }
 ```
+
+同じ項目が繰り返し出てくるときは `.backward = true` で最後の一致を取得できます。`ababa ABA` から `aba` を探すと最後の一致は `[6, 9)` です。`.case_sensitive = true` も指定すると先頭の一致と重なる `[2, 5)` になります。最後の位置を探すには表示される行の全体を走査するため、横スクロール中は結果を再利用します。
 
 同じ長い行を何度も横に移動するときは、最初に `IndexedLine` を作ります。`deinit` までは元のバイト列を変更せずに保持してください。4 KiB あたり最大1か所の位置と SGR の状態を記録します。基本スタイル、色の扱い、強調範囲は描画ごとに変更できます。タブ幅を変えると先頭から描画し、`columns` は作成時のタブ幅での列数を保ちます。Logs では8 KiB 以上の行だけをワーカーで準備します。`zig build bench-data -Doptimize=ReleaseSafe` で準備時間と横移動時の描画時間を別々に測定し、先頭から描いた結果と比較できます。
 

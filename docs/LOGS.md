@@ -82,6 +82,8 @@ test "find a word across a style change and highlight it in a narrow pane" {
     const hit = ui.ansi.find(text, &pattern, 4).?;
     try std.testing.expectEqual(4, hit.start);
     try std.testing.expectEqual(9, hit.end);
+    const exact = try ui.ansi.Query.initWithOptions("ERROR", .{ .case_sensitive = true });
+    try std.testing.expect(ui.ansi.find(text, &exact, 4) == null);
 
     var grid = try ui.Grid.init(std.testing.allocator, 8, 1);
     defer grid.deinit();
@@ -103,6 +105,9 @@ test "reuse an index to read the end of a long line" {
     const text = "\x1b[33m" ++ "東京\t" ** 4096 ++ "done";
     var line = try ui.ansi.IndexedLine.init(a, text, 4);
     defer line.deinit(a);
+    const last = (try line.findWithOptions("東京", .{ .backward = true })).?;
+    try std.testing.expectEqual(line.columns - 12, last.start);
+    try std.testing.expectEqual(line.columns - 8, last.end);
 
     var grid = try ui.Grid.init(a, 4, 1);
     defer grid.deinit();
@@ -112,6 +117,8 @@ test "reuse an index to read the end of a long line" {
     try std.testing.expectEqual('e', c.get(3, 0).cp);
 }
 ```
+
+For a repeated field, use `.backward = true` to get its last occurrence. In `ababa ABA`, the last match for `aba` is `[6, 9)`. Add `.case_sensitive = true` and the result is `[2, 5)`, overlapping the first match. Finding the last match scans the whole visible line, so keep the result while panning.
 
 To pan over the same long line repeatedly, build an `IndexedLine` once. Keep the bytes alive and unchanged until `deinit`. It records at most one position and SGR state per 4 KiB. You can change the base style, color policy or highlight on each draw. If you change the tab stop, drawing starts at the beginning and `columns` still describes the original tab stop. Logs prepares these indexes on its worker for lines of 8 KiB or more. Run `zig build bench-data -Doptimize=ReleaseSafe` to compare construction time and repeated pans against a direct draw.
 

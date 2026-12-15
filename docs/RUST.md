@@ -322,6 +322,8 @@ fn main() -> tidal_kit::Result<()> {
 }
 ```
 
+`line.find_with_options("ok", tidal_kit::AnsiFindOptions { backward: true, ..Default::default() })?` は末尾の `OK` に一致します。`case_sensitive: true` も指定すると、先頭の小文字の `ok` に一致します。
+
 入力は改行以降を含めて 1 MiB までです。対象は最初の LF の直前までで、`width()` は横スクロール前の表示幅を返します。検索語は UTF-8 で 512 バイトまでです。空なら一致しません。`find` の範囲は 0 始まりで、末尾を含みません。この例では `4..8` です。`scroll` を変えても同じ範囲で強調できます。`highlight_style` を省略すると基本の前景色と背景色を入れ替えます。
 
 ### 数値に色を付けて詳細をスクロールする

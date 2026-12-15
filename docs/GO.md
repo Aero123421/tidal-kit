@@ -256,6 +256,8 @@ func showLogMatch(s *tidal.Surface) error {
 }
 ```
 
+`line.FindWithOptions("ok", tidal.ANSIFindOptions{Backward: true})` は末尾の `OK` に一致します。`CaseSensitive: true` も指定すると、先頭の小文字の `ok` に一致します。
+
 入力は改行以降を含めて 1 MiB までです。対象は最初の LF の直前までで、`Width()` は横スクロール前の表示幅を返します。検索語は UTF-8 で 512 バイトまでです。空なら一致しません。`Find` が返す範囲は 0 始まりで、末尾を含みません。この例では `[4, 8)` です。`Scroll` を変えても同じ範囲で強調できます。`ANSIHighlight.Style` を省略すると基本の前景色と背景色を入れ替えます。行を破棄するときに `Close` を呼びます。
 
 ## 画面が狭くても再試行と終了を残す

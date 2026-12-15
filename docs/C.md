@@ -394,6 +394,8 @@ int main(void) {
 }
 ```
 
+For an exact search, use `tidal_ansi_index_find_ex(line, query, sizeof query - 1, 0, hit)`. Here that returns 0 because the log uses `ERROR`. Pass `TIDAL_SEARCH_BACKWARD | TIDAL_SEARCH_IGNORE_CASE` to select the last match regardless of case. Only read `hit` after a return value of 1.
+
 The index copies bytes up to the first LF. The entire input must fit in 1 MiB. Search visible text with a UTF-8 query of at most 512 bytes. A miss or empty query returns 0 and leaves `hit` unchanged. Invalid arguments to find, width or draw return `TIDAL_RENDER_ERROR`.
 
 In a viewer, keep the index until the line changes. Search again when the query changes. To pan, change just the scroll offset. Pass `NULL` for no highlight. The [C client](../tests/ansi_parity/main.c) checks cell styles and pans to the end of a long line.

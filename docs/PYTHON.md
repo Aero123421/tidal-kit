@@ -327,6 +327,8 @@ with IndexedLine(raw) as line, Tidal(12, 2) as ui:
     assert ui.snapshot().splitlines()[1] == "東京 FAILED…"
 ```
 
+`line.find("failed", case_sensitive=True)` は上の行では `None` を返します。最後の一致を得るには `line.find("failed", backward=True)` を使います。通常の検索だけに対応した旧ライブラリでどちらかを有効にすると `NotImplementedError` になります。
+
 `find()` はタブを空白に展開し、表示される文字だけを Unicode の単純ケースフォールディングで検索します。検索語は UTF-8 で最大 512 バイトです。検索語が空のときや一致しないときは `None`、一致したときは最初の範囲を `AnsiMatch(start, end)` で返します。位置はスクロール前の表示列で、`end` は含みません。
 
 `draw()` は描いたセル数を返します。`highlight_style` を省略すると、一致部分の文字色と背景色を基本色から入れ替え、属性を解除します。`ellipsis=True` は右端の省略を `…` で示します。このチェックアウトの Python モジュールと共有ライブラリが必要です。旧版では `ansi_line()` は使えますが、`IndexedLine` の作成時に `NotImplementedError` が発生します。
