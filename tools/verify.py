@@ -339,8 +339,16 @@ def check_applications(directory, work, runner=()):
         raise ValueError("Unexpected scrollable settings")
     profile = run("preferences", "--from", "-", "--snapshot", "--width", "24", "--height", "6", "--ja",
                   data=b'{"name":"Ari","daily_digest":false}')
-    if not all(text in profile.decode("utf-8") for text in ("通知設定", "Ari", "[ ] 日次メール", "F1 操作")):
-        raise ValueError("Unexpected notification profile")
+    # At 24 columns F1 uses its compact caption. Check each row separately
+    # so a shortcut in the button row cannot mask a clipped footer.
+    rows = profile.decode("utf-8").splitlines()
+    expected = (("通知設定",), ("名前", "Ari"), ("全角10・半角20字",),
+                ("[ ] 日次メールを受け取る",), ("確認", "操作一覧"), ("Ctrl+S 確認", "F1", "Esc 中止"))
+    if len(rows) != len(expected):
+        raise ValueError(f"Expected six notification rows, got {len(rows)}")
+    for i, (row, labels) in enumerate(zip(rows, expected), start=1):
+        if not all(label in row for label in labels):
+            raise ValueError(f"Unexpected notification profile row {i}: {row!r}")
     print("PASS Compose, Jobs, Commands, Worker, Preferences and scrollable form snapshots")
 
 
