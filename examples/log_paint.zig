@@ -124,13 +124,13 @@ fn prefix(w: usize, digits: usize) usize {
 
 const Rows = struct {
     v: *const View,
-    it: ?ui.data.LineIndex.Iterator = null,
+    it: ?Source.Document.Iterator = null,
     digits: usize,
 
     fn paint(self: *@This(), c: Canvas, i: usize, selected: bool) void {
         const v = self.v;
         const doc = v.document.?;
-        if (self.it == null) self.it = doc.lines.iterator(i);
+        if (self.it == null) self.it = doc.iterator(i);
         const line = self.it.?.next() orelse return;
         const failed = doc.errors.has(i);
         const warning = doc.warnings.has(i);
@@ -149,23 +149,19 @@ const Rows = struct {
             marker.attrs.reverse = selected and v.focus == .lines and v.active and !v.help and !v.finding;
             c.put(if (c.w >= 62) x - 2 else 0, 0, if (selected) '>' else if (failed) '!' else if (warning) '~' else ' ', marker);
         }
-        const hit = if (v.hits) |*hits| hits.range(i, line) else null;
+        const hit = if (v.hits) |*hits| hits.range(i, line.bytes) else null;
         var highlight = style(teal, bg, true);
         highlight.attrs.reverse = selected;
         highlight.attrs.underline = !selected;
         if (x != 0 and v.scroll != 0) c.put(x - 1, 0, '‹', style(dim, bg, false));
         const content = c.view(.{ .x = x, .w = textWidth(c.w, self.digits), .h = 1 });
-        const options = ui.ansi.Options{
+        line.draw(content, .{
             .ellipsis = content.w >= 5 and (hit == null or hit.?.end != v.scroll + content.w),
             .highlight = if (hit) |h| .{ .start = h.start, .end = h.end, .style = highlight } else null,
             .style = s,
             .scroll = v.scroll,
             .colors = if (!v.ansi or selected or failed or warning or v.mono) .plain else .foreground,
-        };
-        _ = if (doc.indexed(i, line)) |index|
-            index.draw(content, options)
-        else
-            ui.ansi.drawLine(content, line, options);
+        });
     }
 };
 

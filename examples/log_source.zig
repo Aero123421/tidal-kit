@@ -102,7 +102,7 @@ pub const Report = struct {
 
 pub const Document = struct {
     const threshold = 8 * 1024;
-    const Long = struct { row: usize, line: ui.ansi.IndexedLine };
+    const Long = struct { row: usize, line: ui.ansi.IndexedLine, after: ui.data.LineIndex.Iterator };
 
     lines: ui.data.LineIndex,
     // The worker prepares only long rows. Their indexes share the
@@ -139,13 +139,14 @@ pub const Document = struct {
         var long = std.ArrayListUnmanaged(Long){};
         var it = lines.iterator(0);
         var i: usize = 0;
-        while (it.next()) |line| : (i += 1) {
-            const hit = Matches.classify(line);
+        while (it.next()) |raw| : (i += 1) {
+            const hit = Matches.classify(raw);
             if (hit.failed) try errors.set(i);
             if (hit.warning) try warnings.set(i);
-            if (line.len >= threshold) try long.append(pool.allocator(), .{
+            if (raw.len >= threshold) try long.append(pool.allocator(), .{
                 .row = i,
-                .line = try ui.ansi.IndexedLine.init(pool.allocator(), line, 4),
+                .line = try ui.ansi.IndexedLine.init(pool.allocator(), raw, 4),
+                .after = it,
             });
         }
         return .{
@@ -167,22 +168,61 @@ pub const Document = struct {
         self.* = undefined;
     }
 
-    pub fn indexed(self: *const Document, row: usize, raw: Text) ?*const ui.ansi.IndexedLine {
-        if (raw.len < threshold) return null;
+    pub const Row = struct {
+        bytes: Text,
+        index: ?*const ui.ansi.IndexedLine = null,
+
+        pub fn widthAtMost(self: Row, columns: usize) usize {
+            if (self.index) |index| return @min(columns, index.columns);
+            return ui.ansi.widthAtMost(self.bytes, 4, columns);
+        }
+
+        pub fn draw(self: Row, c: ui.Canvas, options: ui.ansi.Options) void {
+            _ = if (self.index) |index| index.draw(c, options) else ui.ansi.drawLine(c, self.bytes, options);
+        }
+    };
+
+    pub const Iterator = struct {
+        plain: ui.data.LineIndex.Iterator,
+        long: []const Long,
+        pos: usize,
+
+        pub fn next(self: *Iterator) ?Row {
+            if (self.long.len != 0 and self.long[0].row == self.pos) {
+                const entry = &self.long[0];
+                self.long = self.long[1..];
+                self.plain = entry.after;
+                self.pos += 1;
+                return .{ .bytes = entry.line.bytes, .index = &entry.line };
+            }
+            const bytes = self.plain.next() orelse return null;
+            self.pos += 1;
+            return .{ .bytes = bytes };
+        }
+    };
+
+    /// Jump over a large row without searching for its line ending again,
+    /// even when the viewport starts just below it. Elsewhere the ordinary
+    /// 64-row checkpoints are close enough. Look up long rows once per page.
+    pub fn iterator(self: *const Document, first: usize) Iterator {
         var lo: usize = 0;
         var hi = self.long.len;
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
-            const entry = &self.long[mid];
-            if (entry.row == row) return &entry.line;
-            if (entry.row < row) lo = mid + 1 else hi = mid;
+            if (self.long[mid].row < first) lo = mid + 1 else hi = mid;
         }
-        return null;
+        const plain = if (lo > 0 and first - self.long[lo - 1].row <= 64) blk: {
+            const prev = &self.long[lo - 1];
+            var it = prev.after;
+            for (prev.row + 1..first) |_| _ = it.next() orelse break;
+            break :blk it;
+        } else self.lines.iterator(first);
+        return .{ .plain = plain, .long = self.long[lo..], .pos = first };
     }
 
-    pub fn widthAtMost(self: *const Document, row: usize, raw: Text, limit_columns: usize) usize {
-        if (self.indexed(row, raw)) |line| return @min(limit_columns, line.columns);
-        return ui.ansi.widthAtMost(raw, 4, limit_columns);
+    pub fn line(self: *const Document, row: usize) ?Row {
+        var it = self.iterator(row);
+        return it.next();
     }
 
     pub fn report(self: *const Document) Report {
@@ -357,6 +397,28 @@ test "single pass and indexed reports count overlapping terms, CRLF, invalid byt
         defer doc.deinit();
         try t.expectEqualDeep(Report.scan(text), doc.report());
     }
+}
+
+test "seek from every row across consecutive long lines, CRLF, checkpoints and final lines" {
+    const t = std.testing;
+    const large = "x" ** Document.threshold;
+    const raw = "\r\n" ++ large ++ "\r\n" ++ large ++ "\n" ++ "a\r\n\n" ** 36 ++
+        large ++ "\n" ++ "b\n" ** 63 ++ large ++ "\r";
+    var doc = try Document.init(t.allocator, raw, false);
+    defer doc.deinit();
+    try t.expectEqual(4, doc.long.len);
+    for (0..doc.lines.len + 2) |first| {
+        var expected = doc.lines.iterator(first);
+        var rows = doc.iterator(first);
+        while (expected.next()) |bytes| {
+            const row = rows.next() orelse return error.RowMissing;
+            try t.expectEqual(bytes.ptr, row.bytes.ptr);
+            try t.expectEqual(bytes.len, row.bytes.len);
+            try t.expectEqual(bytes.len >= Document.threshold, row.index != null);
+        }
+        try t.expect(rows.next() == null);
+    }
+    try t.expect(doc.line(std.math.maxInt(usize)) == null);
 }
 
 test "early exit with a queued document or a waiting reader releases every allocation" {

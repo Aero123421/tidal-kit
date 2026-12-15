@@ -244,8 +244,8 @@ test "search and pan can address the end of an indexed row beside ordinary lines
     };
     view.receive(.{ .index = 0, .generation = view.generation, .report = doc.report(), .document = doc });
     try t.expectEqual(2, doc.long.len);
-    try t.expect(doc.indexed(2, "short") == null);
-    try t.expectEqual(5, doc.widthAtMost(2, "short", 3000));
+    try t.expect(doc.line(2).?.index == null);
+    try t.expectEqual(5, doc.line(2).?.widthAtMost(3000));
     view.ansi = true;
     var screen = try ui.testing.init(t.allocator, &view, 96, 13, .{});
     defer screen.deinit();
