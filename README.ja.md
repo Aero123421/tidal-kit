@@ -2,7 +2,55 @@
 
 [English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別](#使いたい言語から始める) · [Docs](docs/README.md)
 
-Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。文字、操作部品、ピクセル単位の描画を一つの画面に組み合わせられます。シェルから呼び出す選択欄も、全画面アプリも、Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
+Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パスを 1 件返すプロンプト、ログを横断検索するツール、ピクセル単位で画像を比較するアプリを Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
+
+[Zig 0.14.1](https://ziglang.org/download/) で、このリポジトリのルートから `zig build logs` を実行します。**Ctrl+F** を押し、**S19** と入力して **Enter** を押してください。
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/logs-compact.png">
+  <img src="docs/logs.png" alt="選択中の 20 行目に、停留所 S19 が stops.txt にないと表示されている。">
+</picture>
+
+**時刻表のどこを直せばいい？** 20 行目に不足している停留所が出ています。[Logs](docs/LOGS.ja.md) を [36 列](docs/logs-compact.png)に縮めたら、**↓** を 1 回、**→** を 3 回押して、21 行目の[参照元と行番号](docs/logs-reference.png)を確認できます。**n** で次の一致へ進み、**Ctrl+C** で終了します。
+
+[アプリを作る](docs/PROJECT-CLI.ja.md) · [画像を比較する](#inspect-を起動する) · [狭い画面を設計する](docs/DESIGN.ja.md) · [端末なしでテストする](docs/TEST-SCREEN.md)
+
+## 使いたい言語から始める
+
+[テスト付きのひな形](docs/STARTERS.ja.md)から始められます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)をご覧ください。Zig コアに外部ランタイムの依存はありません。ネイティブ版は [C ABI](include/tidal.h) を共有し、JavaScript と TypeScript は同梱の WebAssembly を使います。
+
+| 言語 | 最初のアプリ |
+| --- | --- |
+| [Zig 0.14.1](docs/EMBED.md) | [プロジェクトの確認](docs/STARTERS.ja.md#zig-でプロジェクトを確認するアプリを作る) |
+| [Rust 1.74 以降](docs/RUST.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
+| [Go 1.20 以降と cgo](docs/GO.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
+| [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) |
+| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) |
+| [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
+| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#typescript-のカラーピッカー) |
+
+[開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
+
+Python 3.9 以降、Node.js 20 以降、npm があれば、手元のソースからオフラインでファイルビューアを作れます。Windows では `./tidal` を `python tidal` に置き換えます。[プロジェクト用コマンド](docs/PROJECT-CLI.ja.md)や新しい作例はソース版に含まれます。公開済みの v2.0.0 ZIP には[専用の起動手順](#inspect-を起動する)があります。
+
+```sh
+./tidal new js viewer
+./tidal test viewer
+./tidal inspect viewer --size 36 8
+./tidal dev viewer --fit
+```
+
+`viewer/main.js` を編集して保存すると、端末の幅に合わせてプレビューが更新されます。**Ctrl+C** で止め、`./tidal run viewer -- README.md` で生成したプロジェクトの README を開きます。他の言語のテンプレートは `./tidal list` で確認できます。
+
+## 入力が終わってから提案を確認する
+
+![日本語の見出しを変更する 2 件目の提案。入力が終わっても判断を保留できる。](docs/approvals-narrow.png)
+
+[Node.js のレビュー画面](docs/APPROVALS.ja.md)で **→** を押すと 2 件目の提案に移ります。**D** で [ID 付きの確認画面](docs/approvals-confirm.png)を開き、**Esc** で取り消せます。画面は標準エラー出力に描き、確定した判断だけを JSON Lines で標準出力に返します。
+
+[Python の Git レビュー](docs/GIT-REVIEW-STAGE.ja.md)も同じ流れです。変更をハンクごとに選び、選んだ差分を見直し、**Y** でその部分だけをステージします。
+
+## Inspect を起動する
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
@@ -12,8 +60,6 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。文
 **境界線をまたぐと、赤い遊歩道が内陸に移ります。** 線をドラッグして[新旧の地図](examples/inspect_map.zig)を見比べ、**d** で[色が変わった 16,735 ピクセル](docs/inspect-difference.png)を表示します。**]** で次の変更箇所へ移動し、**q** で終了します。[自分の PNG を CI で比較する](docs/INSPECT.ja.md#ci-で判定する)
 
 この [Inspect](docs/INSPECT.ja.md) の画面は Kitty で撮影しました。[文字セル](docs/inspect-cells.png)や [xterm の SIXEL](docs/inspect-sixel.png) でも同じ座標から色を読み取れます。下の[キーガイド](docs/HINT_BARS.ja.md)は画面幅に応じて項目を絞ります。ソース版では **d Changes** をクリックして変更箇所を強調できます。そのまま矢印キーで隣のピクセルを調べられます。
-
-## Inspect を起動する
 
 - **ソース版**は [Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで `zig build inspect -Doptimize=ReleaseSafe` を実行します。
 - **[v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)** は展開後の `tidal-kit` で `sh demo.sh inspect` を実行します。PowerShell なら `.\demo.ps1 inspect` です。ビルド済みの作例は 24 本で、キーガイドは従来版です。[オフラインガイド](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html)
@@ -46,29 +92,6 @@ printf '%s\n' London 東京 Lima |
   sh demo.sh choose
 ```
 
-## 使いたい言語から始める
-
-[テスト付きのひな形](docs/STARTERS.ja.md)から始められます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)をご覧ください。Zig コアに外部ランタイムの依存はありません。ネイティブ版は [C ABI](include/tidal.h) を共有し、JavaScript と TypeScript は同梱の WebAssembly を使います。
-
-| 言語 | 最初のアプリ |
-| --- | --- |
-| [Zig 0.14.1](docs/EMBED.md) | [プロジェクトの確認](docs/STARTERS.ja.md#zig-でプロジェクトを確認するアプリを作る) |
-| [Rust 1.74 以降](docs/RUST.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
-| [Go 1.20 以降と cgo](docs/GO.md) | [プロジェクトの選択](docs/STARTERS.ja.md#rust-または-go-で始める) |
-| [C11](docs/C.ja.md) | [カウンター](docs/STARTERS.ja.md#c-または-python-で始める) |
-| [Python 3.9 以降](docs/PYTHON.md) | [下書きエディター](docs/STARTERS.ja.md#python-で下書きを編集する) |
-| [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) |
-| [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#typescript-のカラーピッカー) |
-
-[開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
-
-Node.js 20 以降なら、手元のリポジトリで[時刻の選択](docs/QUIET-HOURS.ja.md)を試したり、[マニュアル](docs/MANUAL.ja.md)で Python の複数選択を調べたりできます。どちらもオフラインで動きます。
-
-```sh
-node examples/quiet-hours.mjs
-node tools/help.mjs python pick_many
-```
-
 ## アプリを作ってテストする
 
 新しいディレクトリに [Zig の案件レビューアプリ](examples/projects.zig)を生成します。テストを実行してから、60 列 × 17 行の画面をテキストで出力します。
@@ -89,6 +112,8 @@ zig build new -- review \
 `review` の中で `zig build run` を実行し、画面を [80 列](docs/projects.png)から [36 列](docs/projects-compact.png)まで縮めてみてください。60 列を切ると詳細が一覧の下に移ります。高さが 8 行になると、グラフが隠れ、次の作業は読める状態で残ります。
 
 `invoice` と入力し、**Enter** を 2 回押して [Invoice export を完了](docs/tour.svg)にします。**Ctrl+Q** で終了です。[画面テスト](docs/TEST-SCREEN.md)では、キー入力、クリック、リサイズを実行時と同じ [`event` と `draw`](docs/ARCHITECTURE.md) に渡します。[SVG に保存](docs/SNAPSHOTS.ja.md)して見比べることもできます。
+
+[幅の違う部品を折り返す](docs/FLOW.ja.md)、[検索語が残るようにラベルを詰める](docs/READABLE-LABELS.ja.md)、[キーとクリックを同じ操作に割り当てる](docs/SHORTCUTS.ja.md)といった調整ができます。[デザインガイド](docs/DESIGN.ja.md)では、配色と余白を変更し、狭い画面で重要な情報を残す方法を説明しています。
 
 <details>
 <summary>1 セルに 2 色を描く</summary>

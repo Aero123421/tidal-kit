@@ -892,6 +892,15 @@ test "short panes reveal the end of a clipped search result without moving other
     try screen.resize(36, 8);
     _ = screen.step(0);
     try screen.expectContains("L20 Stop S19 absent from stops.txt");
+    _ = screen.press(.down);
+    for (0..3) |_| _ = screen.press(.right);
+    _ = screen.step(0);
+    try t.expectEqual(20, view.list.selected().?);
+    try screen.expectContains("stop_times.txt:1282");
+    _ = screen.press(.up);
+    _ = screen.step(0);
+    try t.expectEqual(0, view.scroll);
+    try screen.expectContains("L20 Stop S19 absent from stops.txt");
     screen.feed("n");
     _ = screen.step(0);
     try screen.expectContains("S18 → S19");

@@ -73,7 +73,8 @@ def check_coast(browser, motion):
 
 def check_readme(browser):
     # Load the actual bilingual picture markup and images without a server.
-    responsive = (("inspect", "inspect-narrow"), ("projects", "projects-compact"),
+    responsive = (("logs", "logs-compact"),
+                  ("inspect", "inspect-narrow"), ("projects", "projects-compact"),
                   ("files", "files-list"), ("plot", "plot-narrow"))
     files = [name for pair in responsive for name in pair]
     urls = {name: "data:image/png;base64," + b64encode(

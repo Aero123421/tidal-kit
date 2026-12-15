@@ -2,7 +2,55 @@
 
 [日本語](README.ja.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Starters](#start-with-your-language) · [Docs](docs/README.md)
 
-Tidal Kit is a **Zig framework for terminal user interfaces**. Combine text, controls and pixel graphics in one view. Build a shell prompt or a full-screen app in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
+Tidal Kit is a **terminal UI framework written in Zig**. Build a prompt that returns one path, a live log explorer or a pixel inspector in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
+
+Run `zig build logs` from this checkout with [Zig 0.14.1](https://ziglang.org/download/). Press **Ctrl+F**, type **S19** and press **Enter**.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/logs-compact.png">
+  <img src="docs/logs.png" alt="The selected error on line 20 says stop S19 is absent from stops.txt.">
+</picture>
+
+**Where did the timetable break?** Line 20 names the missing stop. In [Logs](docs/LOGS.md) at [36 columns](docs/logs-compact.png), press **↓** once and **→** three times to [read the source location](docs/logs-reference.png) on line 21. Press **n** for the next match or **Ctrl+C** to quit.
+
+[Create an app](docs/PROJECT-CLI.md) · [Compare two images](#run-inspect) · [Design for a narrow pane](docs/DESIGN.md) · [Test without a terminal](docs/TEST-SCREEN.md)
+
+## Start with your language
+
+Use a [starter with tests](docs/STARTERS.md) or [compare the APIs](docs/API.en.md) for an existing project. The Zig core has no third-party runtime dependencies. Native bindings share a [C ABI](include/tidal.h). JavaScript and TypeScript use the bundled WebAssembly module.
+
+| Language | First project |
+| --- | --- |
+| [Zig 0.14.1](docs/EMBED.md) | [Review a project](docs/STARTERS.md#build-a-project-review-app-with-zig) |
+| [Rust 1.74+](bindings/rust/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) |
+| [Go 1.20+ with cgo](bindings/go/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) |
+| [C11](docs/C.md) | [Run a counter](docs/STARTERS.md#start-with-c-or-python) |
+| [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#edit-a-draft-in-python) |
+| [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) |
+| [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#typescript-color-picker) |
+
+[Check your setup](docs/DOCTOR.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) · [Zig 0.17.1 adapter and limits](bindings/zig17/README.md)
+
+With Python 3.9+, Node.js 20+ and npm, build a file viewer offline from this checkout. On Windows, use `python tidal` in place of `./tidal`. The [project commands](docs/PROJECT-CLI.md) and newer examples are available in source. The published v2.0.0 ZIP has its own [setup instructions](#run-inspect).
+
+```sh
+./tidal new js viewer
+./tidal test viewer
+./tidal inspect viewer --size 36 8
+./tidal dev viewer --fit
+```
+
+Edit `viewer/main.js` and save. The preview follows the terminal size. Press **Ctrl+C** to stop, then run `./tidal run viewer -- README.md` to read the generated project's own README. Run `./tidal list` for the other languages.
+
+## Review a request after the stream ends
+
+![The second request changes a Japanese heading. The input has ended and the choice is still open.](docs/approvals-narrow.png)
+
+In the [Node.js reviewer](docs/APPROVALS.md), **→** selects the second edit. Press **D** for a [confirmation with the request ID](docs/approvals-confirm.png). **Esc** cancels. The UI runs on stderr. Only confirmed decisions reach stdout as JSON Lines.
+
+The [Python Git reviewer](docs/GIT-REVIEW-STAGE.md) uses the same idea for a local repository. Mark hunks, inspect the resulting patch and press **Y** to stage only those edits.
+
+## Run Inspect
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
@@ -12,8 +60,6 @@ Tidal Kit is a **Zig framework for terminal user interfaces**. Combine text, con
 **The trail moves inland at the divider.** Drag it across [the two maps](examples/inspect_map.zig), then press **d** to see [all 16,735 changed pixels](docs/inspect-difference.png). Press **]** to jump to the next change or **q** to quit. [Compare your own PNGs in CI](docs/INSPECT.md#use-the-result-in-ci).
 
 [Inspect](docs/INSPECT.md) uses Kitty graphics here. [Terminal cells](docs/inspect-cells.png) and [SIXEL in xterm](docs/inspect-sixel.png) read the same source pixels. The [shortcut bar](docs/HINT_BARS.md) adapts to the width. In a source build, click **d Changes** to highlight the edits. Use the arrow keys to inspect neighboring pixels.
-
-## Run Inspect
 
 - **From source** with [Zig 0.14.1](https://ziglang.org/download/), run `zig build inspect -Doptimize=ReleaseSafe` at the repository root.
 - **From the [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)**, extract the ZIP and run `sh demo.sh inspect` or `.\demo.ps1 inspect` in PowerShell inside `tidal-kit`. The SDK includes 24 prebuilt examples and the earlier keyboard guide. [Offline manual](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html)
@@ -46,29 +92,6 @@ printf '%s\n' London 東京 Lima |
   sh demo.sh choose
 ```
 
-## Start with your language
-
-Use a [starter with tests](docs/STARTERS.md) or [compare the APIs](docs/API.en.md) for an existing project. The Zig core has no third-party runtime dependencies. Native bindings share a [C ABI](include/tidal.h). JavaScript and TypeScript use the bundled WebAssembly module.
-
-| Language | First project |
-| --- | --- |
-| [Zig 0.14.1](docs/EMBED.md) | [Review a project](docs/STARTERS.md#build-a-project-review-app-with-zig) |
-| [Rust 1.74+](bindings/rust/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) |
-| [Go 1.20+ with cgo](bindings/go/README.md) | [Pick a project](docs/STARTERS.md#start-with-rust-or-go) |
-| [C11](docs/C.md) | [Run a counter](docs/STARTERS.md#start-with-c-or-python) |
-| [Python 3.9+](bindings/python/README.md) | [Edit a draft](docs/STARTERS.md#edit-a-draft-in-python) |
-| [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) |
-| [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#typescript-color-picker) |
-
-[Check your setup](docs/DOCTOR.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) · [Zig 0.17.1 adapter and limits](bindings/zig17/README.md)
-
-With Node.js 20+, try the [time picker](docs/QUIET-HOURS.md) or search the [local manual](docs/MANUAL.md) for the Python multi-select prompt. Both commands work offline from this checkout.
-
-```sh
-node examples/quiet-hours.mjs
-node tools/help.mjs python pick_many
-```
-
 ## Build and test an app
 
 Generate a [Zig project review app](examples/projects.zig) in a new directory, run its tests and print a 60 × 17 snapshot.
@@ -89,6 +112,8 @@ zig build new -- review \
 Run `zig build run` inside `review`. Shrink the window from [80 columns](docs/projects.png) to [36](docs/projects-compact.png). Below 60 columns the details move under the list. At eight rows the chart disappears and the next task stays visible.
 
 Type `invoice` and press **Enter** twice to [mark Invoice export complete](docs/tour.svg). **Ctrl+Q** quits. A [test screen](docs/TEST-SCREEN.md) sends keys, clicks and resizes through the same [event and draw methods](docs/ARCHITECTURE.en.md). You can also [save a frame as SVG](docs/SNAPSHOTS.md).
+
+Use [flow layout](docs/FLOW.md) for variable-width controls, [fit a label around its match](docs/READABLE-LABELS.md) and [bind keys and clicks](docs/SHORTCUTS.md) to the same action. The [design guide](docs/DESIGN.md) shows how to replace a theme, change spacing and keep essential status text visible.
 
 <details>
 <summary>Paint two colors in a single cell</summary>
