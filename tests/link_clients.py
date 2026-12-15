@@ -3,7 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from platform import machine
 import re
 import subprocess
@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 sys.path.insert(0, str(ROOT / "tools"))
+from doctor import archive_names
 from verify import host
 from zig_command import zig_command
 
@@ -44,15 +45,32 @@ def baseline(client):
     return len(symbols)
 
 
-def check(target, prefix, execute, zig):
+def check_archive(zig, scratch, archive, windows, *, packaged):
+    # Each standalone link must bring its own compiler runtime. The
+    # Windows archive also carries the pixel implementation for MSVC.
+    members = subprocess.check_output([*zig, "ar", "t", archive], cwd=scratch,
+                                      text=True, timeout=60).splitlines()
+    if not packaged:
+        # Local Zig builds can embed full paths. The release rehearsal
+        # must still reject an archive that wasn't normalized.
+        members = [PureWindowsPath(member).name for member in members]
+    expected = (["compiler_rt.obj", "tidal_pixels.obj", "tidal_static.lib.obj"]
+                if windows else ["compiler_rt.o", archive + ".o"])
+    if sorted(members) != expected:
+        raise ValueError(f"Unexpected archive members in {archive}: {members!r}")
+
+
+def check(target, prefix, execute, zig, *, static=False):
     triple, pattern = TARGETS[target]
     windows = target == "windows-x64"
     dlls = [pattern.format(name) for name in LIBRARIES]
     imports = [f"lib/{name}.lib" for name in LIBRARIES] if windows else []
+    archives = ["lib/" + name for name in archive_names(target)] if static else []
+    files = archives if static else dlls + imports
     with TemporaryDirectory(prefix="tidal consumers ") as folder:
         scratch = Path(folder)
         hashes = {}
-        for name in [*HEADERS, *dlls, *imports]:
+        for name in [*HEADERS, *files]:
             data = (prefix / name).read_bytes()
             if name.startswith("include/") and data != (ROOT / name).read_bytes():
                 raise ValueError(f"Stale header {prefix / name}")
@@ -61,12 +79,18 @@ def check(target, prefix, execute, zig):
 
         # Only the copies next to the executables are used. Do not install
         # anything or add the build tree to the system DLL search path.
-        libs = [Path(name).name for name in (imports or dlls)]
+        libs = [Path(name).name for name in (archives or imports or dlls)]
+        if static:
+            for archive in libs:
+                check_archive(zig, scratch, archive, windows,
+                              packaged=prefix.resolve() == (ROOT / "dist" / target).resolve())
+        # The combined link checks the entire ABI. Link each library
+        # independently as well, including Windows' single static archive.
         count = baseline(scratch / "abi.c")
         jobs = [("abi", "abi.c", libs),
                 ("grid", TESTS / "smoke.c", libs[:1]),
-                ("pixels", TESTS / "pixel_smoke.c", libs[1:])]
-        if windows:
+                ("pixels", TESTS / "pixel_smoke.c", libs[-1:])]
+        if windows and not static:
             # Zig's GNU Windows linker can also consume PE export tables
             # directly. A stale import library cannot mask a missing export.
             jobs.append(("direct", "abi.c", [Path(name).name for name in dlls]))
@@ -78,14 +102,17 @@ def check(target, prefix, execute, zig):
                             source, *inputs, "-o", out], cwd=scratch, check=True, timeout=180)
             if execute:
                 env = os.environ.copy()
-                if not windows:
+                for variable in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
+                    env.pop(variable, None)
+                if not static and not windows:
                     key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
                     env[key] = str(scratch)
                 subprocess.run([out], cwd=scratch, stdin=subprocess.DEVNULL, env=env,
                                check=True, timeout=30)
-        result = {"target": target, "abi_symbols": count, "linked": [j[0] for j in jobs],
+        kind = "static" if static else "shared"
+        result = {"target": target, "linkage": kind, "abi_symbols": count, "linked": [j[0] for j in jobs],
                   "execution": "native" if execute else "not-run", "sha256": hashes}
-        print(f"PASS {target}, {count} ABI names, {len(jobs)} C clients, "
+        print(f"PASS {target} {kind}, {count} ABI names, {len(jobs)} C clients, "
               f"execution={result['execution']}", flush=True)
         return result
 
@@ -96,6 +123,7 @@ def main():
     which.add_argument("--target", choices=TARGETS, help="defaults to the current platform")
     which.add_argument("--all-targets", action="store_true", help="link all four dist/ targets")
     parser.add_argument("--prefix", type=Path, help="use a custom build, e.g. zig-out")
+    parser.add_argument("--static", action="store_true", help="check archive contents and link without shared libraries")
     parser.add_argument("--run", action="store_true", help="also run clients on a matching host")
     parser.add_argument("--report", type=Path, help="create a new JSON evidence file on success")
     args = parser.parse_args()
@@ -106,7 +134,7 @@ def main():
     targets = list(TARGETS) if args.all_targets else [args.target or host()[0]]
     zig = zig_command()
     version = subprocess.check_output([*zig, "version"], text=True, timeout=15).strip()
-    checks = [check(t, (args.prefix or ROOT / "dist" / t).resolve(), args.run, zig)
+    checks = [check(t, (args.prefix or ROOT / "dist" / t).resolve(), args.run, zig, static=args.static)
               for t in targets]
     if args.report:
         with args.report.open("x", encoding="utf-8") as output:

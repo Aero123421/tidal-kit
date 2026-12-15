@@ -74,6 +74,16 @@ Linux x86-64 では、`python3 -I tests/native_starters.py --prefix zig-out` で
 
 [描画・入力の比較](tests/portable_outputs.py)では、C と Node.js 上の Wasm で全画面とインライン表示、編集、ポインター、SVG、RGB、PNG などの出力をバイト単位で比較します。
 
+手元の静的ライブラリを確認するには、`python3 -I tests/link_clients.py --prefix zig-out --static --run` を実行します。文字と画像のクライアントを個別にリンクし、すべての C ABI を参照するプログラムも実行します。`--report PATH` を付けると、チェックサムと実行状況を新しい JSON ファイルに保存できます。
+
+手元で実行できない環境でもリンクまでは確認できます。Apple silicon 向けに別の出力先を使う例です。どちらの検査も `--static` を外すと共有ライブラリが対象になります。実行、端末の挙動、出力の比較は対象の OS で確認してください。
+
+```sh
+zig build native native-static pixels -Dtarget=aarch64-macos -Doptimize=ReleaseSafe --prefix zig-out/mac
+python3 -I tests/link_clients.py --prefix zig-out/mac --target macos-arm64 --static
+python3 -I tests/portable_outputs.py --prefix zig-out/mac --link-only macos-arm64 --static
+```
+
 [言語間の比較](tests/cross_language.py)には Linux、Zig 0.14.1、C11、C++17、Rust、cgo、Python、Node.js 20 以降を使います。JavaScript の各クライアントを直接実行し、TypeScript 版も厳格な型検査を通してから実行します。上の React の開発用依存を使うか、`TSC` に `tsc` のパスを指定してください（5.9.3 で検証済み）。`python3 -I tests/cross_language.py --list` で対象を確認できます。編集とレイアウトを共有ライブラリで比較するには `python3 -I tests/cross_language.py --only editor --only arrange --link shared` を使います。Python は常に共有ライブラリ、JavaScript と TypeScript は Wasm を使います。
 
 ほかの手順は POSIX、Python 3.9 以上、C11 コンパイラ、Node 20 以上、npm を使います。React と Solid の依存パッケージを取得するにはレジストリまたは既存の npm キャッシュが必要です。`npm_config_offline=true` でキャッシュに限定できます。ブラウザ試験は [playground](playground/README.md)、ネイティブの追加試験は [Rust](docs/RUST.md) と [Go](docs/GO.md) の手順に従ってください。

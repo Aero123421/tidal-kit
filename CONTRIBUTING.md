@@ -101,6 +101,16 @@ On Linux x86-64, test the C, Rust, Go and Python starters from a local SDK with 
 
 [Portable output checks](tests/portable_outputs.py) compile C clients and run the same scenarios in Node with Wasm. They compare bytes, including full-screen and inline test sessions, editing results, pointer events, SVG, RGB and PNG output. Run this on any of the four native targets with Zig 0.14.1, Python and Node. It needs no npm install or terminal. For a static release build, pass `--prefix dist/linux-x64 --static` with your target directory.
 
+To test the static archives in a local build, run `python3 -I tests/link_clients.py --prefix zig-out --static --run`. It links small grid and pixel programs separately, then checks the complete C ABI in one executable. Use `--report PATH` to record checksums and execution status in a new JSON file.
+
+You can check a target you cannot run locally. These commands use an isolated prefix for Apple silicon. Omit `--static` from either check to link against the shared libraries. A link-only pass leaves execution, console behavior and output comparisons to a matching host.
+
+```sh
+zig build native native-static pixels -Dtarget=aarch64-macos -Doptimize=ReleaseSafe --prefix zig-out/mac
+python3 -I tests/link_clients.py --prefix zig-out/mac --target macos-arm64 --static
+python3 -I tests/portable_outputs.py --prefix zig-out/mac --link-only macos-arm64 --static
+```
+
 [Cross-language checks](tests/cross_language.py) use Linux, Zig 0.14.1, C11, C++17, Rust, cgo, Python and Node.js 20 or later. The suite runs each JavaScript client directly and checks its TypeScript counterpart with strict compilation. Set `TSC` to the path to `tsc` (tested with 5.9.3) or install the React development dependencies as above. Run `python3 -I tests/cross_language.py --list` for the cases. To check a change to editing and layout with just the shared library use `python3 -I tests/cross_language.py --only editor --only arrange --link shared`. Python always loads the shared library. JavaScript and TypeScript use Wasm.
 
 React, Solid and the package tests need their npm dependencies. Set `npm_config_offline=true` to use an already populated cache. The [browser tests](playground/README.md) also need Playwright and Chromium.

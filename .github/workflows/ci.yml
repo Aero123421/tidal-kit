@@ -65,8 +65,12 @@ jobs:
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           python -I tests/c_starters.py --prefix zig-out
       - run: python tests/compat.py
-      - name: Compare native output with Wasm on this host
+      - name: Run independent static C clients on this host
+        run: python -I tests/link_clients.py --prefix zig-out --static --run
+      - name: Compare shared native output with Wasm on this host
         run: python tests/portable_outputs.py
+      - name: Compare static native output with Wasm on this host
+        run: python tests/portable_outputs.py --static
       - run: python tests/projects.py
       - run: python tests/inspect_cli.py --prefix zig-out -v
       - run: python tests/files.py --prefix zig-out -v
