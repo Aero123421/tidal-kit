@@ -82,6 +82,18 @@ class Inspect(unittest.TestCase):
             self.assertEqual(self.mask(3, 2, *args), DIM * 5 + (CHANGED if changed else DIM))
         self.assertEqual(json.loads(self.cli("--check", self.a, self.a))["max_delta"], 0)
 
+    def test_equal_basenames_are_identifiable_without_repeating_the_whole_path(self):
+        for name, data in (("before", BLACK), ("after", WHITE)):
+            folder = self.cwd / name / "shared"
+            folder.mkdir(parents=True)
+            (folder / "海辺.png").write_bytes(png(1, 1, data))
+        args = ("before/shared/海辺.png", "after/shared/海辺.png")
+        for mode in ([], ["--mono"]):
+            text = self.cli("--snapshot", "--width", "96", "--height", "8", *mode, *args).decode()
+            self.assertIn("A before  B after  海辺.png", text.splitlines()[0])
+            self.assertEqual(text.count("海辺.png"), 1)
+            self.assertNotIn("shared", text)
+
     def test_max_width_is_not_downsampled(self):
         # The final pixel is in a second IDAT block, beyond the first 65535 bytes.
         self.a.write_bytes(png(8192, 3, BLACK * (8192 * 3)))
@@ -156,6 +168,33 @@ class Inspect(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
 class Viewer(TerminalTest):
+    def test_sample_threshold_can_be_reused_in_ci(self):
+        self.color = False
+        self.resize(96, 24)
+        self.proc = subprocess.Popen(
+            [binary, "--images=cells", "--threshold", "121"], cwd=self.cwd,
+            env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
+            stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("5,362 px changed")
+        self.expect("Threshold 121")
+        self.expect("Diff 122")
+        for key, threshold in ((b".", 122), (b",", 121), (b">"*7+b"."*7, 198),
+                               (b".", 199), (b">"*6, 255), (b"<"*26, 0)):
+            with self.subTest(threshold=threshold):
+                check = subprocess.run([binary, "--check", "--threshold", str(threshold)],
+                                       cwd=self.cwd, capture_output=True, timeout=TIMEOUT)
+                report = json.loads(check.stdout)
+                self.assertEqual(report["threshold"], threshold)
+                self.assertEqual(check.returncode, int(report["changed"] != 0))
+                self.command(key, f'{report["changed"]:,} px changed')
+                self.expect(f"Threshold {threshold}")
+                self.expect("640, 161")
+                self.expect("Diff 122")
+                self.command(b"?", f"--check --threshold {threshold}")
+                self.command(b"\x1b", "Wipe 50%")
+        self.finish()
+
     def test_shortcut_row_under_a_stationary_pointer(self):
         self.color = False
         self.resize(96, 24)
@@ -232,22 +271,23 @@ class Viewer(TerminalTest):
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
         self.expect("2 px changed")
+        self.expect("Threshold 0")
         self.expect("Wipe 50%")
         self.command(b"\x1b[C", "Wipe 51%")
         self.command(b"\x1b[<0;20;8M\x1b[<32;70;8M\x1b[<0;70;8m", "Wipe 70%")
         click = b"\x1b[<0;50;8M\x1b[<0;50;8m"
-        self.command(click * 2, "Threshold 0   2x")
-        self.command(click * 2, "Threshold 0   1x")
-        self.command(b"\x1b[<64;50;8M", "Threshold 0   2x")
-        self.command(b"0]", "Threshold 0   4x")
+        self.command(click * 2, "80x20   2x")
+        self.command(click * 2, "80x20   1x")
+        self.command(b"\x1b[<64;50;8M", "80x20   2x")
+        self.command(b"0]", "80x20   4x")
         self.expect("7, 3")
         self.expect("#FF0000")
         self.command(b"]", "76, 18")
         self.expect("#0000FF")
         self.command(b"[", "7, 3")
         self.command(b"?", "Compare images")
-        self.command(b"\x1b[<0;15;5M", "Threshold 0   4x")
-        self.command(b"+", "Threshold 0   8x")
+        self.command(b"\x1b[<0;15;5M", "80x20   4x")
+        self.command(b"+", "80x20   8x")
         self.expect("\x1b[0m")  # Drain the old footer before waiting for the compact one.
         start = self.cursor
         self.resize(12, 3)
@@ -256,7 +296,8 @@ class Viewer(TerminalTest):
         self.assertIn(b"q Quit", re.sub(rb"\x1b\[[0-9;]*m", b"", self.output[start:self.cursor]))
         self.resize(100, 20)
         self.expect("2 px changed")
-        self.expect("Threshold 0   8x")
+        self.expect("Threshold 0")
+        self.expect("80x20   8x")
         self.finish()
         self.assertNotIn(b"\x1b_G", self.output)
 

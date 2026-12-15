@@ -6,13 +6,16 @@ const Viewport = ui.image.Viewport;
 const Mode = ui.compare.Mode;
 const Point = ui.compare.Point;
 const Canvas = ui.Canvas;
-const ink = 0x102630;
-const panel = 0x173541;
-const paper = 0xf0f4ec;
-const muted = 0xb4cdd0;
-const accent = 0xffd075;
-const crimson = 0xff997b;
-const mint = 0x80e1c4;
+const readout = @import("inspect_readout.zig");
+const Names = @import("inspect_names.zig");
+const style = readout.style;
+const ink = readout.ink;
+const paper = readout.paper;
+const muted = readout.muted;
+const panel = readout.panel;
+const accent = readout.accent;
+const mint = readout.mint;
+const crimson = readout.crimson;
 
 const Shortcut = enum(u8) { changes = 'd', wipe = 'w', swap = ' ', help = '?', quit = 'q', close = 27 };
 const Footer = ui.hints.Controller(Shortcut);
@@ -26,8 +29,9 @@ const theme = ui.widgets.Theme{
 };
 
 allocator: std.mem.Allocator,
+thresholds: ui.compare.Thresholds,
 index: ui.compare.Index,
-names: ?[2][]const u8 = null,
+names: ?*const Names = null,
 map_legend: bool = false,
 view: Viewport,
 mode: Mode,
@@ -41,19 +45,20 @@ gesture: ui.Gesture = .{},
 focused: bool = true,
 clock: std.time.Timer,
 help: bool = false,
-help_scroll: ui.virtual.Viewport = .{},
-help_lines: usize = 0,
-help_rows: usize = 0,
+guide: readout.Help = .{},
 tabs: [4]ui.Rect = @splat(.{}),
 footer: Footer = .{},
 pixels: std.ArrayListUnmanaged(u8) = .empty,
 
 pub fn init(a: std.mem.Allocator, pair: ui.compare.Pair, mode: Mode, threshold: u8) !Viewer {
     const size = pair.size();
+    var thresholds = try ui.compare.Thresholds.init(a, pair);
+    errdefer thresholds.deinit();
     var result = Viewer{
         .allocator = a,
         .clock = try std.time.Timer.start(),
-        .index = ui.compare.Index.init(pair, threshold),
+        .thresholds = thresholds,
+        .index = thresholds.index(threshold),
         .view = try Viewport.init(size, .{ .w = 1, .h = 1 }),
         .mode = mode,
         .cursor = undefined,
@@ -64,6 +69,7 @@ pub fn init(a: std.mem.Allocator, pair: ui.compare.Pair, mode: Mode, threshold: 
 
 pub fn deinit(self: *Viewer) void {
     self.pixels.deinit(self.allocator);
+    self.thresholds.deinit();
 }
 
 fn f(n: usize) f64 {
@@ -179,7 +185,7 @@ fn dispatch(self: *Viewer, ev: ui.input.Event, now_ms: u64) ui.app.Action {
         return if (action == .ignore) .redraw else action;
     }
     if (self.help) {
-        if (self.help_scroll.handle(ev, self.help_lines, self.help_rows)) return .redraw;
+        if (self.guide.handle(ev)) return .redraw;
         if (ev == .mouse and ev.mouse.kind == .press) {
             self.help = false;
             return .redraw;
@@ -199,6 +205,7 @@ fn dividerX(self: *const Viewer) f64 {
 }
 
 fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
+    if (key.mods.ctrl or key.mods.alt) return .ignore;
     switch (key.code) {
         .escape => return .quit,
         .left, .right, .up, .down => {
@@ -229,6 +236,15 @@ fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
             self.mode = modes[next];
         },
         .char => switch (key.cp) {
+            ',', '.', '<', '>' => {
+                // Keep the sampled point and viewport fixed. Jumping to a
+                // different change is a separate, explicit action.
+                const current = self.index.threshold;
+                const amount: u8 = if (key.cp == '<' or key.cp == '>' or key.mods.shift) 10 else 1;
+                const next = if (key.cp == ',' or key.cp == '<') current -| amount else current +| amount;
+                if (current == next) return .ignore;
+                self.index = self.thresholds.index(next);
+            },
             'q', 'Q' => return .quit,
             'w', 'W' => self.mode = .wipe,
             'd', 'D' => self.mode = .difference,
@@ -237,7 +253,7 @@ fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
             ' ' => self.mode = if (self.mode == .after) .before else .after,
             '0' => self.fit(),
             '?', 'h', 'H' => {
-                self.help_scroll.home();
+                self.guide.scroll.home();
                 self.help = true;
             },
             '+', '=', '-' => self.view.zoomAt(self.view.zoom * (if (key.cp == '-') @as(f64, 0.5) else 2), self.project()),
@@ -280,69 +296,20 @@ fn fit(self: *Viewer) void {
     }
 }
 
-fn style(fg: u32, bg: u32, bold: bool) ui.Style {
-    return .{ .fg = fg, .bg = bg, .attrs = .{ .bold = bold } };
-}
-
 const modes = [_]Mode{ .wipe, .difference, .before, .after };
 const labels = [_][]const u8{ "Wipe", "Changes", "A Before", "B After" };
 const short = [_][]const u8{ "W", "D", "A", "B" };
 
-fn decimal(buf: *[16]u8, n: usize) []const u8 {
-    // The union of two images contains at most 33,554,432 coordinates.
-    var start: usize = buf.len;
-    var rest = n;
-    while (true) {
-        start -= 1;
-        buf[start] = '0' + @as(u8, @intCast(rest % 10));
-        rest /= 10;
-        if (rest == 0) return buf[start..];
-        if ((buf.len - start) % 4 == 3) {
-            start -= 1;
-            buf[start] = ',';
-        }
-    }
-}
-
-fn title(self: *const Viewer, c: Canvas) void {
-    const stats = self.index.stats;
-    var buf: [64]u8 = undefined;
-    const percent = f(stats.changed) * 100 / f(stats.pixels);
-    var digits: [16]u8 = undefined;
-    const formatted = decimal(&digits, stats.changed);
-    const count = if (c.w >= 61 and stats.changed > 0 and percent < 0.01)
-        std.fmt.bufPrint(&buf, "{s} px changed   <0.01%", .{formatted}) catch unreachable
-    else if (c.w >= 61)
-        std.fmt.bufPrint(&buf, "{s} px changed   {d:.2}%", .{ formatted, percent }) catch unreachable
-    else
-        std.fmt.bufPrint(&buf, "{s} changed", .{formatted}) catch unreachable;
-    if (c.w < count.len + 11) {
-        if (count.len <= c.w) _ = c.text(0, 0, count, style(accent, ink, true)) else _ = c.text(0, 0, "Inspect", style(paper, ink, true));
-        return;
-    }
-    const right = c.w - count.len - 1;
-    _ = c.text(right, 0, count, style(if (stats.changed > 0) accent else mint, ink, true));
-    _ = c.text(1, 0, "Inspect", style(paper, ink, true));
-    const space = c.view(.{ .x = 11, .w = right -| 13, .h = 1 });
-    if (self.names) |names| {
-        const split = space.w / 2;
-        if (split >= 5) {
-            _ = space.text(0, 0, "A", style(crimson, ink, true));
-            _ = space.view(.{ .x = 2, .w = split - 3, .h = 1 }).text(0, 0, names[0], style(paper, ink, false));
-            _ = space.text(split, 0, "B", style(mint, ink, true));
-            _ = space.text(split + 2, 0, names[1], style(paper, ink, false));
-        }
-    } else if (space.w >= 22) {
-        _ = space.text(0, 0, "Alder Inlet  /  sample", style(muted, ink, false));
-    } else if (space.w >= 6) _ = space.text(0, 0, "Sample", style(muted, ink, false));
-}
-
-fn toolbar(self: *Viewer, c: Canvas) void {
-    const names = if (c.w >= 39) labels else short;
+fn toolbar(self: *Viewer, c: Canvas, compact: bool) void {
+    const names = if (c.w >= (if (compact) @as(usize, 68) else 40)) labels else short;
     c.clear(style(muted, panel, false));
-    const pad: usize = if (c.w >= 12) 1 else 0;
+    // Four single-letter modes leave room for "16,777,216 T 255" at
+    // 24 columns, even when the title and toolbar share a row.
+    const tight = compact and c.w < 28;
+    const pad: usize = @intFromBool(!tight and c.w >= 12);
     var x: usize = 0;
     for (names, modes, 0..) |name, mode, i| {
+        if (tight and c.w >= 7 and i > 0) x += 1;
         const n = name.len + pad * 2;
         if (x + n > c.w) break;
         const selected = mode == self.mode;
@@ -355,41 +322,15 @@ fn toolbar(self: *Viewer, c: Canvas) void {
             c.put(x + pad, 0, name[0], style(if (mode == .before) crimson else mint, panel, true));
         x += n;
     }
+    const room = c.view(.{ .x = x, .w = c.w - x, .h = 1 });
+    const available = if (compact) readout.totals(room, &self.index, panel) else room.w;
     var buf: [64]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, "{d}x{d}   Threshold {d}   {d:.0}x", .{ self.view.source.w, self.view.source.h, self.index.threshold, self.view.zoom }) catch unreachable;
-    if (x + text.len + 2 <= c.w) {
-        _ = c.text(c.w - text.len - 1, 0, text, style(muted, panel, false));
+    const size = std.fmt.bufPrint(&buf, "{d}x{d}   {d:.0}x", .{ self.view.source.w, self.view.source.h, self.view.zoom }) catch unreachable;
+    if (size.len + 2 <= available) {
+        _ = room.text(available - size.len - 1, 0, size, style(muted, panel, false));
     } else {
         const zoom = std.fmt.bufPrint(&buf, "{d:.0}x", .{self.view.zoom}) catch unreachable;
-        if (x + zoom.len + 2 <= c.w) _ = c.text(c.w - zoom.len - 1, 0, zoom, style(paper, panel, true));
-    }
-}
-
-fn status(self: *const Viewer, c: Canvas, mono: bool) void {
-    c.clear(style(muted, panel, false));
-    const s = self.index.pair.sample(self.cursor.x, self.cursor.y);
-    var x: usize = 1;
-    if (c.w >= 43) x += c.print(x, 0, "{d}, {d}", .{ self.cursor.x, self.cursor.y }, style(paper, panel, true)) + 3;
-    if (c.w >= 26) {
-        for ([_]?u32{ s.before, s.after }, [_]u8{ 'A', 'B' }) |value, id| {
-            c.put(x, 0, id, style(if (id == 'A') crimson else mint, panel, true));
-            if (value) |color| {
-                if (!mono and c.w >= 50) {
-                    c.put(x + 2, 0, ' ', style(color, color, false));
-                    x += 2;
-                }
-                _ = c.print(x + 2, 0, "#{X:0>6}", .{color}, style(paper, panel, false));
-            } else _ = c.text(x + 2, 0, "missing", style(muted, panel, false));
-            x += 12;
-        }
-    }
-    if (x + 9 <= c.w) {
-        if (s.delta()) |d| {
-            _ = c.print(x, 0, "Diff {d}", .{d}, style(if (d > self.index.threshold) accent else muted, panel, true));
-        } else _ = c.text(x, 0, "No pair", style(muted, panel, true));
-    }
-    if (c.w >= 71 and self.mode == .wipe) {
-        _ = c.print(c.w - 10, 0, "Wipe {d:.0}%", .{self.position * 100}, style(muted, panel, false));
+        if (zoom.len + 2 <= available) _ = room.text(available - zoom.len - 1, 0, zoom, style(paper, panel, true));
     }
 }
 
@@ -403,24 +344,31 @@ fn legend(self: *Viewer, row: Canvas) void {
     };
     if (self.help) {
         var help = opts;
-        help.trailing = 0;
-        _ = self.footer.draw(row, &.{
+        const scroll = self.guide.lines > self.guide.rows and row.w >= 24;
+        const actions = [_]Footer.Action{
+            .{ .key = "↑↓", .label = if (row.w >= 34) "Scroll" else "" },
             .{ .id = .close, .key = "Esc", .label = "Close", .compact = "", .priority = 2 },
             .{ .id = .quit, .key = "q", .label = "Quit", .compact = "", .priority = 1 },
-        }, help) catch unreachable;
+        };
+        help.trailing = @intFromBool(scroll);
+        _ = self.footer.draw(row, actions[@intFromBool(!scroll)..], help) catch unreachable;
         return;
     }
     const wipe = self.mode == .wipe;
     // Width includes the key, its space and the label. Keep both toggles
     // in the same columns, even when the caption changes under a pointer.
     const lead: u32 = if (row.w < 39) 9 else 12;
-    const widths = [_]u32{ lead, 9 };
+    // Use one less space between the last four commands at 96 columns.
+    // The first two reservations keep the three clickable actions still.
+    const dense = row.w >= 96 and row.w < 101;
+    const widths = if (dense) [_]u32{ lead + 1, 10 } else [_]u32{ lead, 9 };
     const tools = [_]Footer.Action{
         if (wipe) .{ .key = "← →", .label = "Slide" } else .{ .key = "↑↓←→", .label = if (lead == 9) "Move" else "Inspect" },
         if (wipe) .{ .id = .changes, .key = "d", .label = "Changes" } else .{ .id = .wipe, .key = "w", .label = "Wipe" },
         .{ .id = .swap, .key = "Space", .label = "A/B" },
         .{ .key = "[ ]", .label = "Jump", .disabled = self.index.stats.changed == 0 },
         .{ .key = "− +", .label = "Zoom" },
+        .{ .key = ", .", .label = "Threshold", .compact = "T" },
     };
     // Reserve the same amount of space in both modes. At smaller sizes
     // move whole commands to Help before sacrificing readable spacing.
@@ -430,6 +378,7 @@ fn legend(self: *Viewer, row: Canvas) void {
         36...55 => 2,
         56...66 => 3,
         67...77 => 4,
+        78...95 => 5,
         else => tools.len,
     };
     var actions: [tools.len + 2]Footer.Action = undefined;
@@ -437,6 +386,7 @@ fn legend(self: *Viewer, row: Canvas) void {
     actions[n] = .{ .id = .help, .key = "?", .label = if (row.w < 44) "" else "Help", .compact = "", .priority = 1 };
     actions[n + 1] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (row.w < 6) "" else null, .priority = 2 };
     var options = opts;
+    if (dense) options.gap = 1;
     options.trailing = n;
     options.reserve = widths[0..@min(n, widths.len)];
     if (n != 0) options.primary = 0;
@@ -489,61 +439,6 @@ fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
         @import("inspect_map.zig").legend(c, self.view);
 }
 
-fn shortcuts(self: *Viewer, c: Canvas) void {
-    const lines = [_][]const u8{
-        "Compare images",
-        "W  Wipe     D  Changes",
-        "A  Before   B  After",
-        "Space       Toggle A / B",
-        "Arrows      Slide or inspect",
-        "+ -         Zoom at cursor",
-        "[ ]         Jump to a change",
-        "0           Fit to window",
-        "Drag        Slide or pan",
-        "Wheel / 2 clicks   Zoom",
-        "Q  Quit     Esc  Close help",
-    };
-    const w = @min(c.w, 34);
-    const h = @min(c.h, lines.len + 2);
-    const box = c.view(.{ .x = (c.w - w) / 2, .y = (c.h - h) / 2, .w = w, .h = h });
-    box.clear(style(paper, panel, false));
-    if (w < 28 or h < lines.len) {
-        const text =
-            \\W Wipe
-            \\D Changes
-            \\A Before
-            \\B After
-            \\Space toggle A/B
-            \\Tab next mode
-            \\Arrows slide or inspect
-            \\Shift larger steps
-            \\+ - zoom at cursor
-            \\[ ] jump to a change
-            \\0 fit to window
-            \\Drag slide or pan
-            \\Wheel or 2 clicks to zoom
-            \\Q quit
-        ;
-        const compact = ui.widgets.WrappedText{ .text = text };
-        self.help_rows = h - @as(usize, @intFromBool(h > 1));
-        self.help_lines = compact.height(w, std.math.maxInt(usize));
-        self.help_scroll.fit(self.help_lines, self.help_rows);
-        _ = compact.draw(box.view(.{ .w = w, .h = self.help_rows }), self.help_scroll.first, style(paper, panel, false));
-        if (h > 1) {
-            const tip = if (w >= 19) "↑↓ more   Esc close" else if (w >= 6) "↑↓ Esc" else "Esc";
-            _ = box.text(0, h - 1, tip, style(accent, panel, true));
-        }
-        return;
-    }
-    self.help_lines = lines.len;
-    self.help_rows = h;
-    const pad: usize = if (h >= lines.len + 2) 1 else 0;
-    for (lines, 0..) |s, i| {
-        if (i + pad >= h) break;
-        _ = box.text(if (w > 30) 2 else 0, i + pad, s, style(if (i == 0) accent else paper, panel, i == 0));
-    }
-}
-
 pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
     self.tabs = @splat(.{});
     c.clear(style(paper, ink, false));
@@ -562,8 +457,8 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
     const next = ui.Rect{ .x = c.ox, .y = c.oy + top, .w = c.w, .h = c.h - top - bottom };
     if (self.gesture.sync(if (self.help or !frame.focused) .{} else next) == .cancelled) self.rollback();
     self.canvas = next;
-    if (top == 2 or c.h == 1) self.title(c);
-    if (c.h > 1) self.toolbar(c.view(.{ .y = top - 1, .w = c.w, .h = 1 }));
+    if (top == 2 or c.h == 1) readout.title(c, &self.index, self.names);
+    if (c.h > 1) self.toolbar(c.view(.{ .y = top - 1, .w = c.w, .h = 1 }), top == 1);
     if (next.h > 0) {
         const picture = c.view(.{ .y = top, .w = c.w, .h = next.h });
         self.preview(picture, frame) catch {
@@ -573,8 +468,14 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
             _ = picture.text(0, 0, "Preview unavailable", style(crimson, ink, true));
         };
     }
-    if (status_rows > 0) self.status(c.view(.{ .y = c.h - bottom, .w = c.w, .h = 1 }), frame.mode == .mono);
-    if (self.help) self.shortcuts(c.view(.{ .w = c.w, .h = c.h - footer_rows }));
+    if (status_rows > 0) readout.status(
+        c.view(.{ .y = c.h - bottom, .w = c.w, .h = 1 }),
+        &self.index,
+        self.cursor,
+        if (self.mode == .wipe) self.position else null,
+        frame.mode == .mono,
+    );
+    if (self.help) self.guide.draw(c.view(.{ .w = c.w, .h = c.h - footer_rows }), self.index.threshold, self.names, footer_rows == 0);
     if (footer_rows != 0) self.legend(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }));
     if (footer_rows == 0 or !frame.focused) self.footer.invalidate();
 }
@@ -639,11 +540,12 @@ test "screen, pointer, jump, zoom, tabs, help and resize" {
     try testing.expectEqual(Mode.wipe, view.mode);
     try screen.resize(23, 7);
     _ = screen.step(0);
-    try screen.expectContains("Esc close");
+    try screen.expectContains("Esc Close");
     try screen.expectContains("W Wipe");
     _ = screen.press(.end);
     _ = screen.step(0);
-    try screen.expectContains("Q quit");
+    try screen.expectContains("Wheel");
+    try screen.expectContains("q Quit");
     try screen.resize(96, 24);
     _ = screen.step(0);
     try screen.expectContains("Compare images");
@@ -836,4 +738,149 @@ test "the legend handles whole labels and cancels presses across mode, focus, po
     try testing.expect(view.help);
     screen.click(92, 11);
     try testing.expect(screen.finished());
+}
+
+test "threshold adjustment leaves the sample, mode and zoom still until an explicit jump" {
+    const black = [_]u8{0} ** (64 * 3 * 3);
+    var rgb = black;
+    rgb[2] = 7;
+    rgb[(64 + 32) * 3 + 2] = 3;
+    const a = try ui.image.Image.init(64, 3, &black);
+    const b = try ui.image.Image.init(64, 3, &rgb);
+    var view = try init(testing.allocator, .{ .before = a, .after = b }, .difference, 2);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("+++");
+    view.view.drag(.{ .x = 9, .y = 0 });
+    const anchor = view.view;
+    const start = Point{ .x = 32, .y = 1 };
+    for ([_]u8{ '.', ',' }, [_]u8{ 3, 2 }) |key, threshold| {
+        screen.feed(&.{key});
+        _ = screen.step(0);
+        try testing.expectEqual(threshold, view.index.threshold);
+        try testing.expectEqualDeep(view.index.pair.measure(threshold), view.index.stats);
+        try testing.expectEqual(start, view.cursor);
+        try testing.expectEqualDeep(anchor, view.view);
+        try testing.expectEqual(.difference, view.mode);
+        try screen.expectContains("Diff 3");
+        try screen.expectContains(if (threshold == 3) "1 px changed" else "2 px changed");
+    }
+    screen.feed(".?");
+    _ = screen.step(0);
+    try screen.expectContains("--check --threshold 3");
+    _ = screen.press(.escape);
+    screen.feed(" ");
+    try testing.expectEqual(.after, view.mode);
+    screen.feed("]");
+    try testing.expectEqual(.difference, view.mode);
+    try testing.expectEqual(Point{ .x = 0, .y = 0 }, view.cursor);
+    screen.feed("[");
+    try testing.expectEqual(Point{ .x = 0, .y = 0 }, view.cursor);
+    screen.feed(",[");
+    try testing.expectEqual(start, view.cursor);
+    screen.feed(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>]");
+    try testing.expectEqual(255, view.index.threshold);
+    try testing.expectEqual(0, view.index.stats.changed);
+    try testing.expectEqual(start, view.cursor);
+    screen.feed("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<,");
+    try testing.expectEqual(0, view.index.threshold);
+    _ = screen.dispatch(.{ .key = .{ .code = .char, .cp = '.', .mods = .{ .shift = true } } });
+    _ = screen.dispatch(.{ .key = .{ .code = .char, .cp = '.', .mods = .{ .ctrl = true } } });
+    _ = screen.dispatch(.{ .key = .{ .code = .char, .cp = '<', .mods = .{ .alt = true } } });
+    _ = screen.dispatch(.{ .focus = false });
+    screen.feed(".,>>");
+    try testing.expectEqual(10, view.index.threshold);
+    _ = screen.dispatch(.{ .focus = true });
+    screen.feed("<");
+    try testing.expectEqual(0, view.index.threshold);
+}
+
+test "sample, count and threshold remain legible across toolbar and readout breakpoints" {
+    const a = try ui.image.Image.init(1, 1, &.{ 0, 0, 0 });
+    const b = try ui.image.Image.init(1, 1, &.{ 0, 0, 3 });
+    var view = try init(testing.allocator, .{ .before = a, .after = b }, .wipe, 2);
+    defer view.deinit();
+    for ([_]ui.renderer.Mode{ .rgb, .mono }) |mode| {
+        var screen = try ui.testing.init(testing.allocator, &view, 96, 8, .{ .mode = mode });
+        defer screen.deinit();
+        for ([_]usize{ 7, 8 }) |h| {
+            for (24..111) |width| {
+                try screen.resize(width, h);
+                for ([_][]const u8{ "", ".", "," }, [_]usize{ 1, 0, 1 }) |key, count| {
+                    screen.feed(key);
+                    _ = screen.step(0);
+                    try testing.expectEqual(count, view.index.stats.changed);
+                    const output = try screen.text(testing.allocator);
+                    defer testing.allocator.free(output);
+                    const title = output[0..std.mem.indexOfScalar(u8, output, '\n').?];
+                    const label = if (count == 0) "T 3" else "T 2";
+                    const full = if (count == 0) "Threshold 3" else "Threshold 2";
+                    if (std.mem.indexOf(u8, title, label) == null and std.mem.indexOf(u8, title, full) == null) return error.MissingThreshold;
+                    try testing.expect(std.mem.indexOfScalar(u8, title, if (count == 0) '0' else '1') != null);
+                    try testing.expect(std.mem.indexOf(u8, output, "0, 0") != null);
+                    try testing.expect(std.mem.indexOf(u8, output, "Diff 3") != null);
+                    if (width >= 45) {
+                        try testing.expect(std.mem.indexOf(u8, output, "#000000") != null);
+                        try testing.expect(std.mem.indexOf(u8, output, "#000003") != null);
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "short help presents threshold keys first and one stable exit row" {
+    const bytes = [_]u8{0} ** (3 * 2 * 3);
+    const a = try ui.image.Image.init(3, 2, &bytes);
+    const b = try ui.image.Image.init(2, 3, &bytes);
+    var view = try init(testing.allocator, .{ .before = a, .after = b }, .before, 255);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 24, 7, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    for ([_]Point{ .{ .x = 2, .y = 1 }, .{ .x = 0, .y = 2 }, .{ .x = 2, .y = 2 } }, [_][]const u8{ "A only", "B only", "No pair" }) |point, label| {
+        view.cursor = point;
+        screen.feed("a");
+        _ = screen.step(0);
+        try screen.expectContains(label);
+        try screen.expectContains("4");
+    }
+    screen.feed("]");
+    try testing.expect(view.index.pair.sample(view.cursor.x, view.cursor.y).changed(255));
+    const cursor = view.cursor;
+    var total: ?usize = null;
+    for ([_]u8{ 0, 99, 100, 255 }) |threshold| {
+        view.index = view.thresholds.index(threshold);
+        screen.feed("?");
+        _ = screen.step(0);
+        if (total) |n| try testing.expectEqual(n, view.guide.lines);
+        total = view.guide.lines;
+        const first = try screen.text(testing.allocator);
+        defer testing.allocator.free(first);
+        try testing.expectEqual(1, std.mem.count(u8, first, "Esc"));
+        try testing.expectEqual(1, std.mem.count(u8, first, "q Quit"));
+        try screen.expectContains("↑↓");
+        try screen.expectContains(", .  Threshold T −1/+1");
+        try screen.expectContains("< >  Threshold −10/+10");
+        try screen.expectContains("[ ]  Jump to change");
+        _ = screen.press(.page_down);
+        _ = screen.step(0);
+        var buf: [32]u8 = undefined;
+        try screen.expectContains(try std.fmt.bufPrint(&buf, "--check --threshold {d}", .{threshold}));
+        _ = screen.press(.end);
+        _ = screen.step(0);
+        try screen.expectContains("Wheel");
+        _ = screen.press(.escape);
+        try testing.expectEqual(cursor, view.cursor);
+    }
+    screen.feed("?");
+    for (1..7) |h| {
+        for (1..41) |w| {
+            try screen.resize(w, h);
+            _ = screen.step(0);
+            if (w >= 12) try screen.expectContains("Esc");
+        }
+    }
 }

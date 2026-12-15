@@ -12,6 +12,7 @@ const help =
     \\
     \\Compare two RGB images on a white matte, or open the sample trail map.
     \\Use left/right to slide the divider, d for changes, ? for keys and q to quit.
+    \\Adjust the threshold with , and . by 1 or < and > by 10. Help shows the CI flags.
     \\
     \\  --check                 Write JSON and exit 1 on differences, 2 on error
     \\  --diff-png              Write a full-size difference mask to redirected stdout
@@ -144,6 +145,7 @@ fn run(a: Allocator, config: Config) !u8 {
     defer after.deinit(a);
     const options = ui.app.Options{
         .mode = if (config.mono) .mono else null,
+        .focused_input = true,
         .terminal = .{
             .mouse = true,
             .hover = config.hover,
@@ -181,7 +183,9 @@ fn run(a: Allocator, config: Config) !u8 {
     view.hover = config.hover;
     defer view.deinit();
     view.map_legend = config.sample and portable;
-    if (!config.sample) view.names = .{ std.fs.path.basename(config.paths[0]), std.fs.path.basename(config.paths[1]) };
+    var names = if (config.sample) null else try @import("inspect_names.zig").init(a, config.paths);
+    defer if (names) |*pair_names| pair_names.deinit();
+    if (names) |*pair_names| view.names = pair_names;
     if (config.output == .auto) {
         try ui.panes.run(a, &view, .{ .protocol = config.images.protocol, .sixel_cell = config.images.cell, .app = options });
     } else {
