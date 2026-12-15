@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { Tidal, runApp } from "tidal-kit";
 import { ImageDeck } from "tidal-kit/attachments";
 import { PixelSurface } from "tidal-kit/pixels";
-import { previewArgs } from "./starter-preview.js";
+import { isMain, previewArgs } from "./starter-preview.js";
 
 // A clipped measurement can turn 390 × 790 into a misleading 390 × 7.
 // Keep the image number when the filename won't fit, including wide names.

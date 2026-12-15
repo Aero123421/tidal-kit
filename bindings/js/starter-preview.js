@@ -1,3 +1,15 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// Older Node releases lack import.meta.main. Resolve symlinked launchers,
+// and allow imports from stdin or eval without a file-backed entry point.
+export function isMain(meta) {
+  if (typeof meta.main === "boolean") return meta.main;
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(meta.url)); }
+  catch { return false; }
+}
+
 // Parse --preview [WIDTH HEIGHT] without changing the caller's arguments.
 // A bare flag keeps the app's usual size. Use ./123 for a numeric filename.
 export function previewArgs(argv, width, height, { files = false } = {}) {

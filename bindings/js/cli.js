@@ -191,7 +191,32 @@ async function init(args) {
     scripts: { start: "node main.js", dev: "tidal dev main.js", test: "node main.js --snapshot" },
     dependencies: { [pkg.name]: dependency },
   };
-  if (dashboard) project.scripts.test = "node main.js --check";
+  if (dashboard) {
+    project.scripts.test = "node main.js --check";
+    files.set("viewer.test.js", String.raw`import test from "node:test";
+import assert from "node:assert/strict";
+import { TestScreen } from "tidal-kit/testing";
+import { createViewer } from "./main.js";
+
+test("End reaches the final four bytes after closing help and resizing", async t => {
+  const data = Buffer.alloc(1024);
+  const app = createViewer(data.length, (at, n) => data.subarray(at, at + n));
+  const screen = await TestScreen.create({ ...app, width: 80, height: 24 });
+  t.after(() => screen.close());
+  await screen.render();
+  screen.feed(Buffer.from("?"));
+  assert.match((await screen.render()).text, /File navigation/);
+
+  screen.feed(Buffer.from("\x1b"));
+  screen.timeout(); // A lone Escape closes help.
+  await screen.render();
+  screen.resize(24, 6);
+  await screen.render();
+  screen.feed(Buffer.from("\x1b[F")); // End
+  assert.match((await screen.render()).text, /› 000003fc/);
+});
+`);
+  }
   files.set("starter-preview.js", await asset("starter-preview.js"));
   if (agent || session || embed) files.set("sources.js", await asset("sources.js"));
   if (session) files.set("session-sample.js", await asset("session-sample.js"));
@@ -218,7 +243,7 @@ async function init(args) {
       files.set(dest, await asset(src));
   } else {
     const file = session ? "session-starter.js" : agent ? "agent-starter.js" : pixels ? "pixel-starter.js" : "starter.js";
-    files.set("main.js", (await asset(file)).toString("utf8") + "\nawait start();\n");
+    files.set("main.js", (await asset(file)).toString("utf8") + "\nif (isMain(import.meta)) await start();\n");
   }
   files.set("package.json", JSON.stringify(project, null, 2) + "\n");
   files.set(".gitignore", "node_modules/\ndist/\n" + (args[2] ? "" :
@@ -275,7 +300,15 @@ The viewer opens main.js by default. Pass a local file with node main.js FILE. U
 
 The viewer reads visible rows on demand from regular files up to 4 GiB. At 24 columns by 6 rows, press Home and then Down. Widen the terminal to 80 columns, then return to 24. The same byte is back at the start of the selected row. For a light background add preset: "paper" beside name: basename(path) in main.js.
 
-Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
+Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.
+
+## Test keyboard input
+
+Run \`node --test viewer.test.js\` to replay a terminal read without opening a terminal.
+[viewer.test.js](viewer.test.js) imports \`createViewer\` from [main.js](main.js), opens
+help, sends Escape, resizes the screen and sends End. At four bytes per row,
+the last row of the 1,024-byte sample starts at hexadecimal offset \`000003fc\`.
+Try changing the sample to 512 bytes and the expected offset to \`000001fc\`.`;
   files.set("README.md", `${guide}
 
 ## Run offline

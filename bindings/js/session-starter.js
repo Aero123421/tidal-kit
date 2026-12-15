@@ -5,7 +5,7 @@ import { Tidal, runApp } from "tidal-kit";
 import { SessionView, Transcript } from "tidal-kit/session";
 import { osc52 } from "tidal-kit/line-editor";
 import { readPNG, follow, sixelCells } from "./sources.js";
-import { previewArgs } from "./starter-preview.js";
+import { isMain, previewArgs } from "./starter-preview.js";
 
 export async function start(args = process.argv.slice(2)) {
   const { args: argv, preview, width, height } = previewArgs(args, 140, 36, { files: true });

@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runApp, Tidal, Attr, Focus, Viewport, button, column, defaultTheme, modal,
   row, stack, text, view, virtualList } from "tidal-kit";
-import { previewArgs } from "./starter-preview.js";
+import { isMain, previewArgs } from "./starter-preview.js";
 
 const hex = (n, digits) => n.toString(16).padStart(digits, "0");
 const groups = bytes => Array.from(bytes, (b, i) => (i === 8 ? " " : "") + hex(b, 2)).join(" ");

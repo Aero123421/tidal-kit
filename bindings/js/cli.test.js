@@ -127,6 +127,22 @@ test("CLI init produces an offline starter and refuses an existing path", () => 
     assert.ok(stats.bytes > 0);
     assert.equal(stats.visible, 21);
     launch("--check");
+    // A nested node --test would otherwise skip its files as recursive.
+    const replay = () => assert.match(execFileSync(process.execPath, ["--test", "viewer.test.js"], {
+      cwd: project, stdio: "pipe", encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+    }), /End reaches the final four bytes/);
+    assert.match(readFileSync(join(project, "README.md"), "utf8"), /node --test viewer.test.js/);
+    replay();
+    const example = join(project, "viewer.test.js");
+    writeFileSync(example, readFileSync(example, "utf8").replace("1024", "512").replace("000003fc", "000001fc"));
+    replay();
+    if (process.platform !== "win32") {
+      const alias = join(scratch, "viewer link.js");
+      symlinkSync(join(project, "main.js"), alias);
+      assert.equal(execFileSync(process.execPath, [alias, "--preview"], {
+        cwd: scratch, stdio: "pipe", encoding: "utf8",
+      }), launch("--preview"));
+    }
 
     // A cleared frame can still emit bytes. Test the actual generated check.
     writeFileSync(join(project, "main.js"), main.replace("return stack(", 'return text(""); return stack('));
@@ -394,7 +410,7 @@ test("the pipeline guide rejects hidden and stale results, including after a rej
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 
-test("generated previews draw the requested grid and reject incomplete or invalid sizes", async t => {
+test("generated apps import safely and draw previews at the requested size", async t => {
   const { Tidal } = await import("./index.js");
   const ui = await Tidal.create(1, 1);
   t.after(() => ui.destroy());
@@ -402,13 +418,18 @@ test("generated previews draw the requested grid and reject incomplete or invali
     ["dashboard", 80, 24], ["pixels", 96, 30], ["agent", 110, 32],
     ["session", 140, 36], ["embed", 112, 22], ["typescript", 40, 10],
   ]) {
-    if (name === "typescript" && !process.features.typescript) continue;
     const temp = mkdtempSync(join(tmpdir(), "tidal-preview-"));
     try {
       const cwd = join(temp, name);
       run("init", cwd, ...(name === "dashboard" ? [] : ["--" + name]));
       linkVendor(cwd);
       const entry = name === "typescript" ? "run.mjs" : "main.js";
+      // Test the generated entry, including the runner on Node without a compiler.
+      const load = [...(name === "typescript" && process.features.typescript ? ["--no-experimental-strip-types"] : []),
+        "--input-type=module", "-e", `await import("./${entry}"); console.log("imported");`];
+      assert.equal(execFileSync(process.execPath, load, { cwd, stdio: "pipe", encoding: "utf8",
+        env: { ...process.env, PATH: temp } }).trim(), "imported");
+      if (name === "typescript" && !process.features.typescript) continue;
       const preview = (...args) => execFileSync(process.execPath, [entry, "--preview", ...args.map(String)],
         { cwd, encoding: "utf8", stdio: "pipe" });
       assert.equal(preview(), preview(width, height), name);

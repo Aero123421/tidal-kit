@@ -1,7 +1,7 @@
 // The same paint() works with a Canvas 2D host via scene.blit(ctx).
 import { Tidal, runApp } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
-import { previewArgs } from "./starter-preview.js";
+import { isMain, previewArgs } from "./starter-preview.js";
 
 const tones = [0x86ecfd, 0xffaf75, 0xe699fc];
 export function paint(s, seconds, theme = 0) {
