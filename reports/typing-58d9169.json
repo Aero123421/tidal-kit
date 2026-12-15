@@ -1,0 +1,87 @@
+{
+  "metric": "microseconds from UTF-8 input write to observed glyph on the PTY master",
+  "scope": "80x24 NO_COLOR. Includes scheduling and observer. Excludes terminal display, startup and paste.",
+  "platform": [
+    "Linux",
+    "6.18.64",
+    "x86_64",
+    "3.12.14"
+  ],
+  "sha256": {
+    "zig": "d8325fecfb287ad159c1d1504690e8cf6738186a3bf3072f4110bf87f7dee1ae",
+    "rust": "f25da43843b90520d2925b641dbd81b0cf193faedaf30b77c6dde434d4cdbea0",
+    "go": "b0ab46780497e71f4ec4b9caf3966593a33a5fd36f97192a8c0f1af454bd22ac"
+  },
+  "setup": {
+    "rounds": 7,
+    "warmup": 16,
+    "keysPerRun": 256,
+    "prefixBytesBeforeMarker": {
+      "short": 6,
+      "many_lines": 61440,
+      "single_line": 61440
+    }
+  },
+  "latencyUs": {
+    "zig": {
+      "short": {
+        "p50": 55.05,
+        "p95": 159.62,
+        "p99": 309.61,
+        "p100": 555.31
+      },
+      "many_lines": {
+        "p50": 58.24,
+        "p95": 160.31,
+        "p99": 277.68,
+        "p100": 1012.0
+      },
+      "single_line": {
+        "p50": 54.79,
+        "p95": 158.94,
+        "p99": 316.09,
+        "p100": 679.6
+      }
+    },
+    "rust": {
+      "short": {
+        "p50": 57.38,
+        "p95": 194.19,
+        "p99": 435.64,
+        "p100": 2333.23
+      },
+      "many_lines": {
+        "p50": 63.01,
+        "p95": 182.12,
+        "p99": 428.08,
+        "p100": 1917.1
+      },
+      "single_line": {
+        "p50": 57.85,
+        "p95": 174.86,
+        "p99": 332.11,
+        "p100": 573.79
+      }
+    },
+    "go": {
+      "short": {
+        "p50": 57.47,
+        "p95": 147.25,
+        "p99": 280.02,
+        "p100": 833.57
+      },
+      "many_lines": {
+        "p50": 61.06,
+        "p95": 197.73,
+        "p99": 363.99,
+        "p100": 1791.91
+      },
+      "single_line": {
+        "p50": 42.21,
+        "p95": 157.73,
+        "p99": 250.04,
+        "p100": 648.58
+      }
+    }
+  }
+}

@@ -34,9 +34,33 @@ Each run starts an 80 × 24 terminal with `NO_COLOR=1`. The test disables timing
 
 Each input is a different CJK ideograph. The observer starts its clock before writing the UTF-8 bytes and stops as soon as the complete character appears in the response. It sends the next key only after that response. New characters have never appeared in the earlier output. A late byte from a previous response cannot satisfy the next check.
 
-The first 16 keys warm up the application. The next 256 supply samples. Three rounds use a fresh process for each application and document, rotating the order of the languages. The JSON reports nearest-rank percentiles across the 768 measured inputs in each case. `p100` is the maximum. The [recorded results](../reports/typing-2.0.0.json) include executable hashes and Python and kernel versions.
+The first 16 keys warm up the application. The next 256 supply samples. Each round uses a fresh process for each application and document, rotating the order of the languages. With the default three rounds, the JSON reports nearest-rank percentiles across 768 measured inputs per case. `p100` is the maximum. The [recorded results](../reports/typing-2.0.0.json) include executable hashes and Python and kernel versions.
 
 These times include process scheduling and the Python observer. They exclude application launch, initial paste, IME composition and terminal drawing on a display. A stream of events sent without waiting can have different latency. Treat the results as measurements of the named commands on one host. Compare runs under similar host load.
+
+## Source build 58d9169
+
+The [source results](../reports/typing-58d9169.json) use seven rounds. Each entry is **p50 / p95 in microseconds** over 1,792 measured inputs. The nine cases cover 16,128 inputs. The largest delay was 2.33 ms in the short Rust draft.
+
+| Compose | Short | 960 lines | 60 KiB on one line |
+| --- | ---: | ---: | ---: |
+| Zig | 55.05 / 159.62 | 58.24 / 160.31 | 54.79 / 158.94 |
+| Rust | 57.38 / 194.19 | 63.01 / 182.12 | 57.85 / 174.86 |
+| Go | 57.47 / 147.25 | 61.06 / 197.73 | 42.21 / 157.73 |
+
+The examples ran on Linux x86-64 with Zig 0.14.1, Rust 1.74.0 and Go 1.24.4. The observer and the examples shared two logical CPUs. Endurance tests were running on the same host. All nine p95 values stayed below 200 µs in this run. The test waits for each character, so it cannot predict queueing during a burst of input.
+
+To measure a checkout, build the native archive and Zig executable together. Start with a clean checkout so that no bundled library takes precedence. On the measurement host we prefixed the last command with `taskset -c 3,4`.
+
+```sh
+zig build native-static apps -Dapp=compose -Doptimize=ReleaseSafe
+scratch=$(mktemp -d)
+export TIDAL_LIB_DIR="$PWD/zig-out/lib"
+export CARGO_TARGET_DIR="$scratch/cargo" GOCACHE="$scratch/go-cache"
+cargo build --manifest-path bindings/rust/Cargo.toml --offline --locked --release --features static --example compose
+(cd bindings/go && CGO_ENABLED=1 go build -trimpath -buildvcs=false -tags tidal_static -o "$scratch/compose" ./cmd/compose)
+python3 -I bench/typing.py --zig zig-out/bin/compose --rust "$scratch/cargo/release/examples/compose" --go "$scratch/compose" --rounds 7
+```
 
 ## Recorded latency
 
