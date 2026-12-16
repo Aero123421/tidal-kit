@@ -664,3 +664,39 @@ test("a pinned history image survives eviction and same-sized writes to the old 
   assert.equal(d.digest("pinned"), sha256);
   assert.deepEqual(screen.frame(w, h, {x: 0, y: 0, cols: 32, rows: 10}), original);
 });
+
+test("evicted Kitty pixels remain valid through a pending manual frame and pinned aliases", async t => {
+  const w = 512, h = 320, surface = await create(t, w, h);
+  const d = await ImageDeck.create({ mode: "kitty", maxEntries: 2 });
+  const screen = new Screen();
+  t.after(async () => { await d.close(screen.write); await d.destroy(); });
+  const make = color => {
+    surface.clear(color * 0x010101);
+    return surface.encodePNG();
+  };
+  const target = { width: 32, height: 10 };
+  const check = async color => {
+    await d.present(screen.write);
+    const frame = screen.frame(w, h, { cols: 32, rows: 10 });
+    assert.deepEqual(frame, new Uint8Array(w * h * 3).fill(color));
+  };
+  const initial = make(12);
+  assert.ok(await d.loadPNG("live", initial));
+  assert.ok(await d.loadPNG("pin", initial, {sha256: d.digest("live")}));
+  d.begin();
+  assert.ok(d.draw(target, "live"));
+  // Evict both IDs and decode again before the application presents.
+  for (const n of [21, 22, 23]) assert.ok(await d.loadPNG(String(n), make(n), {transfer: true}));
+  assert.deepEqual(d.ids, ["22", "23"]);
+  await check(12);
+  // The worker can receive a spare on a job that never produces pixels.
+  const aborted = d.loadPNG("discard", make(24), {latest: true});
+  assert.ok(await d.loadPNG("final", make(25), {latest: true, transfer: true}));
+  assert.equal(await aborted, false);
+  await assert.rejects(d.loadPNG("invalid", Uint8Array.of(1)), /PNG/);
+  for (const [id, color] of [["23", 23], ["final", 25]]) {
+    d.begin();
+    assert.ok(d.draw(target, id));
+    await check(color);
+  }
+});

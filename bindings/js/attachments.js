@@ -139,7 +139,9 @@ export class ImageDeck {
       if (entry.rgb.byteLength === rgb.byteLength && !entry.immutable &&
           !this.#desired.some(t => t.item === entry))
         recycled = entry.rgb;
-      if (entry.rgb !== rgb && entry.rgb.buffer instanceof SharedArrayBuffer) spare = entry.rgb;
+      if (entry.rgb !== rgb && entry.immutable &&
+          (this.#mode === "kitty" || entry.rgb.buffer instanceof SharedArrayBuffer))
+        spare = entry.rgb;
       this.#bytes -= entry.rgb.byteLength;
       this.#forgetPreview(entry);
       this.#cache.delete(name);
@@ -159,9 +161,10 @@ export class ImageDeck {
     this.#cache.set(id, { width, height, rgb: owned, seq, digest, immutable: adopt });
     this.#bytes += rgb.byteLength;
     if (replace) this.#previews.unshift({ id, seq, ...ready, visible: false, draft: false });
-    // Only retire the last reference. A digest-pinned history key can share
-    // a thumbnail. The worker finishes all refinement reads before decoding.
-    if (spare) {
+    // A pinned history key may share the pixels. A manual frame can also
+    // outlive every cache key between draw() and present(). Detaching the
+    // backing store is safe only after both have let go of the pixels.
+    if (spare && !this.#desired.some(t => t.item.rgb === spare)) {
       for (const entry of this.#cache.values()) if (entry.rgb === spare) return;
       this.#spare = new WeakRef(spare.buffer);
     }
@@ -302,9 +305,17 @@ export class ImageDeck {
     const prior = cells && this.#redraw && !job.latest &&
       this.#previews.find(p => p.id === job.id && p.visible && !p.draft);
     const layout = prior ? {cols: prior.cols, rows: prior.rows} : undefined;
+    const spare = this.#spare?.deref();
+    const transfer = job.transfer ? [bytes.buffer] : [];
+    // Hand back at most one retired buffer on an existing request. Cell
+    // refinement uses shared storage and finishes before the next decode.
+    if (spare instanceof ArrayBuffer) {
+      this.#spare = undefined;
+      transfer.push(spare);
+    }
     this.#worker.ref();
     this.#worker.postMessage({bytes, cells, layout, options: this.#config, sha256: job.sha256,
-      previous, spare: this.#spare?.deref(), stop: this.#stop}, job.transfer ? [bytes.buffer] : []);
+      previous, spare, stop: this.#stop}, transfer);
   }
   #complete(message) {
     const job = this.#active;

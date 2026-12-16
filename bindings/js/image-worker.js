@@ -5,9 +5,12 @@ import { PixelSurface } from "./pixels.js";
 const surface = await PixelSurface.create(1, 1);
 // Single-flight protocol. The main thread commits the result synchronously
 // before issuing the next request. Never publish the shared view to callers.
-let output;
+let output, returned;
 parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells, spare, layout }) => {
   try {
+    // A cancelled or digest-only request can still return a Kitty buffer.
+    // Allow collection during idle periods, and consume the loan only once.
+    if (spare instanceof ArrayBuffer) returned = new WeakRef(spare);
     if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
     if (preview) {
       const {item, cols, rows, background} = preview;
@@ -37,8 +40,10 @@ parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cel
     // directly instead of copying the whole thumbnail on the UI thread.
     if (size >= 256 * 1024) {
       // Cell refinement can later borrow these exact, immutable pixels.
-      const buffer = !cells ? new ArrayBuffer(size)
-        : spare?.byteLength === size ? spare : new SharedArrayBuffer(size);
+      const available = cells ? spare : returned?.deref();
+      returned = undefined;
+      const buffer = available?.byteLength === size ? available
+        : cells ? new SharedArrayBuffer(size) : new ArrayBuffer(size);
       const rgb = surface.copyRGB(new Uint8Array(buffer));
       const item = { digest, rgb, width: surface.width, height: surface.height, owned: true };
       // Limit eager filtering to the starters' preview budget. Full-size
