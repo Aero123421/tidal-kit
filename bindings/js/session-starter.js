@@ -4,13 +4,13 @@ import { basename } from "node:path";
 import { Tidal, runApp } from "tidal-kit";
 import { SessionView, Transcript } from "tidal-kit/session";
 import { osc52 } from "tidal-kit/line-editor";
-import { readPNG, follow, sixelCells } from "./sources.js";
+import { readPNG, follow, sixelCells, redrawLimit, previewSize, previewBounds } from "./sources.js";
 import { isMain, previewArgs } from "./starter-preview.js";
 
-export async function start(args = process.argv.slice(2)) {
+export async function start(args = process.argv.slice(2), run = runApp) {
   const { args: argv, preview, width, height } = previewArgs(args, 140, 36, { files: true });
   const paths = [];
-  let previewWidth = 1280, previewHeight = 960, maxRedrawFps = 30;
+  let previewMax, maxRedrawFps = 120;
   let events, cell, liveImages = false, snapshot = preview, mode = "auto", clipboard = false, theme = "light";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -22,16 +22,9 @@ export async function start(args = process.argv.slice(2)) {
       events = argv[++i];
       if (!events || events.startsWith("-")) throw new Error("Provide a JSONL file after --events");
     } else if (arg === "--max-fps") {
-      const value = argv[++i];
-      if (!/^[1-9]\d{0,2}$/.test(value) || Number(value) > 240)
-        throw new Error("Use --max-fps N with an integer from 1 to 240");
-      maxRedrawFps = Number(value);
+      maxRedrawFps = redrawLimit(argv[++i]);
     } else if (arg === "--preview-max") {
-      const size = /^([1-9]\d{0,3})x([1-9]\d{0,3})$/i.exec(argv[++i]);
-      if (!size || +size[1] > 1280 || +size[2] > 960)
-        throw new Error("Use --preview-max WIDTHxHEIGHT in pixels, up to 1280x960");
-      previewWidth = +size[1];
-      previewHeight = +size[2];
+      previewMax = previewSize(argv[++i]);
     } else if (arg === "--snapshot") snapshot = true;
     else if (arg === "--dark" || arg === "--light") theme = arg.slice(2);
     else if (arg === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
@@ -45,8 +38,7 @@ export async function start(args = process.argv.slice(2)) {
   if (paths.length > 12) throw new Error("Provide up to 12 PNG paths");
   const deck = paths.length ? await (await import("tidal-kit/attachments")).ImageDeck.create({
     ...cell, allowTall: true, mode: snapshot ? "cells" : mode, maxEntries: 12, maxVisible: 1, maxBytes: 16*1024*1024,
-    maxWidth: paths.length <= 4 ? previewWidth : Math.min(previewWidth, 800),
-    maxHeight: paths.length <= 4 ? previewHeight : Math.min(previewHeight, 540),
+    ...previewBounds(paths.length, previewMax),
     background: theme === "light" ? 0xf8f7f2 : 0x161917,
   }) : undefined;
   const captures = deck && events && !liveImages
@@ -54,19 +46,25 @@ export async function start(args = process.argv.slice(2)) {
   const log = new Transcript(), jobs = new Map(), live = new Map();
   const names = paths.map(p => basename(p).slice(0, 128));
   let latest, wake = () => {}, copy, timer, polling, loading, reading, ended = false;
-  let scanning = false, imageVersion = 0;
+  let scanning = false, imageVersion = 0, active;
   let waiting = false, invalid = 0, badImages = 0, backlog = false, delay = 16;
+  const livePending = "Live PNG pending";
+  // Keep a live slot's last good frame while it refreshes. Removing the
+  // placement now would blank the pane and force even identical PNGs to
+  // upload again. A capture, a different slot or a failed read never borrows it.
+  const refreshing = slot => live.get(slot)?.status === livePending && deck.info(String(slot));
   const view = new SessionView(log, {
     title: "Tidal   /   Session", theme, deck,
     imageLabel(slot, key) {
       const recent = view.selected?.image ? "" : "Recent ";
       const hash = key && captures.info(key)?.sha256;
-      return recent + (key ? (hash ? "#" + hash.slice(0,8) + " " : "") : "Live ") + names[slot-1];
+      const prefix = key ? (hash ? "#" + hash.slice(0,8) + " " : "") : refreshing(slot) ? "Updating " : "Live ";
+      return recent + prefix + names[slot-1];
     },
     imageStatus(slot, key) {
       if (key) return reading?.key === key || jobs.get(slot)?.key === key
         ? "Capture pending" : captures.status(key);
-      return live.get(slot)?.status;
+      return refreshing(slot) ? undefined : live.get(slot)?.status;
     },
     onCopy: clipboard && !snapshot ? text => { copy = osc52(text); } : undefined,
     onSubmit(text) { log.push({agent:"You", kind:"note", title:"Local note", text}); },
@@ -83,7 +81,7 @@ export async function start(args = process.argv.slice(2)) {
     const job = {slot, key, through};
     jobs.set(slot, job);
     if (!key) {
-      job.status = "Live PNG pending";
+      job.status = livePending;
       live.set(slot, job);
     }
   }
@@ -121,6 +119,7 @@ export async function start(args = process.argv.slice(2)) {
   const read = events && follow(events, accept, {
     maxLine: 131072, tailBytes: 4 * 1024 * 1024,
     reset() {
+      active?.controller.abort();
       log.clear(); view.follow(); view.setImage(undefined); latest = undefined;
       for (const slot of live.keys()) deck.remove(String(slot));
       live.clear(); jobs.clear(); captures?.clear();
@@ -132,23 +131,35 @@ export async function start(args = process.argv.slice(2)) {
   // A running decode may finish while follow() is closing the log handle.
   // Wait for its backlog decision before starting the next mutable read.
   function canLoad() { return jobs.size && !scanning && !ended && !backlog && !waiting; }
+  function visibleJob() {
+    if (snapshot) return;
+    const job = jobs.get(view.image);
+    if (job && job.key === view.imageKey) return job;
+  }
   async function drain() {
     while (canLoad()) {
-      const job = jobs.values().next().value;
+      const job = visibleJob() ?? jobs.values().next().value;
       const {slot, key, through} = job;
       jobs.delete(slot);
       const current = () => !ended && (key ? !!captures.info(key) : live.get(slot) === job);
       if (!current()) continue;
+      // Only live slots may be read again on navigation. Finish immutable
+      // captures from the bytes already observed, even after focus moves.
+      if (!key) active = {job, controller:new AbortController()};
+      const signal = active?.controller.signal;
       try {
         reading = job;
         const data = await readPNG(paths[slot-1], {through});
         reading = undefined;
-        if (!current()) continue;
-        if (key) await captures.loadPNG(key, data);
-        else job.status = await deck.loadPNG(String(slot), data) ? undefined : "PNG unavailable";
+        if (!current() || signal?.aborted) continue;
+        if (key) await captures.loadPNG(key, data, {transfer:true});
+        else {
+          const ok = await deck.loadPNG(String(slot), data, {signal, transfer:true});
+          if (!signal.aborted) job.status = ok ? undefined : "PNG unavailable";
+        }
       } catch (error) {
         reading = undefined;
-        if (!current()) continue;
+        if (!current() || signal?.aborted) continue;
         // Keep OS errors (which include local paths) out of the UI.
         const reason = error.code ? "PNG unavailable" : error.message;
         if (key) {
@@ -157,13 +168,17 @@ export async function start(args = process.argv.slice(2)) {
           deck.remove(String(slot));
           job.status = reason;
         }
+      } finally {
+        active = undefined;
+        if (signal?.aborted && current()) jobs.set(slot, job);
       }
       if (current()) wake();
     }
   }
   function load() {
-    if (!loading && canLoad())
-      loading = drain().finally(() => { loading = undefined; });
+    if (!canLoad()) return;
+    if (active && visibleJob() && active.job.slot !== view.image) active.controller.abort();
+    if (!loading) loading = drain().finally(() => { loading = undefined; load(); });
   }
   function state() { return [log.version, imageVersion, invalid, badImages, waiting, backlog].join("/"); }
   async function tick() {
@@ -172,6 +187,7 @@ export async function start(args = process.argv.slice(2)) {
     try { backlog = await read(); waiting = false; }
     catch { waiting = true; backlog = false; }
     scanning = false;
+    updateImage();
     const changed = old !== state();
     delay = backlog ? 1 : changed ? 16 : Math.min(150, Math.max(16, delay * 1.5));
     if (changed && !ended) wake();
@@ -182,16 +198,20 @@ export async function start(args = process.argv.slice(2)) {
       polling = tick().then(() => { load(); schedule(delay); });
     }, ms);
   }
-  function draw(ui, frame) {
-    wake = frame.redraw;
+  function updateImage() {
     const recent = view.following && latest && log.indexOf(latest.seq) >= 0 ? latest : undefined;
     view.setImage(recent?.image, recent?.imageKey);
+  }
+  function draw(ui, frame) {
+    wake = frame.redraw;
+    updateImage();
+    if (!snapshot) load();
     const status = [events ? (waiting ? "Waiting for log" : backlog ? "Reading log" : "JSONL") : "Sample replay"];
     if (invalid) status.push(invalid + " skipped");
     if (badImages) status.push(badImages + (badImages === 1 ? " bad image" : " bad images"));
     const liveStatus = live.get(view.image)?.status;
     const failure = view.imageKey ? captures.info(view.imageKey)?.state === "unavailable"
-      : liveStatus && liveStatus !== "Live PNG pending";
+      : liveStatus && liveStatus !== livePending;
     if (failure) status.push("PNG unavailable");
     view.draw(ui, {subtitle: status.join("   ·   ")});
   }
@@ -211,9 +231,9 @@ export async function start(args = process.argv.slice(2)) {
       return;
     }
     schedule(0); load();
-    await runApp({ draw, interruptPaste:true, mouse:true, focusedInput:true, maxRedrawFps,
+    await run({ draw, interruptPaste:true, mouse:true, focusedInput:true, maxRedrawFps,
       overlay: {
-        begin() { deck?.begin(); },
+        begin() { deck?.begin({redraw: () => wake()}); },
         prepare(ui) { deck?.prepare(ui); },
         invalidate() { deck?.invalidate(); },
         async present(write) {
@@ -239,6 +259,7 @@ export async function start(args = process.argv.slice(2)) {
   } finally {
     ended = true;
     clearTimeout(timer);
+    active?.controller.abort();
     await polling;
     await deck?.destroy();
     await loading;

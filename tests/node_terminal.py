@@ -151,10 +151,16 @@ def typing_during_upload():
                 marker = key.encode()
                 send(marker[:1])
                 send(marker[1:])
-                tail = wait(SYNC_END)
-                assert area(before + tail) == pixels
-                assert marker not in tail
+                # Echo can split the upload, but never a tile or a sync
+                # block. Unsent tiles must resume once, without replay.
+                frame = before + wait(SYNC_END)
+                assert marker not in frame
+                assert frame.count(TRANSMIT) == frame.count(b"m=0;")
                 assert TRANSMIT not in wait(marker)
+                if area(frame) < pixels:
+                    frame += wait(TRANSMIT, SYNC_END)
+                assert area(frame) == pixels
+                assert frame.count(TRANSMIT) == frame.count(b"m=0;")
             send(b"\x03")
 
         session(log, cmd, run)

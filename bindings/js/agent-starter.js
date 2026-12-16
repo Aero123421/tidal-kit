@@ -1,6 +1,6 @@
 // Run 'tidal review [--events run.jsonl] first.png second.png'.
 // The log can select a numbered file, never supply a new file path.
-import { readPNG, follow, sixelCells } from "./sources.js";
+import { readPNG, follow, sixelCells, redrawLimit, previewSize, previewBounds } from "./sources.js";
 import { basename } from "node:path";
 import { Tidal, runApp } from "tidal-kit";
 import { ImageDeck } from "tidal-kit/attachments";
@@ -43,9 +43,10 @@ export function resizePrompt(ui) {
   return ui.height > 1 && ui.width >= 5 ? ["38×12", quit] : [quit];
 }
 
-export async function start(args = process.argv.slice(2)) {
+export async function start(args = process.argv.slice(2), run = runApp) {
   const { args: argv, preview, width, height } = previewArgs(args, 110, 32, { files: true });
   const paths = [];
+  let previewMax, maxRedrawFps = 120;
   let events, html, cell, snapshot = preview, compare = false, mode = "auto";
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--") {
@@ -55,6 +56,10 @@ export async function start(args = process.argv.slice(2)) {
     if (argv[i] === "--events") {
       events = argv[++i];
       if (!events || events.startsWith("-")) throw new Error("Provide a JSONL log after --events");
+    } else if (argv[i] === "--max-fps") {
+      maxRedrawFps = redrawLimit(argv[++i]);
+    } else if (argv[i] === "--preview-max") {
+      previewMax = previewSize(argv[++i]);
     } else if (argv[i] === "--html") {
       html = argv[++i];
       if (!html || !/\.html?$/i.test(html)) throw new Error("Use --html OUTPUT.html");
@@ -77,14 +82,14 @@ export async function start(args = process.argv.slice(2)) {
   // Match runApp's monochrome fallback before building the pane captions.
   if (mode === "kitty" && (process.env.NO_COLOR || /^dumb$/i.test(process.env.TERM ?? ""))) mode = "mono";
   const deck = await ImageDeck.create({ ...cell, allowTall: true, mode: snapshot ? "cells" : mode, maxBytes: 16 * 1024 * 1024,
-    maxWidth: paths.length <= 4 ? 1280 : 800, maxHeight: paths.length <= 4 ? 960 : 540, background: 0xf9f8f3 });
+    ...previewBounds(paths.length, previewMax), background: 0xf9f8f3 });
   const names = paths.length ? paths.map(path => basename(path).slice(0, 128)) : ["Sample sheet"];
   const lines = [];
   let selected = 0, latest = 0, followLatest = true, zoom = false, wake = () => {}, offset = 0;
   const refresh = new Set(), failed = new Map();
   const originals = new Map();
-  let loading;
-  let timer, reading, ended = false, logError = false;
+  let loading, controller, draining, wide = false;
+  let timer, reading, ended = false, logError = false, initialPoll = !!events;
   function note(who, what) {
     lines.push([String(who).slice(0, 48), String(what).slice(0, 512)]);
     if (lines.length > 120) lines.shift();
@@ -92,7 +97,7 @@ export async function start(args = process.argv.slice(2)) {
     wake();
   }
   function receive(entry) {
-    if (typeof entry.agent !== "string") return;
+    if (ended || typeof entry.agent !== "string") return;
     if (typeof entry.text === "string") note(entry.agent, entry.text);
     const n = entry.image;
     if (!Number.isInteger(n) || n < 1 || n > paths.length) return;
@@ -110,20 +115,42 @@ export async function start(args = process.argv.slice(2)) {
         logError = true;
       }
     }
-    for (const i of [...refresh]) {
-      if (ended) break;
+  }
+  function visiblePending() {
+    if (refresh.has(selected)) return selected;
+    if (wide && compare && !zoom) {
+      const other = selected === names.length - 1 ? selected - 1 : selected + 1;
+      if (refresh.has(other)) return other;
+    }
+  }
+  // A single read/decode owns the input buffer. Interrupted paths go back
+  // into the set once, coalescing any refreshes received in the meantime.
+  function load() {
+    if (ended || initialPoll || !refresh.size) return;
+    const next = visiblePending();
+    if (controller && next !== undefined && next !== loading && loading !== selected) controller.abort();
+    if (!draining) draining = drain().finally(() => { draining = undefined; load(); });
+  }
+  async function drain() {
+    while (refresh.size && !ended) {
+      const i = (!snapshot ? visiblePending() : undefined) ?? refresh.values().next().value;
+      controller = new AbortController();
+      const {signal} = controller;
       refresh.delete(i);
       loading = i;
       wake();
       try {
         const bytes = await readPNG(paths[i]);
-        if (ended) return;
-        await deck.loadPNG(String(i), bytes);
+        if (signal.aborted) continue;
         const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        originals.set(i, [header.getUint32(16), header.getUint32(20)]);
+        // Save the original dimensions before transferring ownership to the worker.
+        const size = bytes.length >= 24 ? [header.getUint32(16), header.getUint32(20)] : undefined;
+        if (!await deck.loadPNG(String(i), bytes, {signal, transfer:true}) || signal.aborted) continue;
+        originals.set(i, size);
         if (failed.delete(i)) note("Preview restored", names[i]);
         else wake();
       } catch (error) {
+        if (signal.aborted) continue;
         // Only display bounded decoder or source diagnostics, never a path
         // from an OS error. Do not show the last image as this failed capture.
         const reason = /^(?:PNG |Invalid PNG|Expected a regular PNG|File changed while reading)/.test(error.message)
@@ -133,15 +160,22 @@ export async function start(args = process.argv.slice(2)) {
         deck.remove(String(i));
         originals.delete(i);
         wake();
-      } finally { loading = undefined; }
+      } finally {
+        if (signal.aborted && !ended) refresh.add(i);
+        loading = controller = undefined;
+      }
     }
   }
-  function schedule() {
-    if (ended || reading || timer || (!events && !refresh.size)) return;
+  function schedule(ms) {
+    if (ended || !events) return;
     timer = setTimeout(() => {
       timer = undefined;
-      reading = tick().finally(() => { reading = undefined; schedule(); });
-    }, 150);
+      reading = tick().then(() => {
+        initialPoll = false;
+        load();
+        schedule(150);
+      });
+    }, ms);
   }
   function draw(ui, frame) {
     wake = frame.redraw;
@@ -150,6 +184,8 @@ export async function start(args = process.argv.slice(2)) {
     const label = (x, y, str, maxWidth, fg = ink, bg = paper, attrs = 0) => {
       if (x < w && y < h && maxWidth > 0) ui.text(x, y, str, { maxWidth, fg, bg, attrs });
     };
+    wide = w >= 72 && h >= 12;
+    if (!snapshot) load();
     ui.clear(paper);
     if (w < 38 || h < 12) {
       resizePrompt(ui).forEach((text, y) => label(0, y, text, w));
@@ -249,21 +285,24 @@ export async function start(args = process.argv.slice(2)) {
           }
         }
         s.text(46, 44, "Sample", { size: 35, bold: true, color: 0x173954 });
-        deck.putRGB("0", s.width, s.height, s.rgb());
+        if (previewMax && (previewMax[0] < s.width || previewMax[1] < s.height))
+          await deck.loadPNG("0", s.encodePNG(), {transfer: true});
+        else deck.putRGB("0", s.width, s.height, s.rgb());
         note("Sample", "Pass PNG paths to review");
       } finally { s.destroy(); }
     }
     paths.forEach((_, i) => refresh.add(i));
     if (snapshot) {
       await tick();
+      await drain();
       if (failed.size) throw new Error([...failed].map(([i, reason]) => `Image ${i + 1} · ${reason}`).join("\n"));
       const ui = await Tidal.create(width, height);
       try { draw(ui, { redraw() {} }); process.stdout.write(preview ? ui.snapshot() : ui.render()); }
       finally { ui.destroy(); }
       return;
     }
-    schedule();
-    await runApp({ draw, interruptPaste: true, focusedInput: true, maxRedrawFps: 30, overlay: deck, focus: true,
+    schedule(0);
+    await run({ draw, interruptPaste: true, focusedInput: true, maxRedrawFps, overlay: deck, focus: true,
       onEvent(event, { stop }) {
         if (event.type !== "key") return;
         const k = event.code === "char" ? event.text.toLowerCase() : event.code;
@@ -274,7 +313,7 @@ export async function start(args = process.argv.slice(2)) {
           followLatest = !followLatest;
           if (followLatest) { selected = latest; offset = 0; }
         }
-        if (k === "r" && paths.length) { refresh.add(selected); wake(); schedule(); }
+        if (k === "r" && paths.length) { refresh.add(selected); wake(); }
         if (k === "up") offset = Math.min(offset + 1, Math.max(0, lines.length - 1));
         if (k === "down") offset = Math.max(offset - 1, 0);
         if (k === "left" || k === "right") {
@@ -286,7 +325,8 @@ export async function start(args = process.argv.slice(2)) {
   } finally {
     ended = true;
     clearTimeout(timer);
-    await reading;
+    controller?.abort();
     await deck.destroy();
+    await Promise.all([reading, draining]);
   }
 }

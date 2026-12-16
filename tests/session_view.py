@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 OSC52 = b"\x1b]52;"
@@ -48,11 +49,15 @@ def session(log, cmd, run):
         start = cursor
         deadline = time.monotonic() + 12
         for marker in markers:
+            scan = cursor
             while True:
-                found = output.find(marker, cursor)
+                found = output.find(marker, scan)
                 if found >= 0:
                     cursor = found + len(marker)
                     break
+                # A Kitty upload can span hundreds of PTY reads. Retain only
+                # enough overlap for a marker split across two reads.
+                scan = max(cursor, len(output) - len(marker) + 1)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not select.select([master], [], [], min(.25, remaining))[0]:
                     if remaining <= 0 or proc.poll() is not None:
@@ -196,6 +201,38 @@ def area(frame):
     return sum(int(w) * int(h) for w, h in tiles)
 
 
+def live_patch(log):
+    # A one-pixel edit must leave every unaffected Kitty tile in place.
+    def chunk(tag, payload):
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+    width, height = 448, 224
+    slot = log.with_suffix(".png")
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    pixels = bytearray((width * 3 + 1) * height)
+
+    def write(red):
+        pixels[1] = red
+        slot.write_bytes(b"\x89PNG\r\n\x1a\n" + header + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+    write(0)
+    log.write_bytes(record(agent="Browser", text="Initial", image=1))
+    cmd = ["node", "bindings/js/cli.js", "session", "--live-images", "--kitty", "--events", log, slot]
+
+    def run(size, wait, send, append, output):
+        assert area(wait(TRANSMIT, SYNC_END)) == width * height
+        write(255)
+        append(record(agent="Browser", text="Edited", image=1))
+        delta = wait(TRANSMIT, SYNC_END)
+        assert DELETE not in delta
+        assert delta.count(TRANSMIT) == delta.count(b"m=0;") == 1
+        assert 0 < area(delta) < width * height
+        send(b"q")
+
+    session(log, cmd, run)
+    print("PASS one-pixel live edit retains the pane and replaces only the affected tile")
+
+
 def replacement(log, live=False, replay=False):
     slot = log.with_suffix(".png")
     desktop = (ROOT / "examples/review/desktop.png").read_bytes()
@@ -278,6 +315,7 @@ if __name__ == "__main__":
         for mode in ("session", "review"):
             restart(Path(directory) / "restart.jsonl", mode)
         preview(Path(directory) / "preview.jsonl")
+        live_patch(Path(directory) / "patch.jsonl")
         for images in (False, True):
             exercise(Path(directory) / "events.jsonl", images)
         for mode in ({}, {"live": True}, {"replay": True}):

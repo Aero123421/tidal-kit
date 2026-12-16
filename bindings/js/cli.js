@@ -13,7 +13,7 @@ const commands = {
   inspect: "tidal inspect [COLS ROWS]            Inspect the starter geometry as JSON",
   bench: "tidal bench                          Time in-memory Wasm rendering",
   dev: "tidal dev [FILE]                     Restart a trusted JS app on file changes",
-  review: "tidal review [--cells|--kitty|--sixel WxH] [--compare] [--snapshot|--html OUTPUT.html] [--events LOG.jsonl] [--] [IMAGE.png ...]",
+  review: "tidal review [--cells|--kitty|--sixel WxH] [--preview-max WxH] [--max-fps N] [--compare] [--snapshot|--html OUTPUT.html] [--events LOG.jsonl] [--] [IMAGE.png ...]",
   session: "tidal session [--snapshot] [--events LOG.jsonl] [--live-images] [--preview-max WxH] [--max-fps N] [--dark|--light] [--clipboard] [--cells|--kitty|--sixel WxH] [--] [IMAGE.png ...]",
   demo: "tidal demo                           Run the interactive signal lab",
   help: "tidal help [COMMAND]                 Also available as tidal COMMAND --help",

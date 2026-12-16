@@ -3,6 +3,24 @@ import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 
+export function redrawLimit(value) {
+  if (!/^[1-9]\d{0,2}$/.test(value) || +value > 240)
+    throw new Error("Use --max-fps N with an integer from 1 to 240");
+  return Number(value);
+}
+
+export function previewSize(value) {
+  const size = /^([1-9]\d{0,3})x([1-9]\d{0,3})$/i.exec(value);
+  if (!size || +size[1] > 1280 || +size[2] > 960)
+    throw new Error("Use --preview-max WIDTHxHEIGHT in pixels, up to 1280x960");
+  return [+size[1], +size[2]];
+}
+
+export function previewBounds(count, [width, height] = [1280, 960]) {
+  return { maxWidth: count <= 4 ? width : Math.min(width, 800),
+    maxHeight: count <= 4 ? height : Math.min(height, 540) };
+}
+
 export function sixelCells(arg) {
   const m = /^(\d{1,3})x(\d{1,3})$/i.exec(arg);
   if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > 256 || +m[2] > 256)
