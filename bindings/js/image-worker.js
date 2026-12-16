@@ -6,7 +6,7 @@ const surface = await PixelSurface.create(1, 1);
 // Single-flight protocol. The main thread commits the result synchronously
 // before issuing the next request. Never publish the shared view to callers.
 let output;
-parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells, spare }) => {
+parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells, spare, layout }) => {
   try {
     if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
     if (preview) {
@@ -40,8 +40,14 @@ parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cel
       const buffer = !cells ? new ArrayBuffer(size)
         : spare?.byteLength === size ? spare : new SharedArrayBuffer(size);
       const rgb = surface.copyRGB(new Uint8Array(buffer));
-      parentPort.postMessage({ digest, rgb, width: surface.width, height: surface.height,
-        owned: true }, cells ? [] : [buffer]);
+      const item = { digest, rgb, width: surface.width, height: surface.height, owned: true };
+      // Limit eager filtering to the starters' preview budget. Full-size
+      // rasters still get an immediate draft and interruptible refinement.
+      if (cells && layout && size <= 3 * 1280 * 960) {
+        const data = rasterize(item, layout.cols, layout.rows, options.background, false, stop);
+        if (!data) return parentPort.postMessage({cancelled: true});
+        parentPort.postMessage({...item, ready: {...layout, data}}, [data.buffer]);
+      } else parentPort.postMessage(item, cells ? [] : [buffer]);
       return;
     }
     if (!output || output.byteLength < size) output = new SharedArrayBuffer(size);

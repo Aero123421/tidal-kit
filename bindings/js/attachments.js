@@ -116,7 +116,7 @@ export class ImageDeck {
     const item = this.#cache.get(id);
     return item && { width: item.width, height: item.height, bytes: item.rgb.byteLength };
   }
-  #commit(id, seq, { rgb, width, height, digest }, adopt = false) {
+  #commit(id, seq, { rgb, width, height, digest, ready }, adopt = false) {
     const cfg = this.#config;
     if (rgb.byteLength > cfg.maxBytes) throw new RangeError("Thumbnail exceeds maxBytes");
     // Repeated notifications for the same file must not retransmit a full raster.
@@ -128,6 +128,10 @@ export class ImageDeck {
       this.#cache.set(id, old);
       return;
     }
+    // A resize or another paint may have retired the layout while the
+    // worker ran. Only replace an existing, visible, equal-size preview.
+    const replace = ready && this.#previews.some(p => p.seq === old?.seq && p.visible &&
+      p.cols === ready.cols && p.rows === ready.rows);
     let recycled, spare;
     const retire = name => {
       const entry = this.#cache.get(name);
@@ -154,6 +158,7 @@ export class ImageDeck {
     if (this.#mode === "kitty" && (!adopt || !imageVersions.has(owned))) imageVersions.set(owned, Symbol());
     this.#cache.set(id, { width, height, rgb: owned, seq, digest, immutable: adopt });
     this.#bytes += rgb.byteLength;
+    if (replace) this.#previews.unshift({ id, seq, ...ready, visible: false, draft: false });
     // Only retire the last reference. A digest-pinned history key can share
     // a thumbnail. The worker finishes all refinement reads before decoding.
     if (spare) {
@@ -291,8 +296,14 @@ export class ImageDeck {
   }
   #send(job, previous) {
     const bytes = job.input;
+    const cells = this.#mode === "cells" && this.#config.progressive;
+    // A live slot can keep its last complete picture until the next one
+    // is ready. Avoid sending two ANSI frames for every screenshot.
+    const prior = cells && this.#redraw && !job.latest &&
+      this.#previews.find(p => p.id === job.id && p.visible && !p.draft);
+    const layout = prior ? {cols: prior.cols, rows: prior.rows} : undefined;
     this.#worker.ref();
-    this.#worker.postMessage({bytes, cells: this.#mode === "cells" && this.#config.progressive, options: this.#config, sha256: job.sha256,
+    this.#worker.postMessage({bytes, cells, layout, options: this.#config, sha256: job.sha256,
       previous, spare: this.#spare?.deref(), stop: this.#stop}, job.transfer ? [bytes.buffer] : []);
   }
   #complete(message) {

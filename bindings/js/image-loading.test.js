@@ -96,12 +96,12 @@ test("destroy and supersession release both jobs and remove abort listeners", as
   assert.equal(getEventListeners(signal, "abort").length, 0);
 });
 
-async function pattern(t) {
+async function pattern(t, offset = 0) {
   const { PixelSurface } = await import("tidal-kit/pixels");
   const surface = await PixelSurface.create(512, 320);
   t.after(() => surface.destroy());
   const rgb = new Uint8Array(512 * 320 * 3);
-  for (let i = 0; i < rgb.length; i++) rgb[i] = (i * 5 ^ i >> 7) & 255;
+  for (let i = 0; i < rgb.length; i++) rgb[i] = ((i * 5 ^ i >> 7) + offset) & 255;
   surface.writeRGB(rgb);
   return surface.encodePNG();
 }
@@ -143,6 +143,30 @@ test("zooming back to a cached cell layout needs neither a draft nor another wak
   const large = drawCells(d, ["page"], 90);
   assert.deepEqual(drawCells(d, ["page"], 51, assert.fail), small);
   assert.deepEqual(drawCells(d, ["page"], 90, assert.fail), large);
+});
+
+test("live cell replacements arrive fully filtered, but a resize discards the old layout", {timeout: 5000}, async t => {
+  const d = await deck(t);
+  const first = await pattern(t), second = await pattern(t, 91);
+  await d.loadPNG("live", first);
+  const original = drawCells(d, ["live"], 57);
+  drawCells(d, ["live"], 57, assert.fail);
+  await d.loadPNG("live", second);
+  const next = drawCells(d, ["live"], 57, assert.fail);
+  assert.notDeepEqual(next, original);
+  assert.deepEqual(next, drawCells(d, ["live"], 57));
+
+  drawCells(d, ["live"], 57, assert.fail);
+  const pending = d.loadPNG("live", first);
+  drawCells(d, ["live"], 71);
+  assert.ok(await pending);
+  let draft;
+  await new Promise(resolve => { draft = drawCells(d, ["live"], 71, resolve); });
+  const exact = drawCells(d, ["live"], 71, assert.fail);
+  assert.notDeepEqual(draft, exact);
+  const reference = await deck(t, {progressive: false});
+  await reference.loadPNG("live", first);
+  assert.deepEqual(exact, drawCells(reference, ["live"], 71));
 });
 
 test("an evicted cell buffer cannot be reused while another history key owns it", async t => {
