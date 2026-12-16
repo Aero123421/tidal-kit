@@ -24,8 +24,9 @@ export declare class CaptureStore {
   expire(key: string, reason?: string): boolean;
   /** True on commit. False on cancellation, duplicate, expiry or digest mismatch.
    * Rejects on decoder errors. Reload after eviction requires matching original bytes.
+   * transfer opts into handing a standalone, whole ArrayBuffer to ImageDeck.
    * Await sequentially to avoid ImageDeck superseding queued jobs. */
-  loadPNG(key: string, bytes: Uint8Array): Promise<boolean>;
+  loadPNG(key: string, bytes: Uint8Array, options?: {transfer?: boolean}): Promise<boolean>;
   remove(key: string): boolean;
   clear(): void;
 }

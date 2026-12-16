@@ -112,3 +112,19 @@ test("superseded worker jobs expire instead of staying pending", async t => {
   for (const key of keys.slice(1,-1)) assert.equal(captures.status(key),"Capture expired");
   assert.deepEqual(deck.ids,[keys[0],keys.at(-1)]);
 });
+
+test("capture transfer hands off only the input bytes and retains the reserved digest", async t => {
+  const {captures} = await setup(t);
+  const key = captures.reserve(1, {sha256}).imageKey;
+  const wrong = Uint8Array.from(png);
+  wrong[0] ^= 1;
+  const override = createHash("sha256").update(wrong).digest("hex");
+  assert.equal(await captures.loadPNG(key, wrong, {transfer:true, sha256:override}), false);
+  assert.equal(wrong.byteLength, 0);
+  assert.match(captures.status(key), /SHA-256 mismatch/);
+  assert.equal(captures.info(key).sha256, sha256);
+  const owned = Uint8Array.from(png);
+  assert.ok(await captures.loadPNG(key, owned, {transfer:true}));
+  assert.equal(owned.byteLength, 0);
+  assert.equal(captures.info(key).sha256, sha256);
+});

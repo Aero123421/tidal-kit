@@ -411,6 +411,8 @@ def node_project(language, template, details, commands):
     if template in ("session", "embed"):
         required.update(("pixels.js", "attachments.js", "session.js", "line-editor.js", "captures.js",
                          "transcript.js", "session-wrap.js"))
+    if "attachments.js" in required:
+        required.update(("image-worker.js", "image-cells.js", "image-panes.js"))
     if (package.get("name") != "tidal-kit" or not isinstance(assets, list) or
             any(not isinstance(name, str) or not name or "/" in name or "\\" in name or name == ".."
                 for name in assets)):

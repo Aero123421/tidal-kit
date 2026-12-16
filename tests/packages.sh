@@ -307,7 +307,10 @@ declare const compiled: WebAssembly.Module;
 Tidal.create(8, 8, compiled);
 PixelSurface.create(8, 8, compiled);
 const options: AppOptions = { draw() {}, wasm: compiled, images: "auto" };
-const images = await ImageDeck.create({ mode: "cells" });
+const images = await ImageDeck.create({ mode: "cells", progressive: false });
+const load = (png: Uint8Array, signal: AbortSignal): Promise<boolean> =>
+  images.loadPNG("A", png, { latest: true, transfer: true, signal });
+images.begin({redraw() {}});
 const app: AppOptions = { overlay: images, maxRedrawFps: 30, draw(grid){ images.draw(grid, "A"); } };
 import { SessionView, Transcript } from "tidal-kit/session";
 import { LineEditor, osc52 } from "tidal-kit/line-editor";

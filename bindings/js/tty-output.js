@@ -140,7 +140,7 @@ export function ttyOutput(host, policy, stdout) {
     async write(chunk, restore = false) {
       const buf=typeof chunk==="string" ? Buffer.from(chunk) : chunk;
       const limit=restore ? performance.now()+55 : Infinity;
-      let offset=0, delay=1;
+      let offset=0, delay=0;
       while (offset<buf.length) {
         if (closed || performance.now() >= (restore ? limit : deadline)) {
           throw Object.assign(new Error("TTY drain timed out"),{code:"TIDAL_DRAIN_TIMEOUT"});
@@ -150,7 +150,7 @@ export function ttyOutput(host, policy, stdout) {
           if (!n) throw new Error("Terminal output closed");
           offset+=n;
           sent+=n;
-          delay=1;
+          delay=0;
           if (sent>=65536) {
             sent=0;
             await yieldToInput();
@@ -158,8 +158,12 @@ export function ttyOutput(host, policy, stdout) {
         } catch(error) {
           if (error.code==="EINTR") continue;
           if (error.code!=="EAGAIN" && error.code!=="EWOULDBLOCK") throw error;
-          await sleep(delay);
-          delay=Math.min(8,delay*2);
+          // A fast reader often drains a full PTY in one poll turn. Give
+          // stdin that turn before paying a timer tick per image packet.
+          // A stalled reader still backs off until the next successful write.
+          if (delay === 0) await yieldToInput();
+          else await sleep(delay);
+          delay=delay === 0 ? 1 : Math.min(8,delay*2);
         }
       }
     },

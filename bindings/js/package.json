@@ -91,6 +91,7 @@
     "attachments.js",
     "attachments.d.ts",
     "image-worker.js",
+    "image-cells.js",
     "review-view.js",
     "agent-starter.js",
     "markdown.js",

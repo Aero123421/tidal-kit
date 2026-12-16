@@ -1,6 +1,9 @@
-import { fitKitty, kittyDecks, localGraphics } from "./fit-kitty.js";
+import { imageVersions } from "./abi.js";
+import { rasterize } from "./image-cells.js";
+import { cellDecks, fitKitty, kittyDecks, localGraphics } from "./fit-kitty.js";
 import { Region, Tidal } from "./index.js";
 import { kittyFrame } from "./image-panes.js";
+import * as events from "node:events";
 import { Worker } from "node:worker_threads";
 import { PixelSurface, KittyPresenter } from "./pixels.js";
 
@@ -20,116 +23,7 @@ const token = Symbol("ImageDeck");
 // Bit order is upper left, upper right, lower left, lower right. Tidal's
 // width table gives all sixteen glyphs one column, including both diagonals.
 const blocks = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
-const partitions = [1, 2, 4, 8, 3, 5, 9];
 const previewLimit = 2 * MiB;
-
-// Box filter with exact fractional pixel coverage. In these integer units
-// each output sample covers width * height units, even at non-integral zoom.
-function sample(item, w, h, x, y, background, points, at) {
-  if (x < 0 || y < 0 || x >= w || y >= h) {
-    points[at] = background >>> 16;
-    points[at + 1] = background >>> 8 & 255;
-    points[at + 2] = background & 255;
-    return;
-  }
-  const { width, height, rgb } = item;
-  const x0 = x * width, y0 = y * height, x1 = x0 + width, y1 = y0 + height;
-  const left = Math.floor(x0 / w), right = Math.ceil(x1 / w);
-  const top = Math.floor(y0 / h), bottom = Math.ceil(y1 / h);
-  let r = 0, g = 0, b = 0, moment = 0;
-  let lo = 256, hi = -1, dark = 0, light = 0;
-  for (let j = top; j < bottom; j++) {
-    const dy = Math.min(y1, (j + 1) * h) - Math.max(y0, j * h);
-    let p = (j * width + left) * 3;
-    for (let i = left; i < right; i++, p += 3) {
-      const dx = Math.min(x1, (i + 1) * w) - Math.max(x0, i * w);
-      const weight = dx * dy;
-      const luma = (54 * rgb[p] + 183 * rgb[p + 1] + 19 * rgb[p + 2]) / 256;
-      r += rgb[p] * weight;
-      g += rgb[p + 1] * weight;
-      b += rgb[p + 2] * weight;
-      moment += weight * luma * luma;
-      if (luma < lo) { lo = luma; dark = p; }
-      if (luma > hi) { hi = luma; light = p; }
-    }
-  }
-  const area = width * height;
-  r /= area; g /= area; b /= area;
-  // Give a thin stroke on a flat field a little extra contrast. The gain
-  // vanishes at equal coverage, preserving the mean of a checkerboard.
-  const range = hi - lo;
-  if (range >= 24 && area > w * h) {
-    const mean = (54 * r + 183 * g + 19 * b) / 256;
-    const sigma = Math.sqrt(Math.max(0, moment / area - mean * mean));
-    const bias = (2 * mean - lo - hi) / range;
-    const edge = bias > 0 ? dark : light;
-    const gain = Math.min(0.16, Math.abs(bias) * sigma * 0.65 / range);
-    r += (rgb[edge] - r) * gain;
-    g += (rgb[edge + 1] - g) * gain;
-    b += (rgb[edge + 2] - b) * gain;
-  }
-  points[at] = Math.round(r);
-  points[at + 1] = Math.round(g);
-  points[at + 2] = Math.round(b);
-}
-
-function average(r, g, b, n) {
-  return Math.round(r / n) << 16 | Math.round(g / n) << 8 | Math.round(b / n);
-}
-
-// Seven distinct two-color partitions, ignoring foreground/background swaps.
-// Maximizing between-group variance minimizes squared RGB reconstruction error.
-function fit(p, data, at, background) {
-  const r = p[0] + p[3] + p[6] + p[9];
-  const g = p[1] + p[4] + p[7] + p[10];
-  const b = p[2] + p[5] + p[8] + p[11];
-  let best = 0, mask = 0, fg = 0, bg = 0;
-  for (let i = 0; i < 7; i++) {
-    const single = i < 4, n = single ? 1 : 2;
-    const j = (single ? i : i - 3) * 3;
-    const a = p[j] + (single ? 0 : p[0]);
-    const c = p[j + 1] + (single ? 0 : p[1]);
-    const d = p[j + 2] + (single ? 0 : p[2]);
-    const dr = 4 * a - n * r, dg = 4 * c - n * g, db = 4 * d - n * b;
-    const score = (dr * dr + dg * dg + db * db) * (single ? 4 : 3);
-    if (score <= best) continue;
-    best = score;
-    mask = partitions[i];
-    fg = average(a, c, d, n);
-    bg = average(r - a, g - c, b - d, 4 - n);
-  }
-  if (mask === 0) fg = bg = average(r, g, b, 4);
-  else if (fg === background) {
-    mask ^= 15;
-    fg = bg;
-    bg = background;
-  }
-  data[at] = mask << 24 | fg;
-  data[at + 1] = bg;
-}
-
-function rasterize(item, cols, rows, background) {
-  check(cols * rows, 1048576, "cell count");
-  // Terminal cells are twice as tall as wide. Keep an extreme aspect
-  // ratio visible by fitting to at least one quadrant along each axis.
-  const w = Math.max(1, Math.min(cols * 2, Math.round(rows * 4 * item.width / item.height)));
-  const h = Math.max(1, Math.min(rows * 2, Math.round(cols * item.height / item.width)));
-  const left = Math.floor((cols * 2 - w) / 2), top = Math.floor((rows * 2 - h) / 2);
-  const data = new Uint32Array(cols * rows * 2);
-  const points = new Uint8Array(12);
-  let at = 0;
-  for (let y = -top; y < 2 * rows - top; y += 2) {
-    for (let x = -left; x < 2 * cols - left; x += 2) {
-      sample(item, w, h, x, y, background, points, 0);
-      sample(item, w, h, x + 1, y, background, points, 3);
-      sample(item, w, h, x, y + 1, background, points, 6);
-      sample(item, w, h, x + 1, y + 1, background, points, 9);
-      fit(points, data, at, background);
-      at += 2;
-    }
-  }
-  return data;
-}
 
 function paintCells(ui, data, x, y, cols, rows) {
   const style = { fg: 0, bg: 0 };
@@ -155,16 +49,17 @@ export class ImageDeck {
   #config;
   #worker;
   #input;
+  #stop = new Int32Array(new SharedArrayBuffer(4));
   #backlog;
   #active;
   #waiting;
   #disposed = false;
-  #surface;
   #sixel;
-  #uploaded;
   #mode;
   #slots = [];
   #previews = [];
+  #filtering;
+  #redraw;
   #dirty = true;
   #desired = [];
   #busy = false;
@@ -173,10 +68,11 @@ export class ImageDeck {
 
   static async create({ mode = "auto", maxEntries = 12, maxBytes = 8 * MiB,
     maxWidth = 960, maxHeight = 720, maxInputBytes = 16 * MiB, allowTall = false,
-    background = 0xffffff, maxVisible = 3, compression = true, cellWidth = 8, cellHeight = 16 } = {}) {
+    background = 0xffffff, maxVisible = 3, compression = true, progressive = true, cellWidth = 8, cellHeight = 16 } = {}) {
     if (!["auto", "cells", "mono", "kitty", "sixel"].includes(mode)) throw new RangeError("mode");
     if (typeof allowTall !== "boolean") throw new TypeError("allowTall");
     if (typeof compression !== "boolean") throw new TypeError("compression");
+    if (typeof progressive !== "boolean") throw new TypeError("progressive");
     check(maxEntries, 1024, "maxEntries");
     check(maxBytes, 256 * MiB, "maxBytes", 3);
     check(maxWidth, 8192, "maxWidth");
@@ -189,17 +85,16 @@ export class ImageDeck {
       : process.stdout.isTTY && localGraphics(process.env) ? "kitty" : "cells";
     const sixel = mode === "sixel" ? new (await import("./sixel.js")).SixelPresenter(
       check(cellWidth, 256, "cellWidth"), check(cellHeight, 256, "cellHeight")) : undefined;
-    const surface = mode === "cells" || sixel ? undefined : await PixelSurface.create(1, 1);
-    const deck = new ImageDeck(token, surface, mode, { maxEntries, maxBytes, maxWidth,
-      maxHeight, maxInputBytes, allowTall, background, maxVisible, compression });
+    const deck = new ImageDeck(token, mode, { maxEntries, maxBytes, maxWidth,
+      maxHeight, maxInputBytes, allowTall, background, maxVisible, compression, progressive });
     deck.#sixel = sixel;
     return deck;
   }
-  constructor(k, surface, mode, config) {
+  constructor(k, mode, config) {
     if (k !== token) throw new TypeError("Use ImageDeck.create()");
-    this.#surface = surface;
     this.#mode = mode;
     this.#config = config;
+    if (mode === "cells") cellDecks.add(this);
     if (mode === "kitty") kittyDecks.set(this, {
       compression: config.compression, limit: config.maxVisible, stats: this.#stats,
     });
@@ -220,7 +115,7 @@ export class ImageDeck {
     const item = this.#cache.get(id);
     return item && { width: item.width, height: item.height, bytes: item.rgb.byteLength };
   }
-  #commit(id, seq, { rgb, width, height, digest }) {
+  #commit(id, seq, { rgb, width, height, digest }, adopt = false) {
     const cfg = this.#config;
     if (rgb.byteLength > cfg.maxBytes) throw new RangeError("Thumbnail exceeds maxBytes");
     // Repeated notifications for the same file must not retransmit a full raster.
@@ -236,7 +131,8 @@ export class ImageDeck {
     const retire = name => {
       const entry = this.#cache.get(name);
       if (!entry) return;
-      if (entry.rgb.byteLength === rgb.byteLength && !this.#desired.some(t => t.item === entry))
+      if (entry.rgb.byteLength === rgb.byteLength && !entry.immutable &&
+          !this.#desired.some(t => t.item === entry))
         recycled = entry.rgb;
       this.#bytes -= entry.rgb.byteLength;
       this.#forgetPreview(entry);
@@ -248,9 +144,13 @@ export class ImageDeck {
       retire(oldest);
       this.#stats.evictions++;
     }
-    const owned = recycled ?? new Uint8Array(rgb.byteLength);
-    owned.set(rgb);
-    this.#cache.set(id, { width, height, rgb: owned, seq, digest });
+    const owned = adopt ? rgb : recycled ?? new Uint8Array(rgb.byteLength);
+    if (!adopt) owned.set(rgb);
+    // Large worker results are immutable. Verified history keys can share
+    // their bytes and upload token, but each still pays the full cache cost.
+    // Mutable storage always gets a new identity when recycled.
+    if (this.#mode === "kitty" && (!adopt || !imageVersions.has(owned))) imageVersions.set(owned, Symbol());
+    this.#cache.set(id, { width, height, rgb: owned, seq, digest, immutable: adopt });
     this.#bytes += rgb.byteLength;
   }
   putRGB(id, width, height, bytes) {
@@ -262,35 +162,67 @@ export class ImageDeck {
         bytes.byteLength !== width * height * 3) throw new TypeError("Expected packed RGB24");
     if (bytes.byteLength > this.#config.maxBytes) throw new RangeError("Image exceeds maxBytes");
     this.#commit(id, ++this.#seq, { width, height, rgb: bytes });
-    if (this.#active?.id === id) this.#active.cancelled = true;
-    if (this.#waiting?.id === id) this.#dropWaiting();
+    if (this.#active?.id === id) this.#cancel(this.#active);
+    if (this.#waiting?.id === id) this.#cancel(this.#waiting);
   }
-  #dropWaiting() {
-    if (!this.#waiting) return;
+  #cancel(job) {
+    if (!job || job.cancelled) return;
+    job.cancelled = true;
+    job.unsubscribe?.();
     this.#stats.superseded++;
-    this.#waiting.resolve(false);
-    this.#waiting = undefined;
+    if (job === this.#active) Atomics.store(this.#stop, 0, 1);
+    if (job === this.#waiting) this.#waiting = undefined;
+    job.resolve(false);
   }
-  async loadPNG(id, bytes, {sha256} = {}) {
+  async loadPNG(id, bytes, {sha256, latest = false, transfer = false, signal} = {}) {
     if (sha256 !== undefined && (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)))
       throw new TypeError("Expected 64 hexadecimal SHA-256 digits");
+    if (typeof latest !== "boolean" || typeof transfer !== "boolean")
+      throw new TypeError("latest and transfer must be booleans");
+    if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected an AbortSignal");
     this.#assertOpen();
     key(id);
     if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected PNG bytes");
-    if (!bytes.byteLength || bytes.byteLength > this.#config.maxInputBytes)
-      throw new RangeError(`PNG byte length ${bytes.byteLength} outside 1..${this.#config.maxInputBytes}`);
-    // The running worker alone reads #input. Copy queued frames into a
-    // separate buffer, replacing in place rather than allocating per event.
-    let copy = bytes;
-    if (this.#active) {
-      if (!this.#backlog || this.#backlog.length < bytes.length)
-        this.#backlog = new Uint8Array(bytes.length);
-      copy = this.#backlog.subarray(0, bytes.length);
-      copy.set(bytes);
+    const n = bytes.byteLength;
+    if (!n || n > this.#config.maxInputBytes)
+      throw new RangeError(`PNG byte length ${n} outside 1..${this.#config.maxInputBytes}`);
+    if (signal?.aborted) return false;
+    let input;
+    if (transfer) {
+      // Never detach adjacent slices, pooled Node buffers or shared memory.
+      const buffer = bytes.buffer;
+      if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== n || bytes.byteOffset !== 0)
+        throw new TypeError("transfer requires a whole, transferable ArrayBuffer");
+      input = new Uint8Array(structuredClone(buffer, {transfer: [buffer]}));
+      if (buffer.byteLength !== 0) throw new TypeError("Expected a transferable ArrayBuffer");
+    } else {
+      // Snapshot mutable input once. Swap the two staging buffers only when
+      // the worker has stopped reading the previous one.
+      if (!this.#backlog || this.#backlog.byteLength < n) {
+        // Consecutive screenshots often differ by only a few encoded bytes.
+        // Keep small inputs small, and grow larger slots in 64 KiB increments.
+        const capacity = n < 65536 ? n : Math.ceil(n / 65536) * 65536;
+        this.#backlog = new SharedArrayBuffer(Math.min(capacity, this.#config.maxInputBytes));
+      }
+      input = new Uint8Array(this.#backlog, 0, n);
+      input.set(bytes);
     }
     return new Promise((resolve, reject) => {
-      this.#dropWaiting();
-      this.#waiting = { id, seq: ++this.#seq, copy, sha256: sha256?.toLowerCase(), resolve, reject };
+      this.#cancel(this.#waiting);
+      if (latest && this.#active?.latest) this.#cancel(this.#active);
+      const job = this.#waiting = { id, seq: ++this.#seq, input, transfer, latest,
+        sha256: sha256?.toLowerCase(), resolve, reject };
+      if (signal) {
+        const cancel = () => this.#cancel(job);
+        if (events.addAbortListener) {
+          const subscription = events.addAbortListener(signal, cancel);
+          job.unsubscribe = () => subscription[Symbol.dispose]();
+        } else {
+          // Node 20.0 through 20.4.
+          signal.addEventListener("abort", cancel, {once: true});
+          job.unsubscribe = () => signal.removeEventListener("abort", cancel);
+        }
+      }
       this.#dispatch();
     });
   }
@@ -304,57 +236,74 @@ export class ImageDeck {
     }
   }
   #dispatch() {
-    if (this.#active || !this.#waiting || this.#disposed) return;
+    if (this.#active || this.#disposed) return;
+    // Let one visible thumbnail finish between background decodes. Keep
+    // both PNG slots available even when the worker is filtering cells.
+    this.#refine();
+    if (!this.#waiting) return;
     const job = this.#active = this.#waiting;
     this.#waiting = undefined;
+    if (!job.transfer) {
+      this.#backlog = this.#input;
+      this.#input = job.input.buffer;
+    }
+    if (this.#filtering) {
+      if (job.latest) Atomics.store(this.#stop, 0, 1);
+      return;
+    }
+    this.#start();
+  }
+  #start() {
+    const job = this.#active;
+    if (job.cancelled) return this.#complete({});
     try {
       if (!this.#worker) {
         const w = this.#worker = new Worker(new URL("./image-worker.js", import.meta.url), { execArgv: [] });
         w.on("message", message => {
           if (this.#worker !== w) return;
           w.unref();
-          this.#complete(message);
+          if (this.#filtering) this.#refined(message);
+          else this.#complete(message);
         });
         const failed = error => {
           if (this.#worker !== w) return;
           this.#worker = undefined;
-          if (this.#active) this.#complete({ error: error.message });
+          if (this.#filtering) this.#refined({ error: error.message });
+          else if (this.#active) this.#complete({ error: error.message });
         };
         w.on("error", failed);
         w.on("exit", () => failed(new Error("Image worker exited")));
       }
-      this.#worker.ref();
-      const n = job.copy.length;
-      if (!this.#input || this.#input.byteLength < n) this.#input = new SharedArrayBuffer(n);
-      const bytes = new Uint8Array(this.#input, 0, n);
-      bytes.set(job.copy);
-      job.copy = undefined;
-      job.input = bytes;
-      this.#worker.postMessage({ bytes, options: this.#config, sha256: job.sha256, previous: this.#candidate(job)?.digest });
+      Atomics.store(this.#stop, 0, 0);
+      this.#send(job, this.#candidate(job)?.digest);
     } catch (error) {
       this.#worker?.unref();
       this.#complete({ error: error.message });
     }
   }
+  #send(job, previous) {
+    const bytes = job.input;
+    this.#worker.ref();
+    this.#worker.postMessage({bytes, cells: this.#mode === "cells" && this.#config.progressive, options: this.#config, sha256: job.sha256,
+      previous, stop: this.#stop}, job.transfer ? [bytes.buffer] : []);
+  }
   #complete(message) {
     const job = this.#active;
     this.#active = undefined;
+    if (job.cancelled) return this.#dispatch();
     try {
-      if (job.cancelled) {
-        this.#stats.superseded++;
-        job.resolve(false);
-      } else if (message.unchanged) {
+      if (message.unchanged) {
         // Recheck after the worker round trip. Evicted buffers can be recycled.
         const entry = this.#candidate(job);
         if (entry?.digest !== message.digest) {
           // Decode the owned input before releasing the waiting slot.
-          this.#worker.ref();
-          this.#worker.postMessage({bytes: job.input, options: this.#config, sha256: job.sha256});
+          if (job.transfer) job.input = message.bytes;
+          this.#send(job);
           this.#active = job;
           return;
         }
         if (job.sha256 && entry !== this.#cache.get(job.id)) {
-          this.#commit(job.id, job.seq, entry);
+          this.#commit(job.id, job.seq, entry, entry.immutable);
         } else {
           this.#cache.delete(job.id);
           this.#cache.set(job.id, entry);
@@ -363,25 +312,29 @@ export class ImageDeck {
         job.resolve(true);
       } else {
         if (message.error) throw Object.assign(new Error(message.error), message.code ? {code: message.code} : {});
-        this.#commit(job.id, job.seq, message);
+        this.#commit(job.id, job.seq, message, message.owned);
         this.#stats.decoded++;
         job.resolve(true);
       }
     } catch (err) { job.reject(err); }
+    job.unsubscribe?.();
     this.#dispatch();
   }
   remove(id) {
-    if (this.#active?.id === id) this.#active.cancelled = true;
-    if (this.#waiting?.id === id) this.#dropWaiting();
+    if (this.#active?.id === id) this.#cancel(this.#active);
+    if (this.#waiting?.id === id) this.#cancel(this.#waiting);
     const entry = this.#cache.get(id);
     if (!entry) return false;
     this.#bytes -= entry.rgb.byteLength;
     this.#forgetPreview(entry);
     return this.#cache.delete(id);
   }
-  begin() {
+  begin({redraw} = {}) {
     this.#assertOpen();
     if (this.#busy) throw new Error("ImageDeck busy");
+    if (redraw !== undefined && typeof redraw !== "function") throw new TypeError("Expected redraw callback");
+    this.#redraw = this.#config.progressive ? redraw : undefined;
+    for (const p of this.#previews) p.visible = false;
     this.#desired.length = 0;
     const host = kittyDecks.get(this);
     if (host) host.mode = undefined;
@@ -390,6 +343,8 @@ export class ImageDeck {
   prepare(ui) {
     this.#assertOpen();
     if (this.#busy) throw new Error("ImageDeck busy");
+    if (this.#filtering && !this.#filtering.visible) Atomics.store(this.#stop, 0, 1);
+    this.#refine();
     this.#sixel?.prepare(ui, this.#desired, this.#dirty);
   }
   invalidate() {
@@ -398,36 +353,82 @@ export class ImageDeck {
     if (host) host.dirty = true;
     this.#epoch++;
   }
-  #upload(item) {
-    const s = this.#surface;
-    if (this.#uploaded === item.seq) return s;
-    this.#uploaded = undefined;
-    s.resize(item.width, item.height);
-    s.writeRGB(item.rgb);
-    this.#uploaded = item.seq;
-    return s;
-  }
   #forgetPreview(item) {
     if (this.#previews.length)
       this.#previews = this.#previews.filter(p => p.seq !== item.seq);
+    if (this.#filtering?.seq === item.seq) Atomics.store(this.#stop, 0, 1);
   }
-  #preview(item, cols, rows) {
-    // Cache only packed cell data. Moving a pane does not change its samples.
+  #preview(id, item, cols, rows) {
+    check(cols * rows, 1048576, "cell count");
     const list = this.#previews;
     const index = list.findIndex(p => p.seq === item.seq && p.cols === cols && p.rows === rows);
     if (index >= 0) {
       if (index > 0) list.unshift(list.splice(index, 1)[0]);
-      return list[0].data;
+      const entry = list[0];
+      // A snapshot taken during an interactive resize still gets exact cells.
+      if (entry.draft && (!this.#redraw || !this.#worker || entry.failed)) {
+        entry.data = rasterize(item, cols, rows, this.#config.background);
+        entry.draft = false;
+      }
+      entry.visible = true;
+      return entry.data;
     }
-    const data = rasterize(item, cols, rows, this.#config.background);
-    if (data.byteLength <= previewLimit) {
-      let bytes = data.byteLength;
-      for (const p of list) bytes += p.data.byteLength;
-      while (list.length >= this.#config.maxVisible || bytes > previewLimit)
-        bytes -= list.pop().data.byteLength;
-      list.unshift({ seq: item.seq, cols, rows, data });
+    const size = cols * rows * 8;
+    let bytes = size;
+    for (const p of list) bytes += p.data.byteLength;
+    // Leave room to return from zoom without resampling every source
+    // pixel again. Both layouts share the same total byte budget.
+    while (list.length && (list.length >= 2 * this.#config.maxVisible || bytes > previewLimit)) {
+      // Do not evict another visible preview and create a redraw loop when
+      // an application exceeds the preview cache's byte or entry budget.
+      if (list.at(-1).visible && this.#redraw)
+        return rasterize(item, cols, rows, this.#config.background);
+      bytes -= list.pop().data.byteLength;
     }
+    const draft = !!this.#redraw && !!this.#worker && size <= previewLimit &&
+      item.rgb.buffer instanceof SharedArrayBuffer;
+    const data = rasterize(item, cols, rows, this.#config.background, draft);
+    if (size <= previewLimit)
+      list.unshift({id, seq: item.seq, cols, rows, data, draft, visible: true});
     return data;
+  }
+  // Refinement borrows a read-only thumbnail in the decoder worker.
+  // Navigation has priority over the full coverage filter.
+  #refine() {
+    if (!this.#worker || !this.#redraw || this.#filtering || this.#active || this.#waiting?.latest) return;
+    const p = this.#previews.find(p => p.visible && p.draft && !p.failed);
+    if (!p) return;
+    const item = this.#cache.get(p.id);
+    if (item?.seq !== p.seq) return;
+    this.#filtering = p;
+    Atomics.store(this.#stop, 0, 0);
+    this.#worker.ref();
+    try {
+      this.#worker.postMessage({preview: {item, cols: p.cols, rows: p.rows,
+        background: this.#config.background}, stop: this.#stop});
+    } catch {
+      this.#worker.unref();
+      this.#filtering = undefined;
+      p.failed = true;
+      queueMicrotask(() => {
+        if (p.visible && this.#previews.includes(p)) this.#redraw?.();
+      });
+    }
+  }
+  #refined({data, error}) {
+    const p = this.#filtering;
+    this.#filtering = undefined;
+    // A different sequence or geometry owns its own cache entry. Never
+    // paint, wake or pin the retired frame after removal or eviction.
+    let wake = false;
+    if (p.draft && this.#previews.includes(p) && (data || error)) {
+      if (data) { p.data = data; p.draft = false; }
+      else p.failed = true;
+      wake = p.visible;
+    }
+    if (this.#active) this.#start();
+    else this.#dispatch();
+    if (wake) this.#redraw?.();
   }
   draw(ui, id, { x = 0, y = 0, cols = ui.width - x, rows = ui.height - y } = {}) {
     this.#assertOpen();
@@ -453,12 +454,13 @@ export class ImageDeck {
       return true;
     }
     if (mode === "cells") {
-      paintCells(ui, this.#preview(item, cols, rows), x, y, cols, rows);
+      paintCells(ui, this.#preview(id, item, cols, rows), x, y, cols, rows);
       return true;
     }
     if (mode === "mono") {
-      this.#upload(item).drawTo(ui, { x, y, width: cols, height: rows,
-        background: this.#config.background, monochrome: true });
+      const lines = PixelSurface._monoRows(item, cols, rows, this.#config.background);
+      const style = {fg: 0xffffff, bg: 0};
+      for (let i = 0; i < rows; i++) ui.text(x, y + i, lines[i], style);
       return true;
     }
     if (this.#desired.length >= this.#config.maxVisible) throw new RangeError("Too many visible image panes");
@@ -486,8 +488,8 @@ export class ImageDeck {
       if (target) {
         const { item, ...placement } = target;
         // Never hold a thumbnail through the previous frame's layout.
-        const result = await slot.presenter.present(this.#upload(item), placement, write);
-        slot.last = placement;
+        const result = await slot.presenter.presentRGB(item.width, item.height, item.rgb, placement, write);
+        slot.last = result.deferred ? {} : placement;
         for (const k of Object.keys(total)) total[k] += result[k];
       } else {
         const result = await slot.presenter.close(write);
@@ -536,13 +538,13 @@ export class ImageDeck {
     this.#disposed = true;
     this.#cache.clear();
     this.#previews.length = 0;
+    this.#redraw = this.#filtering = undefined;
     this.#bytes = 0;
     this.#desired.length = 0;
-    this.#dropWaiting();
-    this.#active?.resolve(false);
+    this.#cancel(this.#waiting);
+    this.#cancel(this.#active);
     this.#active = undefined;
     this.#input = this.#backlog = undefined;
-    this.#surface?.destroy();
     const w = this.#worker;
     this.#worker = undefined;
     await w?.terminate();

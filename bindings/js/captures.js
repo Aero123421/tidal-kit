@@ -61,7 +61,7 @@ export class CaptureStore {
     return true;
   }
 
-  async loadPNG(key, bytes) {
+  async loadPNG(key, bytes, {transfer = false} = {}) {
     const record = this.info(key);
     if (!record || record.state === "ready" ||
         (record.state !== "pending" && !record.sha256)) return false;
@@ -72,7 +72,7 @@ export class CaptureStore {
     this.#records.set(key, pending);
     this.#loading.add(pending);
     try {
-      const committed = await this.#deck.loadPNG(key, bytes, record.sha256 ? {sha256:record.sha256} : undefined);
+      const committed = await this.#deck.loadPNG(key, bytes, {sha256:record.sha256, transfer});
       if (this.#records.get(key) !== pending) return false;
       if (!committed) { this.expire(key); return false; }
       const digest = this.#deck.digest(key);

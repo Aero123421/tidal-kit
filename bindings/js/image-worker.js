@@ -1,3 +1,4 @@
+import { rasterize } from "./image-cells.js";
 import { createHash } from "node:crypto";
 import { parentPort } from "node:worker_threads";
 import { PixelSurface } from "./pixels.js";
@@ -5,8 +6,15 @@ const surface = await PixelSurface.create(1, 1);
 // Single-flight protocol. The main thread commits the result synchronously
 // before issuing the next request. Never publish the shared view to callers.
 let output;
-parentPort.on("message", ({ bytes, options, previous, sha256 }) => {
+parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells }) => {
   try {
+    if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
+    if (preview) {
+      const {item, cols, rows, background} = preview;
+      const data = rasterize(item, cols, rows, background, false, stop);
+      parentPort.postMessage({data}, data ? [data.buffer] : []);
+      return;
+    }
     // Compare the owned input, never a caller-mutable view. The parent
     // retains just one digest per decoded image, not another copy of the PNG.
     const digest = createHash("sha256").update(bytes).digest("hex");
@@ -15,11 +23,26 @@ parentPort.on("message", ({ bytes, options, previous, sha256 }) => {
       return;
     }
     if (digest === previous) {
-      parentPort.postMessage({ unchanged: true, digest });
+      // A pinned candidate may have been evicted during hashing.
+      const moved = bytes.buffer instanceof ArrayBuffer;
+      parentPort.postMessage({ unchanged: true, digest, bytes: moved ? bytes : undefined },
+        moved ? [bytes.buffer] : []);
       return;
     }
-    surface.loadPNG(bytes, options);
+    if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
+    surface._loadPNGInterruptible(bytes, options, stop);
+    if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
     const size = surface.width * surface.height * 3;
+    // A large result belongs to one cache entry. Hand over its storage
+    // directly instead of copying the whole thumbnail on the UI thread.
+    if (size >= 256 * 1024) {
+      // Cell refinement can later borrow these exact, immutable pixels.
+      const buffer = cells ? new SharedArrayBuffer(size) : new ArrayBuffer(size);
+      const rgb = surface.copyRGB(new Uint8Array(buffer));
+      parentPort.postMessage({ digest, rgb, width: surface.width, height: surface.height,
+        owned: true }, cells ? [] : [buffer]);
+      return;
+    }
     if (!output || output.byteLength < size) output = new SharedArrayBuffer(size);
     const rgb = surface.copyRGB(new Uint8Array(output, 0, size));
     parentPort.postMessage({ digest, rgb, width: surface.width, height: surface.height });

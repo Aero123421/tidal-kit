@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import { ImageDeck } from "./attachments.js";
 import { Tidal } from "./index.js";
-import { imagePanes } from "./image-panes.js";
-import { fitKitty } from "./fit-kitty.js";
+import { imageFrame, imagePanes } from "./image-panes.js";
+import { fitKitty, gridPending } from "./fit-kitty.js";
 import { KittyPresenter, PixelSurface } from "./pixels.js";
 
 const st = "\x1b\\";
@@ -91,6 +91,37 @@ function noise(length) {
   }
   return data;
 }
+
+test("Kitty deferrals rotate through changing tiles, discard stale placements and converge", async t => {
+  const screen = new Screen(), p = new KittyPresenter({ compression: true, synchronized: false });
+  t.after(() => p.close(() => {}));
+  const bytes = noise(252 * 110 * 3);
+  const show = write => p.presentRGB(252, 110, bytes, box, write);
+  let pause = true;
+  gridPending.set(screen.write, () => pause);
+  // A custom overlay passing its writer directly retains atomic presentation.
+  assert.equal((await show(screen.write)).sent, 4);
+  const ids = [...screen.images.keys()];
+  const render = async () => {
+    let stats;
+    await imageFrame(screen.write, async send => { stats = await show(send); });
+    return stats;
+  };
+  for (let i = 0; i < 4; i++) {
+    bytes.fill(10 + i);
+    const stats = await render();
+    assert.equal(stats.deferred, true);
+    assert.equal(stats.sent, 1);
+    assert.equal(stats.deleted, i ? 1 : 3);
+    assert.deepEqual([...screen.images.keys()], [ids[i]]);
+  }
+  pause = false;
+  assert.equal((await render()).sent, 3);
+  assert.deepEqual(screen.frame(252, 110, box), bytes);
+  screen.take();
+  assert.equal((await render()).sent, 0);
+  assert.equal(screen.take(), "");
+});
 
 test("Kitty presenter reconstructs fractional cell scales, does no idle I/O and updates exact tiles", async t => {
   const s = await create(t, 252, 110);
@@ -555,4 +586,81 @@ test("Node panes copy visible clips before memory growth and fall back cleanly w
     for (const bridge of [legacy, limited, visible]) await bridge.close(write);
     ui.destroy();
   }
+});
+
+test("input during deflate can repaint before the first tile and cannot reuse obsolete compressed bytes", async t => {
+  for (const change of [false, true]) {
+    const screen = new Screen(), p = new KittyPresenter({compression: true, synchronized: false});
+    t.after(() => p.close(() => {}));
+    const bytes = new Uint8Array(252 * 110 * 3).fill(71);
+    let checks = 0;
+    gridPending.set(screen.write, () => ++checks > 1);
+    async function render() {
+      let stats;
+      await imageFrame(screen.write, async send => { stats = await p.presentRGB(252, 110, bytes, box, send); });
+      return stats;
+    }
+    const first = await render();
+    assert.equal(first.deferred, true);
+    assert.equal(first.sent, 0);
+    assert.equal(screen.take().length, 0);
+    if (change) bytes.fill(12);
+    assert.equal((await render()).sent, 1);
+    gridPending.delete(screen.write);
+    assert.equal((await render()).sent, 3);
+    assert.deepEqual(screen.frame(252, 110, box), bytes);
+  }
+});
+
+test("large deck frames reuse a staged upload only for the same owned RGB revision", async t => {
+  const ui = await Tidal.create(64, 22);
+  const d = await ImageDeck.create({mode: "kitty", maxEntries: 1});
+  const panes = await ui._deckPanes(d);
+  const screen = new Screen(), where = {x: 2, y: 1, cols: 48, rows: 12};
+  const rgb = new Uint8Array(768 * 384 * 3);
+  t.after(async () => { await panes.close(screen.write); ui.destroy(); await d.destroy(); });
+  const show = async (id, color, idle = false) => {
+    panes.begin();
+    ui.clear();
+    assert.ok(d.draw(ui.region({x: 2, y: 1, width: 48, height: 12}), id));
+    // Resolve a snapshot without consuming the pending graphics. Grow
+    // unrelated storage after the draw and before native presentation.
+    assert.ok(ui.snapshot().length);
+    ui.measure("海".repeat(4096));
+    panes.prepare();
+    ui.render();
+    await panes.present(idle ? assert.fail : screen.write);
+    assert.deepEqual(screen.frame(384, 192, where), new Uint8Array(384 * 192 * 3).fill(color));
+  };
+  d.putRGB("page", 768, 384, rgb.fill(19));
+  await show("page", 19);
+  rgb.fill(111);
+  await show("page", 19, true);
+  d.putRGB("page", 768, 384, rgb);
+  await show("page", 111);
+  d.putRGB("next", 768, 384, rgb.fill(248));
+  await show("next", 248);
+  await show("next", 248, true);
+});
+
+test("a pinned history image survives eviction and same-sized writes to the old slot", async t => {
+  const w = 512, h = 320, original = noise(w * h * 3);
+  const surface = await create(t, w, h);
+  surface.writeRGB(original);
+  const png = surface.encodePNG();
+  const d = await ImageDeck.create({ mode: "kitty", maxEntries: 2 });
+  const screen = new Screen();
+  t.after(async () => { await d.close(screen.write); await d.destroy(); });
+  assert.ok(await d.loadPNG("live", png));
+  const sha256 = d.digest("live");
+  assert.ok(await d.loadPNG("pinned", png, {sha256}));
+  assert.equal(d.stats.reused, 1);
+  assert.equal(d.stats.cachedBytes, 2 * original.byteLength);
+  d.putRGB("other", w, h, new Uint8Array(original.length));
+  assert.deepEqual(d.ids, ["pinned", "other"]);
+  d.begin();
+  d.draw({width: 32, height: 10}, "pinned");
+  await d.present(screen.write);
+  assert.equal(d.digest("pinned"), sha256);
+  assert.deepEqual(screen.frame(w, h, {x: 0, y: 0, cols: 32, rows: 10}), original);
 });

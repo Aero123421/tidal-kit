@@ -494,6 +494,14 @@ class Command(unittest.TestCase):
             for template in ("agent", "session", "pixels", "embed"):
                 result = doctor.check("js", template)
                 self.assertEqual(result["status"], "ready", result)
+            for name in ("image-worker.js", "image-cells.js", "image-panes.js"):
+                incomplete = [item for item in manifest["files"] if item != name]
+                path.write_text(json.dumps({**manifest, "files": incomplete}), encoding="utf-8")
+                for template in ("agent", "session", "embed"):
+                    result = doctor.check("js", template)
+                    self.assertEqual(result["status"], "blocked", result)
+                    self.assertIn(name, result["details"][-1])
+            path.write_text(json.dumps(manifest), encoding="utf-8")
             (package / "tidal.wasm").write_bytes(core.replace(b"tidal_hints", b"Xidal_hints"))
             result = doctor.check("js", "pixels")
             self.assertEqual(result["status"], "blocked", result)

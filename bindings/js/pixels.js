@@ -827,7 +827,16 @@ export class PixelSurface {
     this.#outsideClip();
     return this.#loadPNG(bytes, 0, 0, background, 2); // TIDAL_PNG_EXACT
   }
-  #loadPNG(bytes, maxWidth, maxHeight, background, flags) {
+  // Only ImageDeck's worker owns this flag. Never invoke application code
+  // or yield to other surface operations with an in-flight Wasm decoder.
+  _loadPNGInterruptible(bytes, {maxWidth, maxHeight, background, allowTall}, stop) {
+    this.#open();
+    this.#outsideClip();
+    dimensions(maxWidth, maxHeight);
+    if (!(stop instanceof Int32Array) || !stop.length) throw new TypeError("Expected a cancellation flag");
+    return this.#loadPNG(bytes, maxWidth, maxHeight, background, Number(allowTall), stop);
+  }
+  #loadPNG(bytes, maxWidth, maxHeight, background, flags, stop) {
     rgb(background);
     if (!(bytes instanceof Uint8Array) && !(bytes instanceof Uint8ClampedArray))
       throw new TypeError("Expected PNG bytes");
@@ -839,7 +848,16 @@ export class PixelSurface {
     input.set(bytes);
     const ptr = input.byteOffset, size = input.length;
     const load = this.#api.tidal_pixels_load_png_status;
-    if (typeof load === "function") {
+    if (stop && this.#api._tidal_pixels_png_start && this.#api._tidal_pixels_png_step) {
+      if (Atomics.load(stop, 0)) return false;
+      let status = this.#api._tidal_pixels_png_start(this.#ptr, size, maxWidth, maxHeight, background, flags);
+      while (status === 7) {
+        const cancel = Atomics.load(stop, 0);
+        status = this.#api._tidal_pixels_png_step(this.#ptr, cancel);
+        if (cancel) return false;
+      }
+      if (status) throw pngFailure(status, this.#api.memory, ptr, size, flags);
+    } else if (typeof load === "function") {
       const status = load(this.#ptr, ptr, size, maxWidth, maxHeight, background, flags);
       if (status) throw pngFailure(status, this.#api.memory, ptr, size, flags);
     } else {
@@ -983,6 +1001,20 @@ export class PixelSurface {
       return this;
     }
     if (mode === "quadrants") throw new Error("Quadrants require a Tidal screen with drawRGB support");
+    PixelSurface.#paintBlocks(ui, x, y, nx, ny, sw, sh, this.#view(), fit, background, mode, this);
+    return this;
+  }
+
+  // ImageDeck already owns RGB. Sample only the requested cells and finish
+  // reading the cache before a custom host can run its first text callback.
+  static _monoRows({width, height, rgb}, cols, rows, background) {
+    const result = [];
+    PixelSurface.#paintBlocks({text: (_, y, line) => { result[y] = line; }},
+      0, 0, cols, rows, width, height, rgb, "contain", background, "mono");
+    return result;
+  }
+
+  static #paintBlocks(ui, x, y, nx, ny, sw, sh, bytes, fit, background, mode, surface) {
     // Match Image.sample in src/image.zig, fitting to the visible rectangle.
     const sx = nx / sw, sy = (2 * ny) / sh;
     const scale = fit === "contain" ? Math.min(sx, sy) : Math.max(sx, sy);
@@ -993,13 +1025,13 @@ export class PixelSurface {
       return pos => Math.floor((pos + 0.5 - size / 2) / scale + source / 2);
     };
     const sourceX = axis(nx, sw), sourceY = axis(2 * ny, sh);
-    let bytes = this.#view();
     // Custom hosts can allocate another layer during text/fill, detaching
     // the old buffer. Resume only if this surface still has the same size.
     const refresh = () => {
-      this.#open();
-      if (this.#width !== sw || this.#height !== sh) throw new Error("Pixel surface resized during drawTo");
-      if (!bytes.byteLength) bytes = this.#view();
+      if (!surface) return;
+      surface.#open();
+      if (surface.#width !== sw || surface.#height !== sh) throw new Error("Pixel surface resized during drawTo");
+      if (!bytes.byteLength) bytes = surface.#view();
     };
     const sample = (px, py) => {
       if (px < 0 || py < 0 || px >= sw || py >= sh) return background;
@@ -1037,7 +1069,6 @@ export class PixelSurface {
       ui.fill(x + start, y + row, nx - start, 1, "▀", style);
       refresh();
     }
-    return this;
   }
 }
 
@@ -1046,6 +1077,7 @@ export class PixelSurface {
 const maxAxis = 16, idRange = maxAxis * maxAxis;
 const maxFirst = 0xffffffff - idRange + 1;
 const reservations = new Set();
+const yieldKitty = new WeakMap();
 let nextId = 0x544a0000;
 
 function reserve(requested) {
@@ -1149,6 +1181,7 @@ function changes({ tiles, across }, src, prev) {
 }
 
 const packetSize = 3072; // 4096 bytes after Base64, no intermediate padding
+const parallelTiles = 3;
 const stageLimit = 1024 * 1024;
 const streamBlock = 64 * 1024;
 const st = "\x1b\\";
@@ -1198,7 +1231,7 @@ async function deflateStream(zlib, tile, frame, size, consume) {
   });
 }
 
-async function sendTile(tile, id, frame, scratch, zlib, emit) {
+async function prepareTile(tile, frame, scratch, zlib) {
   const size = tile.width * tile.height * 3;
   let source = tile.stride === tile.width * 3
     ? frame.subarray(tile.offset, tile.offset + size) : null;
@@ -1208,7 +1241,8 @@ async function sendTile(tile, id, frame, scratch, zlib, emit) {
     if (size <= stageLimit) {
       source ??= gather(tile, frame, scratch, 0, size);
       candidate = await new Promise((resolve, reject) => {
-        zlib.deflate(source, { level: 1 }, (err, result) => err ? reject(err) : resolve(result));
+        zlib.deflate(source, { level: 1, chunkSize: Math.min(size, streamBlock) },
+          (err, result) => err ? reject(err) : resolve(result));
       });
       bytes = candidate.length;
     } else {
@@ -1227,6 +1261,30 @@ async function sendTile(tile, id, frame, scratch, zlib, emit) {
       length = bytes;
     }
   }
+  return { source, compressed, length };
+}
+
+// Use at most three libuv workers, leaving room in the default pool for
+// file I/O. Strided inputs share the existing 1 MiB staging limit. Wait
+// for every reader before scratch or the snapshot can be reused on error.
+async function prepareTiles(tiles, start, frame, scratch, zlib) {
+  const jobs = [];
+  let used = 0;
+  for (let i = start; i < tiles.length && jobs.length < parallelTiles; i++) {
+    const tile = tiles[i], size = tile.width * tile.height * 3;
+    if (jobs.length && used + size > stageLimit) break;
+    jobs.push(prepareTile(tile, frame, scratch?.subarray(used), zlib));
+    used += size;
+  }
+  return (await Promise.allSettled(jobs)).map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
+async function sendTile(tile, id, frame, scratch, zlib, emit, prepared) {
+  const { source, compressed, length } = prepared ?? await prepareTile(tile, frame, scratch, zlib);
+  const size = tile.width * tile.height * 3;
   const header = `\x1b[${tile.row};${tile.col}H\x1b_Ga=T,f=24,s=${tile.width},v=${tile.height},` +
     `i=${id},p=1,c=${tile.cols},r=${tile.rows},C=1,` + (compressed ? "o=z," : "");
   function packet(begin, data) {
@@ -1325,8 +1383,16 @@ export class KittyPresenter {
   #frame;
   #scratch;
   #owned = 0;
+  #deferred;
+  #prepared;
   #busy = false;
   #repair = false;
+
+  // Only the Node image bridge can arrange a follow-up frame. A custom
+  // overlay using the session writer directly still sends a complete frame.
+  static _interruptible(write, shouldYield) {
+    yieldKitty.set(write, shouldYield);
+  }
 
   constructor({ firstId, maxPixels: limit = maxPixels, compression = false, synchronized = true } = {}) {
     if (typeof compression !== "boolean" || typeof synchronized !== "boolean")
@@ -1348,7 +1414,13 @@ export class KittyPresenter {
     const next = full ? layout(src, box) : this.#layout;
     const clips = tileClips(next, visible);
     const previous = full ? undefined : this.#clips;
-    const pending = full ? next.tiles : changes(next, src.bytes, this.#frame);
+    let pending = full ? next.tiles : changes(next, src.bytes, this.#frame);
+    const changed = pending.length > 0;
+    if (changed) this.#prepared = undefined;
+    // The snapshot contains even the tiles that never reached the terminal.
+    // Finish those first, using the newest pixels even under continuous input.
+    if (!full && this.#deferred)
+      pending = [...this.#deferred, ...pending.filter(t => !this.#deferred.has(t))];
     let moved;
     if (!full && (previous || clips)) {
       const uploads = new Set(pending);
@@ -1366,10 +1438,12 @@ export class KittyPresenter {
       else if (t.stride !== t.width * 3)
         needed = Math.max(needed, this.#compression ? size : Math.min(size, packetSize));
     }
+    if (this.#compression)
+      needed = Math.min(stageLimit, src.bytes.length, needed * Math.min(parallelTiles, pending.length));
     const scratch = needed > (this.#scratch?.length ?? 0) ? new Uint8Array(needed) : this.#scratch;
     const frame = this.#frame?.length === src.bytes.length ? this.#frame : new Uint8Array(src.bytes.length);
     this.#first ??= reserve(this.#preferred);
-    frame.set(src.bytes);
+    if (changed) frame.set(src.bytes);
     this.#frame = frame;
     this.#scratch = scratch;
     this.#layout = next;
@@ -1444,9 +1518,39 @@ export class KittyPresenter {
           }
           this.#owned = 0;
         }
+        const shouldYield = yieldKitty.get(write);
+        const missing = this.#deferred;
+        this.#deferred = undefined;
+        let batch = this.#prepared;
+        this.#prepared = undefined;
         for (const tile of pending) {
+          // If input arrived while zlib was preparing the first tile,
+          // let the grid paint before starting the APC. On resumption
+          // always finish at least one tile so a stream of keys cannot
+          // starve a stable picture. Never yield inside a packet chain.
+          const waiting = shouldYield?.();
+          let pause = stats.sent && waiting;
+          if (!pause && zlib && !batch?.length) {
+            batch = await prepareTiles(pending, stats.sent, this.#frame, this.#scratch, zlib);
+            pause = !waiting && (stats.sent || !missing) && shouldYield?.();
+          }
+          if (pause) {
+            // Reuse the bounded batch only while the complete RGB snapshot
+            // and layout match. A new capture invalidates both together.
+            if (batch?.length) this.#prepared = batch;
+            stats.deferred = true;
+            this.#deferred = new Set(pending.slice(stats.sent));
+            // Don't leave obsolete image data covering newly exposed cells.
+            for (const stale of this.#deferred) {
+              if (stale.index >= this.#owned || missing?.has(stale)) continue;
+              await emit(`\x1b_Ga=d,d=I,i=${this.#first + stale.index},q=2;${st}`);
+              stats.deleted++;
+            }
+            break;
+          }
           this.#owned = Math.max(this.#owned, tile.index + 1);
-          const compressed = await sendTile(tile, this.#first + tile.index, this.#frame, this.#scratch, zlib, emit);
+          const compressed = await sendTile(tile, this.#first + tile.index, this.#frame,
+            this.#scratch, zlib, emit, batch?.shift());
           if (compressed) stats.compressed++;
           stats.sent++;
           if (previous?.[tile.index] || this.#clips?.[tile.index])
@@ -1456,14 +1560,14 @@ export class KittyPresenter {
           for (const tile of moved)
             await emit(replacePlacements(tile, this.#first + tile.index, this.#clips?.[tile.index]));
         }
-        if (changed) await emit("\x1b[H" + (sync ? syncEnd : ""));
+        if (changed && stats.bytes) await emit("\x1b[H" + (sync ? syncEnd : ""));
       } catch (err) {
         this.#repair = true;
         throw err;
       }
       if (!capture) {
         reservations.delete(this.#first);
-        this.#first = this.#frame = this.#layout = this.#clips = this.#scratch = undefined;
+        this.#first = this.#frame = this.#layout = this.#clips = this.#scratch = this.#prepared = undefined;
         this.#repair = false;
       }
       return stats;

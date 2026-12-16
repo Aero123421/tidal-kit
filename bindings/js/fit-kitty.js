@@ -1,5 +1,9 @@
 // Brand built-in Kitty overlays without touching custom overlay properties.
 export const kittyDecks = new WeakMap();
+export const cellDecks = new WeakSet();
+
+// A runSession writer can pass through a custom overlay to an ImageDeck.
+export const gridPending = new WeakMap();
 
 function indirect(e) {
   return e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION;

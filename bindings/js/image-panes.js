@@ -1,6 +1,6 @@
 // Node's opt-in bridge between the shared renderer and terminal graphics.
 // Keep slots stable when an overlapping widget demotes an earlier pane.
-import { kittyDecks } from "./fit-kitty.js";
+import { gridPending, kittyDecks } from "./fit-kitty.js";
 import { KittyPresenter } from "./pixels.js";
 
 const start = Buffer.from("\x1b[?2026h\x1b7");
@@ -19,10 +19,13 @@ export async function imageFrame(write, render, protocol = "Kitty") {
     bytes += chunk.length;
   }
   try {
-    await render(async chunk => {
+    const send = async chunk => {
       if (!bytes) await emit(start);
       await emit(chunk);
-    });
+    };
+    const pending = gridPending.get(write);
+    if (pending && protocol === "Kitty") KittyPresenter._interruptible(send, pending);
+    await render(send);
     completed = true;
   } finally {
     if (bytes) await emit(!completed && protocol === "SIXEL" ? cancelSixel : finish);

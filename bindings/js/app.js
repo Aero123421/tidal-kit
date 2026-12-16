@@ -1,4 +1,4 @@
-import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
+import { cellDecks, gridPending, kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { jobTerminal, streamOutput, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, inputStarts, tagInput, focusedInputGate } from "./input.js";
@@ -356,6 +356,10 @@ export async function runSession(ui, wasm, {
   }
   let pending = false, closeError, gate, earliest = 0, probeTimer, pollDue = false, paintedCell;
   const redraw = () => { pending = true; schedule(); };
+  // Keep uploading while the frame-rate gate is closed. Only input (or a
+  // resize) merits interrupting a transfer, never an animation redraw.
+  let interactive = false;
+  if (overlay) gridPending.set(write, () => done || (interactive && performance.now() >= earliest));
   function schedule() {
     if (done || suspended || (!pending && !pollDue)) return;
     if (next || gate || drawing || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
@@ -409,15 +413,17 @@ export async function runSession(ui, wasm, {
       layout++;
       try { gestures.cancel(); } catch (err) { return fail(err); }
     }
+    interactive = true;
     invalidate();
   }
   function deliver(event, reportLayout, reportWrite) {
     if (inlineRows && event.type === "mouse") return; // Coordinates are window-relative.
-    if (!onEvent) return redraw();
+    if (!onEvent) { interactive = true; return redraw(); }
     if (painted === layout && wrongSize()) resize();
     if (done) return;
     if (!gestures.acceptsFrame(event, painted !== layout || reportLayout !== layout,
         writingGrid || reportWrite !== writes, afterPaste.get(event))) return;
+    interactive = true;
     gestures.beforeDispatch(event);
     if (painted !== layout) {
       if (event.type === "paste") pasteUnits += event.text.length;
@@ -483,7 +489,7 @@ export async function runSession(ui, wasm, {
       // An earlier input or redraw replaces the previous continuation.
       // Cancel it before any potentially slow grid or image transfer.
       clearTimeout(timer);
-      pending = false;
+      pending = interactive = false;
       paintedCell = cellPixels;
       if (inlineRows && physicalRows !== stdout.rows) ui.invalidate();
       physicalRows = stdout.rows;
@@ -493,6 +499,7 @@ export async function runSession(ui, wasm, {
       const delta = restartClock ? 0 : (now - last) / 1000;
       restartClock = false;
       if (panes && cellPixels) panes.begin(ui.width * cellPixels.width, ui.height * cellPixels.height);
+      else if (cellDecks.has(overlay)) overlay.begin({redraw});
       else sync(overlay?.begin?.());
       const frame = { ...controls, time: (now - start) / 1000, delta, focused, reducedMotion };
       if (cellPixels) frame.cellPixels = cellPixels;

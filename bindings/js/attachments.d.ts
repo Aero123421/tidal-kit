@@ -1,4 +1,4 @@
-import type { Tidal, Overlay } from "./index.js";
+import type { Tidal, Overlay, AppOptions } from "./index.js";
 import type { KittyPlacement, KittyWriter } from "./pixels.js";
 export type ImageMode = "auto" | "cells" | "mono" | "kitty" | "sixel";
 export interface ImageDeckOptions {
@@ -16,9 +16,20 @@ export interface ImageDeckOptions {
   maxVisible?: number;
   /** Optional Kitty tile compression. SIXEL always uses run-length encoding. */
   compression?: boolean;
+  /** Show an immediate draft while runApp refines large cell previews. Default true. */
+  progressive?: boolean;
   /** Physical cell dimensions in pixels for opt-in SIXEL mode. Default 8 x 16, each 1..256. */
   cellWidth?: number;
   cellHeight?: number;
+}
+export interface PNGLoadOptions {
+  sha256?: string;
+  /** Supersede the running latest-only preview, even across IDs. */
+  latest?: boolean;
+  /** Consume an entire, dedicated ArrayBuffer. All views detach on submission. */
+  transfer?: boolean;
+  /** Resolve false on cancellation, preserving any previous thumbnail. */
+  signal?: AppOptions["signal"];
 }
 export interface ImageStats {
   entries: number; cachedBytes: number; pending: number; evictions: number;
@@ -47,11 +58,13 @@ export declare class ImageDeck implements Overlay {
    * from any retained ID. Each ID counts separately against maxBytes and maxEntries.
    * Without sha256, reuse is limited to the same ID.
    */
-  loadPNG(id: string, bytes: Uint8Array, options?: {sha256?: string}): Promise<boolean>;
+  loadPNG(id: string, bytes: Uint8Array, options?: PNGLoadOptions): Promise<boolean>;
   putRGB(id: string, width: number, height: number, bytes: Uint8Array | Uint8ClampedArray): void;
   remove(id: string): boolean;
   draw(ui: Pick<Tidal, "width" | "height" | "fill" | "text">, id: string, box?: Partial<KittyPlacement>): boolean;
-  begin(): void;
+  /** Pass redraw and call prepare(ui) to refine large cell previews in the worker.
+   * runApp does this automatically for an ImageDeck overlay. */
+  begin(options?: {redraw?: () => void}): void;
   /** Call before ui.render() when managing SIXEL output without runApp. */
   prepare(ui: Tidal): void;
   invalidate(): void;

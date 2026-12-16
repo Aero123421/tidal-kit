@@ -1822,6 +1822,54 @@ test("only a changed measurement repaints during pixel negotiation", async t => 
   await session;
 });
 
+test("a slow Kitty upload yields after a complete tile for input and resumes without duplicate pixels",
+    { timeout: 5000 }, async t => {
+  const { ImageDeck } = await import("./attachments.js");
+  const deck = await ImageDeck.create({ mode: "kitty", compression: false });
+  t.after(() => deck.destroy());
+  deck.putRGB("shot", 448, 112, new Uint8Array(448 * 112 * 3).fill(60));
+  const ui = await screen(t, 56, 8), host = terminal();
+  const { stdin, stdout } = host;
+  let text = "", packets = 0, tiles = 0, beforeEcho;
+  Object.assign(stdout, {
+    columns: 56, rows: 8,
+    write(bytes) {
+      this.output.push(bytes);
+      const chunk = Buffer.from(bytes).toString();
+      if (chunk.includes("海")) beforeEcho = packets;
+      if (tiles === 4 && (chunk.includes("海") || chunk === "\x1b[H" && beforeEcho))
+        setImmediate(() => stdin.emit("end"));
+      if (!chunk.includes("m=")) return true;
+      packets++;
+      if (chunk.includes("m=0")) tiles++;
+      this.writableNeedDrain = true;
+      if (packets === 1) setImmediate(() => stdin.emit("data", Buffer.from("海")));
+      setTimeout(() => {
+        this.writableNeedDrain = false;
+        this.emit("drain");
+      }, 1);
+      return false;
+    },
+  });
+  await runSession(ui, await core(), {
+    overlay: deck,
+    draw(grid) {
+      grid.clear();
+      grid.text(0, 0, text);
+      deck.draw(grid.region({ x: 0, y: 1, width: 56, height: 7 }), "shot");
+    },
+    onEvent(e) { text += e.text; },
+  }, host);
+  assert.equal(tiles, 4);
+  assert.equal(beforeEcho, packets / 4);
+  const [before, after] = outputText(stdout).split("海");
+  assert.match(before, /m=0;[^;]*?\x1b\\\x1b\[H\x1b8\x1b\[\?2026l/);
+  assert.equal(after.match(/a=T,/g)?.length, 3);
+  assert.equal(deck.stats.sent, 4);
+  assert.equal(stdin.isRaw, false);
+  assert.ok(stdout.output.at(-1).includes("\x1b[?1049l"));
+});
+
 test("Kitty attachments follow modal coverage in a live session and restore the editor cursor", async t => {
   const { ImageDeck } = await import("./attachments.js");
   const { LineEditor } = await import("./line-editor.js");
