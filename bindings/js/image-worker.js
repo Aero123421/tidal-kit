@@ -6,7 +6,7 @@ const surface = await PixelSurface.create(1, 1);
 // Single-flight protocol. The main thread commits the result synchronously
 // before issuing the next request. Never publish the shared view to callers.
 let output;
-parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells }) => {
+parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cells, spare }) => {
   try {
     if (Atomics.load(stop, 0)) return parentPort.postMessage({cancelled: true});
     if (preview) {
@@ -37,7 +37,8 @@ parentPort.on("message", ({ bytes, options, previous, sha256, stop, preview, cel
     // directly instead of copying the whole thumbnail on the UI thread.
     if (size >= 256 * 1024) {
       // Cell refinement can later borrow these exact, immutable pixels.
-      const buffer = cells ? new SharedArrayBuffer(size) : new ArrayBuffer(size);
+      const buffer = !cells ? new ArrayBuffer(size)
+        : spare?.byteLength === size ? spare : new SharedArrayBuffer(size);
       const rgb = surface.copyRGB(new Uint8Array(buffer));
       parentPort.postMessage({ digest, rgb, width: surface.width, height: surface.height,
         owned: true }, cells ? [] : [buffer]);

@@ -145,6 +145,30 @@ test("zooming back to a cached cell layout needs neither a draft nor another wak
   assert.deepEqual(drawCells(d, ["page"], 90, assert.fail), large);
 });
 
+test("an evicted cell buffer cannot be reused while another history key owns it", async t => {
+  const d = await deck(t, {maxEntries: 2});
+  const source = await pattern(t);
+  assert.ok(await d.loadPNG("live", source));
+  const expected = Array.from({length: 5}, (_, i) => drawCells(d, ["live"], 67 + i));
+  assert.ok(await d.loadPNG("pinned", source, {sha256: d.digest("live")}));
+  d.putRGB("temporary", 1, 1, new Uint8Array(3)); // evicts live, keeps pinned
+  d.remove("temporary");
+
+  const {PixelSurface} = await import("tidal-kit/pixels");
+  const solid = await PixelSurface.create(512, 320);
+  t.after(() => solid.destroy());
+  for (let i = 0; i < 5; i++) {
+    solid.clear(0x002244 + i * 0x220000);
+    assert.ok(await d.loadPNG("next", solid.encodePNG(), {transfer: true}));
+    assert.ok(await d.loadPNG("pinned", source, {sha256: d.digest("pinned")}));
+    // Changing the geometry rules out a hit on an old set of cell colors.
+    assert.deepEqual(drawCells(d, ["pinned"], 67 + i), expected[i]);
+    const fills = drawCells(d, ["next"], 67);
+    assert.ok(fills.includes(0x002244 + i * 0x220000));
+  }
+  assert.equal(d.stats.decoded, 6);
+});
+
 test("a single-cell refinement can stop inside a quadrant without publishing partial colors", () => {
   const stop = new Int32Array(new SharedArrayBuffer(4));
   const rgb = Array(64 * 64 * 3).fill(77);

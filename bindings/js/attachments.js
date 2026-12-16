@@ -59,6 +59,7 @@ export class ImageDeck {
   #slots = [];
   #previews = [];
   #filtering;
+  #spare;
   #redraw;
   #dirty = true;
   #desired = [];
@@ -127,13 +128,14 @@ export class ImageDeck {
       this.#cache.set(id, old);
       return;
     }
-    let recycled;
+    let recycled, spare;
     const retire = name => {
       const entry = this.#cache.get(name);
       if (!entry) return;
       if (entry.rgb.byteLength === rgb.byteLength && !entry.immutable &&
           !this.#desired.some(t => t.item === entry))
         recycled = entry.rgb;
+      if (entry.rgb !== rgb && entry.rgb.buffer instanceof SharedArrayBuffer) spare = entry.rgb;
       this.#bytes -= entry.rgb.byteLength;
       this.#forgetPreview(entry);
       this.#cache.delete(name);
@@ -152,6 +154,12 @@ export class ImageDeck {
     if (this.#mode === "kitty" && (!adopt || !imageVersions.has(owned))) imageVersions.set(owned, Symbol());
     this.#cache.set(id, { width, height, rgb: owned, seq, digest, immutable: adopt });
     this.#bytes += rgb.byteLength;
+    // Only retire the last reference. A digest-pinned history key can share
+    // a thumbnail. The worker finishes all refinement reads before decoding.
+    if (spare) {
+      for (const entry of this.#cache.values()) if (entry.rgb === spare) return;
+      this.#spare = new WeakRef(spare.buffer);
+    }
   }
   putRGB(id, width, height, bytes) {
     this.#assertOpen();
@@ -285,7 +293,7 @@ export class ImageDeck {
     const bytes = job.input;
     this.#worker.ref();
     this.#worker.postMessage({bytes, cells: this.#mode === "cells" && this.#config.progressive, options: this.#config, sha256: job.sha256,
-      previous, stop: this.#stop}, job.transfer ? [bytes.buffer] : []);
+      previous, spare: this.#spare?.deref(), stop: this.#stop}, job.transfer ? [bytes.buffer] : []);
   }
   #complete(message) {
     const job = this.#active;
@@ -312,6 +320,9 @@ export class ImageDeck {
         job.resolve(true);
       } else {
         if (message.error) throw Object.assign(new Error(message.error), message.code ? {code: message.code} : {});
+        // The new view may wrap the borrowed block under a different JS
+        // identity. Revoke the loan before publishing even an equal frame.
+        this.#spare = undefined;
         this.#commit(job.id, job.seq, message, message.owned);
         this.#stats.decoded++;
         job.resolve(true);
@@ -544,7 +555,7 @@ export class ImageDeck {
     this.#cancel(this.#waiting);
     this.#cancel(this.#active);
     this.#active = undefined;
-    this.#input = this.#backlog = undefined;
+    this.#input = this.#backlog = this.#spare = undefined;
     const w = this.#worker;
     this.#worker = undefined;
     await w?.terminate();
