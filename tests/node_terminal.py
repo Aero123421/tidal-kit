@@ -151,16 +151,20 @@ def typing_during_upload():
                 marker = key.encode()
                 send(marker[:1])
                 send(marker[1:])
-                # Echo can split the upload, but never a tile or a sync
-                # block. Unsent tiles must resume once, without replay.
+                # An echo cannot split a tile or a synchronized block.
+                # A change in drain rate may pause the remaining tiles
+                # again, even if there is only one input event.
                 frame = before + wait(SYNC_END)
                 assert marker not in frame
                 assert frame.count(TRANSMIT) == frame.count(b"m=0;")
                 assert TRANSMIT not in wait(marker)
-                if area(frame) < pixels:
-                    frame += wait(TRANSMIT, SYNC_END)
+                while area(frame) < pixels:
+                    part = wait(TRANSMIT, SYNC_END)
+                    assert part.count(TRANSMIT) == part.count(b"m=0;")
+                    frame += part
                 assert area(frame) == pixels
-                assert frame.count(TRANSMIT) == frame.count(b"m=0;")
+                ids = re.findall(rb"\x1b_Ga=T,[^;]*?,i=(\d+),", frame)
+                assert len(set(ids)) == len(ids) == frame.count(TRANSMIT)
             send(b"\x03")
 
         session(log, cmd, run)
