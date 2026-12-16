@@ -16,6 +16,8 @@ These changes are available from a source checkout. Use Zig 0.14.1 to build the 
 
 ### Try the applications
 
+- [Session and Review](docs/SESSION-PERFORMANCE.md) prioritize visible PNGs. Both accept `--preview-max` and `--max-fps`. The default redraw ceiling is now 120 fps. Live slots keep the last image visible while refreshing, and Kitty uploads can yield between tiles for input.
+- [ImageDeck](bindings/js/README.md#keep-typing-during-a-png-change) supports cancellable loads, transferable input and progressive cell previews. Zig applications can [step through PNG scanlines](docs/ATTACHMENTS.md) and stop work after a page change, as in the contact sheet.
 - [Approvals](docs/APPROVALS.md) keeps requests available after a stream ends and emits one JSON record per confirmed decision. The [Python Git reviewer](docs/GIT-REVIEW-STAGE.md) previews selected hunks before staging them.
 - [Logs](docs/LOGS.md) can return a selected path and line with `--pick`. A short pane shows the end of a clipped search result above the log rows.
 - [Files](docs/FILES.md) browses a directory, previews text and prints one absolute path by default. With `--multi`, mark paths across directories and review them with **F3**. Reload with **Ctrl+R**, inspect the exact filename with **F2** and use `--print0` for arbitrary path bytes. [Preferences](docs/PREFERENCES.md) edits a JSON document, confirms the result and prints it to stdout. Both run at 24 columns.

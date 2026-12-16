@@ -608,7 +608,7 @@ An `id` updates an existing entry. A `delta` appends text. The log can select a 
 - **↑ / ↓** select a record, **Enter** folds it, **/** searches and **End** resumes following. **:** adds a local note. **q** quits.
 - Each explicit image reference in an event log gets a separate capture by default. Supply `imageSHA256` to verify the source bytes. Keep originals if you need reliable replay. A path overwritten before it was read cannot recover the old image.
 - `--live-images` shows the newest contents of a slot even on older entries and skips digest verification. Use it for monitoring.
-- `--max-fps N` caps event-driven redraws at 1 to 240 per second. The default is 30. Try `--max-fps 120 --preview-max 480x360` on a fast local terminal, or a lower ceiling on a slow connection. The limit does not start an animation timer.
+- `--max-fps N` caps event-driven redraws at 1 to 240 per second. The default is 120. On a slow connection, try `--max-fps 30 --preview-max 480x360`. The limit does not start an animation timer.
 - `--cells` uses text cells. Choose `--kitty` for compatible terminals or `--sixel 10x20` if your SIXEL terminal uses 10 × 20 pixel cells. `--preview-max 480x360` reduces decoded image dimensions. **Z** enlarges the pane using the same preview pixels.
 - Copy is opt-in. `--clipboard` lets **Y** request a system clipboard write through OSC 52. Check the selected text before copying sensitive logs.
 
@@ -1739,7 +1739,49 @@ By default copy and cut stay with the browser. Pass `clipboard: [note]` to enabl
 | `ImageDeck` | Defaults to 12 cached previews and 8 MiB of RGB data, excluding worker and presenter memory. |
 | PNG input | Up to 16 MiB, 16,777,216 pixels and 8,192 per axis by default. `allowTall` raises the height ceiling to 32,768. Use non-interlaced 8-bit PNGs. |
 
+### Keep typing during a PNG change
+
 Pass the same `ImageDeck` as the session’s `deck` and the app’s `overlay`. Await each `loadPNG` if every image matters. The worker keeps only one waiting request in addition to the running job. Call `await deck.destroy()` in a `finally` block.
+
+For a file picker, give navigation its own deck. Start the request from a synchronous event handler. Draw the new filename right away, then request another frame when the image arrives. Keep stale file reads out of the queue as well.
+
+```js
+import { readFile } from "node:fs/promises";
+import { ImageDeck } from "tidal-kit/attachments";
+
+const deck = await ImageDeck.create({ maxWidth: 960, maxHeight: 540 });
+let current, status = "";
+
+function select(path, redraw) {
+  current?.abort();
+  current = new AbortController();
+  const { signal } = current;
+  status = "Loading";
+  redraw();
+  // The picker supplies local paths that have already passed its size checks.
+  readFile(path, { signal })
+    .then(bytes => deck.loadPNG("selection", bytes, { latest: true, signal }))
+    .then(ok => {
+      if (signal.aborted) return;
+      status = ok ? "" : "Preview unavailable";
+      redraw();
+    })
+    .catch(error => {
+      if (signal.aborted) return;
+      status = error.message;
+      redraw();
+    });
+}
+```
+
+Draw `status` while it is nonempty. Otherwise call `deck.draw(ui, "selection", box)`. Abort `current` on exit before destroying the deck. A failed replacement preserves the previous pixels, so the status also keeps an older image from appearing under a new filename.
+
+- `latest: true` supersedes an active latest-only request on the same deck, even for a different ID. The single waiting slot always takes the most recent submission. An ordinary active load runs to completion. Keep a separate queue for history that must never be dropped.
+- An aborted or superseded request resolves to `false`. Invalid data and digest mismatches reject. Cancellation releases the caller immediately. The worker checks for cancellation between batches of scanlines. Hashing, chunk validation and an individual terminal packet chain still take time.
+- By default the deck snapshots the input before returning. With `transfer: true`, pass a `Uint8Array` covering one entire transferable `ArrayBuffer`. All views detach on submission, even if decoding later fails. A pre-aborted request leaves the bytes alone. Keep the default for slices, pooled Buffers and shared memory.
+- A large cell preview in `runApp` can appear in two passes. The first samples a fixed number of pixels per cell. The worker then computes the area-filtered result. When an ordinary load replaces an image in a visible slot, the worker can reuse the previous layout to prepare the final colors before the swap. This avoids two terminal writes per update on a slow connection. Use `ImageDeck.create({ progressive: false })` for exact first paint. Ordinary `deck.begin()` and `TestScreen` are synchronous. To opt a custom overlay into refinement, call `deck.begin({ redraw })` before drawing and `deck.prepare(ui)` before rendering.
+
+When terminal output is slow, `runApp` can wait for a break in typing before starting an expensive Kitty tile. Unsent regions can stay blank while keys keep arriving. A tile already in flight must finish before the next text refresh.
 
 In `runApp` and `TestScreen`, a Kitty deck shares the screen’s image panes with `ui.drawRGB`. Draw the attachment first, then the label or dialog. The renderer clips images around later drawing, hides fully covered panes and restores the editor cursor after image updates. Leave `images` at its default when passing `overlay: deck`. The same pane limits and cell fallbacks apply. Older Wasm and monochrome screens use cells.
 

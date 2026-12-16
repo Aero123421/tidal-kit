@@ -25,17 +25,17 @@ Use `--live-images` only when older entries should show the latest contents of t
 
 **Z enlarges the pane and reuses the same pixels.** Small lettering can look soft. For detailed inspection, restart with a larger limit or omit the option. On screens narrower than 100 columns, Z also opens the hidden image pane. Press I to hide previews or omit the PNG paths to avoid loading them entirely.
 
-The worker still reads and decodes the original PNG. A smaller preview reduces the pixels Kitty must receive, but compression, link speed and terminal rendering affect the result. Session writes text and graphics in order, so an image already in flight can delay a later redraw. The default redraw ceiling is 30 fps. If your SSH or multiplexer setup cannot pass Kitty graphics, try `--cells`. The cap does not control the number of terminal cells or set a bandwidth limit.
+The worker still reads and decodes the original PNG. A smaller preview reduces the pixels Kitty must receive, but compression, link speed and terminal rendering affect the result. Session writes text and graphics in order, so an image already in flight can delay a later redraw. The current redraw ceiling defaults to 120 fps. If your SSH or multiplexer setup cannot pass Kitty graphics, try `--cells`. The cap does not control the number of terminal cells or set a bandwidth limit.
 
 ## Choosing a redraw limit
 
-`--max-fps N` caps event-driven redraws at 1 to 240 per second. It still accepts input between draws and does not schedule idle frames. A higher ceiling can reduce the time to see a new character. It can also cost more CPU and bandwidth when many events arrive. On a slow link start with smaller images. On a fast local terminal try both controls together.
+`--max-fps N` caps event-driven redraws at 1 to 240 per second. The current session and review starters default to 120. They accept input between draws and do not schedule idle frames. A higher ceiling can reduce the time to see a new character. It can also cost more CPU and bandwidth when many events arrive. On a slow link start with smaller images. On a fast local terminal try both controls together.
 
 ```sh
 node examples/session.mjs --kitty --preview-max 480x360 --max-fps 120
 ```
 
-In a [Linux x86-64 measurement](../reports/session-typing-2.0.0.json) with Node 24.22.3, each configuration ran three times. Each number below is the median of the three per-run results. The 864 keystrokes were measured at the pseudo-terminal. The image changed every eight keystrokes.
+In the [2.0.0 release measurement on Linux x86-64](../reports/session-typing-2.0.0.json) with Node 24.22.3, each configuration ran three times. Each number below is the median of the three per-run results. The 864 keystrokes were measured at the pseudo-terminal. The image changed every eight keystrokes.
 
 | Preview limit | Redraw limit | Median key delay | p95 key delay | Bytes on the PTY |
 | --- | ---: | ---: | ---: | ---: |
@@ -45,9 +45,70 @@ In a [Linux x86-64 measurement](../reports/session-typing-2.0.0.json) with Node 
 
 The timer starts as each character is sent and stops when its bytes return. The test requests an image update before each group of eight characters. In a fast trial, all eight can return before the upload starts. The wait for any remaining image data is separate and does not count toward key delay. These numbers describe this interaction pattern. A redraw limit cannot guarantee the same latency during an active transfer.
 
+## Measuring input and image completion separately
+
+A file picker can display a selection before decoding finishes. The CLI prioritizes the selected live preview, checks for cancellation during decoding and resumes unfinished Kitty tiles after an input repaint. A history entry still completes its verified capture. See [the Node example](../bindings/js/README.md#keep-typing-during-a-png-change) for the two loading policies.
+
+Use these commands from a checkout with Node 20.15+ and Python 3.9+ on a POSIX host.
+
+```sh
+python3 bench/png_typing.py 4k --max-fps 120
+python3 bench/png_typing.py limit
+python3 bench/png_typing.py tall
+python3 bench/png_typing.py 4k --cells --max-fps 120
+python3 bench/png_typing.py 4k --cells --max-fps 120 --reader-kib 512
+python3 bench/png_typing.py 4k --max-fps 120 --reader-kib 512 --period-ms 60 --keys-per-update 36
+python3 bench/session_typing.py
+node bench/image-input.mjs cells
+node bench/image-input.mjs kitty
+node bench/image-input.mjs kitty --full
+```
+
+By default, `png_typing.py` sends 48 CJK characters every time the PNG changes in a 120 × 32 pseudo-terminal. The sender maintains a 20 ms interval independently of the receiver. Ctrl+A selects the previous query between groups so the next character replaces it. The fixtures cover a tiled 3840 × 2160 screenshot, a 4096 × 4096 PNG near the encoded limit and a 512 × 32768 page. Every replacement inverts all pixels. The receiver checks the transmitted pixel count and the end of each Kitty packet chain. With `--cells` the fixture includes a colored strip that must appear in the terminal output for each update. The optional reader limit adds a delay proportional to each PTY read and includes that delay in the echo times. It simulates a slow consumer without modeling network round trips.
+
+- `echoMs` measures actual send to echoed UTF-8. `dueToEchoMs` includes the sender's scheduling delay. `afterTransmitMs` selects echoes with a Kitty image command since the preceding echo.
+- `settledMs` measures the entire interaction from publishing the update until all keys have echoed and the Kitty upload finishes or the new cell swatch appears. It includes the time spent typing. The cell swatch can appear in a draft.
+- `session_typing.py` waits for each echo, rotates through four configurations and checks that all transfer chains finish. Its reader only searches newly received bytes and the overlap needed for a split marker. Rerun both revisions with the same reader when comparing timings.
+- `image-input.mjs` exercises 120 unique PNG selections and 40 zooms in a headless screen. It normally decodes to 960 × 540. Add `--full` to keep all 3840 × 2160 pixels in memory and raise the RGB cache budget from 5 to 72 MiB. Each sample includes full rendering and encoding to a counting sink. It reports the delay to a complete frame, including work a live screen can defer. No terminal or OS paint latency is included.
+
+On a slow output, `runApp` estimates the next Kitty transfer from its encoded length and the most recent tile of at least 16 KiB. If a tile would take 32 ms or longer, it can wait for a break of up to 180 ms after the last key or paste. Continuous typing can postpone the upload and leave a region blank. A timer resumes the latest frame when typing stops. The first upload has no estimate, and an upload already inside a tile still blocks the writer.
+
+The RGB cache limit excludes Wasm staging, worker storage and the terminal's image cache. In a graphics frame one large deck source can reuse its Wasm upload buffer, up to 24 MiB. The renderer samples the original for a text fallback only if needed. A transfer can pause before its first tile or between complete tiles. A single large tile, terminal backpressure and CPU contention can still delay the next visible character.
+
+## PNG interaction on Linux
+
+We compared `a106474` and `bae52ca` on shared Linux x86-64 hosts with a four-CPU quota, Node 24.22.3 and other long-running image tests active. The [12 runs per configuration](../reports/png-interaction-bae52ca.json) used identical drivers and input hashes on both revisions. Each run started a fresh process. The revision that ran first alternated each round.
+
+The table covers 109,440 keystrokes across both revisions. Times are in milliseconds from sending a key to seeing its UTF-8 echo on the local PTY. Each p95 or p99 is the median of 12 separate percentiles. Each maximum is the slowest individual echo across those 12 runs. The test excludes IME composition, network round trips and painting on a physical display.
+
+| Mode and PNG | Old p95 | New p95 | Old p99 | New p99 | Old max | New max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kitty, 4K, default redraw limit | 34.70 | 13.94 | 68.07 | 31.56 | 302.07 | 149.98 |
+| Kitty, 4K, 120 fps | 31.17 | 12.07 | 75.62 | 29.01 | 196.91 | 152.13 |
+| Kitty, 4096 × 4096 | 24.77 | 5.72 | 65.06 | 14.15 | 250.95 | 144.35 |
+| Kitty, 512 × 32768 | 5.03 | 4.37 | 14.44 | 15.48 | 351.81 | 756.40 |
+| Cells, 4K | 7.44 | 7.69 | 24.34 | 18.81 | 118.16 | 2092.98 |
+| Cells, 4096 × 4096 | 6.60 | 6.18 | 21.22 | 14.33 | 1019.74 | 617.66 |
+| Cells, 512 × 32768 | 7.48 | 4.43 | 50.20 | 14.88 | 608.09 | 2480.39 |
+| Cells, 4K, 512 KiB/s | 21.84 | 13.48 | 53.75 | 39.37 | 618.14 | 568.76 |
+| Kitty, 4K, 512 KiB/s | 1750.81 | 6.97 | 1877.55 | 17.51 | 3189.29 | 160.41 |
+| Kitty, 4096 × 4096, 512 KiB/s | 1683.34 | 4.91 | 1779.28 | 20.10 | 2369.31 | 1139.33 |
+
+The default redraw limit changed from 30 to 120 fps. All other rows use 120 fps on both revisions. Each run replaces one slot ten times. The last two rows send 36 characters per update at 60 ms intervals. All other rows send 48 at 20 ms intervals. Compare revisions within the same row.
+
+**Waiting for a pause in typing can delay the picture.** With the 512 KiB/s reader and a 4K Kitty image, the median time for both typing and image output to finish rose from 2.11 to 4.06 seconds, including 2.10 seconds of typing. For a faster picture on a slow connection, reduce `--preview-max` or use `--cells`.
+
+**Long pauses still occurred.** The slowest echo on the new revision took 2.48 seconds in the tall cell test. In the same run, the process sending the keys fell up to 2.22 seconds behind schedule. The two maxima may come from different keys. We kept both in the report. A host restart interrupted one pair and the old revision timed out once waiting 12 seconds for a tall Kitty upload. We repeated both affected pairs and used the completed runs for timings.
+
+**Navigating full-resolution files also costs memory.** In the headless 4K Kitty run with `--full`, the p95 time from the final selection in a burst to the complete encoded frame fell from 744 to 246 ms. Median process peak RSS rose from 291 to 299 MiB. At the 960 × 540 preview limit the new run took 159 ms and peaked at 144 MiB. For full-resolution cells, the same completion metric fell from 555 to 328 ms. Exact headless cell filtering can still block its caller. Use the progressive live view for interactive navigation.
+
+To repeat a comparison, use the benchmark files from `bae52ca` in both checkouts, including `tests/session_view.py`. Use the runtime and Wasm files from each checkout. Set `--max-fps 120` for the fixed-ceiling trials. For the two paced Kitty trials, run the 512 KiB/s Kitty command above with `4k` and `limit`.
+
 ## Repeated screenshots
 
-For review logs, include the full PNG's `imageSHA256` with each event. A capture gets its own history key even when the browser has stayed on the same screen. The worker hashes the new bytes on every load. If another entry still holds the verified PNG, Tidal copies its thumbnail into the new entry. A mismatch fails the load. A cache miss requires decoding again.
+For review logs, include the full PNG's `imageSHA256` with each event. A capture gets its own history key even when the browser has stayed on the same screen. The worker hashes the new bytes on every load. If another entry still holds the verified PNG, Tidal registers the verified pixels under the new entry. Large immutable thumbnails share storage across verified keys. Each entry counts against both cache limits. A mismatch fails the load. A cache miss requires decoding again.
+
+For a live feed, `--live-images` keeps the previous image in the same slot under an **Updating** label until its replacement arrives. A byte-identical preview requires no image upload. A one-pixel change at the same placement only replaces the affected tile. A failed refresh clears that slot. Live mode does not verify history digests.
 
 Run `node bench/captures.mjs` from the SDK or repository root to repeat this [local measurement](../reports/captures-2.0.0.json). Two images alternate between fresh history keys. The thumbnail cache holds three entries. The counts include two warmups and the timings cover the next 60 calls to `CaptureStore.loadPNG` on Linux x86-64 with Node 24.22.3.
 
@@ -82,7 +143,7 @@ node bench/session.mjs --seconds 3600
 
 ## Keystrokes during a transfer
 
-A separate [Linux regression test](../tests/node_terminal.py) waits for the first Kitty packet of each replacement image, then sends a multibyte character in two writes. It checks that the image finishes before the text appears, that typing does not upload the image again and that exit restores the original terminal settings. This checks ordering and delivery without imposing a deadline on a single keystroke.
+A separate [Linux regression test](../tests/node_terminal.py) waits for the first Kitty packet of each replacement image, then sends a multibyte character in two writes. It checks that the current tile finishes before the text appears, that all remaining tiles arrive without duplicates and that exit restores the original terminal settings. This checks ordering and delivery without imposing a deadline on a single keystroke.
 
 ## Reproducing the typing measurement
 
@@ -94,6 +155,6 @@ python3 tests/node_terminal.py  # Linux only
 python3 bench/session_typing.py
 ```
 
-The benchmark runs the Node CLI on a 120×32 pseudo-terminal. It rotates three configurations across three rounds so that each runs once in each position. Every trial starts a fresh process. It opens Find, replaces one live slot 12 times with alternating mobile and desktop PNGs, and sends eight distinct CJK characters per replacement. It waits for each character in the output before sending the next one and checks the transmitted pixel count before replacing the slot again.
+The benchmark runs the Node CLI on a 120×32 pseudo-terminal. It rotates four configurations across four rounds so that each runs once in each position. Every trial starts a fresh process. It opens Find, replaces one live slot 12 times with alternating mobile and desktop PNGs, and sends eight distinct CJK characters per replacement. It waits for each character in the output before sending the next one and checks the transmitted pixel count before replacing the slot again.
 
 Compare `ptyBytes` for the whole session and `p95ms` for the slower keystrokes. The timer runs from writing a character to observing its UTF-8 bytes on the local PTY. It excludes network transit, IME composition and painting on a real display. Repeat on the target host to assess scheduling variability.

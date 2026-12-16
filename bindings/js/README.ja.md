@@ -543,7 +543,7 @@ npm start -- /path/to/image.png
 
 `review.test.js` の `TestScreen` は公開エントリー `tidal-kit/testing` から使えます。端末を開かずに `screen.press("enter")`、`screen.paste("確認")`、`screen.resize(80, 24)` の後、`await screen.render(1 / 60)` で時刻を進めて画面を取得します。`rows` は文字列の配列、`ansi` は文字差分、`imageBytes` はそのフレームで送った画像命令のバイト数です。各フレームを待って次に進み、終了時に `await screen.close()` を呼びます。`Tidal.snapshot()` は差分状態を進めず、装飾を除いた UTF-8 の画面を返します。
 
-`session --max-fps N` で再描画の上限を毎秒 1〜240 回の整数で指定できます。既定値は 30 です。ローカルの端末では `--max-fps 120 --preview-max 480x360`、低速回線では低い上限を試せます。停止中の定期描画は行いません。
+`session --max-fps N` で再描画の上限を毎秒 1〜240 回の整数で指定できます。既定値は 120 です。低速回線では `--max-fps 30 --preview-max 480x360` のように上限と転送量を抑えられます。停止中の定期描画は行いません。
 
 `session --events` は撮影ごとに画像を分けます。記録時に元 PNG の SHA-256 を `imageSHA256` に入れると内容を確認できます。最新画像の監視には `--live-images` を使います。転送量を抑える場合は `--preview-max 480x360` を指定します。Z で拡大しても同じ縮小画像を使います。直接組み込む場合は `tidal-kit/captures` の `CaptureStore` にデッキを渡し、`reserve(1)` の戻り値を履歴に展開してください。数字だけの `image: 1` はライブ参照です。原本の保管はホストの担当です。
 
@@ -666,6 +666,14 @@ try {
 `deck.begin()` と `deck.present(write)` を自分で呼び出す場合、Kitty や SIXEL の画像は別の領域に配置してください。手動の表示処理では後から重ねた文字やダイアログを検出できないため、画像が隠れるフレームではその画像の描画を省きます。
 
 `ImageDeck` は Node 専用です。画像の保存上限は既定で 12 枚、縮小後の RGB 合計 8 MiB です。プロセスには別途 Wasm、ワーカー、入出力領域と表示面ごとのコピーが必要です。ワーカーには処理中 1 件のほかに待機枠が 1 つあります。全件を処理するなら 1 件ずつ await してください。待機中に新しい要求で置換された分は `false`、登録成功は `true` を返し、復号失敗は例外になります。
+
+**画像を選びながら入力する場合**は、キー処理の中で完了を待たず、ファイル名と読み込み状態を先に表示します。前のファイルを読んでいる途中で選択が変わったら、同じ `AbortSignal` をファイル読み込みと `deck.loadPNG` に渡して両方を取り消せます。[実装例](README.md#keep-typing-during-a-png-change)も参照してください。
+
+- `deck.loadPNG(id, bytes, { latest: true, signal })` は同じデッキ内で処理中の `latest: true` の画像を、ID が違っても置き換えます。取り消された要求は `false` を返します。履歴に残す画像は別のデッキで順番に処理してください。
+- 通常は送信時に入力をコピーします。専用の `ArrayBuffer` 全体を使う場合は `transfer: true` で所有権を渡せます。送信と同時に全ビューが切り離され、復号に失敗しても元に戻りません。切り出した領域や共有バッファには既定のコピーを使ってください。
+- `runApp` の文字表示では、大きな画像を簡易表示した後、ワーカーで面積平均を計算して描き直します。最初から精細な表示が必要なら `ImageDeck.create({ progressive: false })` を指定します。`TestScreen` と引数なしの `deck.begin()` は最初から精細に描画します。独自のオーバーレイでは描画前に `deck.begin({ redraw })`、出力前に `deck.prepare(ui)` を呼ぶと段階的に表示できます。
+
+Kitty への出力が遅いとき、`runApp` はキー入力や貼り付けが途切れるまで大きなタイルの送信開始を待ちます。入力中は画像の一部が空白になることがあります。送信中のタイルは途中で止められません。
 
 入力は 16 MiB 以内、既定で各辺 8,192 以下、合計 16,777,216 画素以内の非インターレース 8 bit PNG です。`allowTall: true` では元画像の高さのみ 32,768 まで許容します。Review と Session の CLI はこの設定を有効にします。Node とブラウザでは `PixelSurface.loadPNG(bytes, options)` で同期処理もできます。別形式は RGB24 に変換して `deck.putRGB` または `surface.writeRGB` に渡します。
 

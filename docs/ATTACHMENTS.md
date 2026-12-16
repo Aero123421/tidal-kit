@@ -63,6 +63,8 @@ node bindings/js/cli.js review --events run.jsonl examples/review/desktop.png ex
 
 プレビューは縦横比を保ち、4 枚までは最大 1280 × 960、5〜12 枚は最大 800 × 540 に縮小します。上部の PNG は元の寸法です。画面下は文字表示なら表示領域の列数と行数、Kitty なら転送画像の画素数です。拡大は表示領域だけを変更します。単独表示では 76 列、比較時は 128 列から履歴欄も表示します。端末全体で 38 列 × 12 行以上が必要です。
 
+更新が多い画面では `tidal review --preview-max 480x360 --max-fps 30 shot.png` のようにプレビューの画素数と再描画の上限を個別に下げられます。`session` でも同じ設定が使えます。再描画の既定値は毎秒 120 回までです。入力も更新もないときは再描画しません。元の画像ファイルや HTML に埋め込む画像の解像度は変わりません。
+
 ログは読み取り完了から約 150 ms 後に再確認します。1 回の読み取りは 64 KiB まで、1 行 8,192 B、表示履歴は直近 120 件です。途中の行は改行まで待ち、不正な JSON と長すぎる行はスキップします。1 回の読み取りで同じ画像への要求が重なった場合は 1 度だけ読み直します。記録の保存と全イベントの配信保証はエージェント側で扱います。
 
 ## Node.js に組み込む
@@ -97,11 +99,23 @@ try {
 - `draw` と `onEvent` は同期関数です。非同期の読み込みは別の処理で行い、完了時に `draw` の第 2 引数から取得した `redraw()` を呼びます。画像領域は文字と重ねず、毎フレーム同じ順序で `deck.draw` を呼んでください。未登録の ID では `false` を返します。
 - 既定の `auto` はローカルの Kitty と Ghostty を環境変数から推定し、SSH や tmux では文字セルにします。`NO_COLOR` では濃淡文字です。CLI の `--cells` と `--kitty` で表示方式を固定できます。`ImageDeck` は Node 専用です。
 - 撮影時の SHA-256 が分かる場合は `await deck.loadPNG("shot", bytes, { sha256 })` に 64 桁の 16 進文字列を渡せます。ワーカーは復号や再利用の前に一致を確認し、不一致なら登録せずに例外を返します。以前の画像は残るので、失敗した要求の結果として表示しないでください。`deck.digest("shot")` は登録済み PNG のハッシュを返します。未登録、破棄済み、RGB 入力では `undefined` です。
-- `sha256` を指定すると、同じデッキの別 ID に残っている縮小画像も再利用できます。ワーカーがコピー済みの入力から計算した SHA-256 が指定値と一致した場合に限ります。ID ごとに独立した RGB データを持つため、各 ID が `maxEntries` と `maxBytes` に個別に計上されます。`sha256` を省略した場合、再利用は同一 ID に限ります。
-- 照合中に再利用できる画像がすべて消えた場合は、待機中の要求に進む前に、コピー済みの PNG を復号します。`stats.reused` は再利用して登録した回数、`stats.decoded` は復号して登録した回数です。元の PNG をキャッシュに追加保存しません。
-- `loadPNG` は入力をコピーし、1 ワーカーで処理します。処理中 1 件と待機中 1 件をデッキ全体で共有します。連続投入で置き換えた待機分は `false`、登録成功は `true`、デコード失敗は例外になります。**全画像が必要なら 1 件ずつ await** します。JPEG や WebP を独自にデコードした場合は `putRGB(id, width, height, bytes)` に RGB24 データを渡せます。
+- `sha256` を指定すると、同じデッキの別 ID に残っている縮小画像も再利用できます。ワーカーが受け取った入力から計算した SHA-256 が指定値と一致した場合に限ります。同じ画素を参照する場合も各 ID が `maxEntries` と `maxBytes` に個別に計上されます。`sha256` を省略した場合、再利用は同一 ID に限ります。
+- 照合中に再利用できる画像がすべて消えた場合は、待機中の要求に進む前に、受け取った PNG を復号します。`stats.reused` は再利用して登録した回数、`stats.decoded` は復号して登録した回数です。元の PNG をキャッシュに追加保存しません。
+- `loadPNG` は既定で入力をコピーし、1 ワーカーで処理します。処理中 1 件と待機中 1 件をデッキ全体で共有します。連続投入で置き換えた待機分は `false`、登録成功は `true`、デコード失敗は例外になります。**全画像が必要なら 1 件ずつ await** します。JPEG や WebP を独自にデコードした場合は `putRGB(id, width, height, bytes)` に RGB24 データを渡せます。
 - 既定の縮小上限は 960 × 720、保存は 12 件かつ 8 MiB までで、古い登録から消します。削除は `remove(id)`、計測は `stats`、寸法は `info(id)` です。Kitty の同時表示は既定 3 面、最大 8 面。キャッシュ上限のほかに Wasm、入力と待機のバッファ、表示面ごとの前フレーム、送信領域などを使用します。
 - 画像の読み込みや再配置がなければログ更新時の画像出力は 0 B です。Kitty では同じ配置の画像を更新したときに変更部分を比較し、転送量が減る場合に圧縮します。`compression: false` で CPU 負荷を優先できます。プログラム側で送信を管理する場合は `KittyPresenter` の `present` と `close` を順に await し、書き込み先が受け付けられるまで待つ関数を渡してください。
+
+## 連続操作で古いプレビューを取り消す
+
+ファイル選択中は、先に選択位置とファイル名を描きます。画像の準備ができたら、同じ要求がまだ選択中か確かめてから再描画します。[Node の実装例](../bindings/js/README.md#keep-typing-during-a-png-change)では、ファイルの読み込みから PNG の復号まで同じ `AbortSignal` を使います。
+
+- `latest: true` を指定した要求同士では、別の ID に移っても先の処理を途中で打ち切ります。通常の読み込みが進行中なら、その処理を終えてから次に移ります。待機枠は全 ID 共通です。履歴の取り込みとプレビューを独立させる場合はデッキを分けてください。
+- `signal` が中断されると呼び出し側には `false` が返ります。復号処理は走査線のまとまりごとに中断を確認し、検証途中の画像を表示しません。ハッシュ計算や PNG チャンクの検証中は、その処理が終わるまで次の復号を待ちます。
+- `transfer: true` は専用の `ArrayBuffer` 全体を覆う `Uint8Array` 向けです。送信時にすべてのビューが切り離されます。部分配列、プールされた Buffer、共有メモリには既定のコピーを使います。
+- `runApp` の文字表示では、大きな画像を先に少数のサンプルで表示し、面積平均を計算し終えてから更新します。表示中の同じ ID を同じ領域で更新するときは、ワーカーが精細な表示を準備し、二重の転送を抑えます。厳密な比較では `progressive: false` を指定できます。通常の `deck.begin()` と `TestScreen` は最初の描画から面積平均を使います。
+- Kitty では入力が届くと、送信前かタイルの切れ目で文字の描画に戻れます。低速時は[打鍵の切れ目を待って送信](KITTY-JS.md#転送中の入力)します。すでに送信中のタイルには待ち時間が残ります。[測定方法](SESSION-PERFORMANCE.md)ではキーの反映と画像全体の転送完了を別に調べます。
+
+[Linux での比較結果](SESSION-PERFORMANCE.md#png-interaction-on-linux)では、4K の PNG を更新中に Kitty の疑似端末で入力した文字が返るまでの時間は、再描画上限を毎秒 120 回にそろえると、95 パーセンタイルで 31.17 ms から 12.07 ms に短縮しました。読み取りを毎秒 512 KiB に絞ると、入力を優先する分、打鍵と画像転送の両方が終わるまでの中央値は 2.11 秒から 4.06 秒に延びました。縦長の PNG を文字セルで表示した試験では最長 2.48 秒の入力遅延も観測しました。
 
 ## Zig と C、ブラウザからの利用
 
@@ -115,6 +129,23 @@ bitmap.image().draw(canvas, .contain, 0xffffff);
 ```
 
 入力は非インターレースの 8 bit PNG です。グレー、RGB、パレット、グレー＋α、RGBA に対応し、透明な部分は背景色に合成します。縮小には面積平均を使います。APNG、16 bit、インターレースは受け付けません。ICC、ガンマ補正、EXIF による回転は適用しません。
+
+Zig のワーカーで処理を中断する場合は、次のように走査線ごとに区切れます。`cancelled` は `*const std.atomic.Value(bool)` です。`decoder` は内部に自身への参照を持つので、初期化後にコピーや移動をせず、PNG の入力バイトも `deinit` まで保持します。
+
+```zig
+var decoder: ui.png.Decoder = undefined;
+try decoder.init(allocator, png_bytes, .{ .max_width = 800, .max_height = 540 }, false);
+defer decoder.deinit();
+
+while (true) {
+    if (cancelled.load(.acquire)) return error.Cancelled;
+    if (try decoder.step(8)) break;
+}
+var verified = decoder.finish().?;
+defer verified.deinit(allocator);
+```
+
+`init` は先にチャンクと CRC を確認します。`step` が `true` を返すまで、または出力を一度取り出した後は、`finish()` の結果は `null` です。途中で止める場合も `decoder.deinit()` が作業領域を解放します。
 
 - Zig の `ui.png.decode` は未対応の形式に対して `error.UnsupportedPng` を返します。APNG を `error.AnimatedPng` として区別するには `ui.png.decodeDetailed` を使います。[Presenter](PRESENTER.md) の原点を指定してログ横に配置できます。
 - C の [tidal_pixels_load_png](../include/tidal_pixels.h) は従来どおり成功時に 1、失敗時に 0 を返します。縦長の画像には `tidal_pixels_load_png_status(ctx, bytes, len, 800, 540, 0xffffff, TIDAL_PNG_ALLOW_TALL)` を使います。こちらの成功値は **TIDAL_PNG_OK（0）** です。失敗時は `TIDAL_PNG_TOO_LARGE` などの理由を返し、元のサーフェスを保持します。
