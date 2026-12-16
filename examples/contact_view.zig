@@ -86,11 +86,31 @@ fn request(self: *View, index: usize) void {
     }
 }
 
+// A selection change within the page can reuse the active read. Only
+// retire a job once the new layout proves the thumbnail is off-screen.
+fn retainVisible(self: *View, page: ?Tiles) void {
+    const index = self.loading orelse return;
+    if (page) |p| if (p.rect(index) != null) return;
+    self.worker.?.submit(null);
+    self.loading = null;
+}
+
+fn requestPage(self: *View, page: Tiles) void {
+    self.request(self.index);
+    for (page.first..page.end) |i| self.request(i);
+}
+
 pub fn onWake(self: *View) Action {
     const worker = self.worker orelse return .ignore;
     const result = worker.take() orelse return .ignore;
     self.loading = null;
     self.remember(result);
+    // Fill the page between frames, still one decode at a time. Navigation
+    // retires shown until draw establishes the new page. Only draw may
+    // publish a loaded thumbnail for marking or printing.
+    if (self.shown == self.index) {
+        if (self.tiles) |page| self.requestPage(page);
+    }
     return .redraw;
 }
 
@@ -257,14 +277,15 @@ pub fn draw(self: *View, c: ui.Canvas, frame: ui.app.Frame) void {
     const page = paint.page(c, self.list.values.len, self.index, self.first, self.preview) orelse {
         self.retire();
         self.tiles = null;
+        self.retainVisible(null);
         paint.tooSmall(c);
         return;
     };
     if (self.tiles) |old| if (!std.meta.eql(old, page)) self.retire();
     self.tiles = page;
+    self.retainVisible(page);
     if (!self.preview) self.first = page.first;
-    self.request(self.index);
-    for (page.first..page.end) |i| self.request(i);
+    self.requestPage(page);
     self.shown = self.index;
     self.painted = @splat(false);
     paint.draw(self, c, frame);

@@ -215,3 +215,95 @@ test "resizing and changing page keep the selected image visible with no dead sl
         }
     }
 }
+
+test "worker fills a visible page between paints without publishing unseen cards" {
+    var list = try ui.records.parse(t.allocator, paths, .nul);
+    defer list.deinit();
+    var wake = try ui.Waker.init();
+    defer wake.deinit();
+    var loader = Loader.init(t.allocator, list.values, &wake);
+    defer loader.deinit();
+    var v = try View.init(t.allocator, &list, &loader, 2, false);
+    defer v.deinit();
+    var grid = try ui.Grid.init(t.allocator, 96, 24);
+    defer grid.deinit();
+    const c = grid.canvas();
+    v.draw(c, frame);
+
+    // Drive the worker queues synchronously so no frame or clock races
+    // can conceal a missing request between consecutive results.
+    try t.expect((try loader.queue.take(false)).?.index == 2);
+    try loader.job.sender.send(.{
+        .generation = loader.generation,
+        .index = 2,
+        .bitmap = .{ .width = 1, .height = 1, .rgb = try t.allocator.dupe(u8, &.{ 4, 90, 180 }) },
+    });
+    try t.expect(v.onWake() == .redraw and v.find(2) != null);
+    try t.expect(!v.visible() and v.event(key(.enter)) == .ignore);
+    try t.expect(v.event(key(.char)) == .redraw and v.marks == 0);
+    try t.expect((try loader.queue.take(false)).?.index == 0);
+    try loader.job.sender.send(.{ .generation = loader.generation, .index = 0, .failure = error.FileNotFound });
+    try t.expect(v.onWake() == .redraw);
+    try t.expect((try loader.queue.take(false)).?.index == 1);
+
+    // A click on another card retires the current selection. Wait for
+    // the new layout instead of scheduling another old-page thumbnail.
+    const card = v.tiles.?.rect(3).?;
+    _ = v.eventAt(mouse(.press, card.x, card.y), 0);
+    _ = v.eventAt(mouse(.release, card.x, card.y), 1);
+    try t.expect(v.index == 3);
+    try loader.job.sender.send(.{ .generation = loader.generation, .index = 1, .failure = error.InvalidPng });
+    try t.expect(v.onWake() == .redraw and (try loader.queue.take(false)) == null);
+    v.draw(c, frame);
+    try t.expect((try loader.queue.take(false)).?.index == 3);
+    _ = v.event(key(.end));
+    try loader.job.sender.send(.{ .generation = loader.generation, .index = 3, .failure = error.InvalidPng });
+    try t.expect(v.onWake() == .redraw and (try loader.queue.take(false)) == null);
+    v.draw(c, frame);
+    try t.expect((try loader.queue.take(false)).?.index == 7);
+    const old = loader.generation;
+    v.draw(c.view(.{ .w = 19, .h = 5 }), frame);
+    try t.expect((try loader.queue.take(false)).?.index == null);
+    try loader.job.sender.send(.{ .generation = old, .index = 7, .failure = error.InvalidPng });
+    try t.expect(v.onWake() == .ignore and v.find(7) == null and v.loading == null);
+    try t.expect(v.event(key(.enter)) == .ignore);
+}
+
+test "keep an on-page decode and discard a late bitmap after moving away and back" {
+    var list = try ui.records.parse(t.allocator, paths, .nul);
+    defer list.deinit();
+    var wake = try ui.Waker.init();
+    defer wake.deinit();
+    var loader = Loader.init(t.allocator, list.values, &wake);
+    defer loader.deinit();
+    var v = try View.init(t.allocator, &list, &loader, 0, false);
+    defer v.deinit();
+    var grid = try ui.Grid.init(t.allocator, 96, 24);
+    defer grid.deinit();
+    const c = grid.canvas();
+    v.draw(c, frame);
+    const original = (try loader.queue.take(false)).?;
+    _ = v.event(key(.right));
+    v.draw(c, frame);
+    try t.expect(v.loading == 0 and !loader.queue.superseded());
+
+    // Shrink to a single card. Return before the next request is taken.
+    const narrow = c.view(.{ .w = 40, .h = 10 });
+    v.draw(narrow, frame);
+    try t.expect(v.loading == 1 and loader.queue.superseded());
+    _ = v.event(key(.left));
+    v.draw(narrow, frame);
+    const current = (try loader.queue.take(false)).?;
+    try t.expect(current.index == 0 and current.generation != original.generation);
+    try loader.job.sender.send(.{
+        .index = 0,
+        .generation = original.generation,
+        .bitmap = .{ .width = 1, .height = 1, .rgb = try t.allocator.dupe(u8, &.{ 4, 90, 180 }) },
+    });
+    try t.expect(v.onWake() == .ignore and v.loading == 0 and v.find(0) == null);
+    try t.expect(v.event(key(.enter)) == .ignore);
+    try t.expect(v.event(key(.char)) == .redraw and v.marks == 0);
+    try loader.job.sender.send(.{ .index = 0, .generation = current.generation, .failure = error.InvalidPng });
+    try t.expect(v.onWake() == .redraw and v.loading == null);
+    try t.expect(v.find(0).?.failure.? == error.InvalidPng);
+}

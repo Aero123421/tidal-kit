@@ -7,10 +7,12 @@ const ui = @import("tidal");
 const Loader = @This();
 const Allocator = std.mem.Allocator;
 const win = std.os.windows;
+const batch_bytes = 128 * 1024;
 const max_bytes = 16 * 1024 * 1024;
 
 pub const Result = struct {
     index: usize,
+    generation: u64 = 0,
     bitmap: ?ui.png.Bitmap = null,
     width: usize = 0,
     height: usize = 0,
@@ -30,7 +32,9 @@ pub const Result = struct {
 
 const Job = ui.stream.Worker(Result, 1);
 job: Job,
-queue: ui.stream.Latest(usize) = .{},
+queue: ui.stream.Latest(struct { index: ?usize, generation: u64 }) = .{},
+// Only the UI thread reads or changes this counter.
+generation: u64 = 0,
 allocator: Allocator,
 paths: []const []const u8,
 
@@ -47,25 +51,42 @@ pub fn deinit(self: *Loader) void {
     self.job.deinitWith(self.allocator, Result.dispose);
 }
 
-/// Submit the next index after taking the previous result. Only the newest
-/// unclaimed request is kept.
-pub fn submit(self: *Loader, index: usize) void {
-    _ = self.queue.replace(index);
+/// Replace the pending request and interrupt the current one. Null retires
+/// work when the new layout needs no further reads.
+pub fn submit(self: *Loader, index: ?usize) void {
+    self.generation +%= 1;
+    _ = self.queue.replace(.{ .index = index, .generation = self.generation });
 }
 
 /// Transfers ownership to the caller. Release with Result.deinit.
 pub fn take(self: *Loader) ?Result {
     var batch: [1]Result = undefined;
     if (self.job.drain(&batch).count == 0) return null;
+    // Publication may race a page change, even a round trip to the
+    // same index. A full drain rearms the waker for the next result.
+    if (batch[0].generation != self.generation) {
+        batch[0].deinit(self.allocator);
+        return null;
+    }
     return batch[0];
 }
 
 fn work(self: *Loader, sender: *Job.Sender) !void {
-    while (try self.queue.take(true)) |index| {
-        var result = if (index < self.paths.len)
-            load(self.allocator, self.paths[index], index)
-        else
-            Result{ .index = index, .failure = error.InvalidIndex };
+    while (try self.queue.take(true)) |request| {
+        const index = request.index orelse continue;
+        var result = Result{ .index = index, .generation = request.generation };
+        if (index >= self.paths.len) {
+            result.failure = error.InvalidIndex;
+        } else {
+            decode(self.allocator, self.paths[index], &result, &self.queue) catch |err| {
+                if (err == error.Cancelled) continue;
+                result.failure = err;
+            };
+        }
+        if (self.queue.superseded()) {
+            result.deinit(self.allocator);
+            continue;
+        }
         errdefer result.deinit(self.allocator);
         try sender.send(result);
     }
@@ -74,7 +95,7 @@ fn work(self: *Loader, sender: *Job.Sender) !void {
 /// Synchronous equivalent of one worker request, including decode failures.
 pub fn load(a: Allocator, path: []const u8, index: usize) Result {
     var result = Result{ .index = index };
-    decode(a, path, &result) catch |err| {
+    decode(a, path, &result, null) catch |err| {
         result.failure = err;
     };
     return result;
@@ -98,7 +119,12 @@ fn openFile(path: []const u8) !std.fs.File {
     return .{ .handle = try std.posix.open(path, .{ .CLOEXEC = true, .NONBLOCK = true, .NOCTTY = true }, 0) };
 }
 
-fn decode(a: Allocator, path: []const u8, result: *Result) !void {
+fn check(queue: anytype) !void {
+    if (@TypeOf(queue) != @TypeOf(null) and queue.superseded()) return error.Cancelled;
+}
+
+fn decode(a: Allocator, path: []const u8, result: *Result, queue: anytype) !void {
+    try check(queue);
     const file = try openFile(path);
     defer file.close();
     const stat = try file.stat();
@@ -109,13 +135,29 @@ fn decode(a: Allocator, path: []const u8, result: *Result) !void {
     // Allocate exactly once for the input. Never chase a growing file.
     const bytes = try a.alloc(u8, result.size);
     defer a.free(bytes);
-    if (try file.readAll(bytes) != bytes.len or try file.getEndPos() != stat.size) return error.FileChanged;
-    result.bitmap = try ui.png.decodeDetailed(a, bytes, .{
+    var pos: usize = 0;
+    while (pos < bytes.len) {
+        try check(queue);
+        const n = try file.read(bytes[pos..@min(pos + batch_bytes, bytes.len)]);
+        if (n == 0) return error.FileChanged;
+        pos += n;
+    }
+    try check(queue);
+    if (try file.getEndPos() != stat.size) return error.FileChanged;
+    var decoder: ui.png.Decoder = undefined;
+    try decoder.init(a, bytes, .{
         .max_width = 1024,
         .max_height = 640,
         .background = 0xffffff,
         .allow_tall = true,
-    });
+    }, false);
+    defer decoder.deinit();
+    const rows = @max(1, batch_bytes / (decoder.rowBytes() + 1));
+    while (true) {
+        try check(queue);
+        if (try decoder.step(rows)) break;
+    }
+    result.bitmap = decoder.finish().?;
     // The decoder has checked the signature, first IHDR and CRC. Its
     // bitmap dimensions may be smaller than the source dimensions.
     result.width = std.mem.readInt(u32, bytes[16..20], .big);
@@ -251,4 +293,45 @@ test "contact worker retains responsibility for a bitmap when send is cancelled"
     loader.job.sender.inbox.close();
     try t.expectError(error.Cancelled, loader.work(&loader.job.sender));
     try t.expect(loader.take() == null);
+}
+
+test "contact loader stops between file reads and between scanline batches" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const pixels = try t.allocator.alloc(u8, 1025 * 64 * 3);
+    defer t.allocator.free(pixels);
+    @memset(pixels, 81);
+    {
+        const file = try tmp.dir.createFile("two.png", .{});
+        defer file.close();
+        try ui.png.encode(file.writer(), .{ .w = 1025, .h = 64, .bytes = pixels });
+    }
+    const path = try tmp.dir.realpathAlloc(t.allocator, "two.png");
+    defer t.allocator.free(path);
+    // First checkpoint precedes open, then two reads, then validation
+    // and two steps. Simulate replacement and shutdown without sleeps.
+    const Probe = struct {
+        queue: ui.stream.Latest(usize) = .{},
+        count: usize = 0,
+        at: usize,
+
+        fn superseded(self: *@This()) bool {
+            self.count += 1;
+            if (self.count == self.at) {
+                if (self.at == 3) {
+                    _ = self.queue.replace(7);
+                } else {
+                    _ = self.queue.close();
+                }
+            }
+            return self.queue.superseded();
+        }
+    };
+    for ([_]usize{ 3, 6 }) |at| {
+        var probe = Probe{ .at = at };
+        var result = Result{ .index = 1 };
+        defer result.deinit(t.allocator);
+        try t.expectError(error.Cancelled, decode(t.allocator, path, &result, &probe));
+        try t.expect(result.bitmap == null and result.failure == null);
+    }
 }

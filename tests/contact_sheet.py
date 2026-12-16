@@ -157,6 +157,17 @@ class Browser(TerminalTest):
         self.command(b"\x1b[C", "12×5")
         self.result(b"\r", b"mark.png\n")
 
+    def test_mark_last_thumbnail_when_page_finishes_with_an_error(self):
+        names = [f"card-{i}.png" for i in range(7)]
+        for width, name in enumerate(names, 10):
+            png(self.cwd / name, width)
+        self.launch(*names, "missing.png", size=(120, 32))
+        # This final result can share a frame with several earlier images.
+        self.expect("File not found")
+        self.command(b"\x1b[F\x1b[D ", "1 marked")
+        self.command(b"\x1b[H", "10×5")
+        self.result(b"\r", b"card-6.png\n")
+
     def test_skipped_mark_requires_review_on_a_single_card_page(self):
         names = ["first.png", "review.png", "last.png"]
         for width, name in enumerate(names, 10):
