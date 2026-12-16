@@ -19,8 +19,6 @@ from session_view import ROOT, SYNC_END, TRANSMIT, area, record, session
 # Use the same geometry and preview limits as the interactive session.
 CASES = {"4k": (3840, 2160, 1280, 720), "limit": (4096, 4096, 960, 960),
          "tall": (512, 32768, 15, 960)}
-KEYS = 48
-PERIOD = 20_000_000  # nanoseconds
 SWATCH = bytes((12, 158, 215))
 
 
@@ -71,8 +69,9 @@ def summary(values):
             for key, p in (("p50", .5), ("p95", .95), ("p99", .99), ("max", 1))}}
 
 
-def measure(folder, case, updates, fps, cells=False, reader_kib=None):
+def measure(folder, case, updates, fps, cells=False, reader_kib=None, keys=48, period_ms=20):
     images = list(pages(case, cells))
+    period = period_ms * 1_000_000
     width, height, cols, rows = CASES[case]
     log, slot = folder / "events.jsonl", folder / "live.png"
     slot.write_bytes(images[0])
@@ -81,7 +80,7 @@ def measure(folder, case, updates, fps, cells=False, reader_kib=None):
            "--live-images", "--events", log, slot]
     if fps is not None:
         cmd.extend(["--max-fps", str(fps)])
-    echo, slip, due_to_echo, on_wire, worst = [], [], [], [], []
+    echo, slip, due_to_echo, on_wire, worst, settled = [], [], [], [], [], []
     clock = time.monotonic_ns
     swatches = [b";2;" + b";".join(str(c ^ mask).encode() for c in SWATCH) for mask in (0, 255)]
 
@@ -98,7 +97,7 @@ def measure(folder, case, updates, fps, cells=False, reader_kib=None):
             if i:
                 send(b"\x01")  # Ctrl+A
             slot.write_bytes(images[1 - i % 2])
-            markers = [chr(0x6000 + i * KEYS + j).encode() for j in range(KEYS)]
+            markers = [chr(0x6000 + i * keys + j).encode() for j in range(keys)]
             sent = []
             start = clock()
             append(record(agent="Browser", text=f"Frame {i}", image=1))
@@ -107,7 +106,7 @@ def measure(folder, case, updates, fps, cells=False, reader_kib=None):
             # receiver must not silently reduce the number of measured keys.
             def type_keys():
                 for j, marker in enumerate(markers):
-                    due = start + j * PERIOD
+                    due = start + j * period
                     time.sleep(max(0, (due - clock()) / 1e9))
                     sent.append(clock())
                     slip.append(sent[-1] - due)
@@ -123,32 +122,35 @@ def measure(folder, case, updates, fps, cells=False, reader_kib=None):
                     echo.append(now - sent[j])
                     if TRANSMIT in part:
                         on_wire.append(echo[-1])
-                    due_to_echo.append(now - (start + j * PERIOD))
+                    due_to_echo.append(now - (start + j * period))
                     frame.extend(part)
             finally:
                 writer.join()
-            worst.append(max(echo[-KEYS:]))
+            worst.append(max(echo[-keys:]))
             if cells:
                 color = swatches[1 - i % 2]
                 if color not in frame:
                     wait(color)
                 assert TRANSMIT not in output
-                continue
-            # One update may span several sync blocks. Verify every tile
-            # finishes before publishing the next PNG to the same slot.
-            while area(frame) < cols * rows:
-                frame.extend(wait(TRANSMIT, SYNC_END))
-            assert area(frame) == cols * rows
-            assert frame.count(TRANSMIT) == frame.count(b"m=0;")
+            else:
+                # One update may span several sync blocks. Verify every tile
+                # finishes before publishing the next PNG to the same slot.
+                while area(frame) < cols * rows:
+                    frame.extend(wait(TRANSMIT, SYNC_END))
+                assert area(frame) == cols * rows
+                assert frame.count(TRANSMIT) == frame.count(b"m=0;")
+            # Keep time spent waiting for the picture after typing stops.
+            # Cells checks the first visible swatch, Kitty the whole upload.
+            settled.append(clock() - start)
         send(b"\x03")
 
     wire = session(log, cmd, run, reader_bytes_per_second=reader_kib * 1024 if reader_kib else None)
-    assert len(echo) == len(slip) == updates * KEYS
+    assert len(echo) == len(slip) == updates * keys
     return dict(case=case, mode="cells" if cells else "kitty", width=width, height=height,
                 updates=updates, preview=[cols, rows], readerKiBps=reader_kib,
                 node=subprocess.check_output(["node", "-v"], text=True).strip(), maxFps=fps or "default",
                 png=[dict(bytes=len(im), sha256=sha256(im).hexdigest()) for im in images],
-                keysPerUpdate=KEYS, periodMs=PERIOD // 1_000_000, ptyBytes=len(wire),
+                keysPerUpdate=keys, periodMs=period_ms, ptyBytes=len(wire), settledMs=summary(settled),
                 echoMs=summary(echo), sendLagMs=summary(slip), dueToEchoMs=summary(due_to_echo),
                 worstPerUpdateMs=summary(worst), afterTransmitMs=summary(on_wire) if on_wire else None)
 
@@ -160,12 +162,16 @@ if __name__ == "__main__":
     parser.add_argument("--cells", action="store_true", help="verify a changing RGB swatch in the text fallback")
     parser.add_argument("--reader-kib", type=int, help="pace PTY reads in KiB/s to exercise backpressure")
     parser.add_argument("--updates", type=int, default=10)
+    parser.add_argument("--keys-per-update", type=int, default=48)
+    parser.add_argument("--period-ms", type=int, default=20, help="interval between keystrokes")
     options = parser.parse_args()
     if not 1 <= options.updates <= 40:
         parser.error("expected 1..40 updates")
+    if not 1 <= options.keys_per_update <= 128 or not 1 <= options.period_ms <= 500:
+        parser.error("expected 1..128 keys per update and 1..500 ms between keys")
     if options.reader_kib is not None and options.reader_kib < 1:
         parser.error("expected a positive read rate in KiB/s")
     with tempfile.TemporaryDirectory() as directory:
         result = measure(Path(directory), options.case, options.updates, options.max_fps,
-                         options.cells, options.reader_kib)
+                         options.cells, options.reader_kib, options.keys_per_update, options.period_ms)
         print(json.dumps(result, indent=2))
