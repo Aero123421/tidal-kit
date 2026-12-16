@@ -2057,14 +2057,78 @@ function frameClock(t) {
     advance(ms) { now += ms; },
     fire(ms) {
       assert.equal(timers.size, 1);
-      const [[id, timer]] = timers;
-      assert.equal(timer.delay, ms);
+      this.fireMatching(ms);
+    },
+    fireMatching(ms) {
+      const matching = [...timers].filter(([, timer]) => timer.delay === ms);
+      assert.equal(matching.length, 1);
+      const [[id, timer]] = matching;
       timers.delete(id);
       now += ms;
       timer.fn();
     },
   };
 }
+
+test("slow Kitty tiles wait for a break in typing, resume once and cancel the retry on exit",
+    {timeout: 5000}, async t => {
+  const { ImageDeck } = await import("./attachments.js");
+  const deck = await ImageDeck.create({ mode: "kitty", compression: false });
+  t.after(() => deck.destroy());
+  const ui = await screen(t, 14, 8), wasm = await core(), host = terminal();
+  const { stdin, stdout } = host;
+  const clock = frameClock(t);
+  let ready, text = "", tiles = 0;
+  const first = new Promise(resolve => { ready = resolve; });
+  Object.assign(stdout, {
+    columns: 14, rows: 8,
+    write(chunk) {
+      this.output.push(chunk);
+      if (Buffer.from(chunk).includes("m=0;")) {
+        clock.advance(220);
+        if (++tiles === 1) ready();
+      }
+      return true;
+    },
+  });
+  function replace(value) {
+    deck.putRGB("shot", 112, 112, new Uint8Array(112 * 112 * 3).fill(value));
+  }
+  replace(0);
+  const session = runSession(ui, wasm, {
+    overlay: deck,
+    draw(grid) {
+      grid.clear();
+      grid.text(0, 0, text);
+      deck.draw(grid.region({x: 0, y: 1, width: 14, height: 7}), "shot");
+    },
+    onEvent(e) {
+      text = e.text;
+      replace(text.codePointAt(0) & 255);
+    },
+  }, host);
+  await first;
+  await tick();
+  for (const key of "海港灯") {
+    clock.advance(90);
+    stdin.emit("data", Buffer.from(key));
+    await tick();
+    assert.ok(outputText(stdout).includes(key));
+    assert.equal(tiles, 1);
+  }
+  clock.fireMatching(180); // the UTF-8 input timeout is also pending
+  await tick();
+  assert.equal(tiles, 2);
+  const payload = Buffer.alloc(30, "灯".codePointAt(0) & 255).toString("base64");
+  assert.ok(outputText(stdout).includes(payload));
+  stdin.emit("data", Buffer.from("波"));
+  await tick();
+  host.emit("SIGTERM");
+  await session;
+  assert.equal(tiles, 2);
+  assert.equal(stdin.isRaw, false);
+  clock.idle();
+});
 
 test("one-shot requests coalesce, obey maxRedrawFps and stop at idle", async t => {
   const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);

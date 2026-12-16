@@ -358,8 +358,29 @@ export async function runSession(ui, wasm, {
   const redraw = () => { pending = true; schedule(); };
   // Keep uploading while the frame-rate gate is closed. Only input (or a
   // resize) merits interrupting a transfer, never an animation redraw.
-  let interactive = false;
-  if (overlay) gridPending.set(write, () => done || (interactive && performance.now() >= earliest));
+  let interactive = false, lastKey = -Infinity, retryImage;
+  if (overlay) {
+    let msPerByte = 0;
+    gridPending.set(write, {
+      ready: () => done || (interactive && performance.now() >= earliest),
+      transferred(bytes, ms) {
+        // Small writes can disappear into the PTY buffer in a single call.
+        if (bytes >= 16384) msPerByte = ms / bytes;
+      },
+      hold(bytes) {
+        // A tile that cannot be subdivided may monopolize a slow terminal
+        // for hundreds of milliseconds. Wait for a break in typing before
+        // committing to that chain. Mouse motion and idle frames never
+        // extend the deadline. One timer covers all visible panes.
+        const estimate = bytes * msPerByte;
+        if (done || estimate < 32) return false;
+        const delay = lastKey + Math.min(180, 40 + estimate) - performance.now();
+        if (delay <= 0) return false;
+        retryImage ??= setTimeout(redraw, Math.ceil(delay));
+        return true;
+      },
+    });
+  }
   function schedule() {
     if (done || suspended || (!pending && !pollDue)) return;
     if (next || gate || drawing || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
@@ -418,6 +439,7 @@ export async function runSession(ui, wasm, {
   }
   function deliver(event, reportLayout, reportWrite) {
     if (inlineRows && event.type === "mouse") return; // Coordinates are window-relative.
+    if (overlay && (event.type === "key" || event.type === "paste")) lastKey = performance.now();
     if (!onEvent) { interactive = true; return redraw(); }
     if (painted === layout && wrongSize()) resize();
     if (done) return;
@@ -489,6 +511,8 @@ export async function runSession(ui, wasm, {
       // An earlier input or redraw replaces the previous continuation.
       // Cancel it before any potentially slow grid or image transfer.
       clearTimeout(timer);
+      clearTimeout(retryImage);
+      retryImage = undefined;
       pending = interactive = false;
       paintedCell = cellPixels;
       if (inlineRows && physicalRows !== stdout.rows) ui.invalidate();
@@ -659,6 +683,7 @@ export async function runSession(ui, wasm, {
   }
   function clearWork() {
     clearTimeout(timer);
+    clearTimeout(retryImage);
     clearTimeout(idle);
     clearImmediate(expiry);
     clearImmediate(continuation);

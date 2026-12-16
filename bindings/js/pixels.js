@@ -1390,8 +1390,8 @@ export class KittyPresenter {
 
   // Only the Node image bridge can arrange a follow-up frame. A custom
   // overlay using the session writer directly still sends a complete frame.
-  static _interruptible(write, shouldYield) {
-    yieldKitty.set(write, shouldYield);
+  static _interruptible(write, input) {
+    yieldKitty.set(write, input);
   }
 
   constructor({ firstId, maxPixels: limit = maxPixels, compression = false, synchronized = true } = {}) {
@@ -1518,21 +1518,25 @@ export class KittyPresenter {
           }
           this.#owned = 0;
         }
-        const shouldYield = yieldKitty.get(write);
+        const input = yieldKitty.get(write);
         const missing = this.#deferred;
         this.#deferred = undefined;
         let batch = this.#prepared;
         this.#prepared = undefined;
         for (const tile of pending) {
           // If input arrived while zlib was preparing the first tile,
-          // let the grid paint before starting the APC. On resumption
-          // always finish at least one tile so a stream of keys cannot
-          // starve a stable picture. Never yield inside a packet chain.
-          const waiting = shouldYield?.();
+          // let the grid paint before starting the APC. On a fast link,
+          // finish at least one tile on resumption. Never yield inside
+          // a packet chain.
+          const waiting = input?.ready();
           let pause = stats.sent && waiting;
           if (!pause && zlib && !batch?.length) {
             batch = await prepareTiles(pending, stats.sent, this.#frame, this.#scratch, zlib);
-            pause = !waiting && (stats.sent || !missing) && shouldYield?.();
+            pause = !waiting && (stats.sent || !missing) && input?.ready();
+          }
+          if (!pause && input) {
+            const bytes = batch?.[0].length ?? tile.width * tile.height * 3;
+            pause = input.hold(4 * Math.ceil(bytes / 3));
           }
           if (pause) {
             // Reuse the bounded batch only while the complete RGB snapshot
@@ -1549,8 +1553,10 @@ export class KittyPresenter {
             break;
           }
           this.#owned = Math.max(this.#owned, tile.index + 1);
+          const before = stats.bytes, started = input && performance.now();
           const compressed = await sendTile(tile, this.#first + tile.index, this.#frame,
             this.#scratch, zlib, emit, batch?.shift());
+          input?.transferred(stats.bytes - before, performance.now() - started);
           if (compressed) stats.compressed++;
           stats.sent++;
           if (previous?.[tile.index] || this.#clips?.[tile.index])

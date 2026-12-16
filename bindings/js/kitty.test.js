@@ -98,7 +98,7 @@ test("Kitty deferrals rotate through changing tiles, discard stale placements an
   const bytes = noise(252 * 110 * 3);
   const show = write => p.presentRGB(252, 110, bytes, box, write);
   let pause = true;
-  gridPending.set(screen.write, () => pause);
+  gridPending.set(screen.write, {ready: () => pause, hold: () => false, transferred() {}});
   // A custom overlay passing its writer directly retains atomic presentation.
   assert.equal((await show(screen.write)).sent, 4);
   const ids = [...screen.images.keys()];
@@ -594,7 +594,7 @@ test("input during deflate can repaint before the first tile and cannot reuse ob
     t.after(() => p.close(() => {}));
     const bytes = new Uint8Array(252 * 110 * 3).fill(71);
     let checks = 0;
-    gridPending.set(screen.write, () => ++checks > 1);
+    gridPending.set(screen.write, {ready: () => ++checks > 1, hold: () => false, transferred() {}});
     async function render() {
       let stats;
       await imageFrame(screen.write, async send => { stats = await p.presentRGB(252, 110, bytes, box, send); });
