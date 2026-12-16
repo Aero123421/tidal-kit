@@ -262,7 +262,7 @@ def evidence(version):
             raise ValueError(f"Benchmark input differs at {path}")
     captures = json.loads((reports / f"captures-{version}.json").read_bytes())
     sources = {"bench/captures.mjs"} | {
-        f"bindings/js/{name}" for name in ("attachments.js", "captures.js", "image-worker.js",
+        f"bindings/js/{name}" for name in ("attachments.js", "captures.js", "image-worker.js", "image-cells.js", "pixels.js", "abi.js",
                                           "index.js", "tidal.wasm", "pixel.wasm")}
     if captures["sha256"] != {path: sha256((ROOT / path).read_bytes()).hexdigest() for path in sources}:
         raise ValueError("Capture benchmark input files changed")
@@ -287,18 +287,20 @@ def evidence(version):
     live = json.loads((reports / f"session-typing-{version}.json").read_bytes())
     inputs = ["bench/session_typing.py", "tests/session_view.py", "bindings/js/cli.js",
               "bindings/js/session-starter.js", "bindings/js/app.js", "bindings/js/tty-output.js",
-              "bindings/js/attachments.js", "bindings/js/session.js", "bindings/js/tidal.wasm",
+              "bindings/js/attachments.js", "bindings/js/session.js", "bindings/js/sources.js", "bindings/js/tidal.wasm",
+              "bindings/js/image-worker.js", "bindings/js/image-cells.js", "bindings/js/pixels.js",
+              "bindings/js/image-panes.js", "bindings/js/fit-kitty.js", "bindings/js/index.js", "bindings/js/abi.js",
               "bindings/js/pixel.wasm", "examples/review/desktop.png", "examples/review/mobile.png"]
     if live["sha256"] != {path: sha256((ROOT / path).read_bytes()).hexdigest() for path in inputs}:
         raise ValueError("Session typing inputs differ from the recorded build")
-    cases = [("default", 30), ("480x360", 30), ("480x360", 120)]
-    order = [(i + 1, *case) for i in range(3) for case in cases[i:] + cases[:i]]
+    cases = [("default", 30), ("default", 120), ("480x360", 30), ("480x360", 120)]
+    order = [(i + 1, *case) for i in range(len(cases)) for case in cases[i:] + cases[:i]]
     if (live["version"] != version or (live["columns"], live["rows"]) != (120, 32)
             or [(r["round"], r["previewMax"], r["maxFps"]) for r in live["trials"]] != order
             or any(r["keys"] != 96 or r["replacements"] != 12 or not r["ptyBytes"]
                    or not 0 <= r["p50ms"] <= r["p95ms"] <= r["maxms"] for r in live["trials"])):
         raise ValueError("Incomplete live typing trials")
-    print("PASS live session typing inputs and all nine trials")
+    print("PASS live session typing inputs and all sixteen trials")
     typing = json.loads((reports / f"typing-{version}.json").read_bytes())
     if sha256((DIST / "linux-x64/bin/compose").read_bytes()).hexdigest() != typing["sha256"]["zig"]:
         raise ValueError("The packaged Compose executable differs from the typing benchmark")

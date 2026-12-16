@@ -27,7 +27,7 @@ def record(**entry):
     return json.dumps(entry, ensure_ascii=False).encode() + b"\n"
 
 
-def session(log, cmd, run):
+def session(log, cmd, run, *, reader_bytes_per_second=None):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
     env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
@@ -63,7 +63,10 @@ def session(log, cmd, run):
                     if remaining <= 0 or proc.poll() is not None:
                         raise AssertionError((cmd, marker, proc.poll(), bytes(output[-300:])))
                     continue
-                output.extend(os.read(master, 65536))
+                chunk = os.read(master, 4096 if reader_bytes_per_second else 65536)
+                if reader_bytes_per_second:
+                    time.sleep(len(chunk) / reader_bytes_per_second)
+                output.extend(chunk)
         return output[start:cursor]
 
     def send(data):

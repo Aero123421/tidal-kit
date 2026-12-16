@@ -43,13 +43,11 @@ def measure(folder, cap, pixels, max_fps=None):
                 chunk = wait(marker)
                 samples.append((time.monotonic_ns() - start) / 1e6)
                 frame.extend(chunk)
-            # Finish this update before overwriting the slot. A pending
-            # deletion may also end a synchronized block before the upload.
-            if TRANSMIT not in frame:
-                frame.extend(wait(TRANSMIT))
-            if SYNC_END not in frame[frame.rindex(TRANSMIT):]:
-                frame.extend(wait(SYNC_END))
-            if area(frame) != pixels[side]:
+            # Key echoes can split one upload across synchronized blocks.
+            # Drain any remaining tiles before overwriting the live slot.
+            while area(frame) < pixels[side]:
+                frame.extend(wait(TRANSMIT, SYNC_END))
+            if area(frame) != pixels[side] or frame.count(TRANSMIT) != frame.count(b"m=0;"):
                 raise RuntimeError(f"Incomplete image update {i}")
         send(b"\x03")
 
@@ -59,15 +57,16 @@ def measure(folder, cap, pixels, max_fps=None):
     def percentile(p):
         return round(samples[math.ceil(p * len(samples)) - 1], 2)
 
-    return dict(previewMax=cap or "default", maxFps=max_fps or 30, keys=len(samples), replacements=12,
+    return dict(previewMax=cap or "default", maxFps=max_fps or 120, keys=len(samples), replacements=12,
                 p50ms=percentile(.50), p95ms=percentile(.95), maxms=percentile(1),
                 ptyBytes=len(output))
 
 
 if __name__ == "__main__":
     cases = [
+        (None, (1280 * 820, 390 * 790), 30),
         (None, (1280 * 820, 390 * 790), None),
-        ("480x360", (480 * 307, 177 * 360), None),
+        ("480x360", (480 * 307, 177 * 360), 30),
         ("480x360", (480 * 307, 177 * 360), 120),
     ]
     trials = []
@@ -80,7 +79,9 @@ if __name__ == "__main__":
 
     paths = ["bench/session_typing.py", "tests/session_view.py", "bindings/js/cli.js",
              "bindings/js/session-starter.js", "bindings/js/app.js", "bindings/js/tty-output.js",
-             "bindings/js/attachments.js", "bindings/js/session.js", "bindings/js/tidal.wasm",
+             "bindings/js/attachments.js", "bindings/js/session.js", "bindings/js/sources.js", "bindings/js/tidal.wasm",
+             "bindings/js/image-worker.js", "bindings/js/image-cells.js", "bindings/js/pixels.js",
+             "bindings/js/image-panes.js", "bindings/js/fit-kitty.js", "bindings/js/index.js", "bindings/js/abi.js",
              "bindings/js/pixel.wasm", "examples/review/desktop.png", "examples/review/mobile.png"]
     print(json.dumps({
         "version": json.loads((ROOT / "bindings/js/package.json").read_bytes())["version"],

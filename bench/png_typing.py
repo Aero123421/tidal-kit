@@ -1,0 +1,171 @@
+"""Fixed-rate key echo during PNG replacement in the real Node CLI on a POSIX PTY."""
+import argparse
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from session_view import ROOT, SYNC_END, TRANSMIT, area, record, session
+
+# Use the same geometry and preview limits as the interactive session.
+CASES = {"4k": (3840, 2160, 1280, 720), "limit": (4096, 4096, 960, 960),
+         "tall": (512, 32768, 15, 960)}
+KEYS = 48
+PERIOD = 20_000_000  # nanoseconds
+SWATCH = bytes((12, 158, 215))
+
+
+def chunk(name, data):
+    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(data, zlib.crc32(name)))
+
+
+def pages(case, cells=False):
+    # Do all fixture generation outside the terminal measurement. Invert the
+    # second capture to force every tile to change, including the bottom row.
+    w, h, _, _ = CASES[case]
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    if case != "limit":
+        shot = subprocess.check_output(["node", "--input-type=module", "-e", """
+          import {readFileSync} from "node:fs";
+          import {PixelSurface} from "./bindings/js/pixels.js";
+          const s = await PixelSurface.create(1, 1);
+          s.loadPNGExact(readFileSync("examples/review/desktop.png"));
+          process.stdout.write(s.rgb());
+          s.destroy();
+        """], cwd=ROOT)
+        assert len(shot) == 1280 * 820 * 3
+    for transform in (bytes(range(256)), bytes(reversed(range(256)))):
+        rng = random.Random(14)
+        compressor = zlib.compressobj()
+        body = bytearray()
+        for y in range(h):
+            if case == "limit":
+                # Near the 16 MiB encoded limit and exactly 2^24 source pixels.
+                row = rng.randbytes(3 * 1248) + bytes((y % 251, 99, 33)) * (w - 1248)
+            else:
+                start = y % 820 * 1280 * 3
+                row = (shot[start:start + 1280 * 3] * 3)[:w * 3]
+            if cells and y < h // 8:
+                # A flat strip survives both the draft and the exact filter.
+                # Its inverse identifies the other page in the ANSI stream.
+                row = SWATCH * w
+            body.extend(compressor.compress(b"\0" + row.translate(transform)))
+        body.extend(compressor.flush())
+        png = b"\x89PNG\r\n\x1a\n" + header + chunk(b"IDAT", bytes(body)) + chunk(b"IEND", b"")
+        assert len(png) <= 16 * 1024 * 1024
+        yield png
+
+
+def summary(values):
+    values = sorted(values)
+    return {"count": len(values), **{key: round(values[math.ceil(len(values) * p) - 1] / 1e6, 3)
+            for key, p in (("p50", .5), ("p95", .95), ("p99", .99), ("max", 1))}}
+
+
+def measure(folder, case, updates, fps, cells=False, reader_kib=None):
+    images = list(pages(case, cells))
+    width, height, cols, rows = CASES[case]
+    log, slot = folder / "events.jsonl", folder / "live.png"
+    slot.write_bytes(images[0])
+    log.write_bytes(record(agent="Browser", text="Initial", image=1))
+    cmd = ["node", "bindings/js/cli.js", "session", "--cells" if cells else "--kitty",
+           "--live-images", "--events", log, slot]
+    if fps is not None:
+        cmd.extend(["--max-fps", str(fps)])
+    echo, slip, due_to_echo, on_wire, worst = [], [], [], [], []
+    clock = time.monotonic_ns
+    swatches = [b";2;" + b";".join(str(c ^ mask).encode() for c in SWATCH) for mask in (0, 255)]
+
+    def run(size, wait, send, append, output):
+        if cells:
+            wait(swatches[0])
+        else:
+            assert area(wait(TRANSMIT, SYNC_END)) == cols * rows
+        send(b"/")
+        wait(b"Enter confirm")
+        for i in range(updates):
+            # Replace the previous query on the next keystroke. Appending
+            # all 480 UTF-8 markers would exceed Find's 1024-byte limit.
+            if i:
+                send(b"\x01")  # Ctrl+A
+            slot.write_bytes(images[1 - i % 2])
+            markers = [chr(0x6000 + i * KEYS + j).encode() for j in range(KEYS)]
+            sent = []
+            start = clock()
+            append(record(agent="Browser", text=f"Frame {i}", image=1))
+
+            # Keep sending even when the previous echo is late. A blocked
+            # receiver must not silently reduce the number of measured keys.
+            def type_keys():
+                for j, marker in enumerate(markers):
+                    due = start + j * PERIOD
+                    time.sleep(max(0, (due - clock()) / 1e9))
+                    sent.append(clock())
+                    slip.append(sent[-1] - due)
+                    send(marker)
+
+            writer = threading.Thread(target=type_keys)
+            writer.start()
+            frame = bytearray()
+            try:
+                for j, marker in enumerate(markers):
+                    part = wait(marker)
+                    now = clock()
+                    echo.append(now - sent[j])
+                    if TRANSMIT in part:
+                        on_wire.append(echo[-1])
+                    due_to_echo.append(now - (start + j * PERIOD))
+                    frame.extend(part)
+            finally:
+                writer.join()
+            worst.append(max(echo[-KEYS:]))
+            if cells:
+                color = swatches[1 - i % 2]
+                if color not in frame:
+                    wait(color)
+                assert TRANSMIT not in output
+                continue
+            # One update may span several sync blocks. Verify every tile
+            # finishes before publishing the next PNG to the same slot.
+            while area(frame) < cols * rows:
+                frame.extend(wait(TRANSMIT, SYNC_END))
+            assert area(frame) == cols * rows
+            assert frame.count(TRANSMIT) == frame.count(b"m=0;")
+        send(b"\x03")
+
+    wire = session(log, cmd, run, reader_bytes_per_second=reader_kib * 1024 if reader_kib else None)
+    assert len(echo) == len(slip) == updates * KEYS
+    return dict(case=case, mode="cells" if cells else "kitty", width=width, height=height,
+                updates=updates, preview=[cols, rows], readerKiBps=reader_kib,
+                node=subprocess.check_output(["node", "-v"], text=True).strip(), maxFps=fps or "default",
+                png=[dict(bytes=len(im), sha256=sha256(im).hexdigest()) for im in images],
+                keysPerUpdate=KEYS, periodMs=PERIOD // 1_000_000, ptyBytes=len(wire),
+                echoMs=summary(echo), sendLagMs=summary(slip), dueToEchoMs=summary(due_to_echo),
+                worstPerUpdateMs=summary(worst), afterTransmitMs=summary(on_wire) if on_wire else None)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=CASES)
+    parser.add_argument("--max-fps", type=int)
+    parser.add_argument("--cells", action="store_true", help="verify a changing RGB swatch in the text fallback")
+    parser.add_argument("--reader-kib", type=int, help="pace PTY reads in KiB/s to exercise backpressure")
+    parser.add_argument("--updates", type=int, default=10)
+    options = parser.parse_args()
+    if not 1 <= options.updates <= 40:
+        parser.error("expected 1..40 updates")
+    if options.reader_kib is not None and options.reader_kib < 1:
+        parser.error("expected a positive read rate in KiB/s")
+    with tempfile.TemporaryDirectory() as directory:
+        result = measure(Path(directory), options.case, options.updates, options.max_fps,
+                         options.cells, options.reader_kib)
+        print(json.dumps(result, indent=2))

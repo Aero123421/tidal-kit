@@ -78,7 +78,7 @@ try {
   assert.equal(new Set(expected.values()).size, files.length);
   const { version } = JSON.parse(readFileSync(new URL("../bindings/js/package.json", import.meta.url), "utf8"));
   const sources = ["bench/captures.mjs", ...[
-    "attachments.js", "captures.js", "image-worker.js", "index.js", "tidal.wasm", "pixel.wasm",
+    "attachments.js", "captures.js", "image-worker.js", "image-cells.js", "pixels.js", "abi.js", "index.js", "tidal.wasm", "pixel.wasm",
   ].map(name => `bindings/js/${name}`)];
   const sha256 = Object.fromEntries(sources.map(path => [
     path, hash(readFileSync(new URL(`../${path}`, import.meta.url))),
