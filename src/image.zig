@@ -330,6 +330,19 @@ const Quadrants = struct {
         const columns = right - left;
         const first = @min(x1, (left + 1) * m.w) - x0;
         const last = x1 - (right - 1) * m.w;
+        // Flat backgrounds dominate screenshots. Stop checking on the first
+        // different pixel, before paying for any weighted moments.
+        const start = (top * im.w + left) * 3;
+        const solid = im.bytes[start..][0..3].*;
+        flat: {
+            for (top..bottom) |j| {
+                const pos = (j * im.w + left) * 3;
+                for (std.mem.bytesAsSlice([3]u8, im.bytes[pos..][0 .. columns * 3])) |rgb| {
+                    if (!std.mem.eql(u8, &rgb, &solid)) break :flat;
+                }
+            }
+            return .{ solid[0], solid[1], solid[2] };
+        }
         var sums: [3]u64 = @splat(0);
         var moment: u64 = 0;
         var lo: u32 = 65536;
@@ -342,12 +355,12 @@ const Quadrants = struct {
             const pixels = std.mem.bytesAsSlice([3]u8, im.bytes[pos..][0 .. columns * 3]);
             for (pixels, 0..) |*rgb, i| {
                 const dx = if (i == 0) first else if (i + 1 == columns) last else m.w;
-                // Weight is at most im.w * im.h (2^24), and luma is
-                // at most 65280. Widen before accumulating either product.
-                const weight: u32 = @intCast(dx * dy);
-                inline for (0..3) |c| sums[c] += @as(u64, weight) * rgb[c];
+                // Weights sum to im.w * im.h (at most 2^24), and luma
+                // is below 2^16. Both accumulators fit in 56 bits.
+                const weight = dx * dy;
+                inline for (0..3) |c| sums[c] +%= weight *% rgb[c];
                 const luma = @as(u32, rgb[0]) * 54 + @as(u32, rgb[1]) * 183 + @as(u32, rgb[2]) * 19;
-                moment += @as(u64, weight) * (luma * luma);
+                moment +%= weight *% (luma * luma);
                 if (luma < lo) {
                     lo = luma;
                     dark = rgb;
@@ -549,4 +562,14 @@ test "thin images remain visible in half-block and mono contain previews" {
         }
         try std.testing.expectEqual(8, visible);
     }
+}
+
+test "quadrant solid samples check all rows and preserve the last contrasting pixel" {
+    var pixels: [3 * 5 * 3]u8 = @splat(0);
+    const im = try Image.init(3, 5, &pixels);
+    const m = Quadrants.Mapping{ .w = 1, .h = 1, .dx = 0, .dy = 0 };
+    try std.testing.expectEqual(Quadrants.Color{ 0, 0, 0 }, Quadrants.sample(im, m, 0, 0, 0xffffff));
+    pixels[pixels.len - 1] = 255;
+    // Pure blue is below the luma contrast threshold, so use the exact mean.
+    try std.testing.expectEqual(Quadrants.Color{ 0, 0, 17 }, Quadrants.sample(im, m, 0, 0, 0xffffff));
 }

@@ -219,7 +219,8 @@ const Idat = struct {
         self.data = self.data[count..];
         return count;
     }
-    fn reader(self: *Idat) std.io.Reader(*Idat, error{}, read) {
+    const Reader = std.io.Reader(*Idat, error{}, read);
+    fn reader(self: *Idat) Reader {
         return .{ .context = self };
     }
 };
@@ -237,17 +238,10 @@ fn paeth(left: u8, up: u8, diag: u8) u8 {
 fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
     switch (filter) {
         0 => {},
-        1 => for (step..row.len) |i| {
-            row[i] +%= row[i - step];
-        },
         2 => for (row, prev) |*v, u| {
             v.* +%= u;
         },
-        3 => for (row, prev, 0..) |*v, u, i| {
-            const left: u16 = if (i < step) 0 else row[i - step];
-            v.* +%= @intCast((left + u) / 2);
-        },
-        4 => switch (step) {
+        inline 1, 3, 4 => |id| switch (step) {
             inline 1...4 => |n| {
                 // Keep the preceding pixel in registers. Each channel has
                 // its own predictor, starting with zero at the left edge.
@@ -255,7 +249,18 @@ fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
                 var left: Pixel = @splat(0);
                 var diag: Pixel = @splat(0);
                 for (std.mem.bytesAsSlice(Pixel, row), std.mem.bytesAsSlice(Pixel, prev)) |*dest, up| {
-                    inline for (0..n) |i| left[i] = dest[i] +% paeth(left[i], up[i], diag[i]);
+                    // Flat runs are common in RGB screenshots. When up == diag,
+                    // the Paeth estimate is exactly left for every channel.
+                    if (id == 4 and n == 3 and std.mem.eql(u8, &diag, &up)) {
+                        inline for (0..n) |i| left[i] +%= dest[i];
+                    } else {
+                        inline for (0..n) |i| left[i] = dest[i] +% switch (id) {
+                            1 => left[i],
+                            3 => @as(u8, @intCast((@as(u16, left[i]) + up[i]) / 2)),
+                            4 => paeth(left[i], up[i], diag[i]),
+                            else => unreachable,
+                        };
+                    }
                     diag = up;
                     dest.* = left;
                 }
@@ -282,45 +287,58 @@ const Band = struct {
     sums: []Sum,
     dest: ?[]u8,
 
+    // Choose the two common fast paths once per row.
     fn apply(b: Band, info: *const Info, row: []const u8, bg: RGB) !void {
         if (info.format == 2 and info.alpha.len == 0) return b.reduce(info, row, bg, .rgb);
         if (info.format == 6) return b.reduce(info, row, bg, .rgba);
         return b.reduce(info, row, bg, .other);
     }
 
-    // Choose the two common fast paths once per row.
-    fn reduce(b: Band, info: *const Info, row: []const u8, bg: RGB, comptime format: enum { rgb, rgba, other }) !void {
+    const Format = enum { rgb, rgba, other };
+    inline fn pixelAt(info: *const Info, row: []const u8, bg: RGB, x: usize, comptime format: Format) !RGB {
+        return switch (format) {
+            .rgb => row[x * 3 ..][0..3].*,
+            .rgba => matte(row[x * 4 ..][0..3].*, row[x * 4 + 3], bg),
+            else => try info.pixel(row[x * info.channels ..], bg),
+        };
+    }
+
+    fn reduce(b: Band, info: *const Info, row: []const u8, bg: RGB, comptime format: Format) !void {
         const width: u32 = @intCast(info.width);
         const out: u32 = @intCast(b.sums.len);
-        var dx: usize = 0;
+
+        var x: usize = 0;
         var room = width;
         var line: Sum = @splat(0);
-        for (0..width) |x| {
-            const rgb = switch (format) {
-                .rgb => row[x * 3 ..][0..3].*,
-                .rgba => matte(row[x * 4 ..][0..3].*, row[x * 4 + 3], bg),
-                else => try info.pixel(row[x * info.channels ..], bg),
-            };
-            const take = @min(room, out);
-            inline for (0..3) |i| line[i] +%= rgb[i] *% take;
-            room -= take;
-            if (room == 0) {
-                const spill = out - take;
-                // One exact horizontal sum feeds both vertical fragments.
-                // Emit a completed box and seed the next in the same pass.
-                const sum = &b.sums[dx];
-                inline for (0..3) |i| {
-                    const total = sum[i] +% line[i] *% b.weight;
-                    if (b.dest) |dest| {
-                        dest[dx * 3 + i] = @intCast((total + b.area / 2) / b.area);
-                        sum[i] = line[i] *% b.carry;
-                    } else sum[i] = total;
-                    line[i] = rgb[i] *% spill;
+        for (b.sums, 0..) |*sum, dx| {
+            // All samples before the right edge have the same weight.
+            // Add them first and multiply just once per channel.
+            if (room > out) {
+                var full: Sum = @splat(0);
+                while (room > out) : (x += 1) {
+                    const rgb = try pixelAt(info, row, bg, x, format);
+                    inline for (0..3) |i| full[i] +%= rgb[i];
+                    room -= out;
                 }
-                room = width - spill;
-                dx += 1;
+                inline for (0..3) |i| line[i] +%= full[i] *% out;
             }
+            // The last sample fills the box. Any spill seeds the next
+            // horizontal sum, even when both edges cut through pixels.
+            const rgb = try pixelAt(info, row, bg, x, format);
+            x += 1;
+            const spill = out - room;
+            inline for (0..3) |i| {
+                line[i] +%= rgb[i] *% room;
+                const total = sum[i] +% line[i] *% b.weight;
+                if (b.dest) |dest| {
+                    dest[dx * 3 + i] = @intCast((total + b.area / 2) / b.area);
+                    sum[i] = line[i] *% b.carry;
+                } else sum[i] = total;
+                line[i] = rgb[i] *% spill;
+            }
+            room = width - spill;
         }
+        std.debug.assert(x == width);
     }
 };
 
@@ -338,105 +356,197 @@ pub fn decode(a: std.mem.Allocator, bytes: []const u8, opts: Options) !Bitmap {
 
 /// Same as decode(), distinguishing AnimatedPng from other UnsupportedPng errors.
 pub fn decodeDetailed(a: std.mem.Allocator, bytes: []const u8, opts: Options) !Bitmap {
-    if (opts.max_width == 0 or opts.max_height == 0 or opts.max_width > 8192 or opts.max_height > 8192 or
-        opts.max_width * opts.max_height > 8 * 1024 * 1024 or opts.background > 0xffffff)
-        return error.InvalidOptions;
-    return decodeInfo(a, try Info.parse(bytes, opts.allow_tall), opts);
+    return decodeAll(a, bytes, opts, false);
 }
 
 /// Decode an RGB24 bitmap at its original dimensions or return ImageTooLarge.
 /// This path never reduces an image, even by one pixel. Use for exact
 /// comparisons. Transparency is still flattened against the supplied matte.
 pub fn decodeExact(a: std.mem.Allocator, bytes: []const u8, background: u32) !Bitmap {
-    if (background > 0xffffff) return error.InvalidOptions;
-    const info = try Info.parse(bytes, false);
-    if (info.width * info.height > 8 * 1024 * 1024) return error.ImageTooLarge;
-    return decodeInfo(a, info, .{
-        .max_width = info.width,
-        .max_height = info.height,
-        .background = background,
-    });
+    return decodeAll(a, bytes, .{ .background = background }, true);
 }
 
-fn decodeInfo(a: std.mem.Allocator, info: Info, opts: Options) !Bitmap {
-    const bg: RGB = .{ @truncate(opts.background >> 16), @truncate(opts.background >> 8), @truncate(opts.background) };
-    var chunks = Idat{ .chunks = info.chunks };
-    var header = chunks;
-    const z = header.reader().readInt(u16, .big) catch return error.InvalidPng;
-    // PNG permits DEFLATE without a preset dictionary (RFC 1950).
-    if (z % 31 != 0 or z & 0x20 != 0 or z & 0xf00 != 0x800 or z >> 12 > 7) return error.InvalidPng;
-    // Zig 0.14.1 uses a fixed ~75 KiB zlib history / decoder on the stack.
-    // A wider lookahead reduces small reads. IDAT is a bounded stream:
-    // read-ahead beyond the zlib footer is rejected by unreadBytes below.
-    const Inflate = std.compress.flate.inflate.Inflate(.zlib, u64, @TypeOf(chunks.reader()));
-    var inflate = Inflate.init(chunks.reader());
-    const reader = inflate.reader();
+fn decodeAll(a: std.mem.Allocator, bytes: []const u8, opts: Options, exact: bool) !Bitmap {
+    var decoder: Decoder = undefined;
+    try decoder.init(a, bytes, opts, exact);
+    defer decoder.deinit();
+    const done = try decoder.step(decoder.info.height);
+    std.debug.assert(done);
+    return decoder.finish().?;
+}
 
-    var w = info.width;
-    var h = info.height;
-    const reduce = w > opts.max_width or h > opts.max_height;
-    if (reduce) {
-        if (w * opts.max_height > h * opts.max_width) {
-            h = @max(1, h * opts.max_width / w);
-            w = opts.max_width;
-        } else {
-            w = @max(1, w * opts.max_height / h);
-            h = opts.max_height;
-        }
-    }
-    const rgb = try a.alloc(u8, w * h * 3);
-    errdefer a.free(rgb);
-    const stride = info.width * info.channels;
-    const lines = try a.alloc(u8, stride * 2);
-    defer a.free(lines);
-    var prev = lines[0..stride];
-    var row = lines[stride..];
-    @memset(prev, 0);
-    const sums = try a.alloc(Sum, if (reduce) w else 0);
-    defer a.free(sums);
-    @memset(sums, @splat(0));
-    const area: u32 = @intCast(info.width * info.height);
-    var room = info.height;
-    var offset: usize = 0;
-    for (0..info.height) |_| {
-        const filter = reader.readByte() catch return error.InvalidPng;
-        reader.readNoEof(row) catch return error.InvalidPng;
-        try unfilter(filter, row, prev, info.channels);
-        if (!reduce) {
-            if (info.format == 2 and info.alpha.len == 0) {
-                @memcpy(rgb[offset..][0..stride], row);
-                offset += stride;
+/// Incremental decoder for hosts that yield between batches of scanlines.
+/// Keep both this object and the borrowed PNG bytes at stable addresses
+/// until deinit. The inflater's reader points into this object.
+pub const Decoder = struct {
+    const Inflate = std.compress.flate.inflate.Inflate(.zlib, u64, Idat.Reader);
+
+    allocator: std.mem.Allocator,
+    info: Info,
+    bg: RGB,
+    chunks: Idat,
+    inflate: Inflate,
+    output: Bitmap,
+    lines: []u8,
+    sums: []Sum,
+    rows: usize,
+    room: usize,
+    offset: usize,
+    state: enum { decoding, complete, failed },
+
+    /// Validates all chunk envelopes and CRCs before allocation. Exact
+    /// mode uses only the background option, as in decodeExact.
+    pub fn init(self: *Decoder, a: std.mem.Allocator, bytes: []const u8, opts: Options, exact: bool) !void {
+        if (opts.background > 0xffffff) return error.InvalidOptions;
+        if (!exact and (opts.max_width == 0 or opts.max_height == 0 or opts.max_width > 8192 or opts.max_height > 8192 or
+            opts.max_width * opts.max_height > 8 * 1024 * 1024))
+            return error.InvalidOptions;
+        const info = try Info.parse(bytes, !exact and opts.allow_tall);
+        if (exact and info.width * info.height > 8 * 1024 * 1024) return error.ImageTooLarge;
+
+        self.info = info;
+        self.bg = .{ @truncate(opts.background >> 16), @truncate(opts.background >> 8), @truncate(opts.background) };
+        self.chunks = .{ .chunks = info.chunks };
+        var header = self.chunks;
+        const z = header.reader().readInt(u16, .big) catch return error.InvalidPng;
+        // PNG permits DEFLATE without a preset dictionary (RFC 1950).
+        if (z % 31 != 0 or z & 0x20 != 0 or z & 0xf00 != 0x800 or z >> 12 > 7) return error.InvalidPng;
+        // Zig 0.14.1 uses a fixed ~75 KiB zlib history / decoder.
+        // A wider lookahead reduces small reads. IDAT is a bounded stream:
+        // read-ahead beyond the zlib footer is rejected by unreadBytes below.
+        self.inflate = Inflate.init(self.chunks.reader());
+        var w = info.width;
+        var h = info.height;
+        const reduce = !exact and (w > opts.max_width or h > opts.max_height);
+        if (reduce) {
+            if (w * opts.max_height > h * opts.max_width) {
+                h = @max(1, h * opts.max_width / w);
+                w = opts.max_width;
             } else {
-                for (0..info.width) |x| {
-                    rgb[offset..][0..3].* = try info.pixel(row[x * info.channels ..], bg);
-                    offset += 3;
-                }
+                w = @max(1, w * opts.max_height / h);
+                h = opts.max_height;
             }
-        } else {
-            const take = @min(room, h);
-            const spill = h - take;
-            const emit = room == take;
-            const band = Band{
-                .weight = @intCast(take),
-                .carry = @intCast(spill),
-                .area = area,
-                .sums = sums,
-                .dest = if (emit) rgb[offset..][0 .. w * 3] else null,
-            };
-            try band.apply(&info, row, bg);
-            if (emit) offset += w * 3;
-            room = if (emit) info.height - spill else room - take;
         }
-        std.mem.swap([]u8, &prev, &row);
+        const rgb = try a.alloc(u8, w * h * 3);
+        errdefer a.free(rgb);
+        const stride = info.width * info.channels;
+        const lines = try a.alloc(u8, stride * 2);
+        errdefer a.free(lines);
+        const sums = try a.alloc(Sum, if (reduce) w else 0);
+        @memset(lines[0..stride], 0);
+        @memset(sums, @splat(0));
+
+        self.allocator = a;
+        self.output = .{ .width = w, .height = h, .rgb = rgb };
+        self.lines = lines;
+        self.sums = sums;
+        self.rows = 0;
+        self.room = info.height;
+        self.offset = 0;
+        self.state = .decoding;
     }
-    // Request one more byte to force the zlib footer/Adler check and reject
-    // both surplus decoded pixels and bytes after the single zlib stream.
-    if ((inflate.get(1) catch return error.InvalidPng).len != 0 or inflate.unreadBytes() != 0)
-        return error.InvalidPng;
-    var extra: [1]u8 = undefined;
-    if (try chunks.read(&extra) != 0 or offset != rgb.len) return error.InvalidPng;
-    return .{ .width = w, .height = h, .rgb = rgb };
-}
+
+    /// Bytes of pixel data per source scanline, excluding its filter byte.
+    pub fn rowBytes(self: *const Decoder) usize {
+        return self.info.width * self.info.channels;
+    }
+
+    /// Processes up to max_rows scanlines. True means the entire stream,
+    /// including its zlib footer, passed validation. On error call deinit.
+    pub fn step(self: *Decoder, max_rows: usize) !bool {
+        if (max_rows == 0) return error.InvalidOptions;
+        switch (self.state) {
+            .complete => return true,
+            .failed => return error.InvalidPng,
+            .decoding => {},
+        }
+        errdefer self.state = .failed;
+        const info = &self.info;
+        const reader = self.inflate.reader();
+        const bg = self.bg;
+        const rgb = self.output.rgb;
+        const w = self.output.width;
+        const h = self.output.height;
+        const stride = self.rowBytes();
+        var prev = self.lines[0..stride];
+        var row = self.lines[stride..];
+        if (self.rows % 2 != 0) std.mem.swap([]u8, &prev, &row);
+        const sums = self.sums;
+        const reduce = sums.len != 0;
+        const area: u32 = @intCast(info.width * info.height);
+        var room = self.room;
+        var offset = self.offset;
+        const count = @min(max_rows, info.height - self.rows);
+        for (0..count) |_| {
+            const filter = reader.readByte() catch return error.InvalidPng;
+            reader.readNoEof(row) catch return error.InvalidPng;
+            try unfilter(filter, row, prev, info.channels);
+            if (!reduce) {
+                if (info.format == 2 and info.alpha.len == 0) {
+                    @memcpy(rgb[offset..][0..stride], row);
+                    offset += stride;
+                } else if (info.format == 6) {
+                    const dest = rgb[offset..][0 .. info.width * 3];
+                    for (std.mem.bytesAsSlice(RGB, dest), std.mem.bytesAsSlice([4]u8, row)) |*pixel, src| {
+                        pixel.* = matte(src[0..3].*, src[3], bg);
+                    }
+                    offset += dest.len;
+                } else {
+                    for (0..info.width) |x| {
+                        rgb[offset..][0..3].* = try info.pixel(row[x * info.channels ..], bg);
+                        offset += 3;
+                    }
+                }
+            } else {
+                const take = @min(room, h);
+                const spill = h - take;
+                const emit = room == take;
+                const band = Band{
+                    .weight = @intCast(take),
+                    .carry = @intCast(spill),
+                    .area = area,
+                    .sums = sums,
+                    .dest = if (emit) rgb[offset..][0 .. w * 3] else null,
+                };
+                try band.apply(info, row, bg);
+                if (emit) offset += w * 3;
+                room = if (emit) info.height - spill else room - take;
+            }
+            std.mem.swap([]u8, &prev, &row);
+        }
+
+        self.room = room;
+        self.offset = offset;
+        self.rows += count;
+        if (self.rows < info.height) return false;
+        // Request one more byte to force the zlib footer/Adler check and reject
+        // both surplus decoded pixels and bytes after the single zlib stream.
+        if ((self.inflate.get(1) catch return error.InvalidPng).len != 0 or self.inflate.unreadBytes() != 0)
+            return error.InvalidPng;
+        var extra: [1]u8 = undefined;
+        if (try self.chunks.read(&extra) != 0 or offset != rgb.len) return error.InvalidPng;
+
+        self.state = .complete;
+        return true;
+    }
+
+    /// Transfers the validated bitmap to the caller once step returns true.
+    /// Returns null if unvalidated or already taken.
+    pub fn finish(self: *Decoder) ?Bitmap {
+        if (self.state != .complete or self.output.rgb.len == 0) return null;
+        const result = self.output;
+        self.output.rgb = &.{};
+        return result;
+    }
+
+    /// Required after successful init, including cancellation, error and finish.
+    pub fn deinit(self: *Decoder) void {
+        self.allocator.free(self.sums);
+        self.allocator.free(self.lines);
+        self.output.deinit(self.allocator);
+        self.* = undefined;
+    }
+};
 
 const t = std.testing;
 
@@ -487,6 +597,51 @@ const Fixture = struct {
         try t.expectEqualSlices(u8, expected, out.image().bytes);
     }
 };
+
+test "PNG incremental decoding preserves predictors, box sums and matte across odd and even batches" {
+    var bytes: [11 * (1 + 4 * 9)]u8 = undefined;
+    var rng = std.Random.DefaultPrng.init(0x876fa);
+    rng.random().bytes(&bytes);
+    for (0..11) |y| bytes[y * (1 + 4 * 9)] = @intCast(y % 5);
+    var f = Fixture.init(9, 11, 6);
+    f.rows(&bytes);
+    const data = f.finish();
+    const opts = Options{ .max_width = 5, .max_height = 7, .background = 0x274386 };
+    for ([_]bool{ false, true }) |exact| {
+        var expected = if (exact) try decodeExact(t.allocator, data, opts.background) else try decode(t.allocator, data, opts);
+        defer expected.deinit(t.allocator);
+        var decoder: Decoder = undefined;
+        try decoder.init(t.allocator, data, opts, exact);
+        defer decoder.deinit();
+        try t.expectEqual(36, decoder.rowBytes());
+        try t.expectError(error.InvalidOptions, decoder.step(0));
+        for ([_]usize{ 1, 2, 3, 4 }) |count| {
+            try t.expect(!try decoder.step(count));
+            try t.expect(decoder.finish() == null);
+        }
+        try t.expect(try decoder.step(std.math.maxInt(usize)));
+        var actual = decoder.finish().?;
+        defer actual.deinit(t.allocator);
+        try t.expect(decoder.finish() == null);
+        try t.expectEqual(expected.width, actual.width);
+        try t.expectEqual(expected.height, actual.height);
+        try t.expectEqualSlices(u8, expected.rgb, actual.rgb);
+    }
+}
+
+test "PNG incremental cancellation frees all buffers and failed validation never publishes a bitmap" {
+    for (0..3) |mode| {
+        var f = Fixture.init(3, 2, 0);
+        f.rows(&.{ 0, 20, 40, 60, 2, 1, 2, 3 });
+        if (mode == 2) f.chunk("IDAT", &.{42});
+        var decoder: Decoder = undefined;
+        try decoder.init(t.allocator, f.finish(), .{ .max_width = 1 }, false);
+        defer decoder.deinit();
+        if (mode > 0) try t.expect(!try decoder.step(1));
+        if (mode == 2) try t.expectError(error.InvalidPng, decoder.step(1));
+        try t.expect(decoder.finish() == null);
+    }
+}
 
 test "PNG chunk CRC agrees with the bytewise checksum at every alignment" {
     try t.expectEqual(0, checksum(""));
@@ -571,6 +726,33 @@ test "PNG all filters, row dependencies and modulo-256 arithmetic" {
     try t.expectEqual(3, out.width);
     try t.expectEqual(5, out.height);
     for (expected, 0..) |v, i| try t.expectEqualSlices(u8, &.{ v, v, v }, out.rgb[i * 3 ..][0..3]);
+}
+
+test "PNG horizontal predictors agree with bytewise reconstruction for every channel count" {
+    var rng = std.Random.DefaultPrng.init(0xc8ed);
+    var prev: [120]u8 = undefined;
+    rng.random().bytes(&prev);
+    for (1..5) |step| {
+        // Exercise both flat and varying runs above the current pixel.
+        for (step..60) |i| prev[i] = prev[i - step];
+        for ([_]u8{ 1, 3, 4 }) |filter| {
+            var row: [120]u8 = undefined;
+            rng.random().bytes(&row);
+            var expected = row;
+            for (&expected, prev, 0..) |*v, up, i| {
+                const left = if (i < step) 0 else expected[i - step];
+                const diag = if (i < step) 0 else prev[i - step];
+                v.* +%= switch (filter) {
+                    1 => left,
+                    3 => @intCast((@as(u16, left) + up) / 2),
+                    4 => paeth(left, up, diag),
+                    else => unreachable,
+                };
+            }
+            try unfilter(filter, &row, &prev, step);
+            try t.expectEqualSlices(u8, &expected, &row);
+        }
+    }
 }
 
 fn loadThumbnail(a: std.mem.Allocator, data: []const u8) !void {

@@ -1,5 +1,5 @@
 import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect,
-  defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge,
+  defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge, imageVersions,
   prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
   workspaceOptions, workspaceHeading, workspaceRow, workspaceStatus, prepareHintGuide, packHintGuide, readHintGuide } from "./abi.js";
 export { defaultTheme };
@@ -114,6 +114,7 @@ export class Tidal {
   #mode = "rgb";
   #destination;
   #editorCursor;
+  #imageVersion;
   #owned = new Set();
   #revision = 0;
 
@@ -1077,16 +1078,25 @@ export class Tidal {
     if (!width || !height || x >= this.width || y >= this.height) return;
 
     const wasm = this.#wasm;
-    const keep = n <= MAX && this.#reserve(n);
-    const ptr = keep ? this.#scratch : wasm.tidal_alloc(n) >>> 0;
+    // Let the queue keep the first large RGB input until all widgets
+    // have painted. Most frames never need its fallback cell rendering.
+    const version = n >= 256 * 1024 && imageVersions.get(bytes);
+    const reuse = version === this.#imageVersion;
+    const staged = version && wasm._tidal_images_input?.(this.#ptr, n, Number(reuse)) >>> 0;
+    const keep = !staged && n <= MAX && this.#reserve(n);
+    const ptr = staged || (keep ? this.#scratch : wasm.tidal_alloc(n) >>> 0);
     if (!ptr) throw new Error("Tidal RGB allocation failed");
     try {
-      new Uint8Array(wasm.memory.buffer, ptr, n).set(bytes);
+      if (!staged || !reuse) {
+        if (staged) this.#imageVersion = undefined;
+        new Uint8Array(wasm.memory.buffer, ptr, n).set(bytes);
+        if (staged) this.#imageVersion = version;
+      }
       if (!wasm.tidal_draw_rgb(this.#ptr, x, y, width, height, ptr, n, srcWidth, srcHeight,
                               sizing, encoding, background))
         throw new Error("Tidal RGB draw failed");
     } finally {
-      if (!keep) wasm.tidal_free(ptr, n);
+      if (!keep && !staged) wasm.tidal_free(ptr, n);
     }
   }
 

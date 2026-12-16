@@ -1231,6 +1231,7 @@ test "text and SVG previews keep overlays intact and queued graphics available t
 comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&setEditorCursor, .{ .name = "_tidal_set_editor_cursor" });
+        @export(&imageInput, .{ .name = "_tidal_images_input" });
         @export(&beginImages, .{ .name = "_tidal_images_begin" });
         @export(&beginExactImages, .{ .name = "_tidal_images_begin_exact" });
         @export(&imagesRepainted, .{ .name = "_tidal_images_repainted" });
@@ -1314,6 +1315,12 @@ fn hostPoll(ptr: ?*align(1) HostInput, now_ms: f64, out: ?*[64]u8) callconv(.c) 
     for (words, 0..) |word, i| std.mem.writeInt(u32, dst[i * 4 ..][0..4], word, .little);
     @memcpy(dst[20..][0..update.used], update.bytes[0..update.used]);
     return 1;
+}
+
+fn imageInput(handle: ?*Context, n: u32, reuse: u32) callconv(.c) ?[*]u8 {
+    const ctx = handle orelse return null;
+    const q = ctx.currentPictures() orelse return null;
+    return (q.reserveSource(n, reuse != 0) orelse return null).ptr;
 }
 
 fn beginImages(handle: ?*Context, w: u32, h: u32) callconv(.c) u32 {

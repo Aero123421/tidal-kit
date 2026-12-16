@@ -442,6 +442,55 @@ pub const Canvas = struct {
         if (overlap(c.surface.bytes, source.bytes)) return error.AliasedLayer;
         if (r.w == asFloat(source.w) and r.h == asFloat(source.h) and @floor(r.x) == r.x and @floor(r.y) == r.y)
             return c.copyLayer(source, a, r, radius, alpha);
+        if (radius == 0 and alpha == 255 and @floor(r.x) == r.x and @floor(r.y) == r.y and
+            @floor(r.w) == r.w and @floor(r.h) == r.h)
+            return c.scaleOpaque(source, a, r);
+        c.scaleMasked(source, a, r, radius, alpha);
+    }
+
+    // Opaque integer rectangles completely cover every clipped pixel.
+    // Share horizontal coordinates across rows in bounded strips. Keep
+    // the same two rounded lerps as the antialiased path.
+    fn scaleOpaque(c: Canvas, source: Image, a: Bounds, r: Rect) void {
+        const sx = asFloat(source.w) / r.w;
+        const sy = asFloat(source.h) / r.h;
+        const Tap = struct { left: u16, right: u16, fx: u8 };
+        var taps: [256]Tap = undefined;
+        var x0 = a.x0;
+        while (x0 < a.x1) {
+            const x1 = @min(x0 + taps.len, a.x1);
+            const strip = taps[0 .. x1 - x0];
+            for (strip, x0..) |*tap, x| {
+                const u = @min(asFloat(source.w - 1), @max(0, (asFloat(x) + 0.5 - r.x) * sx - 0.5));
+                const left: usize = @intFromFloat(u);
+                tap.* = .{
+                    .left = @intCast(left * 3),
+                    .right = @intCast(@min(left + 1, source.w - 1) * 3),
+                    .fx = scale(255, u - asFloat(left)),
+                };
+            }
+            const stride = source.w * 3;
+            for (a.y0..a.y1) |y| {
+                const v = @min(asFloat(source.h - 1), @max(0, (asFloat(y) + 0.5 - r.y) * sy - 0.5));
+                const top: usize = @intFromFloat(v);
+                const bottom = @min(top + 1, source.h - 1);
+                const fy = scale(255, v - asFloat(top));
+                const t = source.bytes[top * stride ..][0..stride];
+                const b = source.bytes[bottom * stride ..][0..stride];
+                const dest = std.mem.bytesAsSlice([3]u8, c.surface.row(x0, x1, y));
+                for (strip, dest) |tap, *out| {
+                    const tl = t[tap.left..][0..3];
+                    const tr = t[tap.right..][0..3];
+                    const bl = b[tap.left..][0..3];
+                    const br = b[tap.right..][0..3];
+                    inline for (0..3) |i| out[i] = lerp(lerp(tl[i], tr[i], tap.fx), lerp(bl[i], br[i], tap.fx), fy);
+                }
+            }
+            x0 = x1;
+        }
+    }
+
+    fn scaleMasked(c: Canvas, source: Image, a: Bounds, r: Rect, radius: f32, alpha: u8) void {
         const shape = Rounded.init(r, radius);
         const sx = asFloat(source.w) / r.w;
         const sy = asFloat(source.h) / r.h;
@@ -851,4 +900,38 @@ test "drawView and picking agree through clipping, resizing and offscreen origin
     try c.drawView(source, v, -max_coordinate, max_coordinate, .linear, 255);
     try c.drawView(source, v, 1, 2, .linear, 0);
     try std.testing.expectEqualSlices(u8, &snapshot, &storage);
+}
+
+test "opaque scaled strips match the masked bilinear path across clips and edges" {
+    var rng = std.Random.DefaultPrng.init(0xae02);
+    var source: [777 * 29 * 3]u8 = undefined;
+    rng.random().bytes(&source);
+    var actual: [529 * 17 * 3]u8 = undefined;
+    var expected: [actual.len]u8 = undefined;
+    const dest = try Surface.init(529, 17, &actual);
+    const reference = try Surface.init(529, 17, &expected);
+    const clips = [_]Rect{
+        .{ .x = 0, .y = 0, .w = 529, .h = 17 },
+        .{ .x = 6, .y = 3, .w = 515, .h = 11 },
+    };
+    const boxes = [_]Rect{
+        .{ .x = -11, .y = -4, .w = 560, .h = 22 },
+        .{ .x = 8, .y = 1, .w = 512, .h = 14 },
+        .{ .x = 9, .y = 5, .w = 1, .h = 1 },
+    };
+    for ([_]usize{ 1, 53, 777 }) |w| {
+        for ([_]usize{ 1, 29 }) |h| {
+            const im = try Image.init(w, h, source[0 .. w * h * 3]);
+            for (clips) |clip| {
+                for (boxes) |r| {
+                    rng.random().bytes(&actual);
+                    expected = actual;
+                    const c = reference.canvas().clip(clip);
+                    c.scaleMasked(im, c.bounds.intersect(r), r, 0, 255);
+                    try dest.canvas().clip(clip).composite(im, r, 0, 255);
+                    try std.testing.expectEqualSlices(u8, &expected, &actual);
+                }
+            }
+        }
+    }
 }

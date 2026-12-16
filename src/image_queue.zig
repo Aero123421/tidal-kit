@@ -29,6 +29,7 @@ const ScaleKey = struct {
     dest: Size,
     view: Size,
     options: image.Options,
+    deferred: bool,
 };
 
 const Entry = struct {
@@ -52,6 +53,11 @@ pub const Queue = struct {
     entries: [capacity]Entry = undefined,
     used: usize = 0,
     initialized: usize = 0,
+    // One large Wasm upload may occupy this slot through the end of a
+    // frame. The normal caller-owned draw path still copies immediately.
+    source: std.ArrayListUnmanaged(u8) = .empty,
+    source_busy: bool = false,
+    source_revision: u64 = 0,
     // Drawing to an off-screen canvas in the same callback must never
     // reserve cells on the live screen. This identity is not dereferenced.
     grid_id: usize = 0,
@@ -65,6 +71,7 @@ pub const Queue = struct {
     ticket: u64 = 0,
 
     pub fn deinit(q: *Queue) void {
+        q.source.deinit(q.allocator);
         for (q.entries[0..q.initialized]) |*e| {
             e.storage.deinit(q.allocator);
             e.preview.deinit(q.allocator);
@@ -85,6 +92,20 @@ pub const Queue = struct {
     /// The caller is about to replace the entire grid.
     pub fn discard(q: *Queue) void {
         q.used = 0;
+        q.source_busy = false;
+    }
+
+    /// A single upload buffer replaces the temporary Wasm allocation.
+    /// Write the bytes once, then leave them unchanged until finish/discard.
+    /// Later draws use normal staging. No pointer into JS memory is retained.
+    pub fn reserveSource(q: *Queue, n: usize, reuse: bool) ?[]u8 {
+        if (!q.active or q.source_busy or q.used >= capacity or n == 0 or n > 3 * 8388608) return null;
+        if (reuse and n != q.source.items.len) return null;
+        q.source.ensureTotalCapacityPrecise(q.allocator, n) catch return null;
+        if (!reuse) q.source_revision +%= 1;
+        q.source.items.len = n;
+        q.source_busy = true;
+        return q.source.items;
     }
 
     fn eligible(q: *const Queue, c: core.Canvas) bool {
@@ -174,12 +195,14 @@ pub const Queue = struct {
             if (c.w * c.h > max_preview) return false;
             // Label-only redraws should not repeat a full bilinear resample.
             // A caller may modify the same source allocation between frames.
+            const deferred = q.source_busy and im.bytes.len == q.source.items.len and im.bytes.ptr == q.source.items.ptr;
             const key = ScaleKey{
-                .digest = std.hash.Wyhash.hash(0, im.bytes),
+                .digest = if (deferred) q.source_revision else std.hash.Wyhash.hash(0, im.bytes),
                 .source = .{ .w = im.w, .h = im.h },
                 .dest = size,
                 .view = .{ .w = c.w, .h = c.h },
                 .options = options,
+                .deferred = deferred,
             };
             if (e.scaled == null or !std.meta.eql(e.scaled.?, key)) {
                 e.scaled = null;
@@ -191,7 +214,9 @@ pub const Queue = struct {
                 dest.composite(im, rect, 0, 255) catch return false;
                 // Sampling the fitted image again would shift block edges
                 // and tint letterboxes. Sample the caller's original once.
-                tryPreview(e, q.allocator, c, im, options) catch return false;
+                // If the original will still be here at resolution, an
+                // unobstructed pane needs no area-filtered cell pass at all.
+                if (!key.deferred) tryPreview(e, q.allocator, c, im, options) catch return false;
                 e.scaled = key;
             }
         }
@@ -276,12 +301,16 @@ pub const Queue = struct {
                 }
             }
         }
-        fallback(c, e, im);
+        q.fallback(c, e, im);
         return null;
     }
 
-    fn fallback(c: core.Canvas, e: *const Entry, im: image.Image) void {
-        if (e.scaled != null) {
+    fn fallback(q: *const Queue, c: core.Canvas, e: *const Entry, im: image.Image) void {
+        if (e.scaled) |key| {
+            if (key.deferred) {
+                const original = image.Image{ .w = key.source.w, .h = key.source.h, .bytes = q.source.items };
+                return original.paint(c, e.options, e.marker);
+            }
             for (e.preview.items, 0..) |glyph, i| {
                 const x = i % c.w;
                 const y = i / c.w;
@@ -301,7 +330,7 @@ pub const Queue = struct {
             if (e.done or e.saved.items.len != 0) continue;
             const c = copy.canvas().view(e.area);
             if (c.w != e.area.w or c.h != e.area.h) continue;
-            fallback(c, e, .{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items });
+            q.fallback(c, e, .{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items });
         }
         return copy;
     }
@@ -813,4 +842,49 @@ test "overCells preserves an inset editor caret and presents adjacent slots at c
     try t.expectEqual(core.Grid.TextCursor{ .x = 2, .y = 1 }, g.text_cursor.?);
     try t.expectEqual('青', line.get(2, 0).cp);
     try t.expectEqual('青', line.get(capacity * 2, 0).cp);
+}
+
+test "a retained upload defers fallback until occlusion and never aliases later panes" {
+    var grid = try core.Grid.init(t.allocator, 9, 5);
+    defer grid.deinit();
+    var reference = try core.Grid.init(t.allocator, grid.w, grid.h);
+    defer reference.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    try t.expect(q.reserveSource(12, false) == null);
+    const first = [_]u8{ 240, 0, 0, 0, 231, 0, 0, 0, 195, 240, 218, 0 };
+    const second = [_]u8{ 0, 118, 0, 210, 33, 0, 24, 0, 195, 20, 218, 30 };
+    const options = image.Options{ .fit = .contain, .background = 0x232423 };
+    for ([_]bool{ false, true, false, true }, 0..) |reuse, index| {
+        q.begin(&grid, .{ .w = 45, .h = 50 });
+        try t.expect(q.reserveSource(13, true) == null);
+        const bytes = q.reserveSource(first.len, reuse).?;
+        const expected = if (index < 2) first else second;
+        if (!reuse) @memcpy(bytes, &expected);
+        try t.expectEqualSlices(u8, &expected, bytes);
+        try t.expect(q.reserveSource(66, false) == null);
+        const im = try image.Image.init(2, 2, bytes);
+        q.draw(grid.canvas(), im, options);
+        try t.expectEqual(0, q.entries[0].preview.items.len);
+        try t.expect(q.entries[0].scaled.?.deferred);
+        im.drawTo(reference.canvas(), options);
+        grid.canvas().put(2, 1, 'A', .{});
+        reference.canvas().put(2, 1, 'A', .{});
+        var snapshot = (try q.preview(&grid)).?;
+        defer snapshot.deinit();
+        for (snapshot.cells, reference.cells) |a, b| try t.expect(a.eql(b));
+        try t.expect(q.take(&grid, 0, true) == null);
+        q.finish(&grid);
+        for (grid.cells, reference.cells) |a, b| try t.expect(a.eql(b));
+    }
+    // Switching to caller memory must build an independent cell preview,
+    // even when its pixels and geometry match the previous frame.
+    q.begin(&grid, .{ .w = 45, .h = 50 });
+    var mutable = second;
+    const im = try image.Image.init(2, 2, &mutable);
+    q.draw(grid.canvas(), im, options);
+    im.drawTo(reference.canvas(), options);
+    @memset(&mutable, 0);
+    q.finish(&grid);
+    for (grid.cells, reference.cells) |a, b| try t.expect(a.eql(b));
 }

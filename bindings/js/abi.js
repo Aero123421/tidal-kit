@@ -131,6 +131,10 @@ export function hintStyle(style = {}, fg, attrs, background = BG) {
 // Share the method key only. Each Tidal class owns its own implementation.
 export const hintBarBridge = Symbol("presentHintBar");
 
+// Only internally owned RGB snapshots have a stable revision. Plain
+// drawRGB callers may modify their arrays between any two draws.
+export const imageVersions = new WeakMap();
+
 function disabledMask(disabled, count) {
   if (!Array.isArray(disabled) && !(disabled instanceof Set))
     throw new TypeError("Expected an array or Set of disabled indices");

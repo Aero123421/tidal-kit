@@ -18,6 +18,7 @@ const max_string = 4096;
 const max_coord = 1048576;
 const max_clips = 32;
 
+const PngDecoder = @import("png.zig").Decoder;
 const Context = struct {
     surface: gfx.Surface,
     view: gfx.Canvas,
@@ -29,7 +30,17 @@ const Context = struct {
     ready: usize = 0,
     atlas: ?font.PackedAtlas = null,
 
+    decoder: ?*PngDecoder = null,
+
+    fn dropDecoder(ctx: *Context) void {
+        const d = ctx.decoder orelse return;
+        d.deinit();
+        alloc.destroy(d);
+        ctx.decoder = null;
+    }
+
     fn releaseSurface(ctx: *Context) void {
+        ctx.dropDecoder();
         alloc.free(ctx.surface.bytes);
         alloc.free(ctx.blur);
         alloc.free(ctx.input);
@@ -167,7 +178,7 @@ export fn tidal_pixels_hint_bar(handle: ?*Context, area: ?*const abi.Rect, cell_
 
 export fn tidal_pixels_input(handle: ?*Context, n: u32) ?[*]u8 {
     const ctx = handle orelse return null;
-    if (n == 0 or n > 3 * max_pixels) return null;
+    if (n == 0 or n > 3 * max_pixels or ctx.decoder != null) return null;
     if (ctx.input.len < n) {
         const bytes = alloc.alloc(u8, @max(n, 256)) catch return null;
         @memset(bytes, 0);
@@ -538,6 +549,7 @@ const PngStatus = enum(u32) {
     too_large = 4,
     animated = 5,
     no_memory = 6,
+    pending = 7,
 };
 
 /// Atomic replacement. The PNG may reside in the handle's input buffer.
@@ -560,20 +572,101 @@ export fn tidal_pixels_load_png_status(handle: ?*Context, data: ?[*]const u8, n:
         .max_height = max_height,
         .background = background,
         .allow_tall = flags == 1,
-    })) catch |err| return switch (err) {
+    })) catch |err| return pngStatus(err);
+    return installBitmap(ctx, bitmap);
+}
+
+fn pngStatus(err: anyerror) PngStatus {
+    return switch (err) {
         error.InvalidOptions => .invalid_options,
         error.InvalidPng => .invalid_png,
         error.UnsupportedPng => .unsupported,
         error.ImageTooLarge => .too_large,
         error.AnimatedPng => .animated,
         error.OutOfMemory => .no_memory,
+        else => unreachable,
     };
+}
+
+fn installBitmap(ctx: *Context, bitmap: @import("png.zig").Bitmap) PngStatus {
     const pixels = gfx.Surface.init(bitmap.width, bitmap.height, bitmap.rgb) catch {
         alloc.free(bitmap.rgb);
         return .invalid_options;
     };
     ctx.replaceSurface(pixels, true);
     return .ok;
+}
+
+// Private Wasm worker bridge. Decode directly from the context's pinned
+// input buffer. Neither a partial frame nor a decoder pointer crosses the
+// boundary. The public synchronous ABI still returns only statuses 0..6.
+fn startPng(handle: ?*Context, n: u32, max_width: u32, max_height: u32, background: u32, flags: u32) callconv(.c) PngStatus {
+    const ctx = handle orelse return .invalid_options;
+    if (ctx.depth != 0 or ctx.decoder != null or flags > 1 or n > ctx.input.len) return .invalid_options;
+    const d = alloc.create(PngDecoder) catch return .no_memory;
+    d.init(alloc, ctx.input[0..n], .{
+        .max_width = max_width,
+        .max_height = max_height,
+        .background = background,
+        .allow_tall = flags == 1,
+    }, false) catch |err| {
+        alloc.destroy(d);
+        return pngStatus(err);
+    };
+    ctx.decoder = d;
+    return .pending;
+}
+
+fn stepPng(handle: ?*Context, cancel: u32) callconv(.c) PngStatus {
+    const ctx = handle orelse return .invalid_options;
+    const d = ctx.decoder orelse return .invalid_options;
+    if (cancel != 0 or ctx.depth != 0) {
+        ctx.dropDecoder();
+        return if (cancel != 0) .ok else .invalid_options;
+    }
+    // Budget by source bytes, not height. Test the shared cancellation flag
+    // in the worker between batches, without requiring Wasm threads/imports.
+    const batch = @max(1, (128 * 1024) / (d.rowBytes() + 1));
+    const done = d.step(batch) catch |err| {
+        ctx.dropDecoder();
+        return pngStatus(err);
+    };
+    if (!done) return .pending;
+    const bitmap = d.finish().?;
+    ctx.dropDecoder();
+    return installBitmap(ctx, bitmap);
+}
+
+comptime {
+    if (builtin.target.cpu.arch.isWasm()) {
+        @export(&startPng, .{ .name = "_tidal_pixels_png_start" });
+        @export(&stepPng, .{ .name = "_tidal_pixels_png_step" });
+    }
+}
+
+test "worker can drop an incomplete PNG without mutating the visible surface" {
+    const ctx = tidal_pixels_create(1, 1) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(ctx);
+    @memset(ctx.surface.bytes, 17);
+    const source = try alloc.alloc(u8, 320 * 240 * 3);
+    defer alloc.free(source);
+    @memset(source, 49);
+    const encode = @import("png_encode.zig");
+    const capacity: u32 = @intCast(try encode.encodedSize(320, 240));
+    const input = tidal_pixels_input(ctx, capacity) orelse return error.OutOfMemory;
+    const n: u32 = @intCast((try encode.encodeBuffer(input[0..capacity], try Image.init(320, 240, source))).len);
+    try expect(startPng(ctx, n, 160, 120, 0, 0) == .pending);
+    try expect(stepPng(ctx, 0) == .pending);
+    try expect(tidal_pixels_input(ctx, n + 1) == null);
+    try expect(stepPng(ctx, 1) == .ok);
+    try expect(ctx.surface.w == 1 and ctx.surface.bytes[0] == 17);
+    try expect(startPng(ctx, n, 160, 120, 0, 0) == .pending);
+    try expect(stepPng(ctx, 0) == .pending);
+    try expect(stepPng(ctx, 0) == .ok);
+    try expect(ctx.surface.w == 160 and ctx.surface.bytes[0] == 49);
+    try expect(stepPng(ctx, 0) == .invalid_options);
+    try expect(startPng(ctx, n, 160, 120, 0, 0) == .pending);
+    // Destroy also releases outstanding work.
 }
 
 test "PNG status operation and legacy ABI preserve the surface on failure" {
