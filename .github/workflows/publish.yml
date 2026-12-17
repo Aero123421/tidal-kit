@@ -1,0 +1,326 @@
+name: Publish Tidal Kit
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Use the release tag as the ref. Choose one destination or the enabled set.
+        type: choice
+        required: true
+        options: [check, github, go, npm, pypi, crates, pages, homebrew, winget, enabled]
+        default: check
+permissions:
+  contents: read
+concurrency:
+  group: tidal-publish-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      channels: ${{ steps.source.outputs.channels }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: source
+        name: Require a release tag on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SELECT: ${{ inputs.channel || 'enabled' }}
+          ENABLED: ${{ vars.TIDAL_CHANNELS }}
+        run: |
+          test "$GITHUB_REPOSITORY" = Aero123421/tidal-kit
+          version=$(python3 -I tools/versions.py | awk '{print $NF}')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$SELECT" = enabled ]; then
+            SELECT="github go $ENABLED"
+          fi
+          python3 -c 'import json,sys; print("channels="+json.dumps(sys.argv[1].split()))' "$SELECT" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
+  release:
+    needs: [guard, checks]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      checksum: ${{ steps.inspect.outputs.pin }}
+    env:
+      TAG: v${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - id: inspect
+        run: |
+          pin=$(python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA")
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          python3 -I tools/publish_plan.py notes release --revision "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          echo "Verified SHA256SUMS $pin" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@v2
+        if: contains(fromJSON(needs.guard.outputs.channels), 'github')
+        with:
+          subject-path: release/SHA256SUMS
+      - name: Publish checked files without overwriting a release
+        if: contains(fromJSON(needs.guard.outputs.channels), 'github')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --json isDraft,isPrerelease > "$RUNNER_TEMP/current.json"; then
+            jq -e '(.isDraft or .isPrerelease) | not' "$RUNNER_TEMP/current.json"
+          else
+            gh release create "$TAG" --verify-tag --title "Tidal Kit $TAG" --notes-file "$RUNNER_TEMP/notes.md" release/*
+          fi
+      - name: Match all published assets to this build before downstream releases
+        if: "!contains(fromJSON(needs.guard.outputs.channels), 'check')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ steps.inspect.outputs.pin }}
+        run: |
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          gh release download "$TAG" --dir deployed
+          python3 -I tools/publish_plan.py verify deployed --revision "$GITHUB_SHA" --sha256 "$PIN"
+          gh attestation verify deployed/SHA256SUMS --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml" --source-digest "$GITHUB_SHA"
+
+  go:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'go')
+    runs-on: ubuntu-24.04
+    environment: go
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      PIN: ${{ needs.release.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - run: python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA" --sha256 "$PIN"
+      - name: Tag a distribution tree with the SDK's static archives
+        run: |
+          unzip -q 'release/TidalKit-*.zip' 'tidal-kit/dist/*' -d "$RUNNER_TEMP"
+          tag="bindings/go/v$VERSION"
+          tree=$(python3 -I tools/registry_native.py go "$RUNNER_TEMP/module" --dist "$RUNNER_TEMP/tidal-kit/dist" --go-tree "$GITHUB_SHA")
+          if git show-ref --quiet --verify "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{tree}")" = "$tree"
+            test "$(git rev-parse "$tag^")" = "$GITHUB_SHA"
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            commit=$(git commit-tree "$tree" -p "$GITHUB_SHA" -m "Package Go module v$VERSION")
+            git tag "$tag" "$commit"
+            git push origin "refs/tags/$tag"
+          fi
+
+  npm:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'npm')
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      PIN: ${{ needs.release.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - run: python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA" --sha256 "$PIN"
+      - name: Use npm trusted publishing for missing versions only
+        run: |
+          node -e "const [a,b,c] = require('child_process').execSync('npm -v', {encoding:'utf8'}).trim().split('.').map(Number); if (a < 11 || (a === 11 && (b < 5 || b === 5 && c < 1))) process.exit(1)"
+          python3 -I tools/publish_plan.py npm release --revision "$GITHUB_SHA" --sha256 "$PIN" > "$RUNNER_TEMP/missing"
+          while IFS= read -r filename; do
+            npm publish "./release/$filename" --provenance --access public --ignore-scripts --registry=https://registry.npmjs.org
+          done < "$RUNNER_TEMP/missing"
+
+  pypi:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'pypi')
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      PIN: ${{ needs.release.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - run: python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA" --sha256 "$PIN"
+      - id: wheels
+        run: |
+          mkdir wheelhouse
+          python3 -I tools/publish_plan.py pypi release --revision "$GITHUB_SHA" --sha256 "$PIN" > "$RUNNER_TEMP/missing"
+          while IFS= read -r file; do cp "release/$file" wheelhouse/; done < "$RUNNER_TEMP/missing"
+          if [ -s "$RUNNER_TEMP/missing" ]; then echo "needed=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.wheels.outputs.needed == 'yes'
+        with:
+          packages-dir: wheelhouse/
+
+  crates:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'crates')
+    runs-on: ubuntu-24.04
+    environment: crates
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      PIN: ${{ needs.release.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - run: python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA" --sha256 "$PIN"
+      - id: crate
+        name: Check the contents of any existing crate before attempting publication
+        run: |
+          unzip -q 'release/TidalKit-*.zip' 'tidal-kit/dist/*' -d "$RUNNER_TEMP"
+          python3 -I tools/registry_native.py rust "$RUNNER_TEMP/crate" --dist "$RUNNER_TEMP/tidal-kit/dist"
+          cd "$RUNNER_TEMP/crate"
+          cargo publish --dry-run
+          result=$(curl -sSL --retry 3 -A "Tidal-Kit release (github.com/Aero123421/tidal-kit)" -o "$RUNNER_TEMP/record" -w '%{response_code}' "https://crates.io/api/v1/crates/tidal-kit/$VERSION")
+          case "$result" in
+            404) echo "needed=yes" >> "$GITHUB_OUTPUT" ;;
+            200)
+              jq -e '.version.yanked == false' "$RUNNER_TEMP/record"
+              checksum=$(jq -r '.version.checksum' "$RUNNER_TEMP/record")
+              test "$checksum" = "$(sha256sum "target/package/tidal-kit-$VERSION.crate" | cut -d' ' -f1)"
+              ;;
+            *) exit 1 ;;
+          esac
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.crate.outputs.needed == 'yes'
+        id: auth
+      - if: steps.crate.outputs.needed == 'yes'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cd "$RUNNER_TEMP/crate" && cargo publish
+
+  installed:
+    needs: [guard, go, crates, npm, pypi]
+    if: >-
+      !cancelled() && (needs.go.result == 'success' || needs.crates.result == 'success' ||
+      needs.npm.result == 'success' || needs.pypi.result == 'success')
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: "!cancelled() && needs.go.result == 'success'"
+        run: python3 -I tests/live_registry.py go --attempts 6 --delay 45
+      - if: "!cancelled() && needs.npm.result == 'success'"
+        run: python3 -I tests/live_registry.py npm --attempts 6 --delay 45
+      - if: "!cancelled() && needs.pypi.result == 'success'"
+        run: python3 -I tests/live_registry.py pypi --attempts 6 --delay 45
+      - if: "!cancelled() && needs.crates.result == 'success'"
+        run: python3 -I tests/live_registry.py crates --attempts 6 --delay 45
+
+  pages:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'pages')
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      PIN: ${{ needs.release.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - run: python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA" --sha256 "$PIN"
+      - run: |
+          mkdir public
+          tar -xzf "release/tidal-kit-site-$VERSION.tar.gz" --strip-components=1 -C public
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
+        id: deploy
+
+  homebrew:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'homebrew')
+    uses: ./.github/workflows/cli-index.yml
+    with:
+      channel: homebrew
+      version: ${{ needs.guard.outputs.version }}
+      checksum: ${{ needs.release.outputs.checksum }}
+
+  winget:
+    needs: [guard, release]
+    if: contains(fromJSON(needs.guard.outputs.channels), 'winget')
+    uses: ./.github/workflows/cli-index.yml
+    with:
+      channel: winget
+      version: ${{ needs.guard.outputs.version }}
+      checksum: ${{ needs.release.outputs.checksum }}

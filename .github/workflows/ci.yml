@@ -1,6 +1,12 @@
 name: Tidal checks
 on:
   push:
+    branches: ['**']
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
   pull_request:
   workflow_dispatch:
     inputs:
@@ -54,6 +60,7 @@ jobs:
       - run: python tools/versions.py
       - run: python -I tests/project_setup.py
       - run: python -I tests/release_manifest.py
+      - run: python -I tests/publish_plan.py
       - run: python -I tests/rebuild.py
       - run: python -I tests/zig_selector.py -v
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
@@ -344,7 +351,7 @@ jobs:
           python tests/workers.py --prefix zig-out --static
           python -I tests/review_parity.py --prefix zig-out --static
   assemble:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -377,7 +384,12 @@ jobs:
           python -I tools/release.py --out release --manylinux
           python -I tools/release_manifest.py release
           (cd release && sha256sum -c SHA256SUMS && sha256sum SHA256SUMS)
-          python -I tests/prepare_wheels.py
+          python -I tests/registry_native.py
+          python -I tests/cli_channels.py --sdk release/TidalKit-*.zip
+          python -I tools/publish_plan.py verify release --revision "$GITHUB_SHA"
+          python -m pip install --only-binary=:all: twine==6.2.0 'readme-renderer[md]==46.0'
+          python -I -m twine check --strict release/*.whl
+          python -I tests/prepare_wheels.py --render
           python -I tests/portable_deps.py
           python -I tests/cross_apps.py --go
           python -I tests/native_library.py --archives release -v
@@ -442,6 +454,7 @@ jobs:
         working-directory: tidal-kit
         run: |
           python -I -X utf8 tests/sdk_onboarding.py
+          python -I -X utf8 tests/installed_cli.py
           python -I -X utf8 tests/app_distribution.py --portable zig rust go python js ts
           python -I -X utf8 tests/vendor.py --portable rust go python js ts
           python -I -X utf8 tests/c_sdk.py
@@ -528,6 +541,7 @@ jobs:
           python tests/bundles.py
           python tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl
           sh tests/packages.sh --archives
+          TIDAL_TEST_ARCHIVES=1 node --test tests/npm_create.test.mjs
           python tests/zig_package.py
           python tests/native_apps.py --static -v
           python tests/install_native.py
@@ -559,6 +573,7 @@ jobs:
       - name: Exercise local files, language switching and reduced motion
         run: |
           export CHROMIUM="$(command -v google-chrome)"
+          python -I tests/site_browser.py
           python playground/canvas_check.py
           python playground/check.py
           python playground/session_check.py
@@ -566,7 +581,7 @@ jobs:
           python playground/demo_check.py
           python playground/tour_check.py
       - name: Build and open the offline guide from the release sources
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.full || github.event_name == 'workflow_dispatch'
         run: |
           python -m pip install --only-binary=:all: lxml==6.1.1
           if ! command -v pandoc >/dev/null; then

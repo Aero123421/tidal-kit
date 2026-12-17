@@ -1,0 +1,120 @@
+name: Publish one CLI channel
+on:
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      checksum:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  CHECKSUM: ${{ inputs.checksum }}
+
+jobs:
+  validate:
+    runs-on: ${{ inputs.channel == 'homebrew' && 'macos-15' || 'windows-2025' }}
+    steps:
+      - name: Require a matching release tag and channel
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          [[ "$CHANNEL" == homebrew || "$CHANNEL" == winget ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_REPOSITORY" == Aero123421/tidal-kit ]]
+          [[ "$GITHUB_REF" == "refs/tags/v$VERSION" ]]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify all GitHub Release assets and reproduce the channel files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$VERSION" --dir assets
+          python -I tools/release_manifest.py assets --sha256 "$CHECKSUM"
+          python -I tools/cli_channels.py --sdk "assets/TidalKit-$VERSION.zip" --compare-release --out channels
+          python -I tests/cli_channels.py --sdk "assets/TidalKit-$VERSION.zip"
+      - name: Install the formula through a local tap
+        if: inputs.channel == 'homebrew'
+        shell: bash
+        run: |
+          brew tap-new local/tidal-kit
+          mkdir -p "$(brew --repository local/tidal-kit)/Formula"
+          cp channels/Formula/tidal-kit.rb "$(brew --repository local/tidal-kit)/Formula/"
+          brew install --build-from-source local/tidal-kit/tidal-kit
+          brew test local/tidal-kit/tidal-kit
+      - name: Validate WinGet manifests
+        if: inputs.channel == 'winget'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+          }
+          winget validate --manifest "channels/manifests/a/Aero123421/TidalKit/$env:VERSION"
+
+  submit:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.channel }}
+    concurrency: cli-index-${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recheck release bytes before submission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$VERSION" --dir assets
+          python3 -I tools/release_manifest.py assets --sha256 "$CHECKSUM"
+          python3 -I tools/cli_channels.py --sdk "assets/TidalKit-$VERSION.zip" --compare-release --out channels
+      - name: Update the existing Homebrew tap
+        if: inputs.channel == 'homebrew'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          gh auth setup-git
+          gh repo clone Aero123421/homebrew-tidal-kit tap -- --depth 1
+          mkdir -p tap/Formula
+          cp channels/Formula/tidal-kit.rb tap/Formula/
+          cd tap
+          git add Formula/tidal-kit.rb
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "tidal-kit $VERSION"
+          git push origin HEAD
+      - name: Submit a WinGet pull request from the maintainer fork
+        if: inputs.channel == 'winget'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          gh auth setup-git
+          upstream=microsoft/winget-pkgs
+          branch="tidal-kit-$VERSION"
+          path="manifests/a/Aero123421/TidalKit/$VERSION"
+          git clone --filter=blob:none --depth 1 --sparse "https://github.com/$upstream.git" packages
+          git -C packages sparse-checkout set manifests/a/Aero123421/TidalKit
+          test ! -e "packages/$path"
+          mkdir -p "packages/$path"
+          cp channels/"$path"/*.yaml "packages/$path/"
+          cd packages
+          git switch -c "$branch"
+          git add "$path"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Aero123421.TidalKit version $VERSION"
+          git push https://github.com/Aero123421/winget-pkgs.git "HEAD:refs/heads/$branch"
+          gh pr create --repo "$upstream" --head "Aero123421:$branch" \
+            --title "Aero123421.TidalKit version $VERSION" \
+            --body "Portable x64 SDK. Verified release and validated manifests for https://github.com/Aero123421/tidal-kit/releases/tag/v$VERSION."
