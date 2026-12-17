@@ -76,6 +76,9 @@ def exercise(language, template, prefix, portable):
             assert not (Path(built["path"]) / "node_modules/tidal-kit/cli.js").exists()
         checksum = digest(archive)
         assert checksum == product["sha256"]
+        assert b"consistency only" in tidal(base, "verify", archive)
+        assert b"digest pinned" in tidal(base, "verify", archive, "--sha256", checksum)
+        tidal(base, "verify", archive, "--sha256", "0" * 64, reject=True)
         assert archive.with_name(archive.name + ".sha256").read_bytes() == f"{checksum}  {archive.name}\n".encode()
         assert b"already exists" in tidal(base, "package", app, *options, reject=True)
         assert archive.is_file() and digest(archive) == checksum

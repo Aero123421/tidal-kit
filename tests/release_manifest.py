@@ -9,7 +9,7 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-from release_manifest import verify_manifest, write_manifest
+from release_manifest import verify_download, verify_manifest, write_manifest
 
 PACKAGES = {
     "TidalKit-1.0.0.zip": None,
@@ -56,6 +56,22 @@ class ReleaseManifest(unittest.TestCase):
         self.assertEqual((other / "SHA256SUMS").read_bytes(), self.sums)
         with self.assertRaises(ValueError):
             write_manifest(self.kit, "1.0.0", "123abcd")
+
+    def test_one_download(self):
+        archive = self.root / "海 view-node.zip"
+        archive.write_bytes(b"demo")
+        pin = sha256(b"demo").hexdigest()
+        self.assertIn("digest pinned", verify_download(archive, sha256=pin))
+        with self.assertRaisesRegex(ValueError, "Supply"):
+            verify_download(archive)
+        sidecar = self.root / (archive.name + ".sha256")
+        sidecar.write_bytes(f"{pin}  {archive.name}\n".encode())
+        self.assertIn("consistency only", verify_download(archive))
+        archive.write_bytes(b"dE mo")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            verify_download(archive)
+        with self.assertRaisesRegex(ValueError, "trusted digest"):
+            verify_download(archive, sha256=pin)
 
     def test_missing_and_changed_files(self):
         for path in list(self.kit.iterdir()):

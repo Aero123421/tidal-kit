@@ -1,5 +1,4 @@
 """Turn a trusted generated project into a small runnable directory or ZIP."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ import unicodedata
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 import doctor
+from release_manifest import digest_file
 from native_artifacts import TARGETS, check_executable, platform_tag, python_libraries
 
 ZIG_TARGETS = {"linux-x64": "x86_64-linux-gnu", "linux-arm64": "aarch64-linux-gnu",
@@ -168,16 +168,8 @@ def native_files(project, stage, work, name, target, prefix):
     return "native", ["./" + executable]
 
 
-def checksum(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def inventory(stage):
-    return {p.relative_to(stage).as_posix(): checksum(p) for p in sorted(stage.rglob("*")) if p.is_file()}
+    return {p.relative_to(stage).as_posix(): digest_file(p) for p in sorted(stage.rglob("*")) if p.is_file()}
 
 
 def package(stage, output, binary):
@@ -246,7 +238,7 @@ def distribute(project, args):
         if zipped:
             archive = work / output.name
             package(stage, archive, command[0][2:] if runtime == "native" else None)
-            details["sha256"] = checksum(archive)
+            details["sha256"] = digest_file(archive)
             with sidecar.open("xb") as stream:
                 stream.write(f"{details['sha256']}  {output.name}\n".encode())
             try:

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from c_sdk import sdk_files
 from portable_deps import portable_files
-from release_manifest import verify_manifest, write_manifest
+from release_manifest import digest_file, verify_manifest, write_manifest
 from verify import STATIC_TARGETS
 from versions import sdk_version
 from zig_package import write_archive
@@ -110,12 +110,12 @@ def assemble(out, commit, manylinux):
         for path in sorted(stage.iterdir()):
             sidecar = stage / (path.name + ".sha256")
             if path.suffix != ".sha256" and not sidecar.exists():
-                sidecar.write_bytes(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n".encode())
+                sidecar.write_bytes(f"{digest_file(path)}  {path.name}\n".encode())
         index = write_manifest(stage, version, commit)
         targets = [item["platform"] for item in index["artifacts"] if item["format"] == "whl"]
         if len(targets) != len(STATIC_TARGETS) or set(targets) != set(STATIC_TARGETS):
             raise ValueError(f"Incomplete wheel matrix: {targets}")
-        pin = hashlib.sha256((stage / "SHA256SUMS").read_bytes()).hexdigest()
+        pin = digest_file(stage / "SHA256SUMS")
         verify_manifest(stage, sha256=pin)
         stage.rename(out)
     print(f"Verified {len(index['artifacts'])} local artifacts in {out}\n{pin}  SHA256SUMS")

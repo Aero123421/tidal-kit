@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      attest:
+        description: Record build provenance for the verified SHA256SUMS on the default branch
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -47,6 +52,8 @@ jobs:
           with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
               print(pathlib.Path(ziglang.__file__).parent, file=output)
       - run: python tools/versions.py
+      - run: python -I tests/project_setup.py
+      - run: python -I tests/release_manifest.py
       - run: python -I tests/rebuild.py
       - run: python -I tests/zig_selector.py -v
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
@@ -276,6 +283,8 @@ jobs:
           python -I tests/cross_language.py --prefix zig-out
           python -I tests/project_commands.py --sizes --prefix zig-out
           python -I tests/project_watch.py zig-out
+          python -I tests/app_distribution.py --prefix zig-out js ts python c rust go
+          python -I tests/c_sdk.py --prefix zig-out
           python -I tests/git_review_stage.py
           node --test examples/approvals/review.test.mjs
           python -I examples/approvals/terminal_test.py
@@ -350,7 +359,7 @@ jobs:
           node-version: '24'
       - name: Install the pinned Zig compiler
         run: |
-          python -m pip install --only-binary=:all: ziglang==0.14.1
+          python -m pip install --only-binary=:all: ziglang==0.14.1 auditwheel==6.8.2 patchelf==0.19.3.0
           python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
       - name: Rehearse the full release without publishing
         run: |
@@ -361,9 +370,12 @@ jobs:
           python tests/portable_outputs.py --prefix dist/linux-x64 --static
           python tests/image_parity.py --prefix dist/linux-x64 --static
           python tests/link_clients.py --run
-          python tools/package.py
-          (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
-          cat release/*.sha256
+          python -I tools/release.py --out release --manylinux
+          python -I tools/release_manifest.py release
+          (cd release && sha256sum -c SHA256SUMS && sha256sum SHA256SUMS)
+          python -I tests/prepare_wheels.py
+          python -I tests/portable_deps.py
+          python -I tests/cross_apps.py
           python -I tests/native_library.py --archives release -v
       - uses: actions/upload-artifact@v4
         with:
@@ -386,7 +398,7 @@ jobs:
           - os: windows-2025
             target: windows-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -398,6 +410,16 @@ jobs:
         with:
           node-version: '24'
       - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Locate the Zig executable
+        shell: python
+        run: |
+          import os, pathlib, ziglang
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
+              print(pathlib.Path(ziglang.__file__).parent, file=output)
       - name: Check the same ZIP on every target
         shell: bash
         run: |
@@ -411,6 +433,16 @@ jobs:
           python -I tools/host_check.py --require-all --out ../host.json || { cat ../host.json; exit 1; }
           cat ../host.json
           python -c "import json; assert json.load(open('../host.json'))['target'] == '${{ matrix.target }}'"
+      - name: Build, detach and start applications from the downloaded SDK
+        shell: bash
+        working-directory: tidal-kit
+        run: |
+          python -I -X utf8 tests/app_distribution.py --portable zig rust go python js ts
+          python -I -X utf8 tests/vendor.py --portable rust go python js ts
+          python -I -X utf8 tests/c_sdk.py
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            python -I tests/app_distribution.py c
+          fi
       - name: Link both C starters against the shipped Windows archive with MSVC
         if: runner.os == 'Windows'
         shell: cmd
@@ -419,7 +451,8 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          python -I tests/c_starters.py --prefix dist/windows-x64
+          python -I tests/c_starters.py --prefix dist/windows-x64 || exit /b 1
+          python -I -X utf8 tests/app_distribution.py c
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -442,14 +475,16 @@ jobs:
           node-version: '24'
       - name: Install the pinned Zig compiler
         run: |
-          python -m pip install --only-binary=:all: ziglang==0.14.1
+          python -m pip install --only-binary=:all: ziglang==0.14.1 auditwheel==6.8.2 patchelf==0.19.3.0
           python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: sdk
           path: release
       - name: Extract the packaged SDK
-        run: unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
+        run: |
+          python -I tools/release_manifest.py release
+          unzip -q 'release/TidalKit-*.zip' -d "$RUNNER_TEMP/rehearsal"
       - name: Compare the SDK with an independent build
         shell: bash
         run: |
@@ -461,10 +496,8 @@ jobs:
           python -I "$RUNNER_TEMP/rehearsal/tidal-kit/tools/verify.py" --compare-build "$PWD" --report "$fresh/rebuild.json"
           # Exercise different checkout modes and masked permissions on the second build.
           chmod +x bindings/js/*.wasm
-          (umask 077 && python -I tools/package.py --out "$fresh/repacked")
-          for original in "$GITHUB_WORKSPACE"/release/*.zip "$GITHUB_WORKSPACE"/release/*.tar.gz; do
-            cmp "$original" "$fresh/repacked/${original##*/}"
-          done
+          (umask 077 && python -I tools/release.py --out "$fresh/repacked" --revision "$GITHUB_SHA" --manylinux)
+          diff -qr "$GITHUB_WORKSPACE/release" "$fresh/repacked"
       - name: Check resizing and styles in an independent terminal parser
         run: |
           runtime=$(mktemp -d)
@@ -494,6 +527,8 @@ jobs:
           python tests/native_apps.py --static -v
           python tests/install_native.py
           python -I tests/native_starters.py
+          python -I tests/app_distribution.py --all --portable
+          python -I tests/vendor.py --portable
           python -I tests/native_library.py
           python tests/widgets_parity.py --prefix dist/linux-x64
           python -I tests/review_parity.py --prefix dist/linux-x64
@@ -569,3 +604,19 @@ jobs:
           sh tests/packages.sh
           python3 -I bench/review_wire.py
           node bench/session.mjs --seconds 3
+  attest:
+    needs: [native, packaged, rehearsal]
+    if: github.event_name == 'workflow_dispatch' && inputs.attest && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/SHA256SUMS

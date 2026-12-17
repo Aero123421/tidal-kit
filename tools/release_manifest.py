@@ -42,7 +42,7 @@ def _files(directory):
     return names
 
 
-def _digest(path):
+def digest_file(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -118,7 +118,7 @@ def _catalog(directory, names, version, revision):
         size = path.stat().st_size
         if not size:
             raise ValueError(f"empty artifact: {name}")
-        digest = _digest(path)
+        digest = digest_file(path)
         sidecar = name + ".sha256"
         if sidecar not in names:
             raise ValueError(f"missing {sidecar}")
@@ -175,17 +175,42 @@ def verify_manifest(directory: Path, *, sha256=None):
     return index
 
 
+def verify_download(path: Path, *, sha256=None):
+    """Verify a complete release or one artifact, without extracting or running it."""
+    if path.is_dir():
+        index = verify_manifest(path, sha256=sha256)
+        label = f"Tidal Kit {index['version']} ({index['revision']}), {len(index['artifacts'])} artifacts"
+    else:
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Expected a nonempty regular file or a release directory: {path}")
+        if any(ord(c) < 32 or ord(c) == 127 for c in path.name):
+            raise ValueError("Unsupported control character in filename.")
+        actual = digest_file(path)
+        if sha256 is None:
+            sidecar = path.with_name(path.name + ".sha256")
+            if sidecar.is_symlink() or not sidecar.is_file():
+                raise ValueError(f"Supply --sha256 or download {sidecar.name} beside the file.")
+            _check(sidecar, f"{actual}  {path.name}\n".encode())
+        elif actual != sha256:
+            raise ValueError(f"SHA-256 does not match the trusted digest for {path.name}")
+        label = path.name
+    mode = "digest pinned" if sha256 else "consistency only, no trusted digest"
+    return f"{label} OK ({mode})"
+
+
+def add_options(parser):
+    parser.add_argument("path", type=Path, help="single artifact or complete release directory")
+    parser.add_argument("--sha256", help="trusted SHA-256 of the artifact, or of SHA256SUMS for a directory")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Verify a complete Tidal Kit release offline.")
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--sha256", help="trusted lowercase SHA-256 of SHA256SUMS")
+    parser = argparse.ArgumentParser(description="Verify a download offline, without extracting it.")
+    add_options(parser)
     args = parser.parse_args()
     try:
-        index = verify_manifest(args.directory, sha256=args.sha256)
+        print(verify_download(args.path, sha256=args.sha256))
     except (ValueError, OSError) as exc:
         parser.exit(1, f"verification failed: {exc}\n")
-    mode = "digest pinned" if args.sha256 else "consistency only, no trusted digest"
-    print(f"Tidal Kit {index['version']} ({index['revision']}), {len(index['artifacts'])} artifacts OK ({mode})")
 
 
 if __name__ == "__main__":

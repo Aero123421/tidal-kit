@@ -19,6 +19,7 @@ import time
 import app_dist
 import doctor
 import project_setup
+import release_manifest
 import vendor
 from versions import sdk_version
 
@@ -402,6 +403,7 @@ def parser():
     cli.new_parser = project_setup.add_parser(commands)
     app_dist.add_parsers(commands)
     vendor.add_parser(commands)
+    release_manifest.add_options(commands.add_parser("verify", help="verify a download offline"))
     listing = commands.add_parser("list", help="show starter templates and defaults")
     listing.add_argument("--json", action="store_true")
     for name, desc in (("test", "run the starter tests"), ("run", "run the interactive app"),
@@ -447,6 +449,8 @@ def main():
         args = cli.new_parser.parse_intermixed_args(argv[1:]) if argv[:1] == ["new"] else cli.parse_args(argv)
         if args.action == "new":
             generate(project_setup.resolve(args))
+        elif args.action == "verify":
+            emit(release_manifest.verify_download(args.path, sha256=args.sha256) + "\n")
         elif args.action == "vendor":
             emit(vendor.install(args))
         elif args.action == "list":

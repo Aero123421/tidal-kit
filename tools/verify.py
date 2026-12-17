@@ -81,7 +81,10 @@ def required_files():
             "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
             "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
             "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "tools/zig_command.py",
-            "tools/host_check.py", "demo.sh", "demo.ps1",
+            "tools/host_check.py", "demo.sh", "demo.ps1", "tidal", "tools/projects.py",
+            "tools/project_setup.py", "tools/app_dist.py", "tools/vendor.py", "tools/compile_ts.mjs",
+            "tools/c_sdk.py", "tools/TidalKitConfig.cmake.in", "tools/portable_deps.py",
+            "tools/release_manifest.py", "tools/prepare_wheels.py", "tools/release.py",
             "examples/counter.c", "examples/queue.c", "examples/test_counter.c", "examples/test_queue.c",
             "bindings/python/tidal.py", "bindings/python/counter.py", "bindings/python/snippets.py",
             "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}
