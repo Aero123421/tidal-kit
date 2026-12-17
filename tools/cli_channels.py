@@ -70,18 +70,21 @@ def channel_files(sdk):
   sha256 "{sha}"
   license "MIT"
 
+  # Retain the SDK's relocatable Mach-O install names and checksums.
+  preserve_rpath
   depends_on "python@3.13"
 
   def install
-    libexec.install buildpath.children
+    (libexec/"sdk").install buildpath.children
     (bin/"tidal").write <<~SH
       #!/bin/sh
       export TIDAL_SDK_LAUNCHER=tidal
-      exec "#{{Formula["python@3.13"].opt_bin}}/python3.13" -I -B "#{{libexec}}/tidal" "$@"
+      exec "#{{Formula["python@3.13"].opt_bin}}/python3.13" -I -B "#{{libexec}}/sdk/tidal" "$@"
     SH
   end
 
   test do
+    system Formula["python@3.13"].opt_bin/"python3.13", "-I", "-B", libexec/"sdk/tools/verify.py", "--files-only"
     assert_equal "Tidal Kit SDK #{{version}}", shell_output("#{{bin}}/tidal --version").strip
   end
 end
@@ -116,7 +119,6 @@ NestedInstallerType: portable
 NestedInstallerFiles:
 - RelativeFilePath: tidal-kit/{EXE}
   PortableCommandAlias: tidal
-Scope: user
 Commands:
 - tidal
 Dependencies:

@@ -72,7 +72,7 @@ get_target_property(libs TidalKit::tidal INTERFACE_LINK_LIBRARIES)
 if(NOT core STREQUAL "${{CMAKE_CURRENT_SOURCE_DIR}}/lib/{core}" OR
    NOT pixels STREQUAL "${{CMAKE_CURRENT_SOURCE_DIR}}/lib/{pixels}" OR
    (WIN32 AND NOT libs STREQUAL "kernel32;ntdll") OR (NOT WIN32 AND libs))
-  message(FATAL_ERROR "Unexpected target properties")
+  message(FATAL_ERROR "Unexpected targets under ${{CMAKE_CURRENT_SOURCE_DIR}}: core=${{core}}, pixels=${{pixels}}, libs=${{libs}}")
 endif()
 """, encoding="utf-8")
         cpu = "AMD64" if target.endswith("x64") else "arm64"
@@ -138,5 +138,7 @@ if __name__ == "__main__":
     parser.add_argument("--prefix", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="Tidal C SDK ") as tmp:
-        check(args.prefix.resolve() if args.prefix else ROOT / "dist" / host()[0], Path(tmp))
+        # CMake expands the working directory to a physical path. Pass the
+        # same spelling via TidalKit_DIR for Darwin /var and Windows 8.3 TEMP.
+        check(args.prefix.resolve() if args.prefix else ROOT / "dist" / host()[0], Path(tmp).resolve())
     print("PASS relocatable C and C++ SDK")

@@ -55,6 +55,7 @@ def check(sdk, work, schemas):
     installer = (manifest / f"{PACKAGE}.installer.yaml").read_text()
     assert f"InstallerUrl: {url}" in installer and f"InstallerSha256: {digest.upper()}" in installer
     assert f"RelativeFilePath: tidal-kit/{EXE}" in installer and "PortableCommandAlias: tidal" in installer
+    assert "Scope:" not in installer  # WinGet rejects scope on portable packages.
     assert len(list(manifest.glob("*.yaml"))) == 3
     if schemas:
         import json
@@ -67,6 +68,7 @@ def check(sdk, work, schemas):
 
     formula = out / "Formula/tidal-kit.rb"
     assert f'url "{url}"' in formula.read_text() and f'sha256 "{digest}"' in formula.read_text()
+    assert "  preserve_rpath" in formula.read_text()
     if shutil.which("ruby"):
         run("ruby", "-c", formula, cwd=work)
     script = out / "install-tidal.py"

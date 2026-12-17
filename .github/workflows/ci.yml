@@ -471,6 +471,34 @@ jobs:
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           python -I tests/c_starters.py --prefix dist/windows-x64 || exit /b 1
           python -I -X utf8 tests/app_distribution.py c
+      - name: Match the CLI installers to the SDK on this host
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -I tidal-kit/tools/cli_channels.py --sdk TidalKit-*.zip --compare-release --out channels
+          python -I tidal-kit/tests/cli_channels.py --sdk TidalKit-*.zip
+      - name: Check portable package semantics with WinGet
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+          }
+          $manifest = Get-Item channels/manifests/a/Aero123421/TidalKit/*
+          winget validate --manifest "$($manifest.FullName)"
+      - name: Install the checked ZIP through a local Homebrew tap
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew tap-new local/tidal-kit
+          tap="$(brew --repository local/tidal-kit)"
+          mkdir -p "$tap/Formula"
+          # Replace only the download origin. Homebrew still verifies the release digest.
+          sed -E "s|https://github.com/Aero123421/tidal-kit/releases/download/v[0-9.]+/|file://$PWD/|" \
+            channels/Formula/tidal-kit.rb > "$tap/Formula/tidal-kit.rb"
+          brew install --build-from-source local/tidal-kit/tidal-kit
+          brew test local/tidal-kit/tidal-kit
       - uses: actions/upload-artifact@v4
         if: always()
         with:
