@@ -361,6 +361,10 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: ziglang==0.14.1 auditwheel==6.8.2 patchelf==0.19.3.0
           python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.4'
+          cache: false
       - name: Rehearse the full release without publishing
         run: |
           sh tools/build_dist.sh
@@ -375,7 +379,7 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS && sha256sum SHA256SUMS)
           python -I tests/prepare_wheels.py
           python -I tests/portable_deps.py
-          python -I tests/cross_apps.py
+          python -I tests/cross_apps.py --go
           python -I tests/native_library.py --archives release -v
       - uses: actions/upload-artifact@v4
         with:

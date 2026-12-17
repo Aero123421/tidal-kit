@@ -32,7 +32,7 @@ def add_parsers(commands):
         parser.add_argument("--out", type=Path, help="parent directory for outputs (default: APP/dist)")
         parser.add_argument("--name", help="base name (default: project directory name)")
         parser.add_argument("--target", choices=TARGETS,
-                            help="Zig, C and Python support other targets. Defaults to this host.")
+                            help="Zig, C, Python or portable Go (Linux/Windows). Defaults to this host.")
         parser.add_argument("--prefix", type=Path, help="SDK prefix for cross-target C and Python")
         parser.add_argument("--include", action="append", default=[], metavar="FILE",
                             help="also ship this regular file relative to APP (repeatable)")
@@ -150,10 +150,36 @@ def cross_c(project, work, target, prefix):
     return binary
 
 
+def go_build(project, work, *, release, target=None):
+    env = project.environment()
+    windows = sys.platform == "win32"
+    if target and target != doctor.native_host()[0]:
+        from portable_deps import GO_TARGETS
+        if target == "macos-arm64":
+            raise ValueError("Build Go apps on macOS arm64 with the Apple SDK and its system libraries.")
+        tag = GO_TARGETS[target]
+        link = regular(project.path, "sdk/bindings/go/link.go").read_bytes()
+        if f"#cgo {tag} LDFLAGS: -ltidal_static_".encode() not in link:
+            raise ValueError("Cross-building Go requires the four-target dependency from tidal new go NAME --portable.")
+        if not shutil.which("zig"):
+            raise ValueError("Put Zig 0.14.1 on PATH for the Go cross-compiler.")
+        goos, goarch = tag.split(",")
+        windows = goos == "windows"
+        triple = "x86_64-windows-gnu" if windows else ZIG_TARGETS[target]
+        env.update(GOOS=goos, GOARCH=goarch, CGO_ENABLED="1", CC=f"zig cc -target {triple}")
+    binary = work / ("app.exe" if windows else "app")
+    flags = ["-trimpath", "-buildvcs=false", "-ldflags=-s -w"] if release else []
+    subprocess.run(["go", "build", "-p", "2", *flags, "-o", binary, "."], cwd=project.path,
+                   env=env, check=True, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+    return binary
+
+
 def native_files(project, stage, work, name, target, prefix):
     lang = project.language
     if lang == "c" and prefix:
         binary = cross_c(project, work, target, prefix)
+    elif lang == "go":
+        binary = go_build(project, work, release=True, target=target)
     else:
         command = project.build(work, release=True, zig_target=ZIG_TARGETS[target] if lang == "zig" else None)
         binary = Path(command[0])
@@ -198,8 +224,8 @@ def distribute(project, args):
     if args.prefix and lang not in ("python", "c"):
         raise ValueError("--prefix only selects native inputs for Python and C.")
     prefix = args.prefix.absolute() if args.prefix else None
-    if lang in ("python", "c", "go", "rust") and target != doctor.native_host()[0]:
-        if lang in ("go", "rust"):
+    if lang in ("python", "c", "rust") and target != doctor.native_host()[0]:
+        if lang == "rust":
             raise ValueError(f"Build this {lang} starter on {target} with a matching native dependency.")
         prefix = prefix or doctor.ROOT / "dist" / target
     name = component(project.path.name if args.name is None else args.name)

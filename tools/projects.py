@@ -231,10 +231,7 @@ class Project:
                 raise ValueError("Expected exactly one Rust binary target.")
             return executables
         if lang == "go":
-            binary = tmp / ("app.exe" if WINDOWS else "app")
-            flags = ["-trimpath", "-buildvcs=false", "-ldflags=-s -w"] if release else []
-            run(["go", "build", "-p", "2", *flags, "-o", binary, "."], self.path, env=env)
-            return [binary]
+            return [app_dist.go_build(self, tmp, release=release)]
         if lang == "c":
             return [self.compile_c(tmp, Path(self.entry).stem, release)]
         if lang == "python":

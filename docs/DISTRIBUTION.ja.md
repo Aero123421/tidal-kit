@@ -53,7 +53,8 @@ node viewer/dist/viewer-node/main.js --preview 36 8
 
 - Zig 0.14.1 では `./tidal new zig picker` の後に `./tidal package picker --target linux-arm64` と指定できます。
 - C は通常、手元の C コンパイラを使います。別環境向けには Zig 0.14.1 と対象 SDK が必要です。Python は対象環境用の共有ライブラリを選びます。どちらも `dist/<対象名>` を参照し、`--prefix /path/to/target-sdk` でも指定できます。ヘッダーと Python バインディングは同じ版を使ってください。
-- Rust と Go は実行先と同じ環境でビルドします。フル SDK で `./tidal new rust picker --portable` または `./tidal new go picker --portable` とすると、4 環境分のライブラリを含むプロジェクトを共有できます。各環境の CI でそのプロジェクトを `tidal package` に渡してください。通常は手元の環境用だけを同梱します。
+- フル SDK で `./tidal new rust picker --portable` または `./tidal new go picker --portable` とすると、4 環境分のライブラリを含むプロジェクトを共有できます。通常は手元の環境用だけを同梱します。Rust は各環境でビルドします。
+- Go の `--portable` 版なら `./tidal package picker --target windows-x64` で、Zig 0.14.1 を cgo のクロスコンパイラとして使えます。Linux x64 と ARM64 も選べます。GOOS、GOARCH、CGO_ENABLED、CC の設定はビルドする子プロセスにのみ適用します。macOS 向けには Apple SDK が入った Apple Silicon Mac を使います。手元の環境用には `--target` を省略すると通常の C コンパイラを使います。
 - JS と TS は共通の `-node` 版を配布できます。`--target` は不要です。
 
 ソース版で 4 環境分のライブラリを用意するには[配布用ビルド手順](../CONTRIBUTING.md#rehearse-a-release)を参照してください。別環境向けのビルドが通ったら、配布先でも起動、入力、表示、終了後の端末復帰を確認してください。

@@ -16,7 +16,7 @@ def tidal(*args, reject=False):
     result = subprocess.run([sys.executable, "-I", ROOT / "tidal", *args], capture_output=True, timeout=300)
     if bool(result.returncode) != reject or b"Traceback" in result.stderr:
         raise AssertionError((args, result.returncode, result.stderr[-1000:]))
-    return result.stdout
+    return result.stderr if reject else result.stdout
 
 
 def exercise(work, dist):
@@ -54,9 +54,28 @@ def exercise(work, dist):
             print(f"PASS {language} {target} format", flush=True)
 
 
+def check_go(work):
+    app = work / "go portable"
+    single = work / "go host"
+    tidal("new", "go", single, "--prefix", ROOT / "dist/linux-x64")
+    tidal("build", single, "--target", "linux-arm64", reject=True)
+    tidal("new", "go", app, "--template", "counter", "--portable")
+    assert b"Apple SDK" in tidal("build", app, "--target", "macos-arm64", reject=True)
+    for target in ("linux-arm64", "windows-x64"):
+        details = json.loads(tidal("build", app, "--target", target, "--json"))
+        assert details["target"] == target
+        check_executable(Path(details["path"]) / details["command"][0], target)
+        print(f"PASS Go portable {target} format", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--go", action="store_true", help="also check Go with a full SDK on Linux x64")
     args = parser.parse_args()
+    if args.go and (native_host()[0] != "linux-x64" or args.dist.resolve() != ROOT / "dist"):
+        parser.error("--go uses the full SDK's dist/ from a Linux x64 builder")
     with TemporaryDirectory(prefix="tidal other targets ") as base:
         exercise(Path(base), args.dist.resolve())
+        if args.go:
+            check_go(Path(base))

@@ -45,6 +45,6 @@ For a specific template, use `./tidal new "my notes" --language python --templat
 
 Run `./tidal doctor python --template snippets` to check prerequisites for that project. If you have a matching native build, add `--prefix /path/to/build` to both `doctor` and `new` for C, Go, Python or Rust. In the wizard, `--prefix` and `--template` narrow the language menu to compatible choices.
 
-With a full SDK built from this checkout, `./tidal new go board --portable` or `./tidal new rust inbox --portable` includes a static dependency for all four supported targets. The resulting project can move between developers on those systems. Build each executable on its destination platform. To share a finished app, follow the [distribution guide](DISTRIBUTION.md).
+With a full SDK built from this checkout, `./tidal new go board --portable` or `./tidal new rust inbox --portable` includes a static dependency for all four supported targets. The resulting project can move between developers on those systems. Build on the destination or use the portable Go project to cross-compile for Linux or Windows with Zig 0.14.1. To share a finished app, follow the [distribution guide](DISTRIBUTION.md).
 
 See [setup checks](DOCTOR.md) for toolchains, [starter examples](STARTERS.md) for each template and [project commands](PROJECT-CLI.md) for testing and previews.

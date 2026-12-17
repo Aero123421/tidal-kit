@@ -51,7 +51,8 @@ The native target names are `linux-x64`, `linux-arm64`, `macos-arm64` and `windo
 
 - Zig 0.14.1 can cross-compile a starter directly. Try `./tidal package picker --target linux-arm64` after `./tidal new zig picker`.
 - C uses the host compiler by default. A different target uses Zig 0.14.1 as the cross-compiler and the target SDK. Python selects the matching native libraries. Both look under `dist/<target>` or accept `--prefix /path/to/target-sdk`. Use matching headers and Python bindings.
-- Rust and Go build for the current host. Create a project with `./tidal new rust picker --portable` or `./tidal new go picker --portable` from a current full SDK. Check the project into version control, then run `tidal package` on each supported host with its own native toolchain. Without `--portable` the project carries just one target.
+- For Rust or Go, share a project created with `./tidal new rust picker --portable` or `./tidal new go picker --portable` from a current full SDK. Without `--portable` it carries just one target. Build Rust executables on each destination platform.
+- For a portable Go project, `./tidal package picker --target windows-x64` uses Zig 0.14.1 as the cgo cross-compiler. Linux x64 and ARM64 targets are also available. Cross-builds use the local Go toolchain and set GOOS, GOARCH, CGO_ENABLED and CC for the build process only. Build for macOS on an Apple Silicon Mac with the Apple SDK. For native builds, omit `--target` to use your regular C compiler.
 - Node output uses the suffix `-node` and works across platforms. Omit `--target`.
 
 A source checkout needs a [distribution build](../CONTRIBUTING.md#rehearse-a-release) for all-target dependencies. Test the extracted app on the destination before handing it to others. A successful cross-build cannot verify terminal input, rendering or cleanup there.
