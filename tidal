@@ -6,6 +6,12 @@ import sys
 if sys.version_info < (3, 9):
     sys.exit("Tidal Kit's project commands require Python 3.9 or newer.")
 
+if sys.platform == "win32":
+    # Keep redirected diagnostics and doctor output readable for Unicode paths.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from projects import main
 

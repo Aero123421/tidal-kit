@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
+[English](README.md) · [インストール](docs/INSTALL.ja.md) · [SDK 一覧](https://github.com/Aero123421/tidal-kit/releases) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
 
 Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パスを 1 件返すプロンプト、ログを横断検索するツール、ピクセル単位で画像を比較するアプリを Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 
@@ -31,7 +31,9 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パ
 
 [開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
 
-Python 3.9 以降、Node.js 20 以降、npm があれば、手元のソースからオフラインでファイルビューアを作れます。Windows では `./tidal` を `python tidal` に置き換えます。[プロジェクト用コマンド](docs/PROJECT-CLI.ja.md)や新しい作例はソース版に含まれます。公開済みの v2.0.0 ZIP には[専用の起動手順](#inspect-を起動する)があります。
+**最初に試すなら**、[導入手順](docs/INSTALL.ja.md)から環境を選んでください。[ブラウザのプレイグラウンド](docs/WEBSITE.md)では時刻を変えて海面を描いたり、幅の狭いパネルで日本語の折り返しを試せます。
+
+**ファイルを開けるアプリを作る。** v2.1.0 のフル SDK またはこのソースのルートで実行します。Python 3.9 以降、Node.js 20 以降、npm があれば、ネットワーク接続は不要です。Windows では `./tidal` を `python tidal` に置き換えます。
 
 ```sh
 ./tidal new js viewer
@@ -64,21 +66,21 @@ Python 3.9 以降、Node.js 20 以降、npm があれば、手元のソースか
 この [Inspect](docs/INSPECT.ja.md) の画面は Kitty で撮影しました。[文字セル](docs/inspect-cells.png)や [xterm の SIXEL](docs/inspect-sixel.png) でも同じ座標から色を読み取れます。下の[キーガイド](docs/HINT_BARS.ja.md)は画面幅に応じて項目を絞ります。ソース版では **d Changes** をクリックして変更箇所を強調できます。そのまま矢印キーで隣のピクセルを調べられます。
 
 - **ソース版**は [Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで `zig build inspect -Doptimize=ReleaseSafe` を実行します。
-- **[v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)** は展開後の `tidal-kit` で `sh demo.sh inspect` を実行します。PowerShell なら `.\demo.ps1 inspect` です。ビルド済みの作例は 24 本で、キーガイドは従来版です。[オフラインガイド](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html)
+- **[フル SDK](https://github.com/Aero123421/tidal-kit/releases)** は展開後の `tidal-kit` で `sh demo.sh inspect` を実行します。PowerShell なら `.\demo.ps1 inspect` です。v2.1.0 には 26 本のアプリが含まれます。
 
 主な対象は Linux x86-64 です。Linux arm64、Apple シリコン搭載の macOS 13 以降、Windows x64 は[プレビュー対応](docs/VALIDATION.md)です。バイナリは未署名です。
 
 <details>
-<summary>Linux x86-64 でダウンロードし、チェックサムを検証して地図を開く</summary>
+<summary>v2.1.0 公開後に Linux x86-64 でダウンロード、検証、起動する</summary>
 
 空のディレクトリで実行します。macOS では `sha256sum -c` を `shasum -a 256 -c` に置き換えてください。
 
 ```sh
-base=https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0
-curl -fLO "$base/TidalKit-2.0.0.zip" &&
-curl -fLO "$base/TidalKit-2.0.0.zip.sha256" &&
-sha256sum -c TidalKit-2.0.0.zip.sha256 &&
-unzip -q TidalKit-2.0.0.zip &&
+base=https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0
+curl -fLO "$base/TidalKit-2.1.0.zip" &&
+curl -fLO "$base/TidalKit-2.1.0.zip.sha256" &&
+sha256sum -c TidalKit-2.1.0.zip.sha256 &&
+unzip -q TidalKit-2.1.0.zip &&
 cd tidal-kit &&
 sh demo.sh inspect
 ```

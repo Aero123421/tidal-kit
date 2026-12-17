@@ -1,4 +1,4 @@
-# 2.0.0 への移行
+# 2.1.0 への移行
 
 [English migration guide](PORTING.md) · [変更履歴](../CHANGELOG.md) · [Rust と Go の導入](INSTALL-NATIVE.md)
 
@@ -9,26 +9,26 @@
 1. **Zig** は 0.14.1 を使います。モデルが `event`、`draw`、必要に応じて `animating` を実装している場合、呼び出し方は同じです。既存の公開メソッドに `tickIntervalMs` があるとフレームワークが周期更新として認識します。独自の用途なら改名し、使う場合は `pub fn tickIntervalMs(self: *const Model) ?u32` と `pub fn onTick(self: *Model, frame: ui.app.Frame) ui.app.Action` をセットで実装します。
 2. **定期処理** を `draw` で行っていたら `onTick` に移します。データを更新したときだけ `.redraw` を返します。`fps` はアニメーションにだけ使い、収集を続ける目的の `.reduced_motion = false` は外せます。[ログ集計の例](LOGS.ja.md) のように完了時刻が分からない仕事には `ui.Waker` と `onWake` を使えます。
 3. **既存の Zig アプリ** はアプリ側のコードを残して SDK を差し替え、以下の文字幅やコールバックの変更を確認します。新規作成用の `zig build new` は既存ディレクトリを更新しません。MIT とフォントのライセンスを含む `vendor/tidal` を維持し、アプリ固有のテストを実行します。[導入ガイド](ZIG.md) に最小例があります。
-4. **Node.js** の React / Solid アダプター 2.0.0 は `tidal-kit@^2.0.0` を要求します。1.x コアと 2.x アダプターの混在を避け、配布 ZIP の `dist/npm` から使う組を同時に更新します。Node 20 以上、React ~19.2.0、Solid ~1.9.0 の条件は継続します。
+4. **Node.js** の React / Solid アダプター 2.1.0 は `tidal-kit@^2.0.0` を要求します。1.x コアと 2.x アダプターの混在を避け、配布 ZIP の `dist/npm` から使う組を同時に更新します。Node 20 以上、React ~19.2.0、Solid ~1.9.0 の条件は継続します。
 5. **C、Wasm、Python、Rust、Go** では C ABI 1 が継続します。製品バージョンと ABI バージョンは独立しています。ヘッダー、バイナリ、ラッパーは同じ配布物から揃えます。[Rust](RUST.md) と [Go](GO.md) の対話 API は 2.0.0 のネイティブ拡張 `tidal_app_open_ex` や `tidal_pick_ex` を使います。1.x の共有ライブラリは先に更新してください。既存の描画関数のシグネチャは同じです。型・定数・公開名の検査は [互換性試験](COMPATIBILITY.md) を参照してください。
-6. **Go の import パス** は `tidal.local/kit` から `github.com/Aero123421/tidal-kit/bindings/go/v2` に変更します。`go.mod` の `require` と `replace` も同じパスに揃え、`require` のバージョンは `v2.0.0` を指定します。[ローカル SDK の例](INSTALL-NATIVE.md) はタグやレジストリがなくても利用できます。
+6. **Go の import パス** は `tidal.local/kit` から `github.com/Aero123421/tidal-kit/bindings/go/v2` に変更します。`go.mod` の `require` と `replace` も同じパスに揃え、`require` のバージョンは `v2.1.0` を指定します。[ローカル SDK の例](INSTALL-NATIVE.md) はタグやレジストリがなくても利用できます。
 7. **静的リンク** は新しいひな形・単体版・`--library` で自動的に選択します。フル SDK のバインディングを直接使うときは Rust で `features = ["static"]`、Go で `-tags tidal_static` を指定します。既存の共有ライブラリ方式は既定のままです。既存アプリには [`--library` で生成した依存ディレクトリ](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) を組み込めます。Rust では以前の SDK を指す `TIDAL_LIB_DIR` を解除し、Go ではライブラリ差し替え後の最初のビルドに `-a` を付けてください。
 
-## 同じ 2.0.0 の旧候補版から更新する場合
+## 同じ 2.1.0 の旧候補版から更新する場合
 
 版番号が同じでもバイナリが異なることがあります。新しい ZIP は別のディレクトリに展開します。次の例はアプリのルートで実行し、新しい SDK を `../tidal-kit` に置きます。
 
 **Python の wheel** は旧候補版でも pip がインストール済みと判定する場合があります。アプリの仮想環境で新しい wheel を入れ直し、同梱の例を確認します。
 
 ```sh
-python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.0.0
+python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.1.0
 python -I -m tidal.examples.counter --snapshot
 ```
 
 **npm のアーカイブ** を使う場合、`npm install` だけでは古い Wasm が残ることがあります。新しいアーカイブを明示し、ロックファイルの変更を確認します。アダプターを使っている場合は同じコマンドに対応するアーカイブも追加してください。
 
 ```sh
-npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.0.0.tgz
+npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.1.0.tgz
 ```
 
 **ひな形に同梱した依存先** は、アプリのコードを残し、新たに生成したひな形から Python の `tidal/` または Node の既定の `vendor/tidal-kit/` を丸ごと移します。Rust と Go は[別のディレクトリに依存先を生成](INSTALL-NATIVE.md#commit-and-update-the-dependency)します。Rust で[タイムスタンプを保ったまま同じ場所のアーカイブを差し替える](INSTALL-NATIVE.md#switch-from-the-bundled-archive-to-a-local-build)と、以前のバイナリが再利用されることがあります。

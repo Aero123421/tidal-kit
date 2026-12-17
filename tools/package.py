@@ -54,7 +54,7 @@ def collect():
         "CONTRIBUTING.md", "CONTRIBUTING.ja.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
         "demo.ps1", "tidal", ".gitignore", ".gitattributes", *WEB_OUTPUTS)))
     for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
-                 "starter", "tools", "playground", ".github", "reports", "skills"):
+                 "starter", "tools", "playground", ".github", "reports", "skills", "site"):
         for root, dirs, files in os.walk(tree):
             dirs[:] = [d for d in dirs if d not in SKIP]
             for name in files:
@@ -79,7 +79,7 @@ def collect():
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp).resolve()
         subprocess.run([sys.executable, "bindings/python/build_wheels.py", "--out", temp], check=True)
-        for package in ("js", "react", "solid"):
+        for package in ("js", "react", "solid", "create-tidal-kit"):
             path = Path("bindings", package)
             info = json.loads((path / "package.json").read_text())
             if info["version"] != VERSION or info["license"] != "MIT":
@@ -88,7 +88,7 @@ def collect():
                             str(dest)], cwd=path, check=True)
         for ext, folder in (("whl", "wheels"), ("tgz", "npm")):
             products = list(dest.glob("*." + ext))
-            if len(products) != (len(STATIC_TARGETS) if ext == "whl" else 3):
+            if len(products) != (len(STATIC_TARGETS) if ext == "whl" else 4):
                 raise ValueError(f"Unexpected number of {ext} packages")
             for item in products:
                 if ext == "tgz":
@@ -154,7 +154,7 @@ def main():
             for source in files:
                 data = starters[source] if source in starters else source.read_bytes()
                 name = source.as_posix()
-                add(name, data, "bin" in source.parts or source.suffix == ".sh" or name in ("bindings/js/cli.js", "tidal"))
+                add(name, data, "bin" in source.parts or source.suffix == ".sh" or name in ("bindings/js/cli.js", "bindings/create-tidal-kit/index.js", "tidal"))
                 sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
             add("SHA256SUMS", "".join(sums).encode())
         staging = Path(tmp)

@@ -2,9 +2,31 @@
 
 [English](PROJECT-CLI.md) · [言語別のひな形](STARTERS.ja.md) · [操作のテスト](TEST-SCREEN.md)
 
-このソース版のルートから `./tidal` を実行します。Windows では `python tidal` と読み替えてください。Python 3.9 以上と、選んだ言語の開発環境が必要です。作ったアプリは各言語のビルドツールだけでも使えます。公開済みの v2.0.0 ZIP にはこのコマンドは入っていません。
+Python 3.9 以上と、選んだ言語の開発環境が必要です。各プロジェクトには、その言語のビルドツールを使う手順も入っています。
 
-`./tidal new my-app` で言語とテンプレートを選べます。既存のアプリに追加するときは `./tidal vendor 言語 プロジェクト` を使います。動作を確認できたら[ビルド、配布、検証](DISTRIBUTION.ja.md)に進みます。
+## SDK のコマンドを PATH に追加する
+
+フル SDK を使い続ける場所に展開し、そのルートで macOS・Linux なら `python3 tidal install-cli`、Windows なら `python tidal install-cli` を実行します。ネットワーク接続も管理者権限も不要です。ランチャーの保存先は `~/.local/bin`、Windows では `%LOCALAPPDATA%\TidalKit\bin` です。別の場所に置くには `--bin-dir DIR` を指定します。
+
+PATH の設定例が表示されたら、シェル（Windows では PowerShell）に貼り付けて実行します。次回以降も使うにはシェルの設定ファイルか Windows のユーザー環境変数 PATH に同じディレクトリを追加します。`tidal --version` で **Tidal Kit SDK** とインストールしたバージョンが表示されることを確認します。npm 版が起動する場合は PATH の順序を変え、SDK のランチャーを先にします。
+
+書き込み可能な作業ディレクトリで[言語とテンプレートを選び](NEW-PROJECT.md)、アプリを試します。
+
+```sh
+tidal new my-app
+cd my-app
+tidal test
+tidal inspect
+tidal dev
+```
+
+Ctrl+C でプレビューを終了します。`tidal build` は実行用ディレクトリを、`tidal package` は ZIP とチェックサムを作成します。既定の出力先はどちらも `my-app/dist` です。対象 OS と出力方法は[配布手順](DISTRIBUTION.ja.md)を参照してください。既存のアプリには `tidal vendor 言語 プロジェクト` で追加できます。
+
+ランチャーは展開した SDK を参照します。SDK は読み取り専用でも使えます。アンインストールするときは、作成された `tidal` リンクまたはスクリプト（Windows では `tidal.cmd` と `tidal-launch.py`）を削除します。SDK の移動や更新時は、古いランチャーを削除してから新しい SDK で `install-cli` を実行します。既存のコマンドは上書きされません。
+
+## SDK から直接実行する
+
+以下の例は、書き込み可能な SDK またはソース版のルートで `./tidal` を使います。ZIP の展開時に実行権限が失われた場合は `python3 tidal`、Windows では `python tidal` に読み替えてください。ランチャーをインストールした場合は作業ディレクトリから `tidal` で実行できます。
 
 ## 最初の変更を試す
 

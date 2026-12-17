@@ -2,7 +2,7 @@
 
 [English](AI.md) · [実装用スキル](../skills/tidal-kit/SKILL.md) · [スターター](STARTERS.ja.md) · [画面テスト](TEST-SCREEN.md)
 
-最初に、アプリが実際に読み込む SDK を確認します。スキルにある 2 本の Zig テストは、配布版 2.0.0 と現行ソースの両方で、標準のカウンターに追加して実行できます。**current checkout** と書かれた箇所では新しい API を使います。手元の言語バインディングにその API があるか確認してください。
+アプリが読み込む SDK のバージョンを確認してください。このガイドは Tidal Kit 2.1.0 が対象です。スキルにある 2 本の Zig テストは **counter** 用です。`tidal new clicks --language zig --template counter` で作成できます。
 
 ## スキルと依存先を渡す
 
@@ -10,35 +10,45 @@
 | --- | --- |
 | チェックアウトまたは完全版 SDK | `skills/tidal-kit/SKILL.md` |
 | Zig で生成したアプリ | `vendor/tidal/skills/tidal-kit/SKILL.md` |
-| `tools/new.py` で生成した C、Rust、Go、Python のアプリ | アプリ直下の `skills/tidal-kit/SKILL.md` |
+| SDK で生成した C、Rust、Go、Python のアプリ | アプリ直下の `skills/tidal-kit/SKILL.md` |
 | 既存のライブラリ利用者、Node.js プロジェクト | 完全版 SDK から別に渡す |
 
 1. スキルの内容を確認します。Agent Skills に対応したツールでは、ワークスペースのスキル置き場に `tidal-kit` フォルダーを追加します。ZIP を使うツール向けには、SDK の `dist/skills/tidal-kit.zip` を指定できます。チェックアウトでは `python3 tools/skill_package.py` で作れます。
 2. ZIP の中身は手順書とライセンス、権利表記です。アプリの作業ディレクトリと SDK の場所を別々に伝えます。自動検出がなければ、`SKILL.md` のパスをそのまま指示に含めます。
 3. [スターター](STARTERS.ja.md)を選び、データを入れ替える前に付属テストを実行します。会話、端末履歴、スクリーンショットに残ってもよいサンプルを使います。
 
-Node.js 20 以降があれば、SDK 直下の `node tools/help.mjs --json go TextArea` で手元の資料を検索できます。パスと行番号を取得するには `--json`、節を読むには `--print` を使います。[オフライン検索](MANUAL.ja.md)
+## SDK を検証して導入方法を選ぶ
 
-## 現行ソースで生成したアプリを確かめる
+展開前に信頼できるランチャーで[ダウンロードを検証](RELEASE-INTEGRITY.md)します。別の信頼できる経路で取得したダイジェストを使い、`tidal verify FILE --sha256 DIGEST` を実行します。リリース全体のディレクトリを指定する場合は `SHA256SUMS` のダイジェストを使います。`tidal verify FILE` だけの場合は隣にあるチェックサムとの一致を確認します。
 
-[プロジェクト用ランチャー](PROJECT-CLI.ja.md)には Python 3.9 以降が必要です。配布済みの v2.0.0 ZIP には含まれません。Node.js 20 以降と npm を用意し、チェックアウトのルートで未使用のディレクトリ名を指定します。プレビューでもコードを実行するので、信頼できるプロジェクトだけで使います。Windows では `./tidal` を `python tidal` に読み替えてください。
+- **フル SDK**。Python 3.9 以上を使い、SDK のルートで `python3 tidal install-cli`（Windows では `python tidal install-cli`）を実行します。[PATH を設定](PROJECT-CLI.ja.md)し、`tidal --version` で **Tidal Kit SDK 2.1.0** と表示されることを確認します。Node.js 20 以上があれば `tidal docs --json go TextArea` でパスと行番号を取得できます。`--print` で[該当する節](MANUAL.ja.md)を読めます。
+- **既存のプロジェクト**。`tidal vendor LANG PROJECT` を実行し、表示されたマニフェストの変更案を確認します。Rust と Go では [`--portable`](PORTABLE-DEPS.md) で 4 環境分のライブラリを同梱できます。テストは従来のコマンドで実行します。
+- **レジストリ**。[Cargo や Go](REGISTRY-NATIVE.md)、pip、npm を使う前に、必要なバージョンが実際に公開されたか確認します。ローカルでのビルド成功だけでは公開状況は分かりません。[npm の作成ツール](../bindings/create-tidal-kit/README.md)は JavaScript と TypeScript 用です。以下では 7 言語に対応する SDK のコマンドを使います。
+
+## 生成したアプリを確かめる
+
+プレビューでもコードを実行するため、信頼できるプロジェクトだけで使います。Node.js 20 以上と npm を用意し、未使用のディレクトリ名でファイルビューアを作ります。対話形式では `tidal new viewer`、スクリプトでは次のように言語を指定します。
 
 ```sh
-./tidal new js viewer
-./tidal test viewer
-./tidal inspect viewer --size 44 8 -- README.md
-./tidal inspect viewer --size 45 8 -- README.md
+tidal doctor js
+tidal new viewer --language js
+cd viewer
+tidal test
+tidal inspect --size 44 8 -- README.md
+tidal inspect --size 45 8 -- README.md
 ```
 
-ビューアーが開くのは `viewer/README.md` です。データの 2 行目は幅 44 列なら `00000004`、45 列なら `00000008` から始まります。CI では確認済みの画面を保存しておき、`--` の前に `--check FILE` を追加して比較できます。端末で `./tidal dev viewer --fit -- README.md` を実行すると、保存のたびに新しいプロセスでプレビューします。
+ビューアーが開くのは `viewer/README.md` です。データの 2 行目は幅 44 列なら `00000004`、45 列なら `00000008` から始まります。CI では確認済みの画面を保存しておき、`--` の前に `--check FILE` を追加して比較できます。端末で `tidal dev --fit -- README.md` を実行すると、保存のたびに新しいプロセスでプレビューします。
 
-選択が保たれるかは `viewer/viewer.test.js` に次の試験を追加してもらい、`./tidal test viewer` を再実行します。このファイルだけを試すには `node --test viewer/viewer.test.js` を使います。
+選択が保たれるかは `viewer.test.js` に次の試験を追加してもらい、`tidal test` を再実行します。このファイルだけを試すには `node --test viewer.test.js` を使います。
 
 > 45×8 の TestScreen を描画し、下矢印を押して再描画します。同じ画面を 44×8 に縮めてから元に戻してください。サイズを変えるたびに描画し、行番号が変わっても選択中のオフセットが `00000008` のままか検証してください。
 
+テストが通ったら `tidal build` で実行用ディレクトリを作成できます。ZIP とチェックサムを作るには `tidal package --json` を実行します。`tidal verify dist/viewer-node.zip` で ZIP を検証し、別の場所へ展開したアプリのプレビューを元の画面と比較します。共有前に[必要な実行環境と同梱ファイル](DISTRIBUTION.ja.md)を確認してください。
+
 ## 依頼文の例
 
-**現行ソースで一覧とプレビューを作る**
+**一覧とプレビューを作る**
 
 > 一覧とプレビューに同じ[デザインシステム](DESIGN.ja.md)を使い、プレビューにフォーカスが移っても選択行の印は残してください。[ボタンの折り返し](FLOW.ja.md)に必要な高さを確保し、残りを一覧に使います。キー処理とフッターの表示は[画面ごとのコマンド](SHORTCUTS.ja.md)を共有してください。終了をマウスで押したまま F1 でヘルプを開き、閉じるボタンの上で離してもヘルプとアプリが開いたままか確かめてください。
 

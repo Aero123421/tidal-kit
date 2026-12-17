@@ -2,9 +2,31 @@
 
 [日本語](PROJECT-CLI.ja.md) · [Starter sources](STARTERS.md) · [Test a sequence of inputs](TEST-SCREEN.md)
 
-Run `./tidal` from this checkout with Python 3.9+ and the tools for your language. On Windows, use `python tidal`. The launcher is optional. Every project keeps its normal build files, local dependencies and instructions. The published v2.0.0 ZIP predates the launcher.
+Use Python 3.9+ and the tools for your chosen language. Each generated project also includes instructions for using its own build tools.
 
-Use [`./tidal new my-app`](NEW-PROJECT.md) to choose a language and template in a terminal. For existing projects, run `./tidal vendor LANGUAGE PROJECT`. When your starter is ready, [build, package and verify it](DISTRIBUTION.md).
+## Put the SDK on PATH
+
+Unpack the full SDK where you plan to keep it. From its root, run `python3 tidal install-cli` on macOS or Linux, or `python tidal install-cli` on Windows. The command works offline without administrator access. It creates a launcher in `~/.local/bin` or `%LOCALAPPDATA%\TidalKit\bin`. Use `--bin-dir DIR` to choose another directory.
+
+If needed, copy the printed PATH command into your shell (PowerShell on Windows). For future sessions, add the same directory to your shell profile or Windows user PATH. Run `tidal --version` and check that it prints **Tidal Kit SDK** and the version you installed. If it shows the npm CLI instead, move the SDK launcher directory earlier on PATH.
+
+From a writable workspace, [choose a language and template](NEW-PROJECT.md), then try the app.
+
+```sh
+tidal new my-app
+cd my-app
+tidal test
+tidal inspect
+tidal dev
+```
+
+Press Ctrl+C to stop the preview. Run `tidal build` for a runnable directory or `tidal package` for a ZIP and checksum. Both write to `my-app/dist` by default. See [distribution](DISTRIBUTION.md) for targets and output options. To add Tidal to an existing project, use `tidal vendor LANGUAGE PROJECT`.
+
+The launcher points to the SDK, which can be read-only. To uninstall, remove the installed `tidal` link or script (on Windows, `tidal.cmd` and `tidal-launch.py`). To move or upgrade the SDK, remove the old launcher and run `install-cli` from the new SDK. Existing commands are never overwritten.
+
+## Run directly from the SDK
+
+The remaining examples use `./tidal` from a writable SDK or checkout. Substitute `python3 tidal` if your ZIP extractor dropped execute permissions, `python tidal` on Windows, or `tidal` from your workspace if you installed the launcher.
 
 ## Try a change
 

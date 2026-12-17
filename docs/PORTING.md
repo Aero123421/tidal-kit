@@ -1,8 +1,8 @@
-# Move a 1.x application to Tidal Kit 2.0
+# Move a 1.x application to Tidal Kit 2.1
 
 [日本語](MIGRATION.md) · [Changes](../CHANGELOG.md) · [Installation](INSTALL-NATIVE.md)
 
-This guide compares 1.2.0 with [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). If you started on 1.0 or 1.1, also review the [1.2 changes](../CHANGELOG.md#120), especially image history and exhaustive TypeScript unions. Keep a working copy of the old dependency and capture a representative screen and your CLI’s stdout before upgrading.
+This guide compares 1.2.0 with [Tidal Kit 2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0). If you started on 1.0 or 1.1, also review the [1.2 changes](../CHANGELOG.md#120), especially image history and exhaustive TypeScript unions. Keep a working copy of the old dependency and capture a representative screen and your CLI’s stdout before upgrading.
 
 ## Replace the SDK
 
@@ -19,7 +19,7 @@ Both the grid and pixel interfaces retain **ABI 1**. Existing drawing signatures
 **Go** changed its module path. Replace `tidal.local/kit` in every import, `require` and `replace`. With a full SDK at `../tidal-kit`, add these entries to `go.mod`.
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ../tidal-kit/bindings/go
 ```
 
@@ -35,21 +35,21 @@ The standalone packages and newly generated `--library` dependencies select the 
 
 You can keep owning terminal I/O with Rust `Tidal` or Go `Surface`. To adopt Rust `run` or Go `Run`, give that loop exclusive terminal ownership and remove your own raw-mode setup and input reader for the session.
 
-## Replace an earlier 2.0.0 candidate
+## Replace an earlier 2.1.0 candidate
 
 Two local SDKs can have the same version and different binaries. Extract the new ZIP to a fresh directory. These examples assume the app root is your current directory and the new SDK is at `../tidal-kit`.
 
 **Python wheel.** In the app’s virtual environment, pip can report “already satisfied” for an older candidate. Reinstall from the new wheel directory and check an installed example.
 
 ```sh
-python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.0.0
+python -m pip install --no-index --no-deps --force-reinstall --find-links=../tidal-kit/dist/wheels tidal-kit==2.1.0
 python -I -m tidal.examples.counter --snapshot
 ```
 
 **npm tarball.** A plain `npm install` can keep the old Wasm. Pass the new tarball explicitly and review the resulting lockfile. Include any matching adapter tarballs in the same command.
 
 ```sh
-npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.0.0.tgz
+npm install --ignore-scripts --no-audit --no-fund ../tidal-kit/dist/npm/tidal-kit-2.1.0.tgz
 ```
 
 **Vendored projects.** Keep your application files. Replace a generated Python app’s `tidal/` or a default Node starter’s `vendor/tidal-kit/` with the complete directory from a newly generated starter. For Rust or Go, [generate the dependency in a fresh directory](INSTALL-NATIVE.md#commit-and-update-the-dependency). Cargo can reuse an old binary if you [replace an archive in place and preserve its timestamp](INSTALL-NATIVE.md#switch-from-the-bundled-archive-to-a-local-build).

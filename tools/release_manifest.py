@@ -112,6 +112,8 @@ def _catalog(directory, names, version, revision):
         if name.endswith(".sha256"):
             continue
         suffix = next((s for s in FORMATS if name.endswith(s)), None)
+        if name == "install-tidal.py":
+            suffix = ".py"
         if not suffix:
             raise ValueError(f"unexpected file: {name}")
         path = directory / name

@@ -1,10 +1,10 @@
-# Install Tidal Kit 2.0 for Rust or Go
+# Install Tidal Kit 2.1 for Rust or Go
 
-Download the full SDK ZIP or a standalone package from the [v2.0.0 release](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). Static linking embeds the Tidal runtime in your executable, so you can deploy it without a separate Tidal shared library or loader path. The target still needs a compatible OS, CPU and system libraries.
+Download the full SDK ZIP or a standalone package from the [v2.1.0 release](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0). Static linking embeds the Tidal runtime in your executable, so you can deploy it without a separate Tidal shared library or loader path. The target still needs a compatible OS, CPU and system libraries.
 
 For a new app, start with [the generator](#generate-a-movable-app). To try the SDK first, [run Projects](#run-projects-directly-from-the-sdk). Use the [offline setup check](DOCTOR.md) to diagnose a missing tool or archive.
 
-If you have the current source or a full SDK built from it, [`tidal vendor`](DISTRIBUTION.md#add-the-framework-to-existing-code) prepares a dependency inside an existing app. A [portable dependency](PORTABLE-DEPS.md) works across all four targets. The published 2.0.0 release uses the single-target instructions below.
+If you have the current source or a full SDK built from it, [`tidal vendor`](DISTRIBUTION.md#add-the-framework-to-existing-code) prepares a dependency inside an existing app. A [portable dependency](PORTABLE-DEPS.md) works across all four targets. For Cargo and Go module installs after publication, see [registry packages](REGISTRY-NATIVE.md).
 
 ## Add Tidal to an existing CLI
 
@@ -16,10 +16,10 @@ Keep one target’s static dependency with your source. Build and move your proj
 
 | Target | Rust | Go |
 | --- | --- | --- |
-| Linux x86-64 | `tidal-kit-rust-2.0.0-linux-x64.tar.gz` | `tidal-kit-go-2.0.0-linux-x64.tar.gz` |
-| Linux ARM64 | `tidal-kit-rust-2.0.0-linux-arm64.tar.gz` | `tidal-kit-go-2.0.0-linux-arm64.tar.gz` |
-| macOS 13+ on ARM64 | `tidal-kit-rust-2.0.0-macos-arm64.tar.gz` | `tidal-kit-go-2.0.0-macos-arm64.tar.gz` |
-| Windows x64 | `tidal-kit-rust-2.0.0-windows-x64.tar.gz` | `tidal-kit-go-2.0.0-windows-x64.tar.gz` |
+| Linux x86-64 | `tidal-kit-rust-2.1.0-linux-x64.tar.gz` | `tidal-kit-go-2.1.0-linux-x64.tar.gz` |
+| Linux ARM64 | `tidal-kit-rust-2.1.0-linux-arm64.tar.gz` | `tidal-kit-go-2.1.0-linux-arm64.tar.gz` |
+| macOS 13+ on ARM64 | `tidal-kit-rust-2.1.0-macos-arm64.tar.gz` | `tidal-kit-go-2.1.0-macos-arm64.tar.gz` |
+| Windows x64 | `tidal-kit-rust-2.1.0-windows-x64.tar.gz` | `tidal-kit-go-2.1.0-windows-x64.tar.gz` |
 
 **Full SDK or source checkout.** Generate the same dependency with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the SDK root. The examples assume the app and `tidal-kit` share a parent directory. To select that build from the app root, append `--prefix ../tidal-kit/zig-out` to the `--library` commands below. See [platform coverage](#platform-coverage) for preview targets.
 
@@ -27,7 +27,7 @@ For a standalone archive, place the matching tarball and its `.sha256` file in t
 
 ```sh
 language=rust
-file=tidal-kit-$language-2.0.0-linux-x64.tar.gz
+file=tidal-kit-$language-2.1.0-linux-x64.tar.gz
 sha256sum -c "$file.sha256" &&
   mkdir -p third_party &&
   mkdir third_party/tidal &&
@@ -38,7 +38,7 @@ On macOS arm64 change the target suffix and use `shasum -a 256 -c "$file.sha256"
 
 ```powershell
 $language = 'rust'
-$file = "tidal-kit-$language-2.0.0-windows-x64.tar.gz"
+$file = "tidal-kit-$language-2.1.0-windows-x64.tar.gz"
 $expected = ((Get-Content -Raw "$file.sha256") -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 New-Item -ItemType Directory -Path third_party -Force -ErrorAction Stop | Out-Null
@@ -86,7 +86,7 @@ python3 ../tidal-kit/tools/new.py go third_party/tidal --library
 Add the following lines to `go.mod`.
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 ```
 
@@ -235,7 +235,7 @@ In a new binary crate, copy [Projects](../bindings/rust/examples/projects.rs) or
 Add these lines to your app’s `go.mod`. Keep `/v2` on the module and import paths. The local directory ends in `bindings/go`.
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ../tidal-kit/bindings/go
 ```
 
@@ -348,4 +348,4 @@ python3 -I tests/native_library.py
 
 For a source build, use `$PWD/zig-out/lib` and pass `--prefix zig-out` to `tests/install_native.py`. The [library test](../tests/native_library.py) uses the matching SDK archive or falls back to `zig-out`. It moves both dependencies, removes its SDK copy and builds Go in vendor mode after removing the original module. Use `--allow-dirty` on `cargo package` only when deliberately testing uncommitted changes. The install test builds five client binaries using local paths, a vendored Cargo package, a temporary Go file proxy and Go vendor mode. It checks the packaged notices, deletes the temporary SDK and runs the binaries with an empty environment.
 
-These checks stay local. The crate sets `publish = false`. A future Go module release would require a repository tag of `bindings/go/v2.0.0` on the release commit.
+These checks stay local. The SDK crate sets `publish = false`. For registry distribution, [stage the standalone packages](REGISTRY-NATIVE.md#stage-the-release). The Go tag `bindings/go/v2.1.0` belongs on the separate distribution commit containing the bundled libraries. The SDK tag `v2.1.0` stays on the source commit.

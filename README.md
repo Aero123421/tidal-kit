@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[日本語](README.ja.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
+[日本語](README.ja.md) · [Install](docs/INSTALL.md) · [SDK releases](https://github.com/Aero123421/tidal-kit/releases) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
 
 Tidal Kit is a **terminal UI framework written in Zig**. Build a prompt that returns one path, a live log explorer or a pixel inspector in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
 
@@ -31,7 +31,9 @@ Use a [starter with tests](docs/STARTERS.md) or [compare the APIs](docs/API.en.m
 
 [Check your setup](docs/DOCTOR.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) · [Zig 0.17.1 adapter and limits](bindings/zig17/README.md)
 
-With Python 3.9+, Node.js 20+ and npm, build a file viewer offline from this checkout. On Windows, use `python tidal` in place of `./tidal`. The [project commands](docs/PROJECT-CLI.md) and newer examples are available in source. The published v2.0.0 ZIP has its own [setup instructions](#run-inspect).
+**New here?** [Choose an installation path](docs/INSTALL.md) or [run the browser playground](docs/WEBSITE.md). Change the light on the ocean, resize the panes and see how Japanese text fits at a narrow width.
+
+**Build a working file viewer.** From the v2.1.0 full SDK or this checkout, use Python 3.9+, Node.js 20+ and npm. Setup works offline. On Windows replace `./tidal` with `python tidal`.
 
 ```sh
 ./tidal new js viewer
@@ -64,21 +66,21 @@ The [Python Git reviewer](docs/GIT-REVIEW-STAGE.md) uses the same idea for a loc
 [Inspect](docs/INSPECT.md) uses Kitty graphics here. [Terminal cells](docs/inspect-cells.png) and [SIXEL in xterm](docs/inspect-sixel.png) read the same source pixels. The [shortcut bar](docs/HINT_BARS.md) adapts to the width. In a source build, click **d Changes** to highlight the edits. Use the arrow keys to inspect neighboring pixels.
 
 - **From source** with [Zig 0.14.1](https://ziglang.org/download/), run `zig build inspect -Doptimize=ReleaseSafe` at the repository root.
-- **From the [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)**, extract the ZIP and run `sh demo.sh inspect` or `.\demo.ps1 inspect` in PowerShell inside `tidal-kit`. The SDK includes 24 prebuilt examples and the earlier keyboard guide. [Offline manual](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-Guide.html)
+- **From the [full SDK](https://github.com/Aero123421/tidal-kit/releases)**, extract the ZIP and run `sh demo.sh inspect` or `.\demo.ps1 inspect` in PowerShell inside `tidal-kit`. The v2.1.0 SDK includes 26 prebuilt apps.
 
 Linux x86-64 is the primary target. Linux arm64, macOS 13+ on Apple silicon and Windows x64 are [preview targets](docs/VALIDATION.md). The binaries are unsigned.
 
 <details>
-<summary>Download, verify the checksum and open the map on Linux x86-64</summary>
+<summary>Download, verify and run on Linux x86-64 once v2.1.0 is published</summary>
 
 Run in an empty directory. On macOS, replace `sha256sum -c` with `shasum -a 256 -c`.
 
 ```sh
-base=https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0
-curl -fLO "$base/TidalKit-2.0.0.zip" &&
-curl -fLO "$base/TidalKit-2.0.0.zip.sha256" &&
-sha256sum -c TidalKit-2.0.0.zip.sha256 &&
-unzip -q TidalKit-2.0.0.zip &&
+base=https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0
+curl -fLO "$base/TidalKit-2.1.0.zip" &&
+curl -fLO "$base/TidalKit-2.1.0.zip.sha256" &&
+sha256sum -c TidalKit-2.1.0.zip.sha256 &&
+unzip -q TidalKit-2.1.0.zip &&
 cd tidal-kit &&
 sh demo.sh inspect
 ```

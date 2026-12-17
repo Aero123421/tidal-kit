@@ -41,7 +41,7 @@ SDK のルートで `python3 tools/new.py python my-deps --library` を実行し
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
+.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.1.0
 .venv/bin/python -m tidal.examples.counter --snapshot
 .venv/bin/python -m tidal.examples.snippets --snapshot --filter meeting
 ```
@@ -173,7 +173,7 @@ Path("queue.svg").write_text(svg, encoding="utf-8")
 
 ## 一覧と詳細を画面幅に合わせて切り替える
 
-**v2.0.0 公開後の開発版向けです。** 配布済みの wheel には `DesignSystem`、ワークスペースの部品、`HintBarOptions` は含まれません。v2.0.0 では [1 行の操作案内](../bindings/python/README.md#fit-keyboard-shortcuts-in-one-row) に `ui.hints` を使えます。[ソースツリーで試す](#ソースツリーで試す)の手順で同じ版の Python モジュールと共有ライブラリを使ってください。次の例は対話用の端末を開かずに 2 つの画面を出力します。幅が 80 桁を下回ると詳細が隠れ、一覧の Hill は選択したままです。コードをリポジトリ直下の `routes.py` に保存し、ビルド後に POSIX シェルで `PYTHONPATH=bindings/python python3 routes.py` を実行します。Windows のコマンドプロンプトでは `set PYTHONPATH=bindings\python` に続けて `python routes.py` を実行します。
+**v2.1.0 向けです。** v2.0.0 の wheel には `DesignSystem`、ワークスペースの部品、`HintBarOptions` は含まれません。v2.0.0 では [1 行の操作案内](../bindings/python/README.md#fit-keyboard-shortcuts-in-one-row) に `ui.hints` を使えます。[ソースツリーで試す](#ソースツリーで試す)の手順で同じ版の Python モジュールと共有ライブラリを使ってください。次の例は対話用の端末を開かずに 2 つの画面を出力します。幅が 80 桁を下回ると詳細が隠れ、一覧の Hill は選択したままです。コードをリポジトリ直下の `routes.py` に保存し、ビルド後に POSIX シェルで `PYTHONPATH=bindings/python python3 routes.py` を実行します。Windows のコマンドプロンプトでは `set PYTHONPATH=bindings\python` に続けて `python routes.py` を実行します。
 
 ```python
 from tidal import Attr, DesignSystem, Hint, HintBarLayout, HintBarOptions, PartPatch, Theme, Tidal

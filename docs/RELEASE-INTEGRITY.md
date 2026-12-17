@@ -58,7 +58,7 @@ python3 -I tools/release.py --out release/candidate --manylinux
 
 The destination must be new. The builder checks the packaged sources against the Git commit, prepares the artifacts in a temporary directory and verifies the complete catalog before moving it into place. From a trusted Git archive without a checkout, pass `--revision` with the full original Git commit hash. In that mode the caller is responsible for the source tree and revision. Use fresh native builds from that same commit in either case.
 
-The output holds 24 artifacts. Select the smallest one that covers your task.
+The output holds 28 artifacts. Select the smallest one that covers your task.
 
 | Need | Artifact |
 | --- | --- |
@@ -66,7 +66,9 @@ The output holds 24 artifacts. Select the smallest one that covers your task.
 | Zig source for `zig fetch` | `tidal-<version>.tar.gz` |
 | C or C++ | One of four [static SDKs](C-INSTALL.md) |
 | Rust or Go | Eight [single-target archives](INSTALL-NATIVE.md) and two [portable archives](PORTABLE-DEPS.md) |
-| Node.js, React or Solid | One core npm tarball plus two optional adapters |
+| Node.js, React or Solid | Core npm tarball, project creator and two optional adapters |
+| Global CLI | `install-tidal.py` plus `tidal-kit-channels-<version>.tar.gz` with Homebrew and WinGet definitions |
+| Static website and Wasm workbench | `tidal-kit-site-<version>.tar.gz` |
 | Python | One of four [wheels](WHEELS.md) |
 | Coding assistants | `tidal-kit.zip` containing the skill and notices |
 

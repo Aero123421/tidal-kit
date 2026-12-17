@@ -122,7 +122,7 @@ React, Solid and the package tests need their npm dependencies. Set `npm_config_
 
 ## Rehearse a release
 
-For the complete 24-artifact candidate, follow the [release assembly and verification guide](docs/RELEASE-INTEGRITY.md#prepare-a-candidate) after building `dist/`. Run `python3 -I tools/release.py --out release/candidate --manylinux` in a clean checkout with [auditwheel and patchelf](docs/WHEELS.md) installed. The manual CI workflow compares the full directory against an independent rebuild. Its optional provenance step is disabled by default. The smaller `tools/package.py` rehearsal below covers the full SDK and eight single-target Rust and Go archives.
+For the complete 28-artifact candidate, follow the [release assembly and verification guide](docs/RELEASE-INTEGRITY.md#prepare-a-candidate) after building `dist/`. Run `python3 -I tools/release.py --out release/candidate --manylinux` in a clean checkout with [auditwheel and patchelf](docs/WHEELS.md) installed. The manual CI workflow compares the full directory against an independent rebuild. Its optional provenance step is disabled by default. The smaller `tools/package.py` rehearsal below covers the full SDK and eight single-target Rust and Go archives.
 
 These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for all four targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive. Add `--output-dir zig-out/packages` to try a change while keeping the copy in `dist/zig` intact.
 
@@ -144,7 +144,7 @@ python3 tests/static_clients.py
 python3 tests/link_clients.py --all-targets
 python3 tests/link_clients.py --run
 python3 tools/package.py --out release
-(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256 tidal-kit-*-2.0.0-*.tar.gz.sha256)
+(cd release && sha256sum -c TidalKit-2.1.0.zip.sha256 tidal-kit-*-2.1.0-*.tar.gz.sha256)
 python3 -I tests/native_library.py --archives release -v
 ```
 
@@ -194,7 +194,7 @@ Extract the SDK ZIP to a new directory and test the copies a user would receive.
 
 ```sh
 temp=$(mktemp -d)
-unzip -q release/TidalKit-2.0.0.zip -d "$temp"
+unzip -q release/TidalKit-2.1.0.zip -d "$temp"
 cd "$temp/tidal-kit"
 python3 tools/verify.py --terminal --expect-host linux-x64
 python3 -I tools/host_check.py --require-all
@@ -249,3 +249,5 @@ Use `30` seconds for a quick check.
 ## Send a pull request
 
 Explain what users can do after the change, how to reproduce it and which checks ran. Include a text snapshot or a short recording for a visual change and a migration example for a public API change. Distinguish native, emulated, cross-linked and untested platforms. Report failures and limitations explicitly. The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) has a short checklist.
+
+Maintainers can follow the [publishing runbook](docs/PUBLISHING.md) for first-time setup, protected releases and retries.

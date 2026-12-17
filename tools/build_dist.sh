@@ -19,6 +19,7 @@ for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-mac
             done ;;
     esac
 done
+run_zig build-exe tools/cli_channels_windows.zig -target x86_64-windows -O ReleaseSmall -femit-bin=dist/windows-x64/bin/tidal.exe
 run_zig build wasm pixels studio-web demo-web -Doptimize=ReleaseSafe
 cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
 python3 playground/build.py

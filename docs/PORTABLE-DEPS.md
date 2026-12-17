@@ -38,10 +38,10 @@ For pixel drawing add `features = ["pixels"]` to the dependency. The `static` fe
 
 ### Go
 
-Use Go 1.20+ with cgo enabled and a C compiler. On Windows use MinGW-w64 x64. Add these lines to the app's `go.mod` for version 2.0.0. For other releases use the version in the dependency's README.
+Use Go 1.20+ with cgo enabled and a C compiler. On Windows use MinGW-w64 x64. Add these lines to the app's `go.mod` for version 2.1.0. For other releases use the version in the dependency's README.
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 ```
 

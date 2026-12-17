@@ -75,6 +75,8 @@ def bundles(version):
         sources(DIST / "npm" / f"{package}-{version}.tgz", "package", base, required,
                 executables=("cli.js",) if binding == "js" else ())
 
+    sources(DIST / "npm" / f"create-tidal-kit-{version}.tgz", "package", ROOT / "bindings/create-tidal-kit",
+            ["package.json", "LICENSE", "index.js", "README.md"], executables=("index.js",))
     for target, tag, library in (
         ("linux-x64", "linux_x86_64", "lib/libtidal.so"),
         ("linux-arm64", "linux_aarch64", "lib/libtidal.so"),

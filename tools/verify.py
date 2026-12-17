@@ -29,6 +29,7 @@ def native_outputs():
             yield f"{root}/include/{header}"
         if windows:
             yield f"{root}/lib/tidal_static.lib"
+            yield f"{root}/bin/tidal.exe"
         for library in ("tidal", "tidal_pixels"):
             if windows:
                 yield f"{root}/bin/{library}.dll"
@@ -83,6 +84,8 @@ def required_files():
             "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "tools/zig_command.py",
             "tools/host_check.py", "demo.sh", "demo.ps1", "tidal", "tools/projects.py",
             "tools/zig_starters.py", "tools/project_setup.py", "tools/app_dist.py", "tools/vendor.py", "tools/compile_ts.mjs",
+            "tools/cli_install.py", "tools/cli_channels.py", "tools/registry_native.py",
+            "bindings/create-tidal-kit/index.js", "tools/site.py", "site/index.html",
             "tools/c_sdk.py", "tools/TidalKitConfig.cmake.in", "tools/portable_deps.py",
             "tools/release_manifest.py", "tools/prepare_wheels.py", "tools/release.py",
             "examples/counter.c", "examples/queue.c", "examples/test_counter.c", "examples/test_queue.c",

@@ -23,13 +23,13 @@ the manifest and picks up edits on the next build.
 
 ```sh
 mkdir -p vendor
-tar -xzf ../tidal-kit/dist/zig/tidal-2.0.0.tar.gz -C vendor
+tar -xzf ../tidal-kit/dist/zig/tidal-2.1.0.tar.gz -C vendor
 ```
 
 Add this entry inside `.dependencies` in `build.zig.zon`.
 
 ```zig
-.tidal = .{ .path = "vendor/tidal-2.0.0" },
+.tidal = .{ .path = "vendor/tidal-2.1.0" },
 ```
 
 You can also point `.path` at a sibling checkout with `"../tidal-kit"`.
@@ -39,7 +39,7 @@ Include it in `.paths` if you package your own source with Zig.
 ### Cached archive
 
 ```sh
-zig fetch --save=tidal ../tidal-kit/dist/zig/tidal-2.0.0.tar.gz
+zig fetch --save=tidal ../tidal-kit/dist/zig/tidal-2.1.0.tar.gz
 ```
 
 Zig computes a content hash, populates its global package cache and writes

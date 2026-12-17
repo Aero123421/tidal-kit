@@ -1,8 +1,8 @@
-# Go で Tidal Kit 2.0.0 を使う
+# Go で Tidal Kit 2.1.0 を使う
 
 Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux、macOS、[Windows x64 プレビュー](#windows-x64-プレビュー) です。対象環境用の C コンパイラと、Go パッケージと同じビルドのヘッダーとネイティブライブラリが必要です。Wasm と `CGO_ENABLED=0` のビルドには対応していません。
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。SDK を切り替えるときは `CGO_CFLAGS` と `CGO_LDFLAGS` から旧版へのパスを外してください。`-L` が旧版を指していると、生成したアプリでも同梱のライブラリより旧版が優先されます。
+[GitHub の v2.1.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。SDK を切り替えるときは `CGO_CFLAGS` と `CGO_LDFLAGS` から旧版へのパスを外してください。`-L` が旧版を指していると、生成したアプリでも同梱のライブラリより旧版が優先されます。
 
 ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
@@ -101,7 +101,7 @@ Projects では各ボタンに `Capture: true` を指定し、`Handle` の直後
 **Go 単体のパッケージを使う場合**は Python もフル SDK も不要です。Linux x86-64 では、アーカイブと信頼できるチェックサムのファイルを `go.mod` と同じ場所に置きます。
 
 ```sh
-file=tidal-kit-go-2.0.0-linux-x64.tar.gz
+file=tidal-kit-go-2.1.0-linux-x64.tar.gz
 sha256sum -c "$file.sha256" &&
   mkdir -p third_party &&
   mkdir third_party/tidal &&
@@ -120,7 +120,7 @@ python3 ../tidal-kit/tools/new.py go third_party/tidal --library
 どちらの場合もアプリの `go.mod` に次の 2 行を追加します。
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 ```
 

@@ -69,7 +69,7 @@ def check_commands(work):
     assert doctor["status"] == "ready"
     for line in doctor["project_commands"]:
         cmd = shlex.split(line)
-        start = cmd.index("tidal") + 1 if cmd[0] == "python" else 1
+        start = 2 if cmd[0] in ("python", "python3") else 1
         run(work, [*CLI, *cmd[start:]])
     assert (work / "my-js-app/dist/my-js-app-node.zip").is_file()
     print("PASS doctor suggested commands", flush=True)

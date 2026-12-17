@@ -35,15 +35,15 @@ npm start -- ../examples/review/desktop.png ../examples/review/mobile.png
 - [review.js の元ファイル](../bindings/js/embed-app.js) がアプリ固有のヘッダーと SessionView を合成します。選択中の撮影をメモに引き継ぎ、画像の原本に対する SHA-256 を渡します。識別情報を含むログや画像の保存先はホスト側で決めます。
 - [review.test.js の元ファイル](../bindings/js/embed-check.js) は同じ `app` をテスト用の画面に渡します。生成後は親のソースツリーやネットワークに依存しません。全パッケージの導入試験は [packages.sh](../tests/packages.sh) にあります。
 
-既存の npm プロジェクトには `npm install --ignore-scripts /path/to/tidal-kit-2.0.0.tgz` で追加します。React と Solid はそれぞれ [React 版](../bindings/react/README.md)、[Solid 版](../bindings/solid/README.md) を参照してください。`node_modules` の内部を直接参照する必要はありません。
+既存の npm プロジェクトには `npm install --ignore-scripts /path/to/tidal-kit-2.1.0.tgz` で追加します。React と Solid はそれぞれ [React 版](../bindings/react/README.md)、[Solid 版](../bindings/solid/README.md) を参照してください。`node_modules` の内部を直接参照する必要はありません。
 
 ## Zig のみで導入する
 
-配布 ZIP の `dist/zig/tidal-2.0.0.tar.gz`（ソースツリーでは `python3 tools/zig_package.py` で作成） には Zig のビルド定義、ソース、ヘッダー、サンプル、フォントとライセンスを収録しています。配布物を既存プロジェクトの下に展開します。
+配布 ZIP の `dist/zig/tidal-2.1.0.tar.gz`（ソースツリーでは `python3 tools/zig_package.py` で作成） には Zig のビルド定義、ソース、ヘッダー、サンプル、フォントとライセンスを収録しています。配布物を既存プロジェクトの下に展開します。
 
 ```sh
 mkdir -p vendor/tidal
-tar -xzf /path/to/tidal-2.0.0.tar.gz -C vendor/tidal --strip-components=1
+tar -xzf /path/to/tidal-2.1.0.tar.gz -C vendor/tidal --strip-components=1
 ```
 
 `build.zig.zon` の `.dependencies` に `.tidal = .{ .path = "vendor/tidal" }` を追加し、[build.zig](../starter/build.zig) と同様にモジュールを渡します。`vendor/tidal/build.zig` が存在することを確認してください。フル ZIP を使う場合は `starter` 内で `zig build run -Doptimize=ReleaseSafe` を直接実行できます。

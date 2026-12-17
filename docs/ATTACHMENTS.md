@@ -69,7 +69,7 @@ node bindings/js/cli.js review --events run.jsonl examples/review/desktop.png ex
 
 ## Node.js に組み込む
 
-既存のアプリに `npm install /path/to/tidal-kit-2.0.0.tgz` で導入できます。新規プロジェクトは `node bindings/js/cli.js init my-review --agent` で作ります。次の例は ESM のアプリで実行できます。`readFile` は手元の小さなファイル向けです。ファイルサイズを事前に制限する例は [CLI の実装](../bindings/js/agent-starter.js) を参照してください。
+既存のアプリに `npm install /path/to/tidal-kit-2.1.0.tgz` で導入できます。新規プロジェクトは `node bindings/js/cli.js init my-review --agent` で作ります。次の例は ESM のアプリで実行できます。`readFile` は手元の小さなファイル向けです。ファイルサイズを事前に制限する例は [CLI の実装](../bindings/js/agent-starter.js) を参照してください。
 
 ```js
 import { readFile } from "node:fs/promises";

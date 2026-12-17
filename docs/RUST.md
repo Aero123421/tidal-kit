@@ -1,6 +1,6 @@
 # Rust バインディング
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)の `tidal-kit` は Rust 1.74 以降、Cargo、対象環境のリンカー、同じ版の `libtidal` を使います。`run` で対話アプリを起動し、`pick` で候補を検索できます。独自のイベントループには `Tidal` と `Parser` を個別に組み込めます。
+[GitHub の v2.1.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0)の `tidal-kit` は Rust 1.74 以降、Cargo、対象環境のリンカー、同じ版の `libtidal` を使います。`run` で対話アプリを起動し、`pick` で候補を検索できます。独自のイベントループには `Tidal` と `Parser` を個別に組み込めます。
 
 Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](#既存の-cli-に追加する) に進んでください。以下の Projects は完全版 SDK のサンプルです。
 
@@ -66,7 +66,7 @@ cargo run --offline -- --snapshot
 **Rust 単体のアーカイブを使う場合** は Python、Zig、完全版 SDK が不要です。Linux x86-64 ではアーカイブと信頼できるチェックサムファイルをアプリのルートに置き、次を実行します。
 
 ```sh
-file=tidal-kit-rust-2.0.0-linux-x64.tar.gz
+file=tidal-kit-rust-2.1.0-linux-x64.tar.gz
 sha256sum -c "$file.sha256" &&
   mkdir -p third_party &&
   mkdir third_party/tidal &&

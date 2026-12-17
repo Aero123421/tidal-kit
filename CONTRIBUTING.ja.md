@@ -120,7 +120,7 @@ python3 tests/static_clients.py
 python3 tests/link_clients.py --all-targets
 python3 tests/link_clients.py --run
 python3 tools/package.py --out release
-(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256 tidal-kit-*-2.0.0-*.tar.gz.sha256)
+(cd release && sha256sum -c TidalKit-2.1.0.zip.sha256 tidal-kit-*-2.1.0-*.tar.gz.sha256)
 python3 -I tests/native_library.py --archives release -v
 ```
 
@@ -130,7 +130,7 @@ ZIP の展開先でホストと端末の試験を再実行します。`mktemp` �
 
 ```sh
 tmp=$(mktemp -d)
-unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
+unzip -q release/TidalKit-2.1.0.zip -d "$tmp"
 (cd "$tmp/tidal-kit" && python3 tools/verify.py --terminal --expect-host linux-x64)
 (cd "$tmp/tidal-kit" && python3 -I tools/host_check.py --require-all)
 (cd "$tmp/tidal-kit" && python3 tests/bundles.py)
@@ -189,3 +189,5 @@ CI と同じ権限の試験を行うには、一時ソースツリー内の `bin
 [xterm](docs/XTERM.md)、[日本語 IME](docs/IME.md)、[libvterm](docs/VTERM.md)、[tmux](docs/TMUX.md)、[SSH](docs/SSH.md)、[ARM64](docs/ARM64.md) には任意の追加試験があります。公開する検証記録は [測定条件](docs/PERFORMANCE.md) を明記し、対象ビルドで取り直してください。配布スクリプトは過去の記録を自動更新しません。
 
 CI の定義は [.github/workflows/ci.yml](.github/workflows/ci.yml) です。ビルドと試験だけを行います。署名、GitHub への転送、レジストリへの公開は実行しません。
+
+[v2.1.0 の公開手順と初回のアカウント設定](docs/PUBLISHING.md)はリリース担当者向けです。

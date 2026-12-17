@@ -20,7 +20,7 @@ npm install --offline --ignore-scripts --no-audit --no-fund
 npm start
 ```
 
-現在のパッケージを新しいディレクトリにコピーするため、npm レジストリへの接続は不要です。文字だけの場合、画像モジュールや画像ワーカーを読み込みません。既存プロジェクトには `npm install /path/to/tidal-kit/dist/npm/tidal-kit-2.0.0.tgz` で導入できます。
+現在のパッケージを新しいディレクトリにコピーするため、npm レジストリへの接続は不要です。文字だけの場合、画像モジュールや画像ワーカーを読み込みません。既存プロジェクトには `npm install /path/to/tidal-kit/dist/npm/tidal-kit-2.1.0.tgz` で導入できます。
 
 ```js
 import { runApp } from "tidal-kit";

@@ -66,7 +66,7 @@ def check_sources(sdk, commit):
 def unpack_products(sdk, stage, manylinux):
     # Use exact products in the finished SDK. Old files under dist/ must
     # never be promoted just because their names match a glob.
-    counts = {"npm": 3, "zig": 1, "skills": 1, "wheels": len(STATIC_TARGETS)}
+    counts = {"npm": 4, "zig": 1, "skills": 1, "wheels": len(STATIC_TARGETS)}
     with ZipFile(sdk) as archive:
         for channel, expected in counts.items():
             prefix = "tidal-kit/dist/" + channel + "/"
@@ -89,6 +89,22 @@ def unpack_products(sdk, stage, manylinux):
                 shutil.copyfile(path, stage / path.name)
 
 
+def extras(stage, sdk, version):
+    # Build the channel definitions last. They pin the SHA of the complete SDK,
+    # so including them *inside* that ZIP would create a circular dependency.
+    with TemporaryDirectory(dir=stage.parent) as temp:
+        for tool, name, options in (("cli_channels", "channels", ["--sdk", sdk]), ("site", "site", [])):
+            directory = Path(temp) / name
+            subprocess.run([sys.executable, "-I", ROOT / f"tools/{tool}.py", *options, "--out", directory],
+                           cwd=ROOT, check=True)
+            files = {path.relative_to(directory).as_posix(): path.read_bytes()
+                     for path in directory.rglob("*") if path.is_file()}
+            base = f"tidal-kit-{name}-{version}"
+            if name == "channels":
+                (stage / "install-tidal.py").write_bytes(files["install-tidal.py"])
+            write_archive(stage / (base + ".tar.gz"), base, files)
+
+
 def assemble(out, commit, manylinux):
     if out.exists() or out.is_symlink():
         raise ValueError(f"Choose a new release directory: {out}")
@@ -101,6 +117,7 @@ def assemble(out, commit, manylinux):
         if (ROOT / ".git").exists():
             check_sources(sdk, commit)
         unpack_products(sdk, stage, manylinux)
+        extras(stage, sdk, version)
         for target in STATIC_TARGETS:
             base = f"tidal-kit-c-{version}-{target}"
             write_archive(stage / (base + ".tar.gz"), base, sdk_files(ROOT / "dist" / target, target))

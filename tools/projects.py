@@ -17,6 +17,7 @@ import tempfile
 import time
 
 import app_dist
+import cli_install
 import doctor
 import project_setup
 import release_manifest
@@ -101,7 +102,7 @@ def generate(args):
         files, _ = starter_files(language, template, target, None, portable=True)
         write_project(dest, files)
     else:
-        command = [PYTHON, "-I", ROOT / "tools/new.py", language, dest, "--template", template]
+        command = [PYTHON, "-I", "-B", ROOT / "tools/new.py", language, dest, "--template", template]
         if args.prefix:
             command.extend(["--prefix", args.prefix.absolute()])
         else:
@@ -119,12 +120,13 @@ def generate(args):
                 command.extend(["--prefix", ROOT / "zig-out"])
         run(command, ROOT, capture=True)
     entry = Project.find(dest).entry
-    launcher = "python tidal" if WINDOWS else "./tidal"
-    if Path.cwd() != ROOT:
-        launcher = ("python " if WINDOWS else "python3 ") + doctor.prefix_argument(ROOT / "tidal")
-    directory = doctor.prefix_argument(args.directory)
-    if directory.startswith("-"):
-        directory = doctor.prefix_argument(dest)
+    launcher = doctor.project_launcher()
+    directory = doctor.prefix_argument(dest if str(args.directory).startswith("-") else args.directory)
+    if launcher == "tidal":
+        emit(f"Created {language}/{template} in {dest}\nEdit {entry}. Try:\n"
+             f"  cd {directory}\n  tidal test\n  tidal inspect\n  tidal dev --fit\n"
+             "Stop with Ctrl+C, then run tidal build or tidal package.\n")
+        return
     emit(f"Created {language}/{template} in {dest}\nEdit {entry}. From here, try:\n"
          f"  {launcher} test {directory}\n  {launcher} inspect {directory}\n"
          f"  {launcher} dev {directory} --fit\n")
@@ -404,12 +406,14 @@ def watch(project, args):
 
 
 def parser():
-    cli = argparse.ArgumentParser(prog="tidal", description="Create, test and ship Tidal Kit apps offline.",
-                                  epilog="Run this launcher from the full SDK or source tree. "
+    cli = argparse.ArgumentParser(prog="tidal", description="Create, test and ship Tidal Kit apps offline. "
+                                  "Run tidal new my-app, then cd my-app and run tidal dev.",
+                                  epilog="Project commands default to the current directory. Use install-cli to link the SDK. "
                                          "The npm package ships its own Node.js commands.")
     cli.add_argument("--version", action="version", version=f"Tidal Kit SDK {sdk_version()}")
     commands = cli.add_subparsers(dest="action", required=True)
     cli.new_parser = project_setup.add_parser(commands)
+    cli_install.add_parser(commands)
     app_dist.add_parsers(commands)
     vendor.add_parser(commands)
     release_manifest.add_options(commands.add_parser("verify", help="verify a download offline"))
@@ -419,7 +423,8 @@ def parser():
                        ("inspect", "print a plain text frame"), ("dev", "refresh a preview on each save"),
                        ("bench", "measure repeatable preview launches as JSON")):
         sub = commands.add_parser(name, help=desc, description=desc + " (trusted projects only)")
-        sub.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
+        sub.add_argument("directory", type=Path, nargs="?", default=Path.cwd(),
+                         help="generated project (default: current directory)")
         if name in ("dev", "inspect", "bench"):
             sub.add_argument("--stdin-file", type=Path, metavar="FILE",
                              help="open a regular file from the current directory as stdin for each preview")
@@ -458,6 +463,8 @@ def main():
         args = cli.new_parser.parse_intermixed_args(argv[1:]) if argv[:1] == ["new"] else cli.parse_args(argv)
         if args.action == "new":
             generate(project_setup.resolve(args))
+        elif args.action == "install-cli":
+            emit(cli_install.install(args.bin_dir))
         elif args.action == "verify":
             emit(release_manifest.verify_download(args.path, sha256=args.sha256) + "\n")
         elif args.action == "vendor":

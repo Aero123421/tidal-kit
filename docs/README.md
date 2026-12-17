@@ -2,11 +2,13 @@
 
 [Home](../README.md) · [日本語](../README.ja.md) · [What's changed](../CHANGELOG.md) · [Upgrade from 1.x](PORTING.md) · [Contributor guide](../CONTRIBUTING.md)
 
+[Install](INSTALL.md) · [日本語の導入手順](INSTALL.ja.md) · [CLI](CLI-INSTALL.md) · [Browser playground](WEBSITE.md) · [Publication](PUBLISHING.md)
+
 From the current checkout, [choose a starter](NEW-PROJECT.md), [add a local dependency](DISTRIBUTION.md#add-the-framework-to-existing-code) or [package a runnable app](DISTRIBUTION.md). For release engineering, see [native C SDKs](C-INSTALL.md), [portable Rust and Go packages](PORTABLE-DEPS.md), [Python wheels](WHEELS.md) and [download verification](RELEASE-INTEGRITY.md).
 
-Start with a [working app](STARTERS.md), [check your toolchain](DOCTOR.md) or [watch the screen change as you edit](PROJECT-CLI.md). Commands that use `dist/` assume an unpacked [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
+Start with a [working app](STARTERS.md), [check your toolchain](DOCTOR.md) or [watch the screen change as you edit](PROJECT-CLI.md). Commands that use `dist/` assume an unpacked [matching SDK ZIP](https://github.com/Aero123421/tidal-kit/releases) or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
 
-The 2.0.0 SDK includes 24 prebuilt examples. From the extracted `tidal-kit` directory, run `sh demo.sh help` or `.\demo.ps1 help` in Windows PowerShell. Try [Inspect](INSPECT.md) by replacing `help` with `inspect`.
+The 2.1.0 SDK includes 26 prebuilt examples. From the extracted `tidal-kit` directory, run `sh demo.sh help` or `.\demo.ps1 help` in Windows PowerShell. Try [Inspect](INSPECT.md) by replacing `help` with `inspect`.
 
 Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) opens a matching example, follows links and sends a selected section to stdout. [日本語で検索する](MANUAL.ja.md) · [AI 向けの実装ガイド](AI.ja.md)
 

@@ -536,8 +536,22 @@ def check(language, template=None, prefix=None, *, source_first=False):
     return dict(status=status, details=details, commands=commands)
 
 
+def project_launcher():
+    # A native or script wrapper can point to the SDK without a symlink.
+    source = ROOT / "tidal"
+    if os.environ.get("TIDAL_SDK_LAUNCHER") == "tidal":
+        return "tidal"
+    found = shutil.which("tidal")
+    if found and source.samefile(found):
+        return "tidal"
+    if Path.cwd() == ROOT and sys.platform != "win32" and os.access(source, os.X_OK):
+        return "./tidal"
+    python = "python" if sys.platform == "win32" else "python3"
+    return python + " " + ("tidal" if Path.cwd() == ROOT else prefix_argument(source))
+
+
 def project_commands(lang, template, prefix, portable):
-    cli = "python tidal" if sys.platform == "win32" else "./tidal"
+    cli = project_launcher()
     app = f"my-{lang}-app"
     create = f"{cli} new {lang} {app}"
     if template:
@@ -596,7 +610,7 @@ def main(argv=None, *, source_first=False, launcher=False):
             for detail in result["details"]:
                 print("  " + detail)
             if result["commands"]:
-                print("  Next, from the SDK root")
+                print("  Next, from here" if launcher else "  Next, from the SDK root")
                 for command in result.get("project_commands", result["commands"]):
                     print("    " + command)
     return int(any(r["status"] == "blocked" for r in results.values()))

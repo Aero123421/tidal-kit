@@ -1,0 +1,61 @@
+"""Install the pinned Tidal Kit SDK under a user-owned Linux prefix."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+VERSION = "@VERSION@"
+URL = "@URL@"
+SHA256 = "@SHA@"
+
+
+def install(prefix, sdk):
+    prefix = prefix.expanduser().resolve()
+    root = prefix / "lib/tidal-kit" / VERSION
+    command = prefix / "bin/tidal"
+    for path in (root, command):
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"Already exists: {path}. Use another --prefix or remove the previous installation.")
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
+        # Hash and extract the same private copy, even for a local archive.
+        archive = Path(tmp) / "sdk.zip"
+        digest = hashlib.sha256()
+        with (sdk.open("rb") if sdk else urllib.request.urlopen(URL, timeout=60)) as source:
+            with archive.open("xb") as output:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                    output.write(chunk)
+        if digest.hexdigest() != SHA256:
+            raise ValueError("SDK SHA-256 mismatch. No installation made.")
+        with zipfile.ZipFile(archive) as bundle:
+            for entry in bundle.infolist():
+                path = Path(bundle.extract(entry, tmp))
+                path.chmod(0o755 if (entry.external_attr >> 16) & 0o111 else 0o644)
+        stage = Path(tmp) / "tidal-kit"
+        (stage / "tidal").chmod(0o755)
+        stage.rename(root)
+        try:
+            subprocess.run([sys.executable, "-I", "-B", root / "tidal", "install-cli",
+                            "--bin-dir", command.parent], check=True)
+        except subprocess.CalledProcessError:
+            shutil.rmtree(root)
+            raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+    parser.add_argument("--sdk", type=Path, help="use an existing SDK ZIP instead of downloading")
+    args = parser.parse_args()
+    if not sys.platform.startswith("linux") or sys.version_info < (3, 9):
+        parser.error("This installer requires Linux and Python 3.9+.")
+    try:
+        install(args.prefix, args.sdk)
+    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        parser.error(str(error))
