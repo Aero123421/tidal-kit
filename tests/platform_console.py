@@ -446,7 +446,8 @@ def windows_worker(exe, queue_preview=False):
                     proc.wait(timeout=TIMEOUT)
                 result, errors = proc.communicate(timeout=TIMEOUT)
                 require((proc.returncode, result, errors) == (0, expected, b""),
-                        f"Unexpected pipeline result: {proc.returncode}, {result!r}, {errors!r}")
+                        f"Unexpected pipeline result: {proc.returncode}, {result!r}, {errors!r}. "
+                        f"Expected stdout {expected!r}")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -554,11 +555,15 @@ def windows_worker(exe, queue_preview=False):
                        later=key(13, vk=13))
         # Files reads the console with both standard streams redirected.
         # CP437 cannot represent this filename, including its surrogate pair.
-        with TemporaryDirectory(prefix="tidal files ") as folder:
-            picked = Path(folder, "大阪 🌊.txt")
+        with TemporaryDirectory(prefix="tidal files ") as temp:
+            # Windows TEMP can use an 8.3 alias such as RUNNER~1. Resolve the
+            # directory before passing it to Files so the input and expected
+            # record use the same spelling. Compare stdout byte for byte.
+            folder = Path(temp).resolve(strict=True)
+            picked = folder / "大阪 🌊.txt"
             picked.write_bytes(b"preview")
             files = str(exe.with_name("files.exe"))
-            expected = str(picked.resolve()).encode("utf-8")
+            expected = str(picked).encode("utf-8")
             snapshot = [files, "--snapshot", "40", "6", folder]
             raw = subprocess.check_output(snapshot, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
             require(raw.split(b"\n")[1:] == [

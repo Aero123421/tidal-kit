@@ -208,13 +208,11 @@
 <svg x="640" y="300" width="30" height="20" overflow="hidden" color="#415a66" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Fri</text></svg>
 <svg x="710" y="300" width="30" height="20" overflow="hidden" color="#415a66" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Sat</text></svg>
 <svg x="780" y="300" width="30" height="20" overflow="hidden" color="#415a66" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Sun</text></svg>
-<rect x="360" y="340" width="470" height="20" fill="#0c2634"/>
 <svg x="10" y="340" width="150" height="20" overflow="hidden" color="#415a66" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">0 of 6 complete</text></svg>
-<svg x="530" y="340" width="130" height="20" overflow="hidden" color="#5f727d" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">Mark complete</text></svg>
 <svg x="10" y="380" width="20" height="20" overflow="hidden" color="#e5f6ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">←→</text></svg>
 <svg x="40" y="380" width="60" height="20" overflow="hidden" color="#99b8c6" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Switch</text></svg>
 <svg x="120" y="380" width="50" height="20" overflow="hidden" color="#e5f6ff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
-<svg x="180" y="380" width="60" height="20" overflow="hidden" color="#99b8c6" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Select</text></svg>
+<svg x="180" y="380" width="80" height="20" overflow="hidden" color="#99b8c6" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">Complete</text></svg>
 <svg x="730" y="380" width="30" height="20" overflow="hidden" color="#e5f6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
 <svg x="770" y="380" width="60" height="20" overflow="hidden" color="#99b8c6" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Cancel</text></svg>
 </svg>

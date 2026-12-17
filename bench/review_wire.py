@@ -11,6 +11,7 @@ import re
 import select
 import struct
 import subprocess
+import tempfile
 import termios
 import time
 
@@ -42,8 +43,8 @@ def capture(fd, proc, marker, count=1):
     raise TimeoutError(f"Review failed to settle after {len(data)} bytes")
 
 
-def measure(root, cols, rows, legacy):
-    command = ["node", "bindings/js/cli.js", "review", "--kitty", "--compare", *PNGS]
+def measure(root, cols, rows, legacy, events):
+    command = ["node", "bindings/js/cli.js", "review", "--kitty", "--compare", "--events", events, *PNGS]
     # Mono deliberately renders cell previews, even for a Kitty deck.
     env = dict(os.environ, TERM="xterm-kitty", COLORTERM="truecolor")
     for key in ("COLUMNS", "LINES", "NO_COLOR", "FORCE_COLOR"):
@@ -84,6 +85,8 @@ def measure(root, cols, rows, legacy):
                         raise RuntimeError("Expected two full-resolution preview panes")
 
                 # Trigger a real text redraw while both image placements stay fixed.
+                if b"Following" not in data:
+                    raise RuntimeError("Review must be following the event log before pinning")
                 os.write(master, b"f")
                 redraw = capture(master, proc, b"Pinned")
                 if b"\x1b_G" in idle or b"\x1b_G" in redraw:
@@ -108,7 +111,11 @@ def measure(root, cols, rows, legacy):
 
 def run(root):
     version = json.loads((root / "bindings/js/package.json").read_text(encoding="utf-8"))["version"]
-    return {"version": version, "samples": [measure(root, *size, version.startswith("1.")) for size in SIZES]}
+    # Only live reviews expose the pin toggle. An empty regular log enables
+    # it without introducing any image refreshes or activity during capture.
+    with tempfile.NamedTemporaryFile(suffix=".jsonl") as events:
+        samples = [measure(root, *size, version.startswith("1."), events.name) for size in SIZES]
+    return {"version": version, "samples": samples}
 
 
 def main():

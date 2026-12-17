@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import random
 import re
 import select
@@ -188,6 +189,30 @@ class Inspect(unittest.TestCase):
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
 class Viewer(TerminalTest):
     def test_sample_threshold_can_be_reused_in_ci(self):
+        # The sample draws terrain with sinf/cosf/expf. Rounding in the host
+        # math library can move a contour across the integer threshold. Count
+        # pixels in the exported mask independently of --check and the viewer.
+        def sample_count(threshold):
+            flags = ["--threshold", str(threshold)]
+            check = subprocess.run([binary, "--check", *flags], cwd=self.cwd,
+                                   capture_output=True, timeout=TIMEOUT)
+            report = json.loads(check.stdout)
+            self.assertEqual(report["threshold"], threshold)
+            self.assertEqual(report["max_delta"], 199)
+            self.assertEqual(check.returncode, int(report["changed"] != 0))
+            if threshold in (121, 122):
+                mask = subprocess.check_output([binary, "--diff-png", *flags],
+                                               cwd=self.cwd, timeout=TIMEOUT)
+                rgb = decode_rgb(mask, 1280, 544)
+                self.assertEqual(rgb.count(CHANGED), report["changed"])
+                cursor = (161 * 1280 + 640) * 3
+                # At equality the pixel no longer counts. The mask dims #FFF9DF.
+                self.assertEqual(rgb[cursor:cursor + 3], CHANGED if threshold == 121 else bytes.fromhex("505f72"))
+                if sys.platform == "linux" and platform.machine() == "x86_64":
+                    self.assertEqual(report["changed"], 5362 if threshold == 121 else 4989)
+            return report["changed"]
+
+        initial = sample_count(121)
         self.color = False
         self.resize(96, 24)
         self.proc = subprocess.Popen(
@@ -195,18 +220,18 @@ class Viewer(TerminalTest):
             env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
             stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
-        self.expect("5,362 px changed")
+        self.expect(f"{initial:,} px changed")
         self.expect("Threshold 121")
         self.expect("Diff 122")
         for key, threshold in ((b".", 122), (b",", 121), (b">"*7+b"."*7, 198),
                                (b".", 199), (b">"*6, 255), (b"<"*26, 0)):
             with self.subTest(threshold=threshold):
-                check = subprocess.run([binary, "--check", "--threshold", str(threshold)],
-                                       cwd=self.cwd, capture_output=True, timeout=TIMEOUT)
-                report = json.loads(check.stdout)
-                self.assertEqual(report["threshold"], threshold)
-                self.assertEqual(check.returncode, int(report["changed"] != 0))
-                self.command(key, f'{report["changed"]:,} px changed')
+                changed = sample_count(threshold)
+                if threshold == 122:
+                    self.assertLess(changed, initial)
+                elif threshold == 121:
+                    self.assertEqual(changed, initial)
+                self.command(key, f"{changed:,} px changed")
                 self.expect(f"Threshold {threshold}")
                 self.expect("640, 161")
                 self.expect("Diff 122")
