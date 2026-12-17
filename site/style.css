@@ -100,6 +100,8 @@ p {
   margin: 0;
   max-width: 44ch;
 }
+:lang(ja) .intro p { word-break: auto-phrase; text-wrap: pretty }
+:lang(ja) .intro p span:first-child { display: block }
 .actions {
   flex-wrap: wrap;
   margin-top: 20px;
@@ -280,6 +282,7 @@ footer a:last-child { margin-left: auto }
   header, nav, .actions { gap: 10px }
   #release { margin-left: -4px }
   nav { font-size: 13px }
+  :lang(ja) .intro p { font-size: 16px }
   .primary { padding: 9px 12px }
 }
 @media (max-width: 560px) {
