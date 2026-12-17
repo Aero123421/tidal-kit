@@ -83,6 +83,21 @@ if __name__ == "__main__":
             browser = pw.chromium.launch(executable_path=chrome)
             try:
                 check(browser.new_page(), f"http://127.0.0.1:{server.server_port}/kit/")
+                offline = browser.new_page()
+                requests = []
+                offline.on("request", lambda req: requests.append(req.url[:80]))
+                offline.context.set_offline(True)
+                offline.set_content((Path(tmp) / "kit/playground.html").read_text(encoding="utf-8"))
+                offline.wait_for_selector("#screen[src]")
+                offline.locator("#locale").click()
+                assert offline.locator("html").get_attribute("lang") == "ja"
+                for button in offline.locator("#catalog button").all():
+                    button.click()
+                    offline.locator("#screen").evaluate("el => el.decode()")
+                    old = offline.locator("#screen").get_attribute("src")
+                    offline.locator("#value").press("ArrowRight")
+                    assert old != offline.locator("#screen").get_attribute("src")
+                assert not requests, requests
             finally:
                 browser.close()
                 server.shutdown()

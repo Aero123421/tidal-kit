@@ -274,7 +274,7 @@ $("locale").onclick = () => {
   ja = !ja;
   const next = new URL(location.href);
   next.searchParams.set("lang", local("en", "ja"));
-  history.replaceState(null, "", next);
+  if (/^https?:$/.test(location.protocol)) history.replaceState(null, "", next);
   translate();
 };
 $("code").onclick = () => {
@@ -324,7 +324,11 @@ translate();
 $("save").hidden = true;
 try {
   const { Tidal } = await import("./runtime/index.js");
-  ui = await Tidal.create(60, 16);
+  const embedded = $("embeddedCore");
+  const bytes = embedded
+    ? Uint8Array.from(atob(embedded.textContent), (c) => c.charCodeAt(0))
+    : undefined;
+  ui = await Tidal.create(60, 16, bytes);
   render();
   $("status").textContent = "Wasm · 60 × 16";
   $("save").hidden = false;
