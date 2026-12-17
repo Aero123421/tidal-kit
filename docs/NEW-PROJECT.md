@@ -25,6 +25,8 @@ Each menu accepts a name or number. Type `q` and press Enter at either prompt to
 
 The viewer opens the generated project's README. Press End to see the last row, then **q** to quit. To see changes as you save, run `./tidal dev my-app`. Press Ctrl+C to stop it.
 
+A current full SDK ships four ready-to-copy Zig starters. Creating one needs Python alone. Testing, previewing or compiling it requires Zig 0.14.1. In a source checkout, project creation also uses Zig. The SDK builder compares each bundled dependency against the canonical Zig source package.
+
 ## Skip the prompts
 
 Run `./tidal list` for every template or `./tidal list --json` for scripts. These examples use the default for each language.

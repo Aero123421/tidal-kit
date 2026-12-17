@@ -2,6 +2,8 @@
 
 [English](DOCTOR.md)
 
+このソース版または対応するフル SDK の `./tidal doctor js` では、作成、テスト、プレビュー、配布を順番に試せるコマンドを表示します。Rust と Go のプロジェクトを共有するときは `./tidal doctor rust go --portable` で 4 環境分のライブラリを確認できます。JSON 出力の `project_commands` にランチャー用、`commands` に各言語のツール用のコマンドが入ります。Windows では `python tidal` を使います。
+
 ソースツリーまたは展開したフル SDK のルートで、Python 3.9 以降を使って[環境を確認](../tools/doctor.py)します。使いたい言語とひな形を指定すると、アプリを作り、端末を開かずに試す手順が表示されます。各手順は SDK のルートから始めます。出力先には既存の親ディレクトリの下にある未使用の名前を指定します。
 
 ```sh

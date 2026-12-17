@@ -85,7 +85,11 @@ def generate(args):
     dest = args.directory.absolute()
     project_setup.validate_destination(dest)
     if language == "zig":
-        run(["zig", "build", "new", "-j2", "--", dest, "--template", template], ROOT, capture=True)
+        import zig_starters
+        if not SOURCE and (ROOT / zig_starters.FOLDER).is_dir():
+            zig_starters.materialize(dest, template)
+        else:
+            run(["zig", "build", "new", "-j2", "--", dest, "--template", template], ROOT, capture=True)
     elif language in NODE:
         npm = shutil.which("npm")
         if not npm:
@@ -115,7 +119,15 @@ def generate(args):
                 command.extend(["--prefix", ROOT / "zig-out"])
         run(command, ROOT, capture=True)
     entry = Project.find(dest).entry
-    emit(f"Created {language}/{template} in {dest}\nEdit {entry}. Use tidal test, inspect or dev with the project directory.\n")
+    launcher = "python tidal" if WINDOWS else "./tidal"
+    if Path.cwd() != ROOT:
+        launcher = ("python " if WINDOWS else "python3 ") + doctor.prefix_argument(ROOT / "tidal")
+    directory = doctor.prefix_argument(args.directory)
+    if directory.startswith("-"):
+        directory = doctor.prefix_argument(dest)
+    emit(f"Created {language}/{template} in {dest}\nEdit {entry}. From here, try:\n"
+         f"  {launcher} test {directory}\n  {launcher} inspect {directory}\n"
+         f"  {launcher} dev {directory} --fit\n")
 
 
 @dataclass
@@ -436,7 +448,7 @@ def parser():
 def main():
     try:
         if sys.argv[1:2] == ["doctor"]:
-            return doctor.main(sys.argv[2:], source_first=SOURCE)
+            return doctor.main(sys.argv[2:], source_first=SOURCE, launcher=True)
         if sys.argv[1:2] == ["docs"]:
             return subprocess.call(["node", ROOT / "tools/help.mjs", *sys.argv[2:]])
         argv = sys.argv[1:]

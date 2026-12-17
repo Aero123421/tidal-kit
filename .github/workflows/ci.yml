@@ -437,6 +437,7 @@ jobs:
         shell: bash
         working-directory: tidal-kit
         run: |
+          python -I -X utf8 tests/sdk_onboarding.py
           python -I -X utf8 tests/app_distribution.py --portable zig rust go python js ts
           python -I -X utf8 tests/vendor.py --portable rust go python js ts
           python -I -X utf8 tests/c_sdk.py

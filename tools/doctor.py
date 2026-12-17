@@ -536,22 +536,56 @@ def check(language, template=None, prefix=None, *, source_first=False):
     return dict(status=status, details=details, commands=commands)
 
 
-def main(argv=None, *, source_first=False):
-    parser = argparse.ArgumentParser(description=__doc__)
+def project_commands(lang, template, prefix, portable):
+    cli = "python tidal" if sys.platform == "win32" else "./tidal"
+    app = f"my-{lang}-app"
+    create = f"{cli} new {lang} {app}"
+    if template:
+        create += f" --template {template}"
+    if portable:
+        create += " --portable"
+    elif prefix and lang in ("rust", "go", "c", "python"):
+        create += " --prefix " + prefix_argument(prefix.absolute())
+    return [create, f"{cli} test {app}", f"{cli} inspect {app}", f"{cli} package {app}"]
+
+
+def main(argv=None, *, source_first=False, launcher=False):
+    parser = argparse.ArgumentParser(prog="tidal doctor" if launcher else None, description=__doc__)
     parser.add_argument("languages", nargs="*", metavar="LANG", help=", ".join(LANGUAGES) + " (default all matching)")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
     parser.add_argument("--prefix", type=Path,
                         help="use only this native SDK directory for Rust, Go, C and Python (e.g. zig-out)")
     parser.add_argument("--template", choices=sorted(set().union(*TEMPLATES.values())),
                         help="check starters offering this example")
+    if launcher:
+        parser.add_argument("--portable", action="store_true", help="check every Rust or Go library target")
     args = parser.parse_args(argv)
+    portable = launcher and args.portable
+    if portable:
+        if args.prefix or set(args.languages) - {"rust", "go"}:
+            parser.error("Use --portable with Rust or Go and omit --prefix.")
+        args.languages = args.languages or ["rust", "go"]
     if set(args.languages) - set(LANGUAGES):
         parser.error("choose " + ", ".join(LANGUAGES))
     languages = args.languages or [lang for lang in LANGUAGES if not args.template or args.template in TEMPLATES[lang]]
     if args.prefix is not None and not set(languages).intersection(("rust", "go", "c", "python")):
         parser.error("--prefix requires a Rust, Go, C or Python check")
-    results = {lang: check(lang, args.template, args.prefix, source_first=source_first)
-               for lang in dict.fromkeys(languages)}
+    results = {}
+    for lang in dict.fromkeys(languages):
+        if portable:
+            from portable_deps import portable_files
+            try:
+                portable_files(lang)
+            except (ValueError, OSError) as exc:
+                results[lang] = dict(status="blocked", details=[str(exc)], commands=[], project_commands=[])
+                continue
+        result = check(lang, args.template, args.prefix, source_first=source_first and not portable)
+        if portable:
+            result["details"].append("Static libraries ready for " + ", ".join(LIBRARIES))
+        if launcher:
+            result["project_commands"] = (project_commands(lang, args.template, args.prefix, portable)
+                                          if result["status"] != "blocked" else [])
+        results[lang] = result
     host = f"{sys.platform} {platform.machine()}"
     if args.json:
         print(json.dumps(dict(host=host, checks=results), indent=2))
@@ -563,7 +597,7 @@ def main(argv=None, *, source_first=False):
                 print("  " + detail)
             if result["commands"]:
                 print("  Next, from the SDK root")
-                for command in result["commands"]:
+                for command in result.get("project_commands", result["commands"]):
                     print("    " + command)
     return int(any(r["status"] == "blocked" for r in results.values()))
 

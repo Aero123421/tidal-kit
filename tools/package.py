@@ -18,6 +18,7 @@ from new import library_files
 from verify import STATIC_TARGETS, WEB_OUTPUTS, native_outputs
 from skill_package import build as skill_package
 import versions
+import zig_starters
 VERSION = versions.sdk_version()
 SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git",
         "dist", ".mypy_cache", ".pytest_cache", ".venv-ssh"}
@@ -138,7 +139,8 @@ def main():
             raise ValueError(f"Outdated {name}. Rebuild with sh tools/build_dist.sh")
     if Path("src/fonts/LICENSE-Inter.txt").read_bytes() != Path("bindings/js/LICENSE-Inter.txt").read_bytes():
         raise ValueError("Font license mismatch")
-    files = collect()
+    starters = zig_starters.generate()
+    files = sorted([*collect(), *starters])
     target = out / f"TidalKit-{VERSION}.zip"
     sums = []
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -150,7 +152,7 @@ def main():
                 record.external_attr = (0o100755 if executable else 0o100644) << 16
                 z.writestr(record, blob, compress_type=ZIP_DEFLATED, compresslevel=9)
             for source in files:
-                data = source.read_bytes()
+                data = starters[source] if source in starters else source.read_bytes()
                 name = source.as_posix()
                 add(name, data, "bin" in source.parts or source.suffix == ".sh" or name in ("bindings/js/cli.js", "tidal"))
                 sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")

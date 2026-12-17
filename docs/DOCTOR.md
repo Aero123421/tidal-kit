@@ -2,6 +2,8 @@
 
 [日本語](DOCTOR.ja.md)
 
+From this checkout or a current full SDK, `./tidal doctor js` prints launcher commands to create, test, preview and package a viewer. Use `./tidal doctor rust go --portable` to check all four native library sets before sharing a project. JSON output includes `project_commands` for the launcher and `commands` for the underlying tools. On Windows use `python tidal` instead of `./tidal`.
+
 From a source checkout or the extracted full SDK ZIP, run the [offline check](../tools/doctor.py) with Python 3.9+. Select the language and template you want. The check prints commands to create a project and try it without a terminal. Run each sequence from the SDK root and choose a new directory under an existing parent.
 
 ```sh

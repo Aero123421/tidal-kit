@@ -90,6 +90,14 @@ when distributing the embedded font.
 
 
 def portable_files(lang, dist=ROOT / "dist"):
+    try:
+        return collect(lang, dist)
+    except (OSError, ValueError) as exc:
+        reason = str(exc).partition(" The local SDK files")[0]
+        raise ValueError(f"{reason} Use a matching full SDK or run sh tools/build_dist.sh from the checkout.") from exc
+
+
+def collect(lang, dist):
     if lang not in ("go", "rust"):
         raise ValueError(f"Unsupported dependency: {lang}")
     first = STATIC_TARGETS[0]
