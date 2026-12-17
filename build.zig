@@ -60,7 +60,7 @@ pub fn build(b: *std.Build) void {
     surf.entry = .disabled;
     surf.rdynamic = true;
     pixel.dependOn(&b.addInstallFile(surf.getEmittedBin(), "lib/pixel.wasm").step);
-    inline for (.{ "studio", "demo" }) |name| {
+    inline for (.{ "studio", "demo", "inspect" }) |name| {
         const player = b.addExecutable(.{
             .name = name,
             .root_source_file = b.path("examples/" ++ name ++ "_web.zig"),

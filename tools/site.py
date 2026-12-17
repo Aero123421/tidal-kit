@@ -7,6 +7,7 @@ from pathlib import Path
 from shutil import copyfile, copytree
 
 ROOT = Path(__file__).resolve().parents[1]
+SITE_MODULES = ("examples.js", "workbench.js", "inspect.js", "review.js", "signal.js")
 
 
 def data_url(kind, content):
@@ -17,7 +18,7 @@ def standalone(out, runtime):
     """One offline page. Reuse the unmodified Wasm and every example in the hosted site."""
     page = (out / "index.html").read_text(encoding="utf-8")
     imports = {}
-    modules = {"examples.js": out / "examples.js"}
+    modules = {name: out / name for name in SITE_MODULES}
     for path in sorted(runtime.glob("*.js")):
         modules[path.name] = path
     # Relative specifiers have no base when a module is a data URL. Give
@@ -32,13 +33,16 @@ def standalone(out, runtime):
         imports["kit/" + name] = data_url("text/javascript", code.encode())
     main = resolve((out / "main.js").read_text(encoding="utf-8"))
     main = main.replace('import("./runtime/index.js")', 'import("kit/index.js")')
-    sheet = (out / "style.css").read_text(encoding="utf-8")
+    inspect = b64encode((out / "inspect.wasm").read_bytes()).decode("ascii")
     wasm = b64encode((runtime / "tidal.wasm").read_bytes()).decode("ascii")
     mapping = json.dumps({"imports": imports}, separators=(",", ":"))
     page = page.replace('./mark.svg', data_url("image/svg+xml", (out / "mark.svg").read_bytes()))
-    page = page.replace('<link rel="stylesheet" href="./style.css" />', f'<style>{sheet}</style>')
+    for name in ("style.css", "workbench.css"):
+        sheet = (out / name).read_text(encoding="utf-8")
+        page = page.replace(f'<link rel="stylesheet" href="./{name}" />', f'<style>{sheet}</style>')
     page = page.replace('<script type="module" src="./main.js"></script>',
                         f'<script type="importmap">{mapping}</script>\n'
+                        f'<script id="inspectCore" type="application/wasm">{inspect}</script>\n'
                         f'<script id="embeddedCore" type="application/wasm">{wasm}</script>\n'
                         f'<script type="module">{main}</script>')
     page = page.replace('class="brand" href="./"', 'class="brand" href="#play"')
@@ -53,7 +57,8 @@ def build(out, guide=None):
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise ValueError("Choose an empty website directory")
-    for name in ("index.html", "style.css", "main.js", "examples.js", "mark.svg"):
+    for name in ("index.html", "style.css", "main.js", "mark.svg",
+                 "workbench.css", "inspect.wasm", *SITE_MODULES):
         copyfile(ROOT / "site" / name, out / name)
     runtime = out / "runtime"
     runtime.mkdir()
@@ -69,7 +74,7 @@ def build(out, guide=None):
         index = out / 'index.html'
         page = index.read_text(encoding='utf-8')
         page = page.replace('<html lang="en">', '<html lang="en" data-manual>')
-        for name in ("main.js", "style.css"):
+        for name in ("main.js", "style.css", "workbench.css"):
             digest = sha256((out / name).read_bytes()).hexdigest()[:12]
             page = page.replace(f'"./{name}"', f'"./{name}?v={digest}"')
         index.write_bytes(page.encode())

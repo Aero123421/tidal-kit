@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[日本語](README.ja.md) · [Install](docs/INSTALL.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
+[日本語](README.ja.md) · [Live demos](https://aero123421.github.io/tidal-kit/?lang=en) · [Install](docs/INSTALL.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
 
 Tidal Kit is a **terminal UI framework written in Zig**. Build a prompt that returns one path, a live log explorer or a pixel inspector in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
 
@@ -31,7 +31,7 @@ Use a [starter with tests](docs/STARTERS.md) or [compare the APIs](docs/API.en.m
 
 [Check your setup](docs/DOCTOR.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) · [Zig 0.17.1 adapter and limits](bindings/zig17/README.md)
 
-**New here?** [Choose an installation path](docs/INSTALL.md) or [run the browser playground](docs/WEBSITE.md). Change the light on the ocean, resize the panes and see how Japanese text fits at a narrow width.
+**New here?** [Choose an installation path](docs/INSTALL.md) or [try the renderer in your browser](https://aero123421.github.io/tidal-kit/?lang=en). Drag a wave, compare two trail maps in pixels and text cells, or search a patch. [Build the playground locally](docs/WEBSITE.md).
 
 **Build a working file viewer.** From the v2.1.0 full SDK or this checkout, use Python 3.9+, Node.js 20+ and npm. Setup works offline. On Windows replace `./tidal` with `python tidal`.
 

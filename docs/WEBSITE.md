@@ -1,6 +1,16 @@
 # Build the Tidal Kit website
 
-To try it offline, [download the site archive](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz), extract it and open `playground.html`.
+Open the [live demos](https://aero123421.github.io/tidal-kit/?lang=en) or use **Offline copy** in the footer to save the current playground. The original [v2.1.0 archive](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz) predates the three interactive demos below.
+
+| Demo | Try it | Implementation |
+| --- | --- | --- |
+| [Signal](https://aero123421.github.io/tidal-kit/?lang=en#signal) | Pause, drag horizontally or press the arrow keys to move through the wave. Change the amplitude and save the current SVG. | [Signal](../site/signal.js) draws Tidal lines on the two-by-four dot grid of each Braille cell. Offscreen animation stops. Reduced motion starts paused. |
+| [Inspect](https://aero123421.github.io/tidal-kit/?lang=en#inspect) | Drag the divider or focus it and use the arrow keys. Compare the yellow change mask with the text-cell fallback. | A [Zig worker entry point](../examples/inspect_web.zig) uses the same [terrain](../examples/inspect_map.zig) and [RGB comparison](../src/compare.zig) as the CLI. The [browser host](../site/inspect.js) clips precomputed layers while you drag. |
+| [Diff](https://aero123421.github.io/tidal-kit/?lang=en#diff) | Select a line, move with arrow keys, jump between hunks or search for `Pine`. Narrow the window to switch to a single column. | [Diff](../site/review.js) uses the [JS binding](../bindings/js/diff-view.js) to pass a unified patch to Tidal’s Wasm DiffView. The browser displays its SVG snapshot. |
+
+The website ships the compiled Inspect module. To rebuild it with Zig 0.14.1, run `zig build inspect-web` and copy `zig-out/lib/inspect.wasm` to `site/inspect.wasm`. CI compares both files byte for byte.
+
+## Build the playground
 
 To build it yourself, run from the repository root with Python 3.9+ and the checked-in JavaScript binding and Wasm file.
 
@@ -11,7 +21,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/tidal-site
 
 Choose an empty output directory. **Open `playground.html` directly** in a modern browser for an offline copy with the Wasm, JS modules, styles and notices embedded. It needs no server. The hosted site offers this same file in its footer. For the multi-file `index.html`, serve the folder over HTTP. Open [English](http://127.0.0.1:8000/) or [日本語](http://127.0.0.1:8000/?lang=ja). All runtime paths are relative. Quick start defaults to running the launcher directly in the extracted full SDK’s writable `tidal-kit` directory. The ZIP name follows the version badge. Use the matching release asset when available. GitHub’s automatic source archives omit prebuilt libraries, and 2.0.0 predates the launcher. The **From source** tab clones the matching Git tag and builds native libraries for C, Rust, Go and Python. The links to the manuals follow the repository's main branch.
 
-The examples use the same JS functions for the Wasm render and the displayed code. Copy a sample into an ES module at the repository root to use its relative import. The browser passes values to drawing functions and never evaluates input as code. The SVG download contains the text shown on the screen.
+The four smaller examples under **Drawing examples** use the same JS functions for the Wasm render and the displayed code. Copy a sample into an ES module at the repository root to use its relative import. The browser passes values to drawing functions and never evaluates input as code. The SVG download contains the text shown on the screen.
 
 For a local check, install Python Playwright and Chrome or Chromium, then run `python3 -I tests/site_browser.py`. Set `CHROMIUM` to an executable path to override browser discovery. The test builds a fresh copy in a temporary directory and serves it under a subpath. It checks both languages, the interactive controls, local documentation targets and the layout at four widths. It does not install the starter toolchains or run the displayed shell commands.
 

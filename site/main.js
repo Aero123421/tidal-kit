@@ -1,3 +1,4 @@
+import { workbench } from "./workbench.js";
 import { coast, progress, panels, columns } from "./examples.js";
 
 const $ = (id) => document.getElementById(id);
@@ -103,6 +104,7 @@ const resources = [
 ];
 const url = new URL(location.href);
 let ja = url.searchParams.get("lang") === "ja";
+let updateWorkbench;
 let sample = 0,
   language = 0,
   ui,
@@ -276,6 +278,7 @@ function translate() {
     samples.map((s) => local(s[1], s[2])),
   );
   project(language);
+  updateWorkbench?.();
   codeLabel();
   if (failed)
     $("status").textContent = local("Wasm unavailable", "Wasm 読込失敗");
@@ -322,6 +325,7 @@ for (const [i, button] of [...$("origin").children].entries()) {
     project(language);
   };
 }
+$("examples").onclick = () => { if (!manual) $("play").open = true; };
 choices("languages", languages, project);
 choices("catalog", samples, select);
 range.oninput = render;
@@ -340,7 +344,10 @@ try {
   const bytes = embedded
     ? Uint8Array.from(atob(embedded.textContent), (c) => c.charCodeAt(0))
     : undefined;
-  ui = await Tidal.create(60, 16, bytes);
+  const core = bytes ? await WebAssembly.compile(bytes) : undefined;
+  const open = (cols, rows) => Tidal.create(cols, rows, core);
+  ui = await open(60, 16);
+  updateWorkbench = workbench(open, local, file);
   render();
   $("status").textContent = "Wasm · 60 × 16";
   $("save").hidden = false;
@@ -348,5 +355,6 @@ try {
   console.error(error);
   failed = true;
   ui = null;
+  $("stage").textContent = local("WebAssembly is unavailable.", "WebAssembly を利用できません。");
   translate();
 }

@@ -9,18 +9,20 @@
   />
   <link rel="icon" href="./mark.svg" />
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./workbench.css" />
   <script type="module" src="./main.js"></script>
   <header>
     <a class="brand" href="./"
-      ><img width="36" height="36" src="./mark.svg" alt="" />Tidal Kit</a
+      ><img width="40" height="40" src="./mark.svg" alt="" />Tidal Kit</a
     >
+    <span id="release">v2.1.0</span>
     <nav>
       <a id="examples" href="#play" data-ja="プレイグラウンド">Playground</a>
       <a href="#start" data-ja="始め方">Quick start</a>
       <a id="manual" href="#docs" data-ja="ドキュメント">Docs</a>
     </nav>
     <button id="locale" lang="ja">日本語</button>
-    <a href="https://github.com/Aero123421/tidal-kit">GitHub</a>
+    <a class="github" href="https://github.com/Aero123421/tidal-kit">GitHub</a>
   </header>
   <noscript
     >JavaScript is required for the live examples.
@@ -29,59 +31,85 @@
     ></noscript
   >
   <main>
-    <section id="play">
-      <div class="intro">
-        <div class="label">
-          <b></b> ZIG &nbsp; / &nbsp; MIT &nbsp; / &nbsp;
-          <span id="release">v2.1.0</span>
-        </div>
-        <h1>Tidal Kit</h1>
-        <p
-          data-ja="Zig 製のターミナル UI フレームワーク。1 行のファイル選択から、画像の差分を調べる全画面ツールまで。"
-        >
-          A terminal UI framework written in Zig. Build anything from a one-line
-          file picker to a full-screen image inspector.
-        </p>
+    <div class="intro">
+      <h1>Tidal Kit
+        <svg aria-hidden="true" viewBox="0 0 109 20" fill="currentColor">
+          <path d="M0 1h15v3H9.5v16h-4V4H0z
+            M17 1h4v4h-4zM17 7h4v13h-4z
+            M33 0h4v20h-4v-2h-2v2h-5v-2h-2v-2h-1v-6h1V8h2V6h5v2h2z
+            M33 10h-2V9h-3v1h-1v6h1v1h3v-1h2z
+            M41 6h9v1h2v2h1v11h-4v-2h-2v2h-6v-1h-2v-6h2v-1h8V9h-6v1h-3V7h1z
+            M49 14h-6v3h4v-1h2z
+            M56 0h4v16h1v1h3v3h-6v-1h-2z
+            M71 1h4v8h1V7h2V5h2V3h2V1h5v2h-2v2h-2v2h-2v2h-2v2h2v2h2v2h2v2h2v3h-5v-2h-2v-2h-2v-2h-2v-2h-1v8h-4z
+            M89 1h4v4h-4zM89 7h4v13h-4z
+            M98 2h4v4h6v3h-6v7h1v1h5v3h-8v-1h-2V9h-3V6h3z" fill-rule="evenodd"/>
+        </svg>
+      </h1>
+      <div>
+        <p data-ja="7 言語で使える Zig 製のターミナル UI フレームワーク。画像に対応しない端末では、同じ絵を文字セルで描きます。">Build terminal UIs in seven languages. One Zig renderer draws pixel graphics and falls back to text cells.</p>
         <div class="actions">
-          <a class="primary" href="#start" data-ja="始める">Get started</a
-          ><a
-            id="api"
-            href="https://github.com/Aero123421/tidal-kit/blob/main/docs/API.en.md"
-            data-ja="API リファレンス"
-            >API reference</a
-          >
+          <a class="primary" href="#start" data-ja="始める">Get started</a>
+          <a id="api" href="https://github.com/Aero123421/tidal-kit/blob/main/docs/API.en.md" data-ja="API リファレンス">API reference</a>
         </div>
       </div>
-      <div class="lab">
-        <div id="catalog"></div>
-        <div class="terminal">
-          <img id="screen" alt="Tidal Kit · Wasm" />
-          <div id="custom" hidden>
-            <label for="testLabel" data-ja="試す文字列">Try text</label
-            ><input id="testLabel" maxlength="64" value="葉山の海岸" />
-          </div>
-          <div class="controls">
-            <label for="value"></label><input id="value" type="range" /><output
-              for="value"
-            ></output>
-            <button id="reset" data-ja="戻す">Reset</button>
-          </div>
-        </div>
-        <div class="caption">
-          <span id="status" role="status">Wasm …</span
-          ><button id="code" data-ja="コードを見る" aria-expanded="false">
-            View code</button
-          ><a id="save" download="tidal.svg">SVG</a>
-        </div>
+    </div>
+    <div id="workbench">
+      <div class="switches">
+        <button data-demo="wasm" aria-pressed="true">
+          <span data-ja="波形">Signal</span>
+        </button>
+        <button data-demo="map" aria-pressed="false">
+          <span data-ja="画像比較">Inspect</span>
+        </button>
+        <button data-demo="diff" aria-pressed="false">
+          <span data-ja="コード差分">Diff</span>
+        </button>
+        <span id="demoStatus" role="status"></span>
       </div>
-      <div id="source" hidden>
+      <div id="stage">
+        <div id="map" hidden></div>
+        <div id="diff" hidden></div>
+        <div id="wasm"></div>
+      </div>
+    </div>
+    <details id="play">
+      <summary data-ja="描画サンプル">Drawing examples</summary>
+      <div class="examples">
         <div>
-          <span>JavaScript</span
-          ><button data-copy="example" data-ja="コピー">Copy</button>
+          <p data-ja="ブラウザーで Zig レンダラーを動かします。値を変えて、描画に使った JavaScript を確認できます。">Run the Zig renderer in your browser. Adjust a value, then open the JavaScript that drew the frame.</p>
         </div>
-        <pre id="example"></pre>
+        <div class="lab">
+          <div id="catalog"></div>
+          <div class="terminal">
+            <img id="screen" alt="Tidal Kit · Wasm" />
+            <div id="custom" hidden>
+              <label for="testLabel" data-ja="試す文字列">Try text</label
+              ><input id="testLabel" maxlength="64" value="葉山の海岸" />
+            </div>
+            <div class="controls">
+              <label for="value"></label><input id="value" type="range" /><output
+                for="value"
+              ></output>
+              <button id="reset" data-ja="戻す">Reset</button>
+            </div>
+          </div>
+          <div class="caption">
+            <span id="status" role="status">Wasm …</span
+            ><button id="code" data-ja="コードを見る" aria-expanded="false">
+              View code</button
+            ><a id="save" download="tidal.svg">SVG</a>
+          </div>
+        </div>
+        <div id="source" hidden>
+          <div>
+            <span>JavaScript</span
+            ><button data-copy="example" data-ja="コピー">Copy</button>
+          </div>
+          <pre id="example"></pre>
+        </div>
       </div>
-    </section>
+    </details>
     <section id="start">
       <div>
         <h2 data-ja="始め方">Quick start</h2>
@@ -90,13 +118,13 @@
           <button data-ja="ソースから" aria-pressed="false">From source</button>
         </div>
         <p id="sdkHelp">
+          <span data-ja="">Download</span>
           <a
             id="archive"
             href="https://github.com/Aero123421/tidal-kit/releases"
-          ></a>
-          <span
+          ></a><span
             data-ja="を展開し、tidal-kit フォルダーで実行します。"
-            >— Unpack the SDK and run these commands in its tidal-kit folder.</span
+            >, unzip it, then run the commands in the <code>tidal-kit</code> folder.</span
           >
         </p>
         <p
@@ -104,12 +132,12 @@
           hidden
           data-ja="Git でリリースと同じタグのソースを取得します。"
         >
-          Use Git to clone the matching release tag.
+          Clone the release tag with Git, then run the remaining commands.
         </p>
         <p
           data-ja="Python 3.9 以上と対象言語の開発環境が必要です。Windows では python3 を python に置き換えてください。"
         >
-          Use Python 3.9+ and your language tools. On Windows replace
+          Install Python 3.9+ and the tools for your language. On Windows, replace
           <code>python3</code> with <code>python</code>.
         </p>
         <a

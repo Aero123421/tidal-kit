@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[English](README.md) · [インストール](docs/INSTALL.ja.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
+[English](README.md) · [デモを試す](https://aero123421.github.io/tidal-kit/?lang=ja) · [インストール](docs/INSTALL.ja.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
 
 Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パスを 1 件返すプロンプト、ログを横断検索するツール、ピクセル単位で画像を比較するアプリを Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 
@@ -31,7 +31,7 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パ
 
 [開発環境の確認](docs/DOCTOR.ja.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) · [Zig 0.17.1 アダプターの範囲](bindings/zig17/README.md)
 
-**最初に試すなら**、[導入手順](docs/INSTALL.ja.md)から環境を選んでください。[ブラウザのプレイグラウンド](docs/WEBSITE.md)では時刻を変えて海面を描いたり、幅の狭いパネルで日本語の折り返しを試せます。
+**最初に試すなら**、[導入手順](docs/INSTALL.ja.md)から環境を選んでください。[ブラウザのデモ](https://aero123421.github.io/tidal-kit/?lang=ja)では、波形を動かしたり、新旧の地図をピクセルと文字セルで見比べたり、コードの差分を検索したりできます。[ローカルでの起動方法](docs/WEBSITE.md)も用意しています。
 
 **ファイルを開けるアプリを作る。** v2.1.0 のフル SDK またはこのソースのルートで実行します。Python 3.9 以降、Node.js 20 以降、npm があれば、ネットワーク接続は不要です。Windows では `./tidal` を `python tidal` に置き換えます。
 

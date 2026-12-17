@@ -68,7 +68,7 @@ jobs:
       - name: Check worker cleanup with Linux pthreads
         if: matrix.target == 'linux-x64'
         run: zig test -lc --dep tidal -Mroot=examples/logs.zig -Mtidal=src/root.zig
-      - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
+      - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web inspect-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
       - name: Build C starters with the commands generated for this host
         if: runner.os != 'Windows'
@@ -219,6 +219,7 @@ jobs:
           cmp "$RUNNER_TEMP/coast-still.svg" docs/coast-still.svg
           cmp zig-out/lib/tidal.wasm bindings/js/tidal.wasm
           cmp zig-out/lib/pixel.wasm bindings/js/pixel.wasm
+          cmp zig-out/lib/inspect.wasm site/inspect.wasm
           python playground/studio.py --verify
           python playground/demo.py --verify
           node tests/demo_web.mjs

@@ -13,13 +13,24 @@ def check(page, base, revision):
     for lang, width in (("ja", 390), ("en", 1360)):
         page.set_viewport_size({"width": width, "height": 850})
         page.goto(base + "?lang=" + lang)
-        page.locator("#screen[src]").wait_for()
+        page.locator("#waves[data-ready]").wait_for()
+        print(page.url, page.title())
+        paths = [page.locator(".implementation").get_attribute("href").split("#/")[1]]
+        page.locator("[data-demo=map]").click()
+        page.locator("#terrain[aria-busy=false] canvas").first.wait_for()
+        assert "16,735" in page.locator("#demoStatus").text_content()
+        print(page.url, "native terrain and change count verified")
+        paths.append(page.locator(".implementation").get_attribute("href").split("#/")[1])
+        page.locator("[data-demo=diff]").click()
+        page.locator("#patch[src]").wait_for()
+        page.locator("#patch").evaluate("el => el.decode()")
         page.locator("#screen").evaluate("el => el.decode()")
         print(page.url, page.title())
         assert page.locator("html").get_attribute("lang") == lang
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         links = page.locator("a[href*='guide/']").evaluate_all("links => links.map(a => a.hash.slice(2))")
-        assert "gallery" in links and len(links) >= 10
+        links += paths
+        assert "gallery" in links and len(links) >= 12
         for name in ("manual", "api", "examples"):
             page.locator("#" + name).click()
             page.locator(f"html[lang={lang}] article[lang={lang}] h1").wait_for()

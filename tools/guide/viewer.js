@@ -122,7 +122,7 @@ $("shade").onclick=()=>toggleMenu(false);
 $("jump").onclick=e=>{e.preventDefault();toggleMenu(false);main.focus();window.scrollTo(0,0)};
 matchMedia("(max-width:920px)").addEventListener("change",()=>toggleMenu(false));
 const root=document.documentElement;
-root.dataset.mode=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";
+root.dataset.mode=!book.web&&matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";
 $("theme").onclick=()=>{root.dataset.mode=root.dataset.mode==="light"?"dark":"light"};
 $("language").onclick=()=>{
   language=language===ja?en:ja;
@@ -299,12 +299,14 @@ function gallerySection({key,name,options,compact}){
 function gallery(){
   const title=t("Terminal gallery","端末の表示を比較");
   article.className="terminalGallery";
-  const intro=book.checkout?t(
-    "Open a capture to zoom in. Files, Preferences and search in Sheet were added after v2.0.0.",
-    "実際の端末画面です。画像を開くと拡大できます。Files、Preferences、Sheet の検索は v2.0.0 公開後の追加です。"):t(
-    "Compare a task at different widths and with different renderers. Open a terminal capture to zoom in.",
-    "実際の端末で撮影した画面です。同じ作業を異なる幅や描画方式で比べられます。画像を開くと拡大できます。");
-  article.append(node("h1",title),node("p",intro));
+  const mast=node("div",null,"galleryHead");
+  mast.append(node("h1",title));
+  if(book.web){
+    const live=node("a",t("Try Inspect","画像比較を試す"));
+    live.href="../?lang="+language+"#inspect";
+    mast.append(live);
+  }
+  article.append(mast);
   const demos=node("details");
   demos.append(node("summary",t("Try four demos in a browser","ブラウザーで動くデモを試す")));
   demos.append(node("p",t("Choose a demo, download its HTML file and open it offline.",
@@ -316,8 +318,9 @@ function gallery(){
     const item=node("li");
     item.append(link(label,path));list.append(item);
   }
-  demos.append(list);article.append(demos);
+  demos.append(list);
   for(const group of galleryExamples())article.append(gallerySection(group));
+  article.querySelector("section").after(demos);
   return title;
 }
 function indexPage(){
@@ -424,7 +427,7 @@ function render(){
   toggleMenu(false);
   if(finder.open)finder.close();
   const computed=p==="gallery"||p==="index";
-  const heading=book.checkout?edition():t("Tidal Kit  /  Manual","Tidal Kit  /  マニュアル");
+  const heading=t("Tidal Kit  /  Manual","Tidal Kit  /  マニュアル");
   $("location").textContent=computed?heading:p;
   $("save").hidden=computed||own(book.dirs,p);
   article.className="";article.replaceChildren();

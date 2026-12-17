@@ -14,11 +14,76 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_workbench(page):
+    page.emulate_media(reduced_motion="reduce")
+    wave = page.locator("#waves[data-ready]")
+    wave.wait_for()
+    assert page.locator("#motion").inner_text() == "Play"
+
+    def frame():
+        return wave.evaluate("c => c.toDataURL()")
+
+    before = frame()
+    wave.press("ArrowRight")
+    assert frame() != before
+    before = frame()
+    page.locator("#height").press("Home")
+    assert frame() != before
+    with page.expect_download() as download:
+        page.locator("#export").click()
+    assert download.value.suggested_filename == "tidal-signal.svg"
+    assert download.value.path().read_text(encoding="utf-8").startswith("<svg")
+    page.locator("#motion").click()
+    assert page.locator("#motion").inner_text() == "Pause"
+    page.locator("#motion").click()
+
+    page.locator("[data-demo=map]").click()
+    page.locator("#terrain[aria-busy=false]").wait_for()
+    assert "16,735" in page.locator("#demoStatus").text_content()
+    wipe = page.locator("#wipe")
+    wipe.press("ArrowRight")
+    assert wipe.input_value() == "51"
+    rect = wipe.bounding_box()
+    wipe.click(position={"x": rect["width"] / 4, "y": rect["height"] / 2})
+    assert 23 <= int(wipe.input_value()) <= 26
+    page.locator("#mask").click()
+    assert not wipe.is_visible()
+    page.locator("#cells").click()
+    page.locator("#terrain.cellMode").wait_for()
+    assert page.locator("#oldRoute").get_attribute("width") == "160"
+    assert wipe.is_visible()
+    page.locator("#compare").click()
+    assert page.locator("#oldRoute").get_attribute("width") == "1280"
+
+    page.locator("[data-demo=diff]").click()
+    patch = page.locator("#patch[src]")
+    patch.wait_for()
+    before = patch.get_attribute("src")
+    patch.press("ArrowDown")
+    assert patch.get_attribute("src") != before
+    page.locator("#layout").click()
+    assert page.locator("#layout").inner_text() == "Split"
+    page.locator("#next").click()
+    assert "2 / 3" in page.locator("#demoStatus").text_content()
+    page.locator("#query").fill("Pine")
+    assert "3 / 3" in page.locator("#demoStatus").text_content()
+    page.locator("#query").fill("missing term")
+    assert page.locator("#query").get_attribute("aria-invalid") == "true"
+    page.locator("#query").fill("")
+    for width in (320, 390, 768, 1360):
+        page.set_viewport_size({"width": width, "height": 850})
+        for demo in ("diff", "map", "wasm"):
+            page.locator(f"[data-demo={demo}]").click()
+            assert page.locator("#stage .console:visible").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+
 def check(page, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
     page.goto(url)
+    check_workbench(page)
+    page.locator("#play > summary").click()
     page.wait_for_selector("#screen[src]", timeout=5000)
     tag = page.locator("#release").inner_text()
     for width in (1360, 320, 390, 960):
@@ -39,7 +104,7 @@ def check(page, url):
             page.locator("#screen").evaluate("el => el.decode()")
             page.locator("#reset").click()
             page.locator("#catalog button").first.click()
-            page.locator("summary").click()
+            page.locator("#start summary").click()
             assert page.locator("#archive").inner_text() == f"TidalKit-{tag[1:]}.zip"
             assert page.locator("#archive").get_attribute("href").endswith(
                 f"/releases/download/{tag}/TidalKit-{tag[1:]}.zip"
@@ -63,7 +128,7 @@ def check(page, url):
                 target = page.locator("#tools").get_attribute("href")
                 assert "/blob/main/" in target and (ROOT / target.split("/blob/main/")[1]).is_file(), target
                 assert page.evaluate("document.body.scrollWidth <= innerWidth")
-            page.locator("summary").click()
+            page.locator("#start summary").click()
             page.locator("#languages button").first.click()
             for href in page.locator("a[href*='/blob/main/']").evaluate_all("links => links.map(a => a.href)"):
                 assert (ROOT / href.split("/blob/main/")[1]).is_file(), href
@@ -89,6 +154,8 @@ if __name__ == "__main__":
                 offline.on("request", lambda req: requests.append(req.url[:80]))
                 offline.context.set_offline(True)
                 offline.set_content((Path(tmp) / "kit/playground.html").read_text(encoding="utf-8"))
+                check_workbench(offline)
+                offline.locator("#play > summary").click()
                 offline.wait_for_selector("#screen[src]")
                 offline.locator("#locale").click()
                 assert offline.locator("html").get_attribute("lang") == "ja"
@@ -98,7 +165,8 @@ if __name__ == "__main__":
                     old = offline.locator("#screen").get_attribute("src")
                     offline.locator("#value").press("ArrowRight")
                     assert old != offline.locator("#screen").get_attribute("src")
-                assert not requests, requests
+                # The map worker runs from in-memory bytes, even under file://.
+                assert all(url.startswith("blob:") for url in requests), requests
             finally:
                 browser.close()
                 server.shutdown()
