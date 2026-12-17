@@ -8,7 +8,7 @@
 
 The SHA-256 digest of `TidalKit-2.1.0.zip` is `d8018a04f4c035eee28930212336cb3747d582624a3f0c4a858e8633b896d968`.
 
-**Try it in your browser.** Extract the [playground archive](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz) and open `playground.html`. The four examples work offline.
+[Try it in your browser](https://aero123421.github.io/tidal-kit/?lang=en). Draw a wave, compare two maps or search a patch. Choose **Offline copy** in the footer to save `playground.html` and run all three demos without a network connection.
 
 ## First project
 

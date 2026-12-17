@@ -8,7 +8,7 @@
 
 `TidalKit-2.1.0.zip` の SHA-256 は `d8018a04f4c035eee28930212336cb3747d582624a3f0c4a858e8633b896d968` です。
 
-**ブラウザで試す**には、[プレイグラウンド](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz)を展開して `playground.html` を開きます。4 つの作例をオフラインで動かせます。
+[ブラウザで試す](https://aero123421.github.io/tidal-kit/?lang=ja)と、波形の描画、画像比較、コード差分の検索を体験できます。ページ下部の「オフライン版」から `playground.html` を保存すれば、ネットワーク接続なしでも動きます。
 
 ## 最初のアプリを渡す
 
