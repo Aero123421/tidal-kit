@@ -11,6 +11,27 @@ TARGETS = {
 }
 
 
+def check_executable(path, target):
+    """Catch cross-toolchain overrides before giving users a mislabeled app."""
+    with path.open("rb") as stream:
+        data = stream.read(64)
+        if len(data) == 64:
+            if target in ("linux-x64", "linux-arm64") and data.startswith(b"\x7fELF\x02\x01"):
+                kind, cpu = struct.unpack_from("<HH", data, 16)
+                if kind in (2, 3) and cpu == (62 if target == "linux-x64" else 183):
+                    return
+            if target == "macos-arm64" and data.startswith(b"\xcf\xfa\xed\xfe\x0c\0\0\x01"):
+                if struct.unpack_from("<I", data, 12)[0] == 2:
+                    return
+            if target == "windows-x64" and data.startswith(b"MZ"):
+                stream.seek(struct.unpack_from("<I", data, 60)[0])
+                pe = stream.read(24)
+                if len(pe) == 24 and pe.startswith(b"PE\0\0\x64\x86"):
+                    if struct.unpack_from("<H", pe, 22)[0] & 0x2002 == 2:
+                        return
+    raise ValueError(f"Unexpected executable for {target}. Check compiler and cross-build settings.")
+
+
 def _platform_tag(target, blob):
     """Read the architecture and minimum macOS version from the native header."""
     if target in ("linux-x64", "linux-arm64"):

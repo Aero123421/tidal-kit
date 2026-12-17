@@ -283,6 +283,12 @@ test("End reaches the final four bytes after closing help and resizing", async t
     const file = session ? "session-starter.js" : agent ? "agent-starter.js" : pixels ? "pixel-starter.js" : "starter.js";
     files.set("main.js", (await asset(file)).toString("utf8") + "\nif (isMain(import.meta)) await start();\n");
   }
+  // Record the generated helper modules so a build never has to guess from
+  // nearby file names. User assets stay opt-in through tidal package --include.
+  project.tidal = {
+    files: [...files.keys()].filter(name => !/[\\/]/.test(name)
+      && name.endsWith(".js") && !name.endsWith(".test.js") && name !== "main.js"),
+  };
   files.set("package.json", JSON.stringify(project, null, 2) + "\n");
   files.set(".gitignore", "node_modules/\ndist/\n" + (args[2] ? "" :
     "!/vendor/\n!/vendor/tidal-kit/\n!/vendor/tidal-kit/tidal.wasm\n!/vendor/tidal-kit/pixel.wasm\n"));

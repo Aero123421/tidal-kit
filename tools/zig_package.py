@@ -41,7 +41,7 @@ def framework_files(root):
     return names
 
 
-def build(output, version):
+def source_files(version):
     zon = (ROOT / "build.zig.zon").read_text()
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or f'.version = "{version}"' not in zon:
         raise ValueError("Unexpected Zig package version")
@@ -54,15 +54,20 @@ def build(output, version):
                     "include/*.h", "starter/*.zig",
                     "starter/build.zig.zon"):
         names.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern))
-    base = "tidal-" + version
-    output.mkdir(parents=True, exist_ok=True)
-    artifact = output / (base + ".tar.gz")
     files = {}
     for name in names | {"README.md"}:
         source = ROOT / ("starter/README.md" if name == "README.md" else name)
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"Invalid Zig source {source}")
         files[name] = source.read_bytes()
+    return files
+
+
+def build(output, version):
+    files = source_files(version)
+    base = "tidal-" + version
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / (base + ".tar.gz")
     write_archive(artifact, base, files)
     return artifact
 

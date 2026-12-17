@@ -55,6 +55,7 @@ const gitignore =
     \\!/vendor/tidal/NOTICE
     \\.zig-cache/
     \\zig-out/
+    \\/dist/
     \\
 ;
 

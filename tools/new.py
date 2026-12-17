@@ -292,7 +292,7 @@ def portable_starter(lang, template, target, prefix):
         library = "tidal/__init__.py"
         for name in (entry, test):
             files[name] = require_file(ROOT / "bindings/python" / name).read_bytes()
-        files[".gitignore"] += keep_inputs([entry, test])
+        files[".gitignore"] += keep_inputs([entry, test]) + b"/dist/\n"
         usage = f"""Use Python 3.9+. The [local package]({library}) includes native libraries
 for {target}. Run the [screen test]({test}) without a terminal, print a
 snapshot, then open the interactive app. Python uses the local `tidal` folder.
@@ -305,7 +305,7 @@ Keep it beside the program when moving this project."""
         for name in (entry, test):
             files[name] = require_file(ROOT / "examples" / name).read_bytes()
         outputs = "".join(f"/{name}\n/{name}.exe\n/{name}.obj\n" for name in (template, "test_" + template))
-        files[".gitignore"] = keep_inputs([entry, test, "sdk/.gitignore"]) + outputs.encode()
+        files[".gitignore"] = keep_inputs([entry, test, "sdk/.gitignore"]) + outputs.encode() + b"/dist/\n"
         compiler = ("a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK"
                     if target == "windows-x64" else "a C11 compiler and the system linker")
         usage = f"""Use {compiler} with the [bundled SDK](sdk/README.md) for {target}.
@@ -379,14 +379,18 @@ def library_files(lang, prefix, target):
     return files
 
 
-def starter_files(lang, template, target, prefix):
+def starter_files(lang, template, target, prefix, *, portable=False):
     if template not in SUPPORTED[lang]:
         raise ValueError(f"Choose a {lang} template from {', '.join(SUPPORTED[lang])}.")
     if lang in ("c", "python"):
         return portable_starter(lang, template, target, prefix)
     version = sdk_version()
     binding = ROOT / "bindings" / lang
-    dependency = library_files(lang, prefix, target)
+    if portable:
+        from portable_deps import portable_files
+        dependency = portable_files(lang)
+    else:
+        dependency = library_files(lang, prefix, target)
     files = {
         "sdk/LICENSE": (ROOT / "LICENSE").read_bytes(),
         "sdk/NOTICE": (ROOT / "NOTICE").read_bytes(),
@@ -446,12 +450,13 @@ replace {module} => ./sdk/bindings/go
                  f"Test the copy with `{app_command(lang, target, 'go test -mod=vendor ./...')}`.")
     if target == "windows-x64":
         requires += " (MSVC x64 and Windows SDK)" if lang == "rust" else " (MinGW-w64 x64)"
+    platforms = "Linux x64/arm64, macOS arm64 and Windows x64" if portable else f"`{target}`"
     dependency["README.md"] = f"""# Tidal Kit {version} for {lang.title()}
 
 This dependency powers the {template.title()} app.
 Run `{commands[0]}` from the app root. {usage}
 
-Keep the static libraries and headers for `{target}` with these sources.
+Keep the static libraries and headers for {platforms} with these sources.
 The [pixel renderer](tidal_pixels.h) is optional. When you enable it,
 retain the [Inter font license](LICENSE-Inter.txt).
 """.encode()
@@ -480,13 +485,13 @@ Run `{commands[2]}` in a terminal to interact. {TEMPLATES[template]}
 ## Move the project
 
 Keep `sdk/` with the sources.
-It contains [Tidal Kit {version}](sdk/bindings/{lang}/README.md), a static library for `{target}` and the
+It contains [Tidal Kit {version}](sdk/bindings/{lang}/README.md), static libraries for {platforms} and the
 [license](sdk/LICENSE) and [notices](sdk/NOTICE). The generated project
 selects the bundled static library automatically.
 The built executable can run separately on a compatible host.
 See the [coding skill](skills/tidal-kit/SKILL.md) for development guidance.
 """.encode()
-    files[".gitignore"] = keep_inputs([*files, *nested], optional_dirs=("vendor/",)) + ignore
+    files[".gitignore"] = keep_inputs([*files, *nested], optional_dirs=("vendor/",)) + ignore + b"/dist/\n"
     files.update({f"sdk/bindings/{lang}/{name}": data for name, data in dependency.items()})
     return files, commands
 

@@ -26,8 +26,8 @@ NATIVE = ("c", "go", "python", "rust")
 def add_parser(commands):
     new = commands.add_parser(
         "new", help="create a project with local dependencies",
-        usage="tidal new NAME [--language LANG] [--template TEMPLATE] [--prefix PATH]\n"
-              "       tidal new LANG NAME [--template TEMPLATE] [--prefix PATH]",
+        usage="tidal new NAME [--language LANG] [--template TEMPLATE] [--prefix PATH | --portable]\n"
+              "       tidal new LANG NAME [--template TEMPLATE] [--prefix PATH | --portable]",
         description="Run tidal new my-app in a terminal to choose a language and template. "
                     "For scripts, use tidal new my-app --language js or tidal new js my-app.",
         epilog="Run tidal list to see the templates and defaults for each language.")
@@ -39,6 +39,7 @@ def add_parser(commands):
     new.add_argument("--template", help="use this template instead of the default or menu")
     new.add_argument("--prefix", type=Path, metavar="PATH",
                      help="use native libraries from this build for C, Go, Python or Rust")
+    new.add_argument("--portable", action="store_true", help="include Rust or Go libraries for all four SDK targets")
     new.set_defaults(action="new")
     return new
 
@@ -82,10 +83,12 @@ def resolve(args):
     if args.positional_language and args.language:
         raise ValueError("Specify the language once, before NAME or with --language.")
     args.language = args.language or args.positional_language
+    if args.portable and (args.prefix or args.language and args.language not in ("rust", "go")):
+        raise ValueError("Use --portable with Rust or Go and omit --prefix.")
     if args.language:
         return args
 
-    languages = NATIVE if args.prefix else doctor.LANGUAGES
+    languages = ("rust", "go") if args.portable else NATIVE if args.prefix else doctor.LANGUAGES
     if args.template is not None:
         languages = [lang for lang in languages if args.template in doctor.TEMPLATES[lang]]
         if not languages:

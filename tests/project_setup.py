@@ -40,6 +40,15 @@ class Setup(unittest.TestCase):
                     self.assertEqual((args.language, args.directory, args.template), (lang, self.app, template))
                     self.assertEqual(self.output.getvalue(), "")
 
+    def test_portable(self):
+        args = self.resolve(self.app, "--portable", answers="go\n\n")
+        self.assertEqual(args.language, "go")
+        self.assertNotIn("Python", self.output.getvalue())
+        with self.assertRaisesRegex(ValueError, "Rust or Go"):
+            self.resolve("python", self.app, "--portable")
+        with self.assertRaisesRegex(ValueError, "omit --prefix"):
+            self.resolve("rust", self.app, "--portable", "--prefix", self.app.parent)
+
     def test_legacy_option_order(self):
         result = subprocess.run([sys.executable, ROOT / "tidal", "new", "python", "--template",
                                  "snippets", self.app.parent], capture_output=True, text=True)

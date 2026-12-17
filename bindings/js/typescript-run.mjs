@@ -1,4 +1,5 @@
 // Node 22.18+ strips types. Older Node versions use an installed tsc.
+import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { runApp } from "tidal-kit";
@@ -7,7 +8,10 @@ import { isMain, previewArgs } from "./starter-preview.js";
 if (isMain(import.meta)) await start();
 
 async function start() {
-  if (!process.features.typescript) {
+  // The SDK ships compiled JavaScript. Prefer source whenever editing a project.
+  const bundled = !existsSync(new URL("./main.mts", import.meta.url))
+    && existsSync(new URL("./main.mjs", import.meta.url));
+  if (!bundled && !process.features.typescript) {
     // Direct launches do not inherit npm's node_modules/.bin PATH. Resolve
     // from the generated project even when launched from another directory.
     let compiler;
@@ -22,7 +26,8 @@ async function start() {
       process.exit(1);
     }
   }
-  const { createPicker } = await import(process.features.typescript ? "./main.mts" : "./dist/main.mjs");
+  const entry = bundled ? "./main.mjs" : process.features.typescript ? "./main.mts" : "./dist/main.mjs";
+  const { createPicker } = await import(entry);
   let choice;
   const app = createPicker(value => { choice = value; });
 

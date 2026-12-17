@@ -16,8 +16,10 @@ import sys
 import tempfile
 import time
 
+import app_dist
 import doctor
 import project_setup
+import vendor
 from versions import sdk_version
 
 ROOT = doctor.ROOT
@@ -88,6 +90,11 @@ def generate(args):
         if not npm:
             raise ValueError("Put npm on PATH to install the vendored package offline.")
         run(["node", "bindings/js/cli.js", "new", language, dest, "--template", template], ROOT, capture=True)
+    elif args.portable:
+        from new import starter_files, write_project
+        target = doctor.native_host()[0]
+        files, _ = starter_files(language, template, target, None, portable=True)
+        write_project(dest, files)
     else:
         command = [PYTHON, "-I", ROOT / "tools/new.py", language, dest, "--template", template]
         if args.prefix:
@@ -145,7 +152,7 @@ class Project:
             env.pop("TIDAL_LIB_DIR", None)
         return env
 
-    def compile_c(self, tmp, name):
+    def compile_c(self, tmp, name, release=False):
         # These are fixed starter names, never interpolated user paths.
         command = doctor.c_commands(doctor.native_host()[0], name)[2].split()
         exe = tmp / (name + (".exe" if WINDOWS else ""))
@@ -153,6 +160,8 @@ class Project:
             command[-1:] = ["/Fe:" + str(exe), "/Fo:" + str(exe.with_suffix(".obj"))]
         else:
             command[-1] = exe
+        if release:
+            command.insert(1, "/O2" if WINDOWS else "-O2")
         run(command, self.path)
         return exe
 
@@ -181,19 +190,24 @@ class Project:
         if result is not None:
             print("npm test passed.", file=sys.stderr)
 
-    def build(self, tmp, release=False):
+    def build(self, tmp, release=False, zig_target=None):
         """Return an argv for the app itself. Keep build tools out of the timed path."""
         lang = self.language
         env = self.environment()
         if lang == "zig":
             flags = ["-Doptimize=ReleaseSafe"] if release else []
+            if zig_target:
+                flags.append("-Dtarget=" + zig_target)
+            windows = "windows" in zig_target if zig_target else WINDOWS
             run(["zig", "build", "install", "-j2", "--prefix", tmp, *flags], self.path)
             executables = [p for p in (tmp / "bin").iterdir()
-                           if p.is_file() and (p.suffix == ".exe" if WINDOWS else os.access(p, os.X_OK))]
+                           if p.is_file() and (p.suffix == ".exe" if windows else p.suffix == "")]
             if len(executables) != 1:
                 raise ValueError("Expected exactly one installed Zig executable.")
             return executables
         if lang == "rust":
+            if release:
+                env.setdefault("CARGO_PROFILE_RELEASE_STRIP", "symbols")
             flags = ["--release"] if release else []
             output = run(["cargo", "build", "--offline", "-j", "2", "--message-format=json-render-diagnostics",
                           *flags], self.path, capture=True, env=env)
@@ -205,10 +219,11 @@ class Project:
             return executables
         if lang == "go":
             binary = tmp / ("app.exe" if WINDOWS else "app")
-            run(["go", "build", "-p", "2", "-o", binary, "."], self.path, env=env)
+            flags = ["-trimpath", "-buildvcs=false", "-ldflags=-s -w"] if release else []
+            run(["go", "build", "-p", "2", *flags, "-o", binary, "."], self.path, env=env)
             return [binary]
         if lang == "c":
-            return [self.compile_c(tmp, Path(self.entry).stem)]
+            return [self.compile_c(tmp, Path(self.entry).stem, release)]
         if lang == "python":
             return [*python_command(tmp), self.entry]
         self.check_node_install()
@@ -379,12 +394,14 @@ def watch(project, args):
 
 
 def parser():
-    cli = argparse.ArgumentParser(prog="tidal", description="Create and check offline Tidal Kit starters.",
+    cli = argparse.ArgumentParser(prog="tidal", description="Create, test and ship Tidal Kit apps offline.",
                                   epilog="Run this launcher from the full SDK or source tree. "
                                          "The npm package ships its own Node.js commands.")
     cli.add_argument("--version", action="version", version=f"Tidal Kit SDK {sdk_version()}")
     commands = cli.add_subparsers(dest="action", required=True)
     cli.new_parser = project_setup.add_parser(commands)
+    app_dist.add_parsers(commands)
+    vendor.add_parser(commands)
     listing = commands.add_parser("list", help="show starter templates and defaults")
     listing.add_argument("--json", action="store_true")
     for name, desc in (("test", "run the starter tests"), ("run", "run the interactive app"),
@@ -430,6 +447,8 @@ def main():
         args = cli.new_parser.parse_intermixed_args(argv[1:]) if argv[:1] == ["new"] else cli.parse_args(argv)
         if args.action == "new":
             generate(project_setup.resolve(args))
+        elif args.action == "vendor":
+            emit(vendor.install(args))
         elif args.action == "list":
             if args.json:
                 print(json.dumps({k: dict(default=doctor.DEFAULTS[k], templates=v)
@@ -454,6 +473,9 @@ def main():
                 if args.stdin_file is not None:
                     check_input(args.stdin_file, args.stdin_file.stat())
             project = Project.find(args.directory)
+            if args.action in ("build", "package"):
+                emit(app_dist.distribute(project, args))
+                return 0
             if args.action == "dev":
                 watch(project, args)
                 return 0
