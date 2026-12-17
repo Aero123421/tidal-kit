@@ -2,7 +2,13 @@
 
 [English](INSTALL.md) · [CLI の配布方法](CLI-INSTALL.md) · [言語別 API](API.md) · [作ったアプリを渡す](DISTRIBUTION.ja.md)
 
-**コンパイラを入れずに試す**には、[リリース一覧](https://github.com/Aero123421/tidal-kit/releases) から `TidalKit-2.1.0.zip` とチェックサムを選びます。フル SDK には CLI、オフラインで使える依存ファイル、ビルド済みの作例 26 本が入っています。GitHub が自動生成するソース ZIP にはビルド済みライブラリが含まれません。公開前は検証済みの候補版か[ソースから作った SDK](../CONTRIBUTING.md#rehearse-a-release)を使ってください。旧版の 2.0 ZIP にはこの CLI がありません。
+**コンパイラを入れずに試す**には、[v2.1.0 のリリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) から `TidalKit-2.1.0.zip` とチェックサムを選びます。フル SDK には CLI、オフラインで使える依存ファイル、ビルド済みの作例 26 本が入っています。GitHub が自動生成するソース ZIP にはビルド済みライブラリが含まれません。[ソースから SDK を作る](../CONTRIBUTING.md#rehearse-a-release)こともできます。
+
+[ZIP をダウンロード](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/TidalKit-2.1.0.zip) · [チェックサム](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/TidalKit-2.1.0.zip.sha256) · [ビルドの出所を確認](RELEASE-INTEGRITY.md)
+
+`TidalKit-2.1.0.zip` の SHA-256 は `d8018a04f4c035eee28930212336cb3747d582624a3f0c4a858e8633b896d968` です。
+
+**ブラウザで試す**には、[プレイグラウンド](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz)を展開して `playground.html` を開きます。4 つの作例をオフラインで動かせます。
 
 ## 最初のアプリを渡す
 
@@ -29,9 +35,28 @@ tidal verify dist/viewer-node.zip
 
 対話形式で言語とひな形を選ぶには、作業フォルダで `tidal new my-app` を使います。PATH を変更せずに使いたい場合は、インストールを省き、`tidal` の部分を `python3 /path/to/tidal-kit/tidal` に置き換えます。
 
+## レジストリを使わずに導入する
+
+[v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) から必要なファイルだけを空のディレクトリに保存し、[チェックサムを確認](RELEASE-INTEGRITY.md)します。以下のコマンドは保存先で実行してください。
+
+**Node.js 20 以降**　[コア](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-2.1.0.tgz)と[プロジェクト作成用パッケージ](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/create-tidal-kit-2.1.0.tgz)を使います。npm のキャッシュが空でもファイルビューアを作成してテストできます。
+
+```sh
+npm exec --offline --yes --ignore-scripts --package=./tidal-kit-2.1.0.tgz --package=./create-tidal-kit-2.1.0.tgz -- create-tidal-kit viewer --lang js
+npm --prefix viewer test
+```
+
+端末で `npm --prefix viewer start` を実行します。**q** で終了します。
+
+**Python 3.9 以降**　OS と CPU に合う `.whl` を保存します。仮想環境を有効にしてから次のコマンドを実行すると、pip が互換性を確認してインストールします。
+
+```sh
+python -m pip install --no-index --only-binary=:all: --find-links . tidal-kit==2.1.0
+```
+
 ## 既存のプロジェクトに追加する
 
-**各レジストリで 2.1.0 の公開と参照先のリポジトリが Aero123421/tidal-kit であることを確認してから**中央の列を使ってください。未公開の間やオフライン環境では、プロジェクトのルートで右端のコマンドを実行します。[vendor](DISTRIBUTION.ja.md#既存のアプリに導入する) は必要なファイルを配置して次の操作を案内します。既存の設定は変更しません。
+Go は下表のコマンドで v2.1.0 を導入できます。他のパッケージは個別に公開されます。**各レジストリで 2.1.0 の公開と参照先のリポジトリが Aero123421/tidal-kit であることを確認してから**中央の列を使ってください。未公開の間やオフライン環境では、プロジェクトのルートで右端のコマンドを実行します。[vendor](DISTRIBUTION.ja.md#既存のアプリに導入する) は必要なファイルを配置して次の操作を案内します。既存の設定は変更しません。
 
 | 言語 | 公開後の導入 | SDK から直接追加 |
 | --- | --- | --- |

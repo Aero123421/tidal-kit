@@ -47,9 +47,11 @@ The release job signs the provenance of `SHA256SUMS`, publishes the artifacts an
 
 ## Bootstrap a registry that requires an existing owner
 
-Use the exact tagged checkout and a fresh destination. Run the following in one shell. Obtain an independent checksum from the reviewed release job.
+Use a checkout of the exact release tag and a fresh destination. Run the following in one shell with a current GitHub CLI. For 2.1.0, compare the checksum with the [verified build](https://github.com/Aero123421/tidal-kit/actions/runs/50013220857) and [publication record](https://github.com/Aero123421/tidal-kit/actions/runs/50020935555).
 
 ```sh
+test "$(git rev-parse HEAD)" = 6f88344f8d5478e44c3180826996717a231c3d51 || exit 1
+TRUSTED_DIGEST=dc55336b5b6d6795c9a95ef0c13031282d3c1098e52786aa0dac25f11b3078f1
 stage=$(mktemp -d)
 gh release download v2.1.0 --repo Aero123421/tidal-kit --dir "$stage/assets"
 gh attestation verify "$stage/assets/SHA256SUMS" --repo Aero123421/tidal-kit \

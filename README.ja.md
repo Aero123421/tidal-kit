@@ -1,10 +1,10 @@
 # Tidal Kit
 
-[English](README.md) · [インストール](docs/INSTALL.ja.md) · [SDK 一覧](https://github.com/Aero123421/tidal-kit/releases) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
+[English](README.md) · [インストール](docs/INSTALL.ja.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
 
 Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パスを 1 件返すプロンプト、ログを横断検索するツール、ピクセル単位で画像を比較するアプリを Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 
-[Zig 0.14.1](https://ziglang.org/download/) で、このリポジトリのルートから `zig build logs` を実行します。**Ctrl+F** を押し、**S19** と入力して **Enter** を押してください。
+[SDK](docs/INSTALL.ja.md) を展開して `tidal-kit` で `sh demo.sh logs`、Windows では `.\demo.ps1 logs` を実行します。ソースから試す場合は [Zig 0.14.1](https://ziglang.org/download/) で `zig build logs` を実行します。**Ctrl+F** を押し、**S19** と入力して **Enter** を押してください。
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/logs-compact.png">
@@ -13,7 +13,7 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パ
 
 **時刻表のどこを直せばいい？** 20 行目に不足している停留所が出ています。[Logs](docs/LOGS.ja.md) を [36 列](docs/logs-compact.png)に縮めたら、**↓** を 1 回、**→** を 3 回押して、21 行目の[参照元と行番号](docs/logs-reference.png)を確認できます。**n** で次の一致へ進み、**Ctrl+C** で終了します。
 
-[アプリを作る](docs/PROJECT-CLI.ja.md) · [画像を比較する](#inspect-を起動する) · [狭い画面を設計する](docs/DESIGN.ja.md) · [端末なしでテストする](docs/TEST-SCREEN.md)
+[オフラインで試す](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz) · [アプリを作る](docs/PROJECT-CLI.ja.md) · [画像を比較する](#inspect-を起動する) · [狭い画面を設計する](docs/DESIGN.ja.md) · [端末なしでテストする](docs/TEST-SCREEN.md)
 
 ## 使いたい言語から始める
 
@@ -71,7 +71,7 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パ
 主な対象は Linux x86-64 です。Linux arm64、Apple シリコン搭載の macOS 13 以降、Windows x64 は[プレビュー対応](docs/VALIDATION.md)です。バイナリは未署名です。
 
 <details>
-<summary>v2.1.0 公開後に Linux x86-64 でダウンロード、検証、起動する</summary>
+<summary>Linux x86-64 で v2.1.0 をダウンロード、検証、起動する</summary>
 
 空のディレクトリで実行します。macOS では `sha256sum -c` を `shasum -a 256 -c` に置き換えてください。
 

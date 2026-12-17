@@ -1,10 +1,10 @@
 # Tidal Kit
 
-[日本語](README.ja.md) · [Install](docs/INSTALL.md) · [SDK releases](https://github.com/Aero123421/tidal-kit/releases) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
+[日本語](README.ja.md) · [Install](docs/INSTALL.md) · [SDK v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
 
 Tidal Kit is a **terminal UI framework written in Zig**. Build a prompt that returns one path, a live log explorer or a pixel inspector in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
 
-Run `zig build logs` from this checkout with [Zig 0.14.1](https://ziglang.org/download/). Press **Ctrl+F**, type **S19** and press **Enter**.
+Extract the [SDK](docs/INSTALL.md) and open Logs from its `tidal-kit` directory with `sh demo.sh logs` or `.\demo.ps1 logs` on Windows. From this checkout, run `zig build logs` with [Zig 0.14.1](https://ziglang.org/download/). Press **Ctrl+F**, type **S19** and press **Enter**.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/logs-compact.png">
@@ -13,7 +13,7 @@ Run `zig build logs` from this checkout with [Zig 0.14.1](https://ziglang.org/do
 
 **Where did the timetable break?** Line 20 names the missing stop. In [Logs](docs/LOGS.md) at [36 columns](docs/logs-compact.png), press **↓** once and **→** three times to [read the source location](docs/logs-reference.png) on line 21. Press **n** for the next match or **Ctrl+C** to quit.
 
-[Create an app](docs/PROJECT-CLI.md) · [Compare two images](#run-inspect) · [Design for a narrow pane](docs/DESIGN.md) · [Test without a terminal](docs/TEST-SCREEN.md)
+[Offline playground](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz) · [Create an app](docs/PROJECT-CLI.md) · [Compare two images](#run-inspect) · [Design for a narrow pane](docs/DESIGN.md) · [Test without a terminal](docs/TEST-SCREEN.md)
 
 ## Start with your language
 
@@ -71,7 +71,7 @@ The [Python Git reviewer](docs/GIT-REVIEW-STAGE.md) uses the same idea for a loc
 Linux x86-64 is the primary target. Linux arm64, macOS 13+ on Apple silicon and Windows x64 are [preview targets](docs/VALIDATION.md). The binaries are unsigned.
 
 <details>
-<summary>Download, verify and run on Linux x86-64 once v2.1.0 is published</summary>
+<summary>Download, verify and run v2.1.0 on Linux x86-64</summary>
 
 Run in an empty directory. On macOS, replace `sha256sum -c` with `shasum -a 256 -c`.
 

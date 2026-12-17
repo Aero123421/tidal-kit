@@ -74,7 +74,11 @@ The complete release built by `tools/release.py` includes `install-tidal.py` and
 
 ### Test before indexing
 
-After the GitHub Release is available, use a disposable local tap on a Homebrew machine.
+You can install directly from [the v2.1.0 channel files](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-channels-2.1.0.tar.gz) before the public indexes list Tidal Kit. [Verify the archive](RELEASE-INTEGRITY.md), then extract it and rename the resulting `tidal-kit-channels-2.1.0` folder to `channels`. Run the commands from its parent directory.
+
+The [release installation check](https://github.com/Aero123421/tidal-kit/actions/runs/50022213919) used the unmodified formula on Apple silicon and local manifests on Windows x64 with Python 3.13 already installed. Both fetched the public SDK ZIP.
+
+On a Homebrew machine, create a local tap.
 
 ```sh
 brew tap-new local/tidal-kit
@@ -83,8 +87,10 @@ mkdir -p "$tap/Formula"
 cp channels/Formula/tidal-kit.rb "$tap/Formula/"
 brew install --build-from-source local/tidal-kit/tidal-kit
 brew test local/tidal-kit/tidal-kit
-brew uninstall local/tidal-kit/tidal-kit
+tidal --version
 ```
+
+To remove the installation and its local tap, run `brew uninstall local/tidal-kit/tidal-kit` and `brew untap local/tidal-kit`.
 
 On Windows x64 with WinGet 1.9+, validate the local manifest directory. Installing from it requires the local manifest setting enabled by an administrator and downloads the pinned GitHub Release.
 

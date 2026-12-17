@@ -2,7 +2,13 @@
 
 [日本語](INSTALL.ja.md) · [CLI installers](CLI-INSTALL.md) · [API by language](API.en.md) · [Distribute an app](DISTRIBUTION.md)
 
-**Try the framework without installing a compiler.** Use the [full SDK](https://github.com/Aero123421/tidal-kit/releases) for offline development, a global command or the 26 prebuilt apps. Choose the ZIP named `TidalKit-2.1.0.zip` with its checksum. GitHub's automatic source archives omit the prebuilt libraries. Until a release or index entry is visible, use a matching [source build](../CONTRIBUTING.md#rehearse-a-release) or a verified candidate from the maintainer. The earlier 2.0 ZIP lacks the launcher.
+**Try the framework without installing a compiler.** Use the [full SDK](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) for offline development, a global command or the 26 prebuilt apps. Choose the ZIP named `TidalKit-2.1.0.zip` with its checksum. GitHub's automatic source archives omit the prebuilt libraries. You can also [build the SDK from source](../CONTRIBUTING.md#rehearse-a-release).
+
+[Download the ZIP](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/TidalKit-2.1.0.zip) · [Checksum](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/TidalKit-2.1.0.zip.sha256) · [Provenance](RELEASE-INTEGRITY.md)
+
+The SHA-256 digest of `TidalKit-2.1.0.zip` is `d8018a04f4c035eee28930212336cb3747d582624a3f0c4a858e8633b896d968`.
+
+**Try it in your browser.** Extract the [playground archive](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-site-2.1.0.tar.gz) and open `playground.html`. The four examples work offline.
 
 ## First project
 
@@ -27,9 +33,28 @@ tidal verify dist/viewer-node.zip
 
 Run `tidal dev --fit`, edit `main.js` and save. Press Ctrl+C to return to the shell. Send the ZIP and checksum from `dist/`. The recipient needs Node.js 20+ to run `node main.js` inside the extracted folder. To pick a starter interactively, use `tidal new my-app` from your workspace. Prefer a project-local command? Skip installation and call `python3 /path/to/tidal-kit/tidal` instead of `tidal`.
 
+## Install from release files without a registry
+
+Download only the files you need from [v2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) into an empty directory and [verify them](RELEASE-INTEGRITY.md). Run these commands from that directory.
+
+**Node.js 20+** — Download the [core](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/tidal-kit-2.1.0.tgz) and [initializer](https://github.com/Aero123421/tidal-kit/releases/download/v2.1.0/create-tidal-kit-2.1.0.tgz). These commands create and test a file viewer even when your npm cache is empty.
+
+```sh
+npm exec --offline --yes --ignore-scripts --package=./tidal-kit-2.1.0.tgz --package=./create-tidal-kit-2.1.0.tgz -- create-tidal-kit viewer --lang js
+npm --prefix viewer test
+```
+
+Run `npm --prefix viewer start` in a terminal. Press **q** to quit.
+
+**Python 3.9+** — Download the `.whl` for your OS and CPU. Activate a virtual environment, then let pip check that the wheel is compatible.
+
+```sh
+python -m pip install --no-index --only-binary=:all: --find-links . tidal-kit==2.1.0
+```
+
 ## Add a dependency
 
-These commands pin the release. **Use a registry command only once the linked index shows this version and the repository points to Aero123421/tidal-kit.** For a private build or an unavailable index, [vendor the dependency](DISTRIBUTION.md#add-the-framework-to-existing-code). The SDK command prints next steps and leaves your existing manifest alone.
+Go users can install v2.1.0 directly with the command below. Other registries publish independently. **Use a registry command only once the linked index shows this version and the repository points to Aero123421/tidal-kit.** For a private build or an unavailable index, [vendor the dependency](DISTRIBUTION.md#add-the-framework-to-existing-code). The SDK command prints next steps and leaves your existing manifest alone.
 
 | Language | After publication | From the SDK, in your existing project |
 | --- | --- | --- |
