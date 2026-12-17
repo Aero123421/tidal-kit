@@ -17,6 +17,7 @@ import tempfile
 import time
 
 import doctor
+import project_setup
 from versions import sdk_version
 
 ROOT = doctor.ROOT
@@ -24,7 +25,6 @@ SOURCE = (ROOT / ".git").exists()
 PYTHON = sys.executable
 WINDOWS = sys.platform == "win32"
 NODE = ("js", "ts")
-NATIVE = ("c", "go", "python", "rust")
 EXCLUDE = {".git", ".zig-cache", "zig-out", "__pycache__", "node_modules", "vendor",
            "target", "dist", "sdk", ".venv", "skills"}
 SOURCES = {".zig", ".zon", ".py", ".rs", ".go", ".mod", ".c", ".h", ".toml",
@@ -77,23 +77,17 @@ def generate(args):
     template = args.template or doctor.DEFAULTS[language]
     if template not in doctor.TEMPLATES[language]:
         raise ValueError(f"Choose a {language} template from {', '.join(doctor.TEMPLATES[language])}.")
-    if args.prefix and language not in NATIVE:
+    if args.prefix and language not in project_setup.NATIVE:
         raise ValueError("--prefix only applies to C, Python, Rust and Go.")
     dest = args.directory.absolute()
-    if dest.exists() or dest.is_symlink():
-        raise ValueError(f"Destination already exists: {dest}")
-    if not dest.parent.is_dir():
-        raise ValueError(f"Missing parent directory: {dest.parent}")
+    project_setup.validate_destination(dest)
     if language == "zig":
         run(["zig", "build", "new", "-j2", "--", dest, "--template", template], ROOT, capture=True)
     elif language in NODE:
         npm = shutil.which("npm")
         if not npm:
             raise ValueError("Put npm on PATH to install the vendored package offline.")
-        option = [] if template == "dashboard" else ["--typescript" if language == "ts" else "--" + template]
-        run(["node", "bindings/js/cli.js", "init", dest, *option], ROOT, capture=True)
-        run([npm, "install", "--prefix", ".", "--workspaces=false", "--offline",
-             "--ignore-scripts", "--no-audit", "--no-fund"], dest, capture=True)
+        run(["node", "bindings/js/cli.js", "new", language, dest, "--template", template], ROOT, capture=True)
     else:
         command = [PYTHON, "-I", ROOT / "tools/new.py", language, dest, "--template", template]
         if args.prefix:
@@ -390,11 +384,7 @@ def parser():
                                          "The npm package ships its own Node.js commands.")
     cli.add_argument("--version", action="version", version=f"Tidal Kit SDK {sdk_version()}")
     commands = cli.add_subparsers(dest="action", required=True)
-    create = commands.add_parser("new", help="create a new project with local dependencies")
-    create.add_argument("language", choices=doctor.LANGUAGES)
-    create.add_argument("directory", type=Path)
-    create.add_argument("--template", help="select a template from tidal list")
-    create.add_argument("--prefix", type=Path, help="use native libraries from this build, e.g. zig-out")
+    cli.new_parser = project_setup.add_parser(commands)
     listing = commands.add_parser("list", help="show starter templates and defaults")
     listing.add_argument("--json", action="store_true")
     for name, desc in (("test", "run the starter tests"), ("run", "run the interactive app"),
@@ -435,9 +425,11 @@ def main():
         if argv and argv[0] in ("run", "inspect", "bench", "dev") and "--" in argv:
             boundary = argv.index("--")
             argv, forwarded = argv[:boundary], argv[boundary + 1:]
-        args = parser().parse_args(argv)
+        cli = parser()
+        # Support flags between the optional language and the destination.
+        args = cli.new_parser.parse_intermixed_args(argv[1:]) if argv[:1] == ["new"] else cli.parse_args(argv)
         if args.action == "new":
-            generate(args)
+            generate(project_setup.resolve(args))
         elif args.action == "list":
             if args.json:
                 print(json.dumps({k: dict(default=doctor.DEFAULTS[k], templates=v)

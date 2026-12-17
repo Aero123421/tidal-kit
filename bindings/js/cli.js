@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { mkdir, open, readFile, rmdir, stat, unlink } from "node:fs/promises";
 import { resolve, relative, join, dirname, extname, sep } from "node:path";
@@ -7,7 +8,11 @@ import { spawn, spawnSync } from "node:child_process";
 const root = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const initUsage = "tidal init PROJECT [--typescript | --pixels | --agent | --session | --embed] [--local PATH]";
+const templates = { js: ["dashboard", "pixels", "agent", "session", "embed"], ts: ["palette"] };
+const newUsage = "tidal new js PROJECT [--template NAME]\n  tidal new ts PROJECT [--template palette]";
+const sdkHint = "For project test, run, build, package, dev or inspect, use ./tidal from the full SDK or source root (Windows: py -3 tidal).";
 const commands = {
+  new: newUsage + "\n    Create a starter and install offline",
   doctor: "tidal doctor                         Check Node, TTY, Wasm and text width",
   init: initUsage + "   Create an offline starter",
   inspect: "tidal inspect [COLS ROWS]            Inspect the starter geometry as JSON",
@@ -19,23 +24,30 @@ const commands = {
   help: "tidal help [COMMAND]                 Also available as tidal COMMAND --help",
   version: "tidal --version",
 };
-const usage = `tidal-kit ${pkg.version}\n  ${Object.values(commands).join("\n  ")}`;
+const usage = `tidal-kit ${pkg.version} (npm CLI)\n  ${Object.values(commands).join("\n  ")}\n${sdkHint}`;
 
 function help(command) {
   if (command === undefined) return console.log(usage);
   if (!Object.hasOwn(commands, command)) throw new Error(usage);
   console.log(commands[command]);
+  if (command === "new") {
+    for (const [language, names] of Object.entries(templates))
+      console.log(`  ${language}: ${names.join(", ")} (default: ${names[0]})`);
+    console.log("Use Node.js 20+ and npm. TypeScript needs Node 22.18+ with type stripping or tsc 5.5+.");
+  }
+  if (["new", "dev", "inspect"].includes(command)) console.log(sdkHint);
   if (command === "session" || command === "review")
     console.log("--snapshot writes one ANSI frame without a terminal. Use -- before filenames that begin with a dash.");
 }
 
 function integer(value, fallback) {
   if (value === undefined) return fallback;
-  if (!/^[1-9][0-9]*$/.test(value)) throw new TypeError("Expected positive integers");
+  if (!/^[1-9][0-9]*$/.test(value)) throw new TypeError("Expected positive integers for tidal inspect [COLS ROWS]. " + sdkHint);
   return Number(value);
 }
 
-const install = "npm install --offline --ignore-scripts --no-audit --no-fund --prefix . --workspaces=false";
+const installArgs = ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", ".", "--workspaces=false"];
+const install = "npm " + installArgs.join(" ");
 
 // Keep these starter requirements in sync with tools/doctor.py.
 // The palette uses designSystem(), which requires the full supportsWorkspace set.
@@ -150,7 +162,33 @@ async function createProject(target, files, vendored) {
   }
 }
 
-async function init(args) {
+async function newProject(args) {
+  const { positionals, values } = parseArgs({ args, allowPositionals: true,
+    options: { template: { type: "string" } } });
+  const [language, directory] = positionals;
+  if (positionals.length !== 2 || !directory || !Object.hasOwn(templates, language))
+    throw new Error(`Usage: ${newUsage}\nFor other languages use ./tidal new from the full SDK or source root.`);
+  const choices = templates[language];
+  const template = values.template ?? choices[0];
+  if (!choices.includes(template))
+    throw new Error(`Choose a ${language} template from ${choices.join(", ")}.`);
+  const target = resolve(directory);
+  const options = template === "dashboard" ? [] : [language === "ts" ? "--typescript" : "--" + template];
+  await init([target, ...options], true);
+
+  // Windows npm.cmd needs a shell. Only the fixed command enters it, never the path.
+  const settings = { cwd: target, stdio: ["ignore", "ignore", "inherit"] };
+  const result = process.platform === "win32"
+    ? spawnSync(install, { ...settings, shell: true })
+    : spawnSync("npm", installArgs, settings);
+  if (result.status !== 0)
+    throw new Error(`Created ${target}, but offline install failed (${result.error?.code ?? result.signal ?? result.status}). Check npm on PATH and retry in that directory:\n  ${install}`);
+  if (language === "ts" && !process.features.typescript)
+    console.log("Use TypeScript 5.5+ (local dependency or tsc on PATH) or Node 22.18+ with type stripping.");
+  console.log(`Created ${language}/${template} in ${target}\nEdit ${language === "ts" ? "main.mts" : "main.js"}. In that directory run:\n  npm test\n  npm start`);
+}
+
+async function init(args, installing = false) {
   const pixels = args[1] === "--pixels";
   const agent = args[1] === "--agent", session = args[1] === "--session";
   const embed = args[1] === "--embed";
@@ -326,13 +364,14 @@ Tests run without a terminal. Start the app in an interactive terminal.
 ${args[2] ? "Keep the local dependency referenced by package.json available." : "Keep vendor/tidal-kit with the project for offline installs."}
 `);
   await createProject(target, files, !args[2]);
+  if (installing) return;
   if (typescript) console.log("Edit main.mts. Use Node 22.18+ or TypeScript 5.5+ (local dependency or tsc on PATH).");
   console.log(`Created a new project. In its directory run:\n  ${install}\n  npm test\n  npm start`);
 }
 
 async function dev(file = "main.js") {
   const entry = resolve(file);
-  if (!(await stat(entry)).isFile()) throw new Error("Expected an application file");
+  if (!(await stat(entry)).isFile()) throw new Error("Expected an application file. " + sdkHint);
   const task = spawn(process.execPath, ["--watch", "--watch-preserve-output", "--", entry], { stdio: "inherit" });
   const stop = () => task.kill("SIGTERM");
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, stop);
@@ -386,7 +425,10 @@ async function main([command, ...args]) {
     case "version": case "-v": case "--version":
       if (args.length) throw new Error(usage);
       return console.log(pkg.version);
+    case "new": return newProject(args);
     case "init": return init(args);
+    case "test": case "run": case "build": case "package":
+      throw new Error(`This is the npm CLI. ${sdkHint}\nInside a generated app use npm test or npm start.`);
     case "session": return (await import("./session-starter.js")).start(args);
     case "review": return (await import("./agent-starter.js")).start(args);
     case "demo":

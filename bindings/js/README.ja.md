@@ -36,16 +36,15 @@ npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
 SDK をインストールしたプロジェクトで次のコマンドを実行します。初期化時に外部からのダウンロードは行いません。
 
 ```sh
-npx --no-install tidal init palette --typescript
+npx --no-install tidal new ts palette
 cd palette
-npm install --offline --ignore-scripts --no-audit --no-fund
 npm test
 npm start
 ```
 
 **blue** と入力して色を絞り込み、**↓** と **Enter** で Ice blue を選ぶと、端末を復元してから `#96e4ff` を出力します。色見本をクリックしても行を選べます。検索欄のフォーカスは保たれます。**Esc** で取り消します。`node run.mjs > color.txt` で結果だけを保存できます。色や入力処理は `main.mts` を編集してください。`run.mjs` は対話実行と `TestScreen` による絞り込み、サイズ変更、選択、差分のテストを切り替えます。
 
-新しいレイアウトを試すには、`tidal init` の**前に**[現在のチェックアウトを導入](#目的別の作例)してください。作成時にひな形がプロジェクトにコピーされます。24 列 × 4 行でも選択位置が分かります。**blue** と入力して **↓** を押すと `1/2` が `2/2` に変わります。**x** を追加すると操作案内が **Edit filter** に変わり、候補が見つかるまで Enter で確定できません。明るい背景を試すには `run.mjs` の `createPicker` に第 2 引数として `"paper"` を渡します。指定した色は見本だけに使うため、白や黒を追加しても名前と 16 進値を読めます。
+新しいレイアウトを試すには、`tidal new` の**前に**[現在のチェックアウトを導入](#目的別の作例)してください。作成時にひな形がプロジェクトにコピーされます。24 列 × 4 行でも選択位置が分かります。**blue** と入力して **↓** を押すと `1/2` が `2/2` に変わります。**x** を追加すると操作案内が **Edit filter** に変わり、候補が見つかるまで Enter で確定できません。明るい背景を試すには `run.mjs` の `createPicker` に第 2 引数として `"paper"` を渡します。指定した色は見本だけに使うため、白や黒を追加しても名前と 16 進値を読めます。
 
 Node 22.18 以降と 24 では標準の型除去機能を利用します。Node 20 または型除去を無効にした環境では、プロジェクトまたは `PATH` 上の TypeScript 5.5 以上の `tsc` でビルドして `dist/main.mjs` を実行します。オフラインで作業する前にコンパイラーを用意してください。npm キャッシュにあれば、`npm install --offline --save-dev --ignore-scripts typescript@5.9.3` で追加できます。
 
@@ -600,12 +599,15 @@ SDK またはソースの `bindings/js` で次のコマンドを実行します�
 
 ```sh
 node cli.js doctor
-node cli.js init my-app
+node cli.js new js my-app
 cd my-app
-npm install --offline --ignore-scripts --no-audit --no-fund
 npm test
 npm start
 ```
+
+現在のソースから作った npm パッケージでは `npx --no-install tidal new js my-app` でも同じアプリを作れます。`new` は親のワークスペースを使わず、オフラインで依存パッケージを導入します。JS は既定の `dashboard` のほか、`--template` で `pixels`、`agent`、`session`、`embed` を選べます。TypeScript は `tidal new ts palette` です。自分で導入する場合は `init` を使います。
+
+npm 版の `inspect 80 24` はサンプルの配置を表示し、`dev main.js` はファイルを監視します。プロジェクト単位の操作には完全版 SDK かソースのルートで `./tidal`（Windows は `py -3 tidal`）に続けて `test`、`run`、`build`、`package`、`dev`、`inspect` のいずれかとアプリのディレクトリを指定します。
 
 初期プロジェクトは自分のソースを 16 進数と ASCII で表示します。`node main.js FILE` で 4 GiB までのローカルの通常ファイルを開けます。見えている行だけを読み、幅が狭くなると選択した位置を保ちながら 1 行あたり 8 バイト、4 バイトと切り替えます。矢印、Page Up、Page Down、Home、End、ホイール、クリックで移動します。? でヘルプを開き、Esc または Enter で閉じます。q で終了します。`npm test` ではデータをその場で生成し、100 万行のうち実際に読んだ行数と、モノクロでの選択表示も検査します。続いてヘルプの開閉と画面のサイズ変更を経て、**End** で末尾の 4 バイトに到達できるかを確かめます。後者だけなら生成したプロジェクトで `node --test viewer.test.js` を実行します。対話端末は必要ありません。配布用のローカルパッケージを参照するときは `node cli.js init my-app --local ./tidal-kit-2.0.0.tgz` のようにファイルまたはディレクトリを指定できます。
 

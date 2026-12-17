@@ -18,6 +18,17 @@ npx --no-install tidal demo
 
 `doctor` prints JSON with the terminal capabilities, Wasm status, Japanese character width and unchanged-frame size. It works in CI. The demo needs an interactive terminal. Pick a waveform with **1**, **2** or **3**, pause with **Space** and exit with **q**.
 
+To start a separate app with the current checkout or an archive packed from it, run the following from the directory where you installed Tidal Kit. Node.js 20+ and npm are sufficient.
+
+```sh
+npx --no-install tidal new js viewer
+cd viewer
+npm test
+npm start
+```
+
+Press **?** for help and **q** to exit. Edit `main.js` and run `npm run dev` to restart on changes. For TypeScript, use [`tidal new ts palette`](#build-a-typescript-color-picker).
+
 Save this as `counter.mjs` and run `node counter.mjs`. Press **Enter** to increment the count.
 
 ```js
@@ -59,16 +70,15 @@ npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
 With the SDK installed locally, generate a project and run its headless test. Initialization copies local files without downloading tools.
 
 ```sh
-npx --no-install tidal init palette --typescript
+npx --no-install tidal new ts palette
 cd palette
-npm install --offline --ignore-scripts --no-audit --no-fund
 npm test
 npm start
 ```
 
 Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. Clicking a swatch also selects its row and keeps the filter focused. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Try `node run.mjs > color.txt` to save just the result. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
 
-To try the latest layout, [install the current checkout](#find-an-example) **before** running `tidal init`. The generator copies the starter into the new project. Narrow the picker to 24 columns by 4 rows. With **blue** in the filter, **↓** changes the position from `1/2` to `2/2`. Add **x** and the prompt changes to **Edit filter**. Enter has no effect until there is a match. For a light background, pass `"paper"` as the second argument to `createPicker` in `run.mjs`. Only the swatch uses the chosen color, so the name and hex value stay readable even for white and black.
+To try the latest layout, [install the current checkout](#find-an-example) **before** running `tidal new`. The generator copies the starter into the new project. Narrow the picker to 24 columns by 4 rows. With **blue** in the filter, **↓** changes the position from `1/2` to `2/2`. Add **x** and the prompt changes to **Edit filter**. Enter has no effect until there is a match. For a light background, pass `"paper"` as the second argument to `createPicker` in `run.mjs`. Only the swatch uses the chosen color, so the name and hex value stay readable even for white and black.
 
 Node 22.18+ and 24 can run this source with native type stripping. On Node 20 or with type stripping disabled, the runner invokes **TypeScript 5.5+** from your project's tools or `PATH` before running `dist/main.mjs`. Have `tsc` available on those hosts before working offline. To add a local compiler with a populated npm cache, use `npm install --offline --save-dev --ignore-scripts typescript@5.9.3`.
 
@@ -552,9 +562,8 @@ The example checks `table.cursorBounds()` before opening a record so a quick End
 ## Start from a working application
 
 ```sh
-npx --no-install tidal init notebook --embed
+npx --no-install tidal new js notebook --template embed
 cd notebook
-npm install --offline --ignore-scripts --no-audit --no-fund
 npm test
 npm start -- /path/to/screenshot.png
 ```
@@ -567,7 +576,13 @@ When embedding `SessionView`, read `session.draftTarget` during composition or i
 
 ### Choose a CLI starter
 
-`init` creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
+Both the npm CLI and the full SDK accept `tidal new js PROJECT` and `tidal new ts PROJECT`. JavaScript defaults to `dashboard`. Choose `--template pixels`, `agent`, `session` or `embed` for another example. TypeScript uses `palette`. Run `tidal new --help` for the list.
+
+`new` creates a fresh directory and installs the bundled package offline with scripts and workspace discovery disabled. To move the project, keep `vendor/tidal-kit`, omit `node_modules` and run `npm install --offline --ignore-scripts --no-audit --no-fund --prefix . --workspaces=false` in the new location.
+
+Use `npx --no-install tidal` for npm commands such as `inspect 80 24` (sample geometry) and `dev main.js` (watch a file). For project commands, run `./tidal` from the full SDK or source root (`py -3 tidal` on Windows) followed by `test`, `run`, `build`, `package`, `dev` or `inspect` and the app directory. For example, `./tidal inspect viewer` previews the actual app.
+
+To install dependencies yourself, use `init`. It creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
 
 Use the CLI and package from the same build. In the current checkout, `init` checks the Wasm exports used by the selected starter. For `--local file.tgz` it reads the archive with the system `tar` command. If `tar` is unavailable, it prints a warning and leaves the check to `npm test` after installation. To run the check up front on that machine, use an unpacked package directory.
 
