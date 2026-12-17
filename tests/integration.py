@@ -53,28 +53,22 @@ class TerminalTest(unittest.TestCase):
     def present_frame(self, ctx):
         """Discard a frame while the in-process client writes it to the PTY."""
         from concurrent.futures import ThreadPoolExecutor
-        from threading import Event
 
-        # A full 80x24 frame exceeds the Darwin PTY output queue. Reading
-        # only after present returns leaves both sides waiting for the other.
-        done = Event()
+        # Darwin's PTY cannot hold a full frame. Wake the reader as soon as
+        # present returns. A timer-based join can use up the parser's 35 ms
+        # budget for distinguishing Escape from a split control sequence.
+        def drain(stop):
+            while self.master in select.select([self.master, stop], [], [])[0]:
+                if not os.read(self.master, 65536):
+                    raise EOFError("PTY closed during presentation")
 
-        def drain():
-            while True:
-                finished = done.is_set()
-                if select.select([self.master], [], [], 0 if finished else .01)[0]:
-                    if not os.read(self.master, 65536):
-                        raise EOFError("PTY closed during presentation")
-                elif finished:
-                    return
-
-        with ThreadPoolExecutor(max_workers=1) as reader:
-            drained = reader.submit(drain)
-            try:
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as stop, ThreadPoolExecutor(max_workers=1) as reader:
+            with os.fdopen(write_fd, "wb"):
+                drained = reader.submit(drain, stop)
                 self.assertEqual(self.lib.tidal_app_present(self.app, ctx), 1)
-            finally:
-                done.set()
-                drained.result(timeout=TIMEOUT)
+            # Closing the write end signals EOF. Drain any queued bytes first.
+            drained.result(timeout=TIMEOUT)
 
     def start(self, name, first, minimum, *args, color=False):
         # Fail on missing release files instead of testing a fallback executable.
