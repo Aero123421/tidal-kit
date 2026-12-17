@@ -107,8 +107,11 @@ def main():
             home = Path(temp).resolve()
             work = home / "app"
             work.mkdir()
-            # Leave registry credentials, local SDK paths and package caches behind.
-            env = dict(PATH=os.environ["PATH"], HOME=str(home), CI="true", LANG="C.UTF-8")
+            # Keep the public network route on hosts that require a proxy.
+            # Don't inherit package manager configuration, credentials or caches.
+            network = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR")
+            env = {k: v for k, v in os.environ.items() if k.upper() in network}
+            env.update(PATH=os.environ["PATH"], HOME=str(home), CI="true", LANG="C.UTF-8")
             try:
                 checks[args.registry](work, env)
             except subprocess.SubprocessError:
