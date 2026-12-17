@@ -39,6 +39,7 @@ def check():
         ("bindings/rust/Cargo.toml", r'^version = "([^"]+)"'),
         ("bindings/rust/Cargo.lock", r'^name = "tidal-kit"\nversion = "([^"]+)"'),
         ("bindings/react/host.js", r'^\s*rendererVersion: "([^"]+)"'),
+        ("site/index.html", r'<span id="release">v(\d+\.\d+\.\d+)</span>'),
         ("CHANGELOG.md", r'^## (\d+\.\d+\.\d+)\b'),
     ):
         expect(name, read_version(name, pattern))
@@ -50,6 +51,9 @@ def check():
     go = "bindings/go/go.mod"
     expect(go, read_version(go, r'^module (.+)$'),
            "github.com/Aero123421/tidal-kit/bindings/go/v" + version.split(".")[0])
+    creator = json.loads((ROOT / "bindings/create-tidal-kit/package.json").read_bytes())
+    expect("create-tidal-kit", creator["version"])
+    expect("create-tidal-kit core", creator["dependencies"]["tidal-kit"])
     for name in ("js", "react", "solid"):
         base = ROOT / "bindings" / name
         pkg = json.loads((base / "package.json").read_text())
@@ -60,7 +64,7 @@ def check():
             for key in ("", "../js"):
                 expect(name, lock["packages"][key]["version"])
             for meta in (pkg, lock["packages"][""]):
-                expect(name, meta["peerDependencies"]["tidal-kit"], "^" + version)
+                expect(name, meta["peerDependencies"]["tidal-kit"], "^2.0.0")
     return version
 
 

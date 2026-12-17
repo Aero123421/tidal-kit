@@ -8,10 +8,12 @@ Requires Node.js 20+, ES modules, `tidal-kit@^2.0.0` and React 19.2.x. The adapt
 
 ## Try the packaged demo
 
-Copy both tarballs from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) into your project. npm also needs the React dependencies in its cache or access to your configured registry.
+Install from npm with `npm install tidal-kit@2.1.0 tidal-kit-react@2.1.0 react@19.2.3`.
+
+Copy both tarballs from `dist/npm/` in the [2.1.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) into your project. npm also needs the React dependencies in its cache or access to your configured registry.
 
 ```sh
-npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.1.0.tgz ./tidal-kit-react-2.1.0.tgz
 node node_modules/tidal-kit-react/demo.mjs
 ```
 
@@ -299,7 +301,7 @@ try {
 
 `createRoot(ui, { redraw })` works with a caller-owned surface. For an external event loop, call `root.dispatch(event)`, `root.draw(frame)` and `ui.render()` in order. After `ui.resize`, call `root.draw` again. Unmount the root before destroying the surface.
 
-For layout inspection, [install both packages from the current checkout](#from-a-source-checkout). The v2.0.0 core lacks `ViewRecorder`, and the v2.0.0 adapter ignores `recorder` even with a newer core.
+For layout inspection, use Tidal Kit 2.1.0 or later for both the core and adapter.
 
 Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `createRoot(ui, { recorder })` or `render(element, { recorder })`. Skipped paints leave the last snapshot intact. Use `recorder.hit(x, y)` for the pointer target index and `recorder.records.find(r => r.focusSuspended)` to find a clipped control awaiting keyboard focus. IDs are recorded, so use fixed names without sensitive data.
 
@@ -315,6 +317,6 @@ npm pack ../js --ignore-scripts
 npm pack --ignore-scripts
 ```
 
-Copy both new tarballs into your app and run the [demo installation command](#try-the-packaged-demo) there. The filenames match those in the v2.0.0 SDK, so keep the two sets separate.
+Copy both new tarballs into your app and run the [demo installation command](#try-the-packaged-demo) there.
 
 To test the adapter itself, run `npm ci --ignore-scripts`, `npm test` and `npm run check` in `bindings/react`. Use `npm run demo` for the interactive list or `npm run build:example` followed by `node .verify/counter.js`. On POSIX, `python3 test-session.py` checks input, resizing and terminal restoration.

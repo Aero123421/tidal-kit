@@ -26,6 +26,11 @@ def check_wheel_sources(archive):
     dist = f"tidal_kit-{fields['Version']}"
     if info != f"{dist}.dist-info" or not wheel.startswith(dist + "-"):
         raise ValueError(f"{wheel}: inconsistent version metadata")
+    expected = {"Metadata-Version": "2.4", "Name": "tidal-kit", "Requires-Python": ">=3.9",
+                "License-Expression": "MIT AND OFL-1.1 AND Unicode-3.0",
+                "Description-Content-Type": "text/markdown"}
+    if "Requires-Dist" in fields or any(fields.get_all(k) != [v] for k, v in expected.items()):
+        raise ValueError(f"{wheel}: unexpected package metadata or runtime dependency")
     if fields.get_payload(decode=True) != (binding / "WHEEL.md").read_bytes():
         raise ValueError(f"{wheel}: missing or stale quick start")
     if archive.read("tidal/py.typed") != b"":
@@ -45,7 +50,9 @@ def check_wheel_sources(archive):
 
 def check_examples(python, cwd):
     # The installed examples must work without the checkout or a terminal.
-    subprocess.run([python, "-I", "-c", "import sys, tidal; assert 'tidal.examples' not in sys.modules"],
+    subprocess.run([python, "-I", "-c", "import sys, tidal, importlib.metadata as m; "
+                    "assert 'tidal.examples' not in sys.modules; "
+                    "assert tidal.__version__ == m.version('tidal-kit')"],
                    cwd=cwd, check=True)
     for name, args, expected in (("counter", [], "カウント   0"),
                                  ("snippets", ["--filter", "meeting"], "> Meeting notes")):
@@ -54,6 +61,14 @@ def check_examples(python, cwd):
             stdin=subprocess.DEVNULL, cwd=cwd, timeout=10)
         if b"\x1b" in output or expected not in output.decode("utf-8"):
             raise ValueError(f"Unexpected {name} preview from the installed wheel")
+
+    # Run the public quick start as a standalone script against the installed wheel.
+    guide = (ROOT / "bindings/python/WHEEL.md").read_text(encoding="utf-8")
+    example, = re.findall(r"^```python\n(.*?)^```$", guide, re.M | re.S)
+    (cwd / "status.py").write_text(example, encoding="utf-8")
+    subprocess.run([python, "-I", "status.py"], cwd=cwd, check=True)
+    if b"<svg" not in (cwd / "status.svg").read_bytes():
+        raise ValueError("The PyPI quick start did not generate an SVG")
 
 
 def guide_examples(directory):

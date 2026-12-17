@@ -25,7 +25,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
                     Iterable, Iterator, Literal, NamedTuple, NoReturn, Optional, Sequence, SupportsIndex,
                     TypeVar, Union, cast, overload)
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "TextFit", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color", "IndexedLine", "AnsiMatch",

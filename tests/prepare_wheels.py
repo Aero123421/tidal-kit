@@ -20,7 +20,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--target", action="append", choices=builder.TARGETS)
+    parser.add_argument("--render", action="store_true", help="validate the PyPI page with readme-renderer[md]")
     args = parser.parse_args()
+    if args.render:
+        from readme_renderer.markdown import render
+        page = render((ROOT / "bindings/python/WHEEL.md").read_text(encoding="utf-8"))
+        if not page or page.count("<pre") != 3 or "Draw your first frame" not in page:
+            raise ValueError("Incomplete PyPI Markdown rendering")
     targets = dict.fromkeys(args.target or builder.TARGETS)
     with tempfile.TemporaryDirectory(prefix="tidal wheels ") as tmp:
         folder = Path(tmp)
@@ -40,7 +46,8 @@ def main():
             platform = tag.removeprefix("py3-none-").replace("linux_", "manylinux_2_17_")
             selected = folder / target
             subprocess.run([sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
-                            "download", "--no-cache-dir", "--no-index", "--no-deps", "--only-binary=:all:",
+                            "download", "--no-cache-dir", "--no-index", "--only-binary=:all:",
+                            "--python-version", "3.9", "--abi", "none",
                             "--find-links", out, "--dest", selected, "--platform", platform,
                             f"tidal-kit=={builder.VERSION}"], cwd=folder, env=env, check=True)
             wheel, = selected.glob("*.whl")

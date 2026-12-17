@@ -2,9 +2,9 @@
 
 Use [`tidal.PickCLI`](#cancel-a-prompt-during-shutdown) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same build. Before switching SDKs, remove paths to older copies from `CGO_CFLAGS` and `CGO_LDFLAGS`. An old `-L` path can override even a generated app’s bundled archive. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. The [v2.0.0 downloads](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) work without Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same build. Before switching SDKs, remove paths to older copies from `CGO_CFLAGS` and `CGO_LDFLAGS`. An old `-L` path can override even a generated app’s bundled archive. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS 13+ on ARM64 and Windows x64. The [v2.1.0 downloads](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) work without Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
-[Add a local module](#add-tidal-to-an-existing-module) · [Run the SDK examples](#explore-the-full-sdk) · [Find a task](#go-task-guide)
+[Add a local module](#add-tidal-to-an-existing-module) · [Run the SDK examples](#explore-the-full-sdk) · [Find a task](#go-task-guide) · [Registry installation after publication](../../docs/REGISTRY-NATIVE.md)
 
 | Where the binding comes from | Linking the Tidal runtime |
 | --- | --- |
@@ -39,7 +39,7 @@ Jobs takes tab-separated ID, name and status fields without a header. Try `print
 
 ## Go task guide
 
-| Task | In the v2.0.0 SDK |
+| Task | In the v2.1.0 SDK |
 | --- | --- |
 | Build a CLI | [Add a local module](#add-tidal-to-an-existing-module), [check native files](#build-with-an-installed-or-copied-package) or [build on Windows](#windows-x64-preview). |
 | Select rows | [Pick one label](#cancel-a-prompt-during-shutdown), [check multiple rows](#choose-multiple-rows) or [filter a changing list](#filter-a-changing-list). |
@@ -50,7 +50,7 @@ Jobs takes tab-separated ID, name and status fields without a header. Try `print
 | Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
 | Run a CLI | [Wake the UI from a goroutine](#run-a-worker-without-polling) and [restore the terminal on exit](#restore-the-terminal-on-shutdown). |
 
-**Checkout only.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [scoped shortcuts](#bind-shortcuts-to-one-active-pane), [redraw limits](#limit-redraws-during-input-bursts), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
+**New in 2.1.0.** Use the matching Go package, headers and native library for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [scoped shortcuts](#bind-shortcuts-to-one-active-pane), [redraw limits](#limit-redraws-during-input-bursts), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#edit-a-multiline-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Save a screen as SVG
 
@@ -168,7 +168,7 @@ From the directory containing your app’s `go.mod`, choose **one** way to creat
 **Standalone Go archive.** No Python or full SDK is needed. On Linux x86-64, put the tarball and its trusted checksum file beside your `go.mod`.
 
 ```sh
-file=tidal-kit-go-2.0.0-linux-x64.tar.gz
+file=tidal-kit-go-2.1.0-linux-x64.tar.gz
 sha256sum -c "$file.sha256" &&
   mkdir -p third_party &&
   mkdir third_party/tidal &&
@@ -187,7 +187,7 @@ python3 ../tidal-kit/tools/new.py go third_party/tidal --library
 After either step, add these lines to your app’s `go.mod`.
 
 ```go
-require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.1.0
 replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 ```
 
@@ -260,13 +260,13 @@ read `indices, err := picker.Checked()`.
 
 ### Review hidden checks with F3
 
-**Checkout only.** Use the matching header and library. The v2.0.0 download lacks review. In `choose --multi`, check **build**, type `test`, then press F3 to see **build** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
+**New in 2.1.0.** Use the matching header and library. The v2.0.0 download lacks review. In `choose --multi`, check **build**, type `test`, then press F3 to see **build** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
 
 Embedded lists leave F3 to your app. After `NewMultiPicker`, opt in with `if err := p.SetReviewEnabled(true); err != nil { return err }`. Check `open, err := p.Reviewing()` before intercepting Esc. While open, forward Esc to the picker. Both methods return `ErrRange` on a single picker. Redraw on `PickChanged`. Enter and clicks wait for the first draw after either transition. During review, `Count()` stays at the opening row count. Use the length of the slice returned by `Checked()` for the current output count.
 
 ### Check what Enter would accept
 
-**Checkout only.** Use this Go package with the matching header and native library. The v2.0.0 downloads lack this API.
+**New in 2.1.0.** Use this Go package with the matching header and native library. The v2.0.0 downloads lack this API.
 
 Call `p.CanConfirm()` after drawing to decide whether to show an Enter hint. It returns `(bool, error)`. To explain the action, use `p.Confirmation()` instead. Both work with `NewPicker` and `NewMultiPicker` without changing the selection or any checks.
 
@@ -291,7 +291,7 @@ Only those two states allow plain Enter. A checklist accepts all checks, includi
 
 ### Style an embedded picker
 
-**Checkout only.** Use this checkout's Go package, header and runtime together. The v2.0.0 download supports `Draw`. The new `DrawStyled` method works with both `NewPicker` and `NewMultiPicker`. Start with `tidal.DesignSystem{}` for Harbor, or pass the same system you use to draw the surrounding panel.
+**New in 2.1.0.** Use this checkout's Go package, header and runtime together. The v2.0.0 download supports `Draw`. The new `DrawStyled` method works with both `NewPicker` and `NewMultiPicker`. Start with `tidal.DesignSystem{}` for Harbor, or pass the same system you use to draw the surrounding panel.
 
 This example keeps an earlier check while the user searches for a different file. Save it as `choices.go` outside the package directory and run `go run -tags tidal_static /path/to/choices.go` from `bindings/go` after building `native-static`.
 
@@ -333,7 +333,7 @@ Draw each frame with an absolute rectangle. Its right and bottom edges must be a
 
 ### Share a style across editors
 
-**Checkout only.** Use the same `PartField` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
+**New in 2.1.0.** Use the same `PartField` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
 
 ```go
 func drawForm(s *tidal.Surface, title *tidal.Field, draft *tidal.TextArea, line, body tidal.Rect) error {
@@ -513,7 +513,7 @@ Use `tidal.NewGesture(0, 0)` for single clicks and exact pixel matching.
 
 ## Limit redraws during input bursts
 
-**Checkout only.** With a matching native library, add this method to your
+**New in 2.1.0.** With a matching native library, add this method to your
 app to combine frequent redraws during typing, dragging or scrolling.
 
 ```go
@@ -877,7 +877,7 @@ the layout or actions change.
 
 ### Keep Retry and Quit visible on a small screen
 
-**Checkout only.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+**New in 2.1.0.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
@@ -940,7 +940,7 @@ At 80 columns the detail pane explains why Build 42 failed. At 23 columns the li
 
 ### Show the shortcuts that did not fit
 
-**Checkout only.** Insert this block before `return nil` in `preview` above. At 23 columns it reuses `keys` to print every page of help, including the hidden F1 command. The guide clears its rectangle and shows full labels in declaration order.
+**New in 2.1.0.** Insert this block before `return nil` in `preview` above. At 23 columns it reuses `keys` to print every page of help, including the hidden F1 command. The guide clears its rectangle and shows full labels in declaration order.
 
 ```go
 if bar.Shown < len(keys) {
@@ -961,7 +961,7 @@ F1 appears on both pages because the last page fills both rows. In an interactiv
 
 ### Wrap shortcuts across rows
 
-**Checkout only.** Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
+**New in 2.1.0.** Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
 example, reserve up to four rows for a floating bar and disable Quit while
 saving.
 
@@ -1022,7 +1022,7 @@ Paper or Harbor), then edit the returned theme as needed.
 
 ### Bind shortcuts to one active pane
 
-**Checkout only.** Use one immutable table per pane or dialog. Build it when
+**New in 2.1.0.** Use one immutable table per pane or dialog. Build it when
 the actions change, including when a save starts or finishes. The same
 declarations supply keys, button labels and disabled state.
 
@@ -1133,7 +1133,7 @@ changing the selection, text or undo history.
 
 The v2.0.0 SDK provides [`Field.Submission`](#add-a-setting-and-validate-before-saving) for single-line input.
 
-**Checkout only.** For a Send button or Ctrl+S in a multiline editor, use `TextArea.Submission`. An empty
+**New in 2.1.0.** For a Send button or Ctrl+S in a multiline editor, use `TextArea.Submission`. An empty
 draft is valid. Use `Text` or `TextWithRevision` for autosave at any time.
 
 ```go
@@ -1506,7 +1506,7 @@ func main() {
 
 ### Confirm only a visible grid cell
 
-**Checkout only.** To require a visible job before printing its ID, insert
+**New in 2.1.0.** To require a visible job before printing its ID, insert
 this check just before `q.chosen = q.rows[result.Row][0]` in the
 `GridActivate` case above. If the cursor has moved off screen, the first
 Enter asks for a redraw. Press Enter again to confirm the visible row.
@@ -1993,7 +1993,7 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 
 ### Draw shortcuts in pixels
 
-**Checkout only.** For a live terminal with `tidal_pixels`, create a dedicated scratch image
+**New in 2.1.0.** For a live terminal with `tidal_pixels`, create a dedicated scratch image
 once with `tidal.NewPixelSurface(1, 1)`. Check the error, keep the image on
 your model, and close it when the app exits. Enable [embedded images](#mix-high-resolution-images-and-cell-widgets)
 by returning `tidal.ImagesAuto` from your app’s `ImageProtocol()` method. On each
@@ -2357,7 +2357,7 @@ A palette accepts up to 8,192 commands and 65,536 aliases in 1 MiB including sep
 
 ### Attach a comment to a diff row
 
-**Checkout only.** Use this package and its matching header and library. The v2.0.0 download lacks `Row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
+**New in 2.1.0.** Use this package and its matching header and library. The v2.0.0 download lacks `Row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
 
 ```go
 func commentTarget(view *tidal.DiffView) (tidal.DiffRow, bool, error) {
@@ -2453,7 +2453,7 @@ In your own `TestScreen` test, draw once with `screen.Step(0)`, then call `scree
 
 In this checkout, an inline test screen ignores mouse reports from `Feed`, `Dispatch` and `DispatchMouse`. The outer terminal can report a click without telling the app where the prompt begins.
 
-**Checkout only.** Use the matching native build. Each `screen.Feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `FocusedInput` enabled, changing window focus via `Dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
+**New in 2.1.0.** Use the matching native build. Each `screen.Feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `FocusedInput` enabled, changing window focus via `Dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
 
 `TestScreen` drops partial mouse presses and moves across a changed hit map, resize or window focus change sent with `Dispatch`. With a standalone `Parser`, call `RetirePointer()` between `Feed` calls when input targets change. Keys, pasted text and releases of existing drags still arrive. Older ABI 1 libraries ignore action 258.
 

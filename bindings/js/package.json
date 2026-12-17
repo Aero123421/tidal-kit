@@ -1,9 +1,27 @@
 {
   "name": "tidal-kit",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Zig/Wasm terminal UI, declarative layouts and optional pixel graphics",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aero123421/tidal-kit.git",
+    "directory": "bindings/js"
+  },
+  "homepage": "https://github.com/Aero123421/tidal-kit/tree/main/bindings/js#readme",
+  "bugs": {
+    "url": "https://github.com/Aero123421/tidal-kit/issues"
+  },
+  "keywords": [
+    "terminal",
+    "tui",
+    "cli",
+    "tidal-kit",
+    "webassembly",
+    "typescript"
+  ],
   "type": "module",
   "exports": {
+    "./package.json": "./package.json",
     ".": {
       "types": "./index.d.ts",
       "import": "./index.js"

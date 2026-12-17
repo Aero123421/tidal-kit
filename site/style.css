@@ -1,0 +1,393 @@
+:root {
+  --ink: #102d2d;
+  --green: #096253;
+  --line: #cad3cb;
+  --paper: #f7f7ef;
+  --mono: ui-monospace, "DejaVu Sans Mono", monospace;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: auto;
+  width: min(90%, 1220px);
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    16px/1.5 Arial,
+    "Hiragino Kaku Gothic ProN",
+    "DejaVu Sans",
+    sans-serif;
+}
+a,
+button {
+  color: var(--green);
+  font-family: Arial, "DejaVu Sans", sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+button {
+  padding: 0;
+  border: none;
+  background: none;
+  min-height: 38px;
+}
+a:hover,
+button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+:focus-visible {
+  outline: 3px solid #ec593a;
+  outline-offset: 3px;
+}
+header,
+nav,
+footer,
+.brand,
+.actions,
+.caption,
+.controls,
+.shell > div,
+#source > div {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+header {
+  min-height: 88px;
+}
+header a,
+header button {
+  color: var(--ink);
+}
+.brand {
+  gap: 10px;
+  margin-right: auto;
+  font-size: 23px;
+  letter-spacing: -1px;
+}
+#locale {
+  border-left: 1px solid var(--line);
+  padding-left: 26px;
+}
+section,
+footer {
+  border-top: 1px solid var(--line);
+  padding: 60px 0;
+}
+section {
+  display: grid;
+  grid-template-columns: 35% 60%;
+  justify-content: space-between;
+  row-gap: 28px;
+}
+#play {
+  align-items: center;
+  padding: clamp(60px, 7vw, 100px) 0;
+}
+.label,
+.caption,
+.controls,
+.shell > div,
+#source > div {
+  font: 13px var(--mono);
+}
+.label {
+  letter-spacing: 0.06em;
+  color: var(--green);
+}
+b {
+  display: inline-block;
+  background: #f8613e;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+}
+h1,
+h2 {
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.065em;
+  margin: 0;
+}
+h1 {
+  font-size: clamp(68px, 7.8vw, 106px);
+  margin: 23px 0;
+}
+h2 {
+  font-size: clamp(34px, 3.4vw, 46px);
+}
+:lang(ja) h2 {
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+p {
+  font-size: 18px;
+  color: #425854;
+  max-width: 38ch;
+  line-height: 1.6;
+}
+.intro p {
+  font-size: clamp(19px, 1.55vw, 22px);
+  letter-spacing: -0.015em;
+}
+.actions {
+  margin-top: 34px;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.primary {
+  padding: 14px 20px;
+  background: var(--green);
+  color: white;
+  border-radius: 5px;
+}
+.primary:hover {
+  background: var(--ink);
+  text-decoration: none;
+}
+#catalog,
+#languages {
+  display: flex;
+  gap: clamp(14px, 2vw, 29px);
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[aria-pressed] {
+  color: #566761;
+  padding: 0 0 6px;
+  border-bottom: 3px solid transparent;
+}
+[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: #f8613e;
+}
+.terminal,
+#source,
+.shell {
+  background: #102831;
+  color: #ecfff6;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.terminal {
+  border-top-left-radius: 0;
+}
+#screen {
+  display: block;
+  width: 100%;
+  aspect-ratio: 60/32;
+}
+.controls,
+.shell > div,
+#source > div {
+  padding: 9px 4%;
+  gap: 16px;
+}
+.controls {
+  border-top: 1px solid #34515a;
+}
+input {
+  accent-color: #ff835e;
+  flex: 1;
+  min-width: 40px;
+  cursor: pointer;
+  height: 28px;
+}
+output {
+  color: #ffad89;
+  white-space: nowrap;
+}
+.caption,
+.shell > div,
+#source > div {
+  gap: 20px;
+}
+.caption {
+  padding-top: 6px;
+  color: #4b625e;
+}
+.caption :first-child,
+.shell > div :first-child,
+#source > div :first-child {
+  margin-right: auto;
+}
+.lab button,
+.caption a,
+.shell button,
+#source button {
+  font-size: 14px;
+}
+.controls button,
+#source button,
+.shell button,
+.shell a {
+  color: #97e5cd;
+}
+#source {
+  grid-column: 1/-1;
+}
+.shell > div,
+#source > div {
+  background: #1e3941;
+}
+pre {
+  margin: 0;
+  padding: 20px 4%;
+  font: 14px/1.75 var(--mono);
+  overflow: auto;
+}
+#commands {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#resources a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: 18px;
+}
+#resources a:first-child {
+  padding-top: 0;
+}
+footer a:last-child {
+  margin-left: auto;
+}
+@media (max-width: 950px) {
+  section {
+    grid-template-columns: 1fr;
+  }
+  #play,
+  section {
+    padding: 40px 0;
+  }
+  p {
+    max-width: 55ch;
+  }
+  .actions {
+    margin-top: 24px;
+  }
+  header,
+  nav {
+    gap: 16px;
+  }
+  #locale {
+    padding-left: 14px;
+  }
+}
+@media (max-width: 700px) {
+  header {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding: 12px 0;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    padding: 8px 0;
+  }
+  #locale {
+    padding: 0;
+    border: none;
+  }
+  .brand {
+    font-size: 20px;
+    gap: 5px;
+  }
+  .controls,
+  .caption,
+  .actions,
+  footer {
+    gap: 12px;
+  }
+  .controls,
+  .caption,
+  .label {
+    font-size: 12px;
+  }
+  button,
+  a,
+  .lab button,
+  .caption a {
+    font-size: 13px;
+  }
+  .primary {
+    padding: 13px 16px;
+  }
+  h1 {
+    font-size: 18vw;
+    margin: 16px 0;
+  }
+  .intro p,
+  p {
+    font-size: 17px;
+  }
+  #languages {
+    gap: 0 18px;
+  }
+  pre {
+    font-size: 12px;
+  }
+}
+#custom:not([hidden]) {
+  display: flex;
+  align-items: center;
+  padding: 10px 4%;
+  gap: 12px;
+  font: 13px var(--mono);
+}
+#testLabel {
+  border: 1px solid #557e86;
+  border-radius: 3px;
+  background: #1e3941;
+  color: white;
+  font: 16px var(--mono);
+  padding: 8px;
+  height: 40px;
+}
+summary {
+  color: var(--green);
+  cursor: pointer;
+  margin: 20px 0;
+  font-weight: bold;
+}
+#call {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 8px;
+}
+dd {
+  font: 14px/1.5 var(--mono);
+  margin: 0;
+}
+a[href^="https"]:after, .primary:after, #save:after {
+  content:"";
+  display:inline-block;
+  margin-left:.4em;
+  width:.85em;
+  height:.85em;
+  vertical-align:-.04em;
+  background:currentColor;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 14 14 2M3 2h11v11' stroke='black' stroke-width='2' fill='none'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.primary:after,#save:after{transform:rotate(135deg) scale(.85);margin-left:.7em}
+
+#origin {
+  display: flex;
+  gap: 20px;
+  margin-top: 24px;
+}
+#start p {
+  font-size: 16px;
+  margin: 12px 0;
+}

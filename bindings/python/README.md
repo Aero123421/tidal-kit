@@ -2,7 +2,19 @@
 
 Use `App` for interactive terminal input and `Tidal` for a grid you can render or test without a terminal. Both use standard-library `ctypes`.
 
-[Install a wheel](#install-offline) · [Build this checkout](#build-from-a-source-checkout) · [Find a task](#find-a-task)
+[Install with pip](#install-with-pip) · [Install offline](#install-offline) · [Build this checkout](#build-from-a-source-checkout) · [Find a task](#find-a-task)
+
+## Install with pip
+
+Once published on PyPI, install `tidal-kit` in a fresh virtual environment with 64-bit Python 3.9+ and `ctypes`. The wheels support Linux with glibc 2.17+ (x86-64 or arm64), macOS 13+ on Apple silicon and Windows x64.
+
+```sh
+python -m pip install tidal-kit
+python -m tidal.examples.counter --snapshot
+python -m tidal.examples.snippets --snapshot --filter meeting
+```
+
+Look for the counter at zero and **Meeting notes** in the previews. Use `from tidal import Tidal` in your own program. The [quick start](WHEEL.md) exports a frame to SVG. You can also [install offline](#install-offline) from the SDK or [build this checkout](#install-directly-from-a-checkout).
 
 ## Generate a local app
 
@@ -24,18 +36,18 @@ Keep the local `tidal/` package beside the script. It includes both shared libra
 
 ## Find a task
 
-The **v2.0.0 release** includes the counter and snippets examples. Links marked **source** use newer APIs. [Install this checkout](#install-directly-from-a-checkout) to get the matching Python module and native libraries.
+The examples below use the Python module and native libraries bundled together in the v2.1.0 wheel.
 
 | I want to… | Start here |
 | --- | --- |
 | Integrate Tidal | [Add a local dependency](#add-tidal-to-an-existing-app) · [Install offline](#install-offline) · [Render a status line](#render-a-status-line) |
 | Build a CLI | [Progress on stderr](#show-progress-on-stderr) · [Interactive input](#run-an-interactive-app) · [Restore the terminal on exit](#exit-a-standalone-cli-on-posix-signals) |
-| Search and select | [Pick rows in a script](#pick-one-or-more-rows-in-a-script) · [Search a changing list](#search-a-changing-list-with-a-single-line-field) · [Check Enter eligibility](#show-what-enter-will-accept) **source** |
-| Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) **source** |
-| Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) **source** |
-| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) **source** · [Bind keys to actions](#bind-keys-to-actions) **source** · [Full shortcut guide](#page-through-full-shortcut-labels) **source** |
+| Search and select | [Pick rows in a script](#pick-one-or-more-rows-in-a-script) · [Search a changing list](#search-a-changing-list-with-a-single-line-field) · [Check Enter eligibility](#show-what-enter-will-accept) |
+| Edit a draft | [Compose from snippets](#filter-records-and-compose-a-draft) · [Unicode editing](#edit-unicode-text) · [Track unsaved edits](#search-a-draft-and-track-unsaved-edits) · [Submit after review](#submit-a-draft-after-review) |
+| Style a view | [Widget colors](#choose-a-widget-palette) · [Form layout](#align-labelled-inputs) · [List and preview](#split-a-list-and-preview) |
+| Show shortcuts | [Single row](#fit-keyboard-shortcuts-in-one-row) · [Clickable hints](#click-a-hint-without-moving-keyboard-focus) · [Styled and wrapped bars](#style-and-wrap-shortcuts) · [Bind keys to actions](#bind-keys-to-actions) · [Full shortcut guide](#page-through-full-shortcut-labels) |
 | Handle background work | [Worker notifications](#wake-the-ui-from-a-worker) · [Asyncio updates](#use-an-asyncio-data-source) · [Test updates in CI](#test-an-asyncio-dashboard-in-ci) · [Discard stale results](#ignore-stale-field-validation) |
-| Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) **source** · [Ignore background input](#ignore-input-while-another-window-is-active) **source** |
+| Manage dialogs | [Focus and modal input](#route-focus-and-modal-input) · [Restore nested focus](#restore-focus-through-nested-dialogs) · [Ignore background input](#ignore-input-while-another-window-is-active) |
 | Test resizing | [Responsive panes](#keep-the-main-pane-visible-on-resize) · [Simulate a resize](#resize-a-pair-of-panes) · [Test events and snapshots](#test-the-same-callbacks-without-a-terminal) |
 | Work with images | [Display images](#draw-images-alongside-text) · [Pick a PNG color](../../docs/VIEWPORT.md) · [Check localized labels](../../docs/LABELS.md) · [Export PNG](#save-a-png) or [SVG](#export-a-frame-as-svg) |
 | Draw graphics | [Plot measurements](#plot-irregular-measurements) · [Draw and hit-test paths](#draw-and-hit-test-reusable-paths) |
@@ -59,7 +71,7 @@ From the extracted SDK root, run the following on Linux or macOS.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
+.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.1.0
 .venv/bin/python -m tidal.examples.counter --snapshot
 .venv/bin/python -m tidal.examples.snippets --snapshot --filter meeting
 ```
@@ -126,9 +138,9 @@ if indices is not None:
 
 - Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc in search, Ctrl+C or EOF returns `None` and discards any checks. If a paste stalls in `"cli"` mode, wait at least 500 ms without input, then press Ctrl+C alone to cancel.
 - In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked in search, Enter selects the current row.
-- With this checkout’s native library, press **F3** in `pick_many` to review all checks, including hidden ones, in input order. **F2** removes a row or restores it in place. **Enter** confirms only if a check remains. **Esc** or **F3** returns to the same search and keeps your changes. Press Esc again in search to cancel. Older libraries keep the original prompt.
+- With v2.1.0, press **F3** in `pick_many` to review all checks, including hidden ones, in input order. **F2** removes a row or restores it in place. **Enter** confirms only if a check remains. **Esc** or **F3** returns to the same search and keeps your changes. Press Esc again in search to cancel. Older libraries keep the original prompt.
 - Pass 1–131,072 strings, at most 16 MiB of UTF-8 including a separator per label. An empty iterable or embedded NUL raises `ValueError` before terminal entry. The query fits 1,024 UTF-8 bytes. A pasted line may end in CR, LF or CRLF. After rejected input, edit or move before confirming.
-- In this checkout, both helpers automatically [ignore background input](#ignore-input-while-another-window-is-active). An Enter sent between focus loss and regain cannot accept the current item. This also works with older native libraries that report focus events.
+- In v2.1.0, both helpers automatically [ignore background input](#ignore-input-while-another-window-is-active). An Enter sent between focus loss and regain cannot accept the current item. This also works with older native libraries that report focus events.
 - Both helpers open and restore their own `App`. By default stdin and stdout must both be terminals. Use `controlling_tty=True` for pipes. A missing or busy terminal or failed restoration raises `OSError`. On Linux and macOS `inline_rows=4` reserves four rows and turns off the mouse.
 - Signals belong to the host by default. For a standalone command on the main thread, `handle_signals="cli"` uses [App's signal handling](#exit-a-standalone-cli-on-posix-signals). On handled SIGTERM or SIGHUP the helpers raise `SystemExit(128 + signum)` after cleanup. Windows leaves signals unchanged. Inside an existing app, use [Picker or MultiPicker](#filter-records-and-compose-a-draft) directly.
 
@@ -325,7 +337,7 @@ Pointer-only regions participate in `hit()` and `bounds()`. They skip Tab naviga
 
 ## Split a list and preview
 
-**Source checkout after v2.0.0.** The released wheels lack `DesignSystem`, the workspace controls and `HintBarOptions`. [Build the Python module and native libraries together](#install-directly-from-a-checkout). The example prints two frames without opening a terminal. Hill stays selected when the preview disappears below 80 columns. Save the code as `routes.py` at the repository root. After building, run `PYTHONPATH=bindings/python python3 routes.py` in a POSIX shell. In Windows Command Prompt run `set PYTHONPATH=bindings\python` and then `python routes.py`.
+Use v2.1.0 for `DesignSystem`, the workspace controls and `HintBarOptions`. Save the example as `routes.py` and run `python routes.py` with the installed wheel. It prints two frames without opening a terminal. Hill stays selected when the preview disappears below 80 columns.
 
 ```python
 from tidal import Attr, DesignSystem, Hint, HintBarLayout, HintBarOptions, PartPatch, Theme, Tidal
@@ -370,13 +382,13 @@ The shortcuts describe actions. In a live app, route keyboard input and clicks y
 
 ### Keep counts readable on a narrow screen
 
-With this checkout, import `StatusFact` from `tidal` and try `facts = [StatusFact("4 errors", "4 err", part="danger", priority=9), StatusFact("東京 1/4", "1/4", trailing=True, priority=10)]`. At ten columns, `ui.workspace_status(0, 0, 10, 1, facts, system=system)` draws `4 err  1/4`. At three columns only `1/4` remains. Higher priorities fit first. Set `reserve_cells` to keep the next phrase still as a count grows. Reservations apply only when they all fit.
+With v2.1.0, import `StatusFact` from `tidal` and try `facts = [StatusFact("4 errors", "4 err", part="danger", priority=9), StatusFact("東京 1/4", "1/4", trailing=True, priority=10)]`. At ten columns, `ui.workspace_status(0, 0, 10, 1, facts, system=system)` draws `4 err  1/4`. At three columns only `1/4` remains. Higher priorities fit first. Set `reserve_cells` to keep the next phrase still as a count grows. Reservations apply only when they all fit.
 
 Use `system.measure_status((0, 0, 10, 1), facts)` to plan the same row without drawing. Both calls return a tuple of `StatusSlot` values in input order. Each slot reports its `form` (`"full"`, `"short"` or `"hidden"`) and absolute text `bounds`. Hidden bounds are all zero. Painting clears only the first row, with no inset. Supply up to 64 single-line phrases totaling at most 1 MiB of UTF-8 including short forms.
 
 ## Style and wrap shortcuts
 
-These bar APIs require this checkout. With a **v2.0.0 wheel**, use [single-row hints](#fit-keyboard-shortcuts-in-one-row).
+These bar APIs require v2.1.0. With a **v2.0.0 wheel**, use [single-row hints](#fit-keyboard-shortcuts-in-one-row).
 
 ```python
 from tidal import Hint, HintBarOptions, Theme, Tidal, measure_hint_bar
@@ -407,7 +419,7 @@ Use `bar.hit(event.x - origin_x, event.y - origin_y)` with the absolute origin o
 
 ### Bind keys to actions
 
-Use one immutable `Shortcuts` object per screen or dialog. This requires the Python module and native library from this checkout. Older libraries raise `NotImplementedError` when you create a scope.
+Use one immutable `Shortcuts` object per screen or dialog. This requires the Python module and native library from v2.1.0. Older libraries raise `NotImplementedError` when you create a scope.
 
 ```python
 from tidal import KeyEvent, Shortcut, Shortcuts, Tidal
@@ -461,7 +473,7 @@ The surface is resized and reused for an optional high-resolution overlay. Cell-
 
 ### Draw a pixel bar with a cell fallback
 
-This example uses the [shortcut bar APIs](#style-and-wrap-shortcuts) from **this checkout**.
+This example uses the [shortcut bar APIs](#style-and-wrap-shortcuts) from v2.1.0.
 
 ```python
 from tidal import Hint, HintBarOptions, PixelSurface, Tidal
@@ -572,7 +584,7 @@ On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the 
 
 ### Scroll and search a long log line
 
-Use the module and native library from [this checkout](#install-directly-from-a-checkout). With the released v2.0.0 wheel, use `ansi_line()`.
+Use the module and native library from v2.1.0. With the released v2.0.0 wheel, use `ansi_line()`.
 
 Create an `IndexedLine` once per record and reuse it as you pan. It copies the first line of a string or arbitrary bytes (1 MiB total input limit). You can measure and search it without a screen. Here the match starts after a tab and crosses a color reset.
 
@@ -591,7 +603,7 @@ with IndexedLine(raw) as line, Tidal(12, 2) as ui:
 
 `find()` returns the first visible match using Unicode simple case folding. Use `line.find("FAILED", case_sensitive=True, backward=True)` for the last exact match. Either option works independently and requires the matching native library. A library with only the original index API raises `NotImplementedError` for nondefault searches. Tabs match spaces. Pass up to 512 UTF-8 bytes. An empty query or a miss returns `None`. The `AnsiMatch(start, end)` gives display columns before scrolling, with `end` excluded.
 
-`draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. With this checkout’s module and a native library that lacks indexing, constructing an index raises `NotImplementedError`.
+`draw()` returns cells written. Omit `highlight_style` to swap the base colors and clear attributes on a match. `ellipsis=True` marks right clipping with `…`. With the v2.1.0 module and a native library that lacks indexing, constructing an index raises `NotImplementedError`.
 
 ## Review a patch without opening a terminal
 
@@ -625,7 +637,7 @@ with DiffView(patch, split=True) as review, Tidal(80, 6) as ui:
 
 ### Attach a comment to a patch row
 
-With a matching build from this checkout, `review.row(index)` returns a frozen `DiffRow` without changing the selection or search highlight. Even in split view, the old and new sides have distinct unified indices. Keep comments keyed by index for the lifetime of this patch.
+With v2.1.0, `review.row(index)` returns a frozen `DiffRow` without changing the selection or search highlight. Even in split view, the old and new sides have distinct unified indices. Keep comments keyed by index for the lifetime of this patch.
 
 ```python
 from tidal import DiffView
@@ -694,7 +706,7 @@ else:
 
 ### Ignore input while another window is active
 
-With the Python module and native library from **this checkout** (after v2.0.0), pass `focused_input=True` to `App`, `run_async` or `TestScreen`. These default to `False`. The standalone `pick` and `pick_many` helpers always filter in Python and need no extra option. If an older native library rejects the option, opening the session raises `OSError`.
+With v2.1.0, pass `focused_input=True` to `App`, `run_async` or `TestScreen`. These default to `False`. The standalone `pick` and `pick_many` helpers always filter in Python and need no extra option. If an older native library rejects the option, opening the session raises `OSError`.
 
 ```python
 from tidal import Event, FocusEvent, KeyEvent, TestScreen
@@ -746,7 +758,7 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 
 `ui.request_frame(fps=60)` schedules **one** more draw without enabling ticks. The fastest request in a draw wins (1–240 fps). An earlier redraw replaces it. Requests return `False` while unfocused or when either `TIDAL_REDUCED_MOTION` or `REDUCE_MOTION` is `1`, `yes`, `true` or `on`. Time keeps advancing while unfocused. Sampling with reduced motion settles at the target immediately.
 
-For a busy log or pointer stream, pass `max_redraw_fps=30` to `App`, `run_async` or `TestScreen` with a matching source build. The app still handles each event. When several handlers request a redraw, the next eligible frame shows the latest state. The cap also applies to scheduled frames. Idle apps stay idle. Resize and focus transitions draw immediately. Use 1–240 or leave the default 0 for uncapped input.
+For a busy log or pointer stream, pass `max_redraw_fps=30` to `App`, `run_async` or `TestScreen` with v2.1.0. The app still handles each event. When several handlers request a redraw, the next eligible frame shows the latest state. The cap also applies to scheduled frames. Idle apps stay idle. Resize and focus transitions draw immediately. Use 1–240 or leave the default 0 for uncapped input.
 
 In a test, `screen.feed(...)` still reports the requested action. Call `screen.advance(0.034)` to cross a 30 fps deadline before checking the snapshot. A single advance draws at most one frame, even after a long pause. See the [manual clock tests](tidal_tests/app.py).
 
@@ -790,12 +802,12 @@ Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or *
 Use `interrupt_paste=True` on `App` or `run_async` to enable the stalled paste gesture without installing signal handlers. After at least 500 ms of silence during an unfinished paste, Ctrl+C alone exits even with `quit_on_ctrl_c=False`. Keep the default for lossless slow pastes. This option requires the matching native library and is implicit in `handle_signals="cli"`.
 
 - `build(resources)` runs on a dedicated UI thread before terminal entry. Create widgets there with `field = resources.enter_context(Field())`. The supplied `ExitStack` closes them on that thread even if startup fails. Return `AsyncUI(draw, on_event, on_update=receive)`. All callbacks are synchronous. Pass `App` options to `run_async`, pairing `tick_ms` with `AsyncUI(..., on_tick=tick)`. Leave `handle_signals` off.
-- In this checkout, the UI and producer start with independent copies of the caller’s `contextvars` bindings. A job ID set before awaiting `run_async` is available to both. Calling `ContextVar.set()` affects only that side, including its cleanup. Copies are shallow. Use immutable values and keep widgets on the UI thread.
+- In v2.1.0, the UI and producer start with independent copies of the caller’s `contextvars` bindings. A job ID set before awaiting `run_async` is available to both. Calling `ContextVar.set()` affects only that side, including its cleanup. Copies are shallow. Use immutable values and keep widgets on the UI thread.
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
 - Exit may discard a pending update. Closing the UI or cancelling `run_async` interrupts the producer and waits for the iterator’s `aclose()` if available. If `aclose()` has already started, it runs to completion. Keep reads cancellation-friendly and give cleanup I/O a timeout. Put essential asynchronous cleanup in the iterator’s `aclose()`. Cancellation can interrupt an `await` inside an async generator’s own `finally` while fetching a row.
-- In this checkout a cancelled cleanup task cannot hide an earlier read error. A producer cancellation with an explicit error cause reports that cause. On UI exit an unsuppressed error context also propagates, so leave a handled `except` block before waiting to retry. Cancelling `run_async` externally still cancels an ordinary retry wait.
+- In v2.1.0 a cancelled cleanup task cannot hide an earlier read error. A producer cancellation with an explicit error cause reports that cause. On UI exit an unsuppressed error context also propagates, so leave a handled `except` block before waiting to retry. Cancelling `run_async` externally still cancels an ordinary retry wait.
 - Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback, source and iterator cleanup errors propagate after shutdown and take precedence over cancellation. A blocked output stream can delay exit.
-- In this checkout, if both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
+- In v2.1.0, if both the UI and the update source (including its cleanup) fail, catch the original UI exception. Python 3.11+ includes the update traceback in an exception note. Python 3.9–3.10 reports the update error to the caller loop’s exception handler after shutdown. Normal producer cancellation on exit produces no extra diagnostic.
 
 ### Test an asyncio dashboard in CI
 
@@ -955,7 +967,7 @@ Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrow
 
 In the **v2.0.0 release**, F2 does not clear a rejected edit. Ctrl+S can still print the previous draft. Correct the edit and verify the text before printing.
 
-In **this checkout**, restore the window to at least 48 columns by 6 rows before typing or printing. The resize prompt ignores edits and Ctrl+S. Near the 65,536-byte limit, a multi-character input (including an IME commit) can fit only in part. Check the draft after a warning. Backspace or Delete to correct it, or press **F2** to keep the displayed text. Wait for the warning to clear, then use **Ctrl+S** or **Print**. A bracketed paste still succeeds or fails as a whole.
+In v2.1.0, restore the window to at least 48 columns by 6 rows before typing or printing. The resize prompt ignores edits and Ctrl+S. Near the 65,536-byte limit, a multi-character input (including an IME commit) can fit only in part. Check the draft after a warning. Backspace or Delete to correct it, or press **F2** to keep the displayed text. Wait for the warning to clear, then use **Ctrl+S** or **Print**. A bracketed paste still succeeds or fails as a whole.
 
 ```sh
 python3 bindings/python/snippets.py
@@ -984,7 +996,7 @@ Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `ch
 
 ### Show what Enter will accept
 
-After drawing a `Picker` or `MultiPicker`, use the read-only `can_confirm` to enable an action and `confirmation` to label it. Both require the Python module and native library from **this checkout**. With the v2.0.0 native library, reading either property raises `NotImplementedError`. Existing drawing and input calls still work.
+After drawing a `Picker` or `MultiPicker`, use the read-only `can_confirm` to enable an action and `confirmation` to label it. Both require the Python module and native library from v2.1.0. With the v2.0.0 native library, reading either property raises `NotImplementedError`. Existing drawing and input calls still work.
 
 Here the filter shows Kyoto, but Enter accepts Tokyo because its check survives filtering.
 
@@ -1015,7 +1027,7 @@ These properties describe plain Enter at the time of the read. Your app still co
 
 ### Share a picker style with a panel
 
-With the Python module and native library from **this checkout** (after v2.0.0), pass the same `system` to the panel and to `Picker.draw` or `MultiPicker.draw`. This example highlights the current row marker and keeps a check on Tokyo while Kyoto has keyboard focus.
+With v2.1.0, pass the same `system` to the panel and to `Picker.draw` or `MultiPicker.draw`. This example highlights the current row marker and keeps a check on Tokyo while Kyoto has keyboard focus.
 
 ```python
 from tidal import DesignSystem, KeyEvent, MultiPicker, PartPatch, Tidal
@@ -1076,7 +1088,7 @@ with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
 
 ### Submit a draft after review
 
-With **this checkout**, use `editor.can_submit` to enable a button. Read `editor.submission()` again when the shortcut or button fires, even before repaint. It returns the current string (including `""`) or `None` when blocked. Use `editor.text` for an unconditional snapshot such as a recovery journal.
+With v2.1.0, use `editor.can_submit` to enable a button. Read `editor.submission()` again when the shortcut or button fires, even before repaint. It returns the current string (including `""`) or `None` when blocked. Use `editor.text` for an unconditional snapshot such as a recovery journal.
 
 ```python
 from tidal import Edit, PasteEvent, SubmissionState, TextArea
@@ -1098,7 +1110,7 @@ with TextArea("draft") as editor:
 
 A successful edit or assignment clears a rejection. Moving the caret, changing focus or calling `mark_saved()` keeps it blocked. Acknowledgment returns `True` only when it clears a rejection. It leaves the text, history and revision intact. During `SubmissionState.PENDING_PASTE`, wait for the native paste to finish. Python normally delivers a whole `PasteEvent` at once.
 
-These four submission APIs require the module and native library from **this checkout**. With this checkout’s Python module and the v2.0.0 native library, these calls raise `NotImplementedError`. The current `snippets.py` handles that combination by tracking rejected edits itself.
+These four submission APIs require the module and native library from v2.1.0. With the v2.1.0 Python module and the v2.0.0 native library, these calls raise `NotImplementedError`. The current `snippets.py` handles that combination by tracking rejected edits itself.
 
 ### Search a draft and track unsaved edits
 
@@ -1194,7 +1206,7 @@ with Field() as query, Focus() as focus:
         assert find(jobs[2][1], query.text) == (0, 3)
 ```
 
-- Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Check `query.can_submit` at activation time, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index. In this checkout a resized or closed surface also retires mouse targets and activation until the next successful draw. Keep label callbacks read-only. Moving the cursor inside one invalidates the frame and recursively drawing the same list raises `RuntimeError`.
+- Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Check `query.can_submit` at activation time, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index. In v2.1.0 a resized or closed surface also retires mouse targets and activation until the next successful draw. Keep label callbacks read-only. Moving the cursor inside one invalidates the frame and recursively drawing the same list raises `RuntimeError`.
 - Call `set_length` on every filter or reorder, including same-size changes. Keyboard navigation and Enter still work before repaint in a previously visible list. Forward left presses to `rows.handle` even if the selection stays put. A click inside the list after a data change could target an old row, so it blocks activation until the next successful draw. Request that redraw even when `handle` returns `False`.
 - `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
 - Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole graphemes. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
@@ -1319,7 +1331,7 @@ with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
 
 The snapshot shows plain text. The active cell uses reverse video on a focused grid. Inspect `cell_at()` to test that emphasis.
 
-This example opens job details next to the current cell on **Enter** if that cell is visible. With a matching checkout, `grid.cursor_bounds` returns the current cell’s absolute, clipped `GridRect` in the last committed layout. It checks geometry only, even before terminal output. Older libraries raise `NotImplementedError` on this property.
+This example opens job details next to the current cell on **Enter** if that cell is visible. With v2.1.0, `grid.cursor_bounds` returns the current cell’s absolute, clipped `GridRect` in the last committed layout. It checks geometry only, even before terminal output. Older libraries raise `NotImplementedError` on this property.
 
 ```python
 from tidal import DataGrid, KeyEvent, Tidal, place_popup
@@ -1507,7 +1519,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 - Call `focus.sync(ui, regions, modal=...)` before painting each frame. `Focus()` fits 64 regions by default, up to 1,024 with `capacity`. A rejected frame clears routing until a valid sync. `focus.set(id)` returns whether the control was eligible.
 - When switching records or opening a dialog, call `focus.invalidate()` and return `Action.REDRAW`. For example, retire a **Keep** button before reusing its ID and bounds for **Discard**. A paint-only change to the same button needs just the usual `sync`. Until the next sync, routes consume events without a target. This clears capture, confirmation and any paste in progress. It preserves the preferred focus and modal return target. Before the first valid sync or after a rejected sync, invalidation has no effect and routing still raises `RuntimeError`.
-- The guard ends at sync. It cannot discard bytes still buffered in the terminal or protect shortcuts that bypass the router. In this checkout [snippets.py](snippets.py) retires the layout on terminal focus loss and ignores input, including Ctrl+S, until the first draw after focus returns. `App` itself still delivers background events. Verify the record ID before acting.
+- The guard ends at sync. It cannot discard bytes still buffered in the terminal or protect shortcuts that bypass the router. In v2.1.0 [snippets.py](snippets.py) retires the layout on terminal focus loss and ignores input, including Ctrl+S, until the first draw after focus returns. `App` itself still delivers background events. Verify the record ID before acting.
 - Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope.
 - A size change or screen closure retires the old geometry. Until the next successful sync, captions are hidden and events are consumed without a target. A press cannot confirm on a resized or replacement screen, even at identical bounds.
 - A bracketed paste can survive a resize if you sync the same owner on the same screen before routing another event. Routing while stale, switching screens or modal scope, losing the control or moving focus discards the paste even if focus returns. The callback still receives the complete event, but `focus.route(event)` returns `target=None, consumed=True`. A manually created `PasteEvent` targets the live focused control.
@@ -1519,7 +1531,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 ### Restore focus through nested dialogs
 
-With **this checkout**, use `focus.sync_path(ui, regions, modal_ids)` on every draw. Pass the full sequence of open dialog IDs, outermost first. Use up to 16 distinct integers from 1 through 4,294,967,295. Dialog IDs are independent of control IDs. Keep them stable while a dialog is open and change the ID when replacing it, even if both dialogs use the same buttons.
+With v2.1.0, use `focus.sync_path(ui, regions, modal_ids)` on every draw. Pass the full sequence of open dialog IDs, outermost first. Use up to 16 distinct integers from 1 through 4,294,967,295. Dialog IDs are independent of control IDs. Keep them stable while a dialog is open and change the ID when replacing it, even if both dialogs use the same buttons.
 
 Mark only the top dialog's controls with `modal=True`. Omit controls from intermediate dialogs. You may include unmarked background regions with unique IDs. Even an empty top dialog blocks the background. The app owns the stack and each dialog's data. The router remembers keyboard focus at each level.
 
@@ -1609,7 +1621,7 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
 
 To test an inline prompt on any platform, pass physical dimensions to `TestScreen(60, 20, draw, on_event, inline_rows=3)` and `resize()`. The grid is 60 × 3. Resizing to 60 × 10 forces a full repaint, and 60 × 2 shrinks the grid. `render()` emits relative ANSI output. Only a first-row text cursor positions the terminal cursor. Inline mode ignores mouse events from both `feed` and `send` and rejects `mouse=True`. Full-screen tests (`inline_rows=0`) accept injected mouse events with either mouse setting.
 
-With this checkout’s Python and native library, each `TestScreen.feed()` simulates one terminal read. A Tab before a split paste opener selects its owner. If the keyboard owner changes while the opener is incomplete, the decoder discards the stale paste and any adjacent Enter in the same read. Resizing with the same owner preserves the paste.
+With v2.1.0, each `TestScreen.feed()` simulates one terminal read. A Tab before a split paste opener selects its owner. If the keyboard owner changes while the opener is incomplete, the decoder discards the stale paste and any adjacent Enter in the same read. Resizing with the same owner preserves the paste.
 
 With `focused_input=True`, a window focus change during the opener or paste also discards the paste and any plain Enter keys immediately after its end in that read. This includes a paste started in the background. Ctrl+Enter and Enter in the next read still reach the handler. Use `screen.send(FocusEvent(False))` and `screen.send(FocusEvent(True))` between chunks to simulate separate Windows focus records.
 

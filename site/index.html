@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tidal Kit — Terminal UI framework</title>
+  <meta
+    name="description"
+    content="Build terminal apps with Tidal Kit. Try the Zig renderer in your browser and start a project in seven languages."
+  />
+  <link rel="icon" href="./mark.svg" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="module" src="./main.js"></script>
+  <header>
+    <a class="brand" href="./"
+      ><img width="36" height="36" src="./mark.svg" alt="" />Tidal Kit</a
+    >
+    <nav>
+      <a href="#play" data-ja="プレイグラウンド">Playground</a>
+      <a href="#start" data-ja="始め方">Quick start</a>
+      <a href="#docs" data-ja="ドキュメント">Docs</a>
+    </nav>
+    <button id="locale" lang="ja">日本語</button>
+    <a href="https://github.com/Aero123421/tidal-kit">GitHub</a>
+  </header>
+  <noscript
+    >JavaScript is required for the live examples.
+    <a href="https://github.com/Aero123421/tidal-kit/blob/main/docs/STARTERS.md"
+      >Starter guide</a
+    ></noscript
+  >
+  <main>
+    <section id="play">
+      <div class="intro">
+        <div class="label">
+          <b></b> ZIG &nbsp; / &nbsp; MIT &nbsp; / &nbsp;
+          <span id="release">v2.1.0</span>
+        </div>
+        <h1>Tidal Kit</h1>
+        <p
+          data-ja="Zig 製のターミナル UI フレームワーク。パスをひとつ選ぶプロンプトから、画像を比較する全画面ツールまで。"
+        >
+          A terminal UI framework written in Zig. Build anything from a one-line
+          file picker to a full-screen image inspector.
+        </p>
+        <div class="actions">
+          <a class="primary" href="#start" data-ja="始める">Get started</a
+          ><a
+            id="api"
+            href="https://github.com/Aero123421/tidal-kit/blob/main/docs/API.en.md"
+            data-ja="API リファレンス"
+            >API reference</a
+          >
+        </div>
+      </div>
+      <div class="lab">
+        <div id="catalog"></div>
+        <div class="terminal">
+          <img id="screen" alt="Tidal Kit · Wasm" />
+          <div id="custom" hidden>
+            <label for="testLabel" data-ja="試す文字列">Try text</label
+            ><input id="testLabel" maxlength="64" value="葉山の海岸" />
+          </div>
+          <div class="controls">
+            <label for="value"></label><input id="value" type="range" /><output
+              for="value"
+            ></output>
+            <button id="reset" data-ja="戻す">Reset</button>
+          </div>
+        </div>
+        <div class="caption">
+          <span id="status" role="status">Wasm …</span
+          ><button id="code" data-ja="コードを見る" aria-expanded="false">
+            View code</button
+          ><a id="save" download="tidal.svg">SVG</a>
+        </div>
+      </div>
+      <div id="source" hidden>
+        <div>
+          <span>JavaScript</span
+          ><button data-copy="example" data-ja="コピー">Copy</button>
+        </div>
+        <pre id="example"></pre>
+      </div>
+    </section>
+    <section id="start">
+      <div>
+        <h2 data-ja="始め方">Quick start</h2>
+        <div id="origin">
+          <button data-ja="SDK" aria-pressed="true">SDK</button>
+          <button data-ja="ソースから" aria-pressed="false">From source</button>
+        </div>
+        <p id="sdkHelp">
+          <a
+            id="archive"
+            href="https://github.com/Aero123421/tidal-kit/releases"
+          ></a>
+          <span
+            data-ja="がリリースにあれば、展開した tidal-kit フォルダーで実行します。2.0.0 には CLI がありません。"
+            >Once this SDK appears in Releases, unpack it and run these commands
+            in its tidal-kit folder. The 2.0.0 ZIP lacks the CLI.</span
+          >
+        </p>
+        <p
+          id="sourceHelp"
+          hidden
+          data-ja="対応するタグの公開後、Git でソースを取得します。"
+        >
+          Use Git to clone the matching tag once published.
+        </p>
+        <p
+          data-ja="Python 3.9 以上と対象言語の開発環境が必要です。Windows では python3 を python に置き換えてください。"
+        >
+          Use Python 3.9+ and your language tools. On Windows replace
+          <code>python3</code> with <code>python</code>.
+        </p>
+        <a
+          id="guide"
+          href="https://github.com/Aero123421/tidal-kit/blob/main/docs/PROJECT-CLI.md"
+          data-ja="プロジェクトの操作"
+          >Project commands</a
+        >
+      </div>
+      <div>
+        <div id="languages"></div>
+        <div class="shell">
+          <div>
+            <a id="tools"></a
+            ><button data-copy="commands" data-ja="コピー">Copy</button>
+          </div>
+          <pre id="commands"></pre>
+        </div>
+        <details>
+          <summary data-ja="描画例と基本 API">Drawing example and API</summary>
+          <div class="shell">
+            <div>
+              <span id="receiver"></span
+              ><button data-copy="call" data-ja="コピー">Copy</button>
+            </div>
+            <pre id="call"></pre>
+          </div>
+          <dl id="lookup"></dl>
+        </details>
+      </div>
+    </section>
+    <section id="docs">
+      <h2 data-ja="ドキュメント">Documentation</h2>
+      <div id="resources"></div>
+    </section>
+  </main>
+  <footer>
+    <a href="./runtime/LICENSE">MIT License</a
+    ><a href="./runtime/NOTICE">Notice</a
+    ><a href="https://github.com/Aero123421/tidal-kit/releases">Releases</a>
+  </footer>
+</html>

@@ -1,7 +1,24 @@
 {
   "name": "tidal-kit-react",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "React bindings for the Tidal Kit terminal renderer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aero123421/tidal-kit.git",
+    "directory": "bindings/react"
+  },
+  "homepage": "https://github.com/Aero123421/tidal-kit/tree/main/bindings/react#readme",
+  "bugs": {
+    "url": "https://github.com/Aero123421/tidal-kit/issues"
+  },
+  "keywords": [
+    "terminal",
+    "tui",
+    "cli",
+    "tidal-kit",
+    "react",
+    "react-reconciler"
+  ],
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",

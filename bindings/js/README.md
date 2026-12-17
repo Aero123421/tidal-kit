@@ -4,21 +4,36 @@ English · [日本語](README.ja.md) · [Find an example](#find-an-example) · [
 
 Build a terminal interface in Node.js 20+ with ES modules. Tidal Kit lays out text and controls in terminal cells. Its Zig renderer runs in WebAssembly and emits ANSI updates for changed cells. The core package includes the Wasm binaries and has no runtime npm dependencies.
 
-Use the archive from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). A source checkout with both Wasm files can produce the archive with `npm pack --ignore-scripts` in `bindings/js`.
+## Start a new app
+
+With npm registry access, run the initializer and choose a language and template. The default JavaScript starter is a file viewer.
+
+```sh
+npm create tidal-kit@latest my-app
+cd my-app
+npm test
+npm start
+```
+
+To skip prompts, use `npm create tidal-kit@latest my-app -- --lang js` or `npm create tidal-kit@latest my-app -- --lang ts`. For TypeScript, use Node 22.18+ with type stripping or TypeScript 5.5+ on PATH.
+
+For an existing project, run `npm install tidal-kit@2.1.0`.
+
+For an offline install, use the archive from `dist/npm/` in the [2.1.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0). A source checkout with both Wasm files can produce the archive with `npm pack --ignore-scripts` in `bindings/js`.
 
 ## Try it in a project
 
-Copy `tidal-kit-2.0.0.tgz` into your app directory, then run these commands.
+Copy `tidal-kit-2.1.0.tgz` into your app directory, then run these commands.
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.0.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.1.0.tgz
 npx --no-install tidal doctor
 npx --no-install tidal demo
 ```
 
 `doctor` prints JSON with the terminal capabilities, Wasm status, Japanese character width and unchanged-frame size. It works in CI. The demo needs an interactive terminal. Pick a waveform with **1**, **2** or **3**, pause with **Space** and exit with **q**.
 
-To start a separate app with the current checkout or an archive packed from it, run the following from the directory where you installed Tidal Kit. Node.js 20+ and npm are sufficient.
+To start a separate app from the installed package, run the following from the directory where you installed Tidal Kit. Node.js 20+ and npm are sufficient.
 
 ```sh
 npx --no-install tidal new js viewer
@@ -59,7 +74,7 @@ await runApp({
 - **Test a layout** with [headless input and resize checks](#test-input-and-resizing-without-a-terminal), [narrow panes](#keep-the-editor-visible-on-narrow-screens) or an [SVG snapshot](#save-a-frame-as-svg).
 - **Draw a screen** with [a list and preview](#split-a-list-and-preview), [themes](#switch-themes), [charts](#plot-irregular-measurements) or [RGB images](#draw-rgb-images-in-a-layout).
 
-The counter and generated picker work with **v2.0.0**. For newer features such as `focusedInput`, `hintBar` and `hintGuide`, install the **current checkout** from your app directory. Replace the path below with your local source path. This keeps the JavaScript, types and Wasm together.
+For a local development build, install the current checkout from your app directory.
 
 ```sh
 npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
@@ -78,7 +93,7 @@ npm start
 
 Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. Clicking a swatch also selects its row and keeps the filter focused. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Try `node run.mjs > color.txt` to save just the result. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
 
-To try the latest layout, [install the current checkout](#find-an-example) **before** running `tidal new`. The generator copies the starter into the new project. Narrow the picker to 24 columns by 4 rows. With **blue** in the filter, **↓** changes the position from `1/2` to `2/2`. Add **x** and the prompt changes to **Edit filter**. Enter has no effect until there is a match. For a light background, pass `"paper"` as the second argument to `createPicker` in `run.mjs`. Only the swatch uses the chosen color, so the name and hex value stay readable even for white and black.
+The generator copies the starter into the new project. Narrow the picker to 24 columns by 4 rows. With **blue** in the filter, **↓** changes the position from `1/2` to `2/2`. Add **x** and the prompt changes to **Edit filter**. Enter has no effect until there is a match. For a light background, pass `"paper"` as the second argument to `createPicker` in `run.mjs`. Only the swatch uses the chosen color, so the name and hex value stay readable even for white and black.
 
 Node 22.18+ and 24 can run this source with native type stripping. On Node 20 or with type stripping disabled, the runner invokes **TypeScript 5.5+** from your project's tools or `PATH` before running `dist/main.mjs`. Have `tsc` available on those hosts before working offline. To add a local compiler with a populated npm cache, use `npm install --offline --save-dev --ignore-scripts typescript@5.9.3`.
 
@@ -86,7 +101,7 @@ With the compiler installed, run `npm run typecheck` for strict validation witho
 
 ## Add a prompt to a TypeScript CLI
 
-This prompt uses [the checkout package](#find-an-example) for `focusedInput`. Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
+This prompt uses `focusedInput` from Tidal Kit 2.1.0. Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
 
 ```ts
 import assert from "node:assert/strict";
@@ -170,7 +185,7 @@ Check `line.canSubmit` before accepting Enter. A rejected edit or truncated past
 
 In the [prompt test](#add-a-prompt-to-a-typescript-cli), insert `screen.resize(12, 2)` just after `screen.press("backspace")`. Recompile `query.mts` and run `node query.mjs --check` again. The next `await screen.render()` should still show `検索` with the caret at `x: 4`. To test a list that changes layout with the terminal width, see `run.mjs` in the [generated picker](#build-a-typescript-color-picker).
 
-With the current checkout, use `press`, `paste` or `dispatch` for decoded events. To test the same VT decoder as `runApp`, call `screen.feed(bytes)` once per terminal read. Each call accepts a `Uint8Array` or Node `Buffer` and delivers complete events synchronously.
+Use `press`, `paste` or `dispatch` for decoded events. To test the same VT decoder as `runApp`, call `screen.feed(bytes)` once per terminal read. Each call accepts a `Uint8Array` or Node `Buffer` and delivers complete events synchronously.
 
 ```js
 await screen.render(); // Establish focus and mouse targets.
@@ -220,7 +235,7 @@ On a VT terminal, start on a fresh line and reserve the area below it. Keep the 
 
 ## Edit a multiline note
 
-For `draft.submission()`, [install the current checkout](#find-an-example). Save this as `note.mjs`. Run `node note.mjs > note.txt` in a POSIX shell with stdin and stderr attached to a terminal. Enter starts a line, Shift+arrows selects text, Ctrl+Z undoes and Ctrl+Y redoes. Ctrl+D writes the note to stdout after the terminal is restored. Esc exits without printing a note. Shell redirection opens the file before the program runs, so use a new file.
+Save this as `note.mjs`. Run `node note.mjs > note.txt` in a POSIX shell with stdin and stderr attached to a terminal. Enter starts a line, Shift+arrows selects text, Ctrl+Z undoes and Ctrl+Y redoes. Ctrl+D writes the note to stdout after the terminal is restored. Esc exits without printing a note. Shell redirection opens the file before the program runs, so use a new file.
 
 ```js
 import { runApp } from "tidal-kit";
@@ -399,7 +414,7 @@ This option requires the Linux main thread, readable `/proc/self/stat`, reopenab
 
 Create the picker once per screen. It copies the labels and returns zero-based indices into the original list, so duplicate names are safe. This example checks the second record, filters the list and adds both matching records.
 
-The example works with v2.0.0. For F3 review and the confirmation getters below, [install the current checkout](#find-an-example).
+F3 review and the confirmation getters below require Tidal Kit 2.1.0 or later.
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -426,7 +441,7 @@ ui.destroy();
 
 ## Split a list and preview
 
-**Current checkout.** The v2.0.0 package lacks the workspace API. [Install the checkout](#find-an-example) and save this as `jobs.mjs` or `jobs.mts` for strict TypeScript. Run `node jobs.mjs` to print three snapshots without entering interactive mode.
+Save this as `jobs.mjs` or `jobs.mts` for strict TypeScript. Run `node jobs.mjs` to print three snapshots without entering interactive mode.
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -466,7 +481,7 @@ Reuse the same `DesignSystem` and call `split` on each resize. `workspacePanel` 
 
 ## Attach a comment to a diff row
 
-Use the JS module and Wasm from this checkout together. Save this example as `review.mjs` and run `node review.mjs`. The two sides share a screen row. The selected addition belongs to line 12 of `b/config.zig`. A comment on the deletion would use `oldLine` (10).
+Use the JS module and Wasm from the same build. Save this example as `review.mjs` and run `node review.mjs`. The two sides share a screen row. The selected addition belongs to line 12 of `b/config.zig`. A comment on the deletion would use `oldLine` (10).
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -497,7 +512,7 @@ Treat `path` as an untrusted patch label, and `text` as unescaped input that can
 
 ## Browse and sort a table
 
-This example uses `table.cursorBounds()` to confirm a visible cell. [Install the current checkout](#find-an-example) before running it.
+This example uses `table.cursorBounds()` to confirm a visible cell.
 
 Save this as `orders.mjs` and run `node orders.mjs`. The grid starts on **West**. Press **→** to reach Orders, **s** to sort by order count, then **↓** and **Enter** to print the East record. Clicking a header also requests a sort. Drag a header separator to resize, or use **Alt+←/→**. **Shift+arrows** or dragging selects a rectangle. **Esc** cancels a drag, collapses a selection or quits.
 
@@ -584,7 +599,7 @@ Use `npx --no-install tidal` for npm commands such as `inspect 80 24` (sample ge
 
 To install dependencies yourself, use `init`. It creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
 
-Use the CLI and package from the same build. In the current checkout, `init` checks the Wasm exports used by the selected starter. For `--local file.tgz` it reads the archive with the system `tar` command. If `tar` is unavailable, it prints a warning and leaves the check to `npm test` after installation. To run the check up front on that machine, use an unpacked package directory.
+Use the CLI and package from the same build. `init` checks the Wasm exports used by the selected starter. For `--local file.tgz` it reads the archive with the system `tar` command. If `tar` is unavailable, it prints a warning and leaves the check to `npm test` after installation. To run the check up front on that machine, use an unpacked package directory.
 
 | CLI command | What to try |
 | --- | --- |
@@ -602,7 +617,7 @@ Run local commands with `npx --no-install tidal` when the project’s `node_modu
 
 The default JS starter opens its own source. Run `node main.js FILE` to inspect a local regular file up to 4 GiB. It reads visible rows on demand. A narrower terminal shows eight or four bytes per row and keeps the selected offset in view. The built-in `npm test` browses a million rows using a generated data source and checks how many rows were read, including in monochrome. A second test opens Help, resizes the viewer and checks that **End** reaches the last four bytes. Run it alone with `node --test viewer.test.js` in the new project.
 
-In the current checkout, try the pixel starter at 42 columns. Press **3** to change the color. If the rings are moving, press **Space** to pause. Shrink the window to two rows and expand it again. The controls keep their state while the image is hidden. In `main.js`, `createPlayer` skips `paint` when the image has no room and returns `false` from `animating()` to stop the timer. A resize wakes the app. Press **Q** to quit.
+Try the pixel starter at 42 columns. Press **3** to change the color. If the rings are moving, press **Space** to pause. Shrink the window to two rows and expand it again. The controls keep their state while the image is hidden. In `main.js`, `createPlayer` skips `paint` when the image has no room and returns `false` from `animating()` to stop the timer. A resize wakes the app. Press **Q** to quit.
 
 ## Follow a local session
 
@@ -801,7 +816,7 @@ await runApp({
 - An `anchor` replaces the modal’s `x` and `y`. It can also be an absolute point `{ x, y }` or rectangle `{ x, y, width, height }`. If the trigger disappears, becomes disabled or fully covered, or the menu cannot fit even one cell, the modal stays active without painting. Keep an `onDismiss` handler or remove the modal when the trigger goes away. Outside presses dismiss only when enabled.
 - For custom layers use `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })`. Pass a region or a full rectangle as bounds and an absolute point or rectangle as anchor. This pure calculation returns `{ area, side }` in absolute cells, or `null`. Paint with `ui.region(area)`. The preferred side defaults to `"below"`, with `"above"`, `"right"` and `"left"` also available. The default `"flip"` policy tries the opposite side too. `"around"` tries all four and `"fixed"` tries just the preferred side. The largest visible area wins, preserving `gap` (default 0). Align with `"start"` (default), `"center"` or `"end"`.
 - `focus.hit(x, y)` returns the control ID at an absolute cell without changing focus, even during pointer capture. It returns `undefined` for covered, disabled or out-of-scope controls and while the hit map is invalidated.
-- To inspect a layout, [install the current checkout](#find-an-example). Import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `ui.draw(tree, { focus, recorder })`. For the last draw, `recorder.hit(x, y)` returns the target index at an absolute cell. `recorder.pick(x, y)` also considers decoration when there is no target. Both return `undefined` on a miss. Use `recorder.records.find(r => r.focusSuspended)` to see which control lost its space but is waiting to regain keyboard focus. For example, if Cancel no longer fits in a dialog, Enter cannot silently activate Delete. The snapshot omits captions and input values. It includes IDs, so use fixed names without sensitive data.
+- To inspect a layout, import `ViewRecorder` from `tidal-kit`, create `const recorder = new ViewRecorder()` once and pass it to `ui.draw(tree, { focus, recorder })`. For the last draw, `recorder.hit(x, y)` returns the target index at an absolute cell. `recorder.pick(x, y)` also considers decoration when there is no target. Both return `undefined` on a miss. Use `recorder.records.find(r => r.focusSuspended)` to see which control lost its space but is waiting to regain keyboard focus. For example, if Cancel no longer fits in a dialog, Enter cannot silently activate Delete. The snapshot omits captions and input values. It includes IDs, so use fixed names without sensitive data.
 
 ### Return to the same button after Help
 
@@ -1007,7 +1022,7 @@ pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
 
 #### Pan and search a long log line
 
-The v2.0.0 package can draw a line with `ui.ansiLine`. For indexed search, [install the current checkout](#find-an-example).
+Indexed search requires Tidal Kit 2.1.0 or later.
 
 When a user scrolls the same line repeatedly, call `ui.indexAnsiLine` once and keep the result across frames. The index copies the line up to the first LF and fixes the tab spacing. This example draws the start of a line, then shows a search hit on the next row.
 
@@ -1082,7 +1097,7 @@ The frozen theme keeps `bg` and adjusts `fg` and `accent` when needed. Text colo
 
 ### Share a design system across editors
 
-With the current checkout, pass one `system` to `LineEditor`, `TextArea` and `Picker`. Here the search box stays active while the note is disabled. Omit the system’s `theme` for Harbor.
+Pass one `system` to `LineEditor`, `TextArea` and `Picker`. Here the search box stays active while the note is disabled. Omit the system’s `theme` for Harbor.
 
 ```js
 import { Attr, Tidal, themes } from "tidal-kit";

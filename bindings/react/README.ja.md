@@ -2,16 +2,18 @@
 
 [English](README.md) · 日本語
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
+npm から導入する場合は `npm install tidal-kit@2.1.0 tidal-kit-react@2.1.0 react@19.2.3` を実行します。
+
+[GitHub の v2.1.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 React 19.2 用のオプションパッケージです。React の state や effect を使って端末画面を組み立てます。React が更新したツリーを Tidal Kit に渡し、Zig 製 Wasm が ANSI 差分を生成します。React を使わないアプリにはこの依存関係は不要です。
 
 ## 体験する
 
-対話可能な端末と Node.js 20 以上が必要です。v2.0.0 のデモは、SDK の `dist/npm/` から下記の 2 ファイルをアプリのフォルダにコピーし、そこで実行します。依存パッケージは npm キャッシュまたはレジストリから取得します。
+対話可能な端末と Node.js 20 以上が必要です。v2.1.0 のデモは、SDK の `dist/npm/` から下記の 2 ファイルをアプリのフォルダにコピーし、そこで実行します。依存パッケージは npm キャッシュまたはレジストリから取得します。
 
 ```sh
-npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.1.0.tgz ./tidal-kit-react-2.1.0.tgz
 node node_modules/tidal-kit-react/demo.mjs
 ```
 
@@ -45,7 +47,7 @@ npm pack --ignore-scripts
 生成した 2 つの tgz は SDK 同梱版と同名です。両方とも新しく作ったファイルを ESM アプリのフォルダに置き、そこで次を実行します。
 
 ```sh
-npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.1.0.tgz ./tidal-kit-react-2.1.0.tgz
 npm install --ignore-scripts --save-dev typescript@5.9.3 @types/react@19.2.8
 ```
 

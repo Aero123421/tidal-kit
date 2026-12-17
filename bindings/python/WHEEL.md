@@ -6,6 +6,20 @@ its target platform and type annotations for the `tidal` package. Use
 64-bit Python 3.9 or later with `ctypes`. No compiler or extra Python
 packages are needed.
 
+## Install
+
+Use a fresh virtual environment on Linux with glibc 2.17+ (x86-64 or
+arm64), macOS 13+ on Apple silicon, or Windows x64.
+
+```sh
+python -m pip install tidal-kit
+```
+
+The distribution is named `tidal-kit`. Import it as `tidal`.
+If pip cannot find a matching wheel, check your Python version and
+architecture with `python -c "import platform; print(platform.python_version(), platform.machine())"`.
+These wheels do not target Alpine Linux with musl or Intel Macs.
+
 ## Try the installed examples
 
 Use the Python interpreter where you installed `tidal-kit`. These commands

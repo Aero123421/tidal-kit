@@ -2,9 +2,9 @@
 
 Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](#add-tidal-to-an-existing-cli) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
 
-The Rust crate in [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS 13+ on ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
+The Rust crate in [Tidal Kit 2.1.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0) needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS 13+ on ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
 
-[Use the standalone Rust tarball](#add-tidal-to-an-existing-cli) · [Start a new app](#start-a-new-app) · [Find a task](#rust-task-guide)
+[Use the standalone Rust tarball](#add-tidal-to-an-existing-cli) · [Start a new app](#start-a-new-app) · [Find a task](#rust-task-guide) · [Registry installation after publication](../../docs/REGISTRY-NATIVE.md)
 
 ## Try a screen without opening a terminal
 
@@ -43,7 +43,7 @@ $choice
 
 ## Rust task guide
 
-| Task | In the v2.0.0 SDK |
+| Task | In the v2.1.0 SDK |
 | --- | --- |
 | Add a prompt | [Connect Cargo and pick one label](#add-tidal-to-an-existing-cli) or [check multiple rows](#choose-multiple-rows). |
 | Fit the screen | [Arrange panes](#keep-the-editor-visible-on-narrow-screens), [clip a custom row](#clip-a-custom-row-to-its-pane) and [choose theme colors](#build-a-theme-from-your-colors). |
@@ -53,7 +53,7 @@ $choice
 | Test without a terminal | [Replay a resize](#test-a-resize) or [save a frame as SVG](#save-a-screen-as-svg). |
 | Run a CLI | [Wake the UI from a worker thread](#wake-an-idle-screen-from-a-worker) and [restore the terminal on exit](#recover-the-terminal-in-a-foreground-cli). |
 
-**Checkout only.** Build the crate and native library together for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [shortcut guide](#show-shortcuts-omitted-from-the-footer), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#submit-a-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
+**New in 2.1.0.** Build the crate and native library together for the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen), [shortcut guide](#show-shortcuts-omitted-from-the-footer), [picker confirmation](#check-what-enter-would-accept), [styled pickers](#style-an-embedded-picker), [nested dialogs](#open-help-over-review), [guarded draft submission](#submit-a-draft) or [focus-aware input](#ignore-input-while-the-terminal-is-unfocused).
 
 ## Start a new app
 
@@ -347,7 +347,7 @@ Keep the returned layout for pointer events. Check the row and use `x.checked_su
 
 ### Keep Retry and Quit visible on a small screen
 
-**Checkout only.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+**New in 2.1.0.** The v2.0.0 downloads lack the workspace, shortcut bar and guide APIs below. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
 
 ```sh
 zig build native-static -Doptimize=ReleaseSafe
@@ -398,7 +398,7 @@ At 80 columns the detail pane explains why Build 42 failed. At 23 columns the li
 
 ### Show shortcuts omitted from the footer
 
-**Checkout only.** In the [queue project](#keep-retry-and-quit-visible-on-a-small-screen), save this as `examples/help.rs` and run `cargo run --offline --example help`. The same hints give the footer Help and Quit while the guide also shows Retry failed jobs.
+**New in 2.1.0.** In the [queue project](#keep-retry-and-quit-visible-on-a-small-screen), save this as `examples/help.rs` and run `cargo run --offline --example help`. The same hints give the footer Help and Quit while the guide also shows Retry failed jobs.
 
 ```rust
 use tidal_kit::{DesignSystem, Hint, HintBarOptions, HintGuideOptions, Rect, Result, Tidal};
@@ -427,7 +427,7 @@ Handle keys in your app. Set `options.first` to `previous` or `next` for the arr
 
 ### Wrap shortcuts across rows
 
-**Checkout only.** Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
+**New in 2.1.0.** Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
 
 ```rust
 use tidal_kit::{measure_hint_bar, Hint, HintBarOptions, HintVariant, Result,
@@ -582,13 +582,13 @@ To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and
 
 ### Review hidden checks with F3
 
-**Checkout only.** Use the matching native library. The v2.0.0 download lacks review. In `choose --multi`, check **docs**, type `test`, then press F3 to see **docs** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
+**New in 2.1.0.** Use the matching native library. The v2.0.0 download lacks review. In `choose --multi`, check **docs**, type `test`, then press F3 to see **docs** even though the filter hid it. F2 removes or restores a check in place. Esc or F3 returns to the same search and keeps the edits. Enter in review needs at least one check.
 
 Embedded lists leave F3 to your app. Call `picker.set_review_enabled(true)?` once on a `MultiPicker` to opt in. While `picker.reviewing()` is true, pass Esc to the picker before handling app shortcuts. Redraw on `MultiPickResult::Changed`. Enter and clicks wait for the first draw after either transition. During review, `count()` stays at the opening row count. Use `checked()?.len()` for the current output count.
 
 ### Check what Enter would accept
 
-**Checkout only.** Use the crate and native library from this checkout together. The v2.0.0 downloads lack this API.
+**New in 2.1.0.** Use the crate and native library from this checkout together. The v2.0.0 downloads lack this API.
 
 Call `picker.can_confirm()` after drawing to decide whether to show an Enter hint. To explain the action, use `picker.confirmation()` instead. Both work with `Picker` and `MultiPicker` without changing the selection or any checks.
 
@@ -610,7 +610,7 @@ Only those two states allow plain Enter. A checklist accepts all checks, includi
 
 ### Style an embedded picker
 
-**Checkout only.** Use the crate and native library from this checkout together. The v2.0.0 download supports `draw`. Both `Picker` and `MultiPicker` now offer `draw_styled`. Pass `&DesignSystem::default()` for Harbor or share a system with the surrounding panel.
+**New in 2.1.0.** Use the crate and native library from this checkout together. The v2.0.0 download supports `draw`. Both `Picker` and `MultiPicker` now offer `draw_styled`. Pass `&DesignSystem::default()` for Harbor or share a system with the surrounding panel.
 
 Save this as `examples/choices.rs` in a [generated Rust project](#keep-retry-and-quit-visible-on-a-small-screen) and run `cargo run --offline --example choices`. The filter shows `build` while the footer reports `1 checked  1 hidden` for the earlier selection.
 
@@ -643,7 +643,7 @@ Use `DesignState::default()` for idle. Only `FOCUSED` and `DISABLED` flags are v
 
 ### Share a style across editors
 
-**Checkout only.** Use the same `DesignPart::Field` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
+**New in 2.1.0.** Use the same `DesignPart::Field` patch for the picker filter, a one-line title and a multiline draft. Pass separate rectangles from your layout. The title paints only the first row of its rectangle.
 
 ```rust
 use tidal_kit::{
@@ -690,7 +690,7 @@ Widths range from 0 to 8,192 cells. Zero width or a zero cap gives zero rows. Me
 
 The v2.0.0 SDK provides `Field::submission` for single-line input.
 
-**Checkout only.** For a Send button or Ctrl+S in a multiline editor, use `TextArea::submission`.
+**New in 2.1.0.** For a Send button or Ctrl+S in a multiline editor, use `TextArea::submission`.
 Both `TextArea` and single-line `Field` return `Some(String::new())` for an
 accepted empty value and `None` for pending pastes or rejected input.
 Use `text()?` for autosave at any time.
@@ -710,7 +710,7 @@ In a `Field`, Escape also clears the rejection.
 
 When your host reads the clipboard, pass the bytes and the reader's truncation flag to `TextArea::paste` in one call. A successful paste replaces the selection as one undo step. Bare CR becomes LF and CRLF stays intact.
 
-With v2.0.0, omit the block marked `Checkout only` that tests the [submission guard](#submit-a-draft).
+With v2.0.0, omit the block marked `New in 2.1.0` that tests the [submission guard](#submit-a-draft).
 
 ```rust
 use tidal_kit::{EditResult, Result, TextArea};
@@ -721,7 +721,7 @@ fn main() -> Result<()> {
     assert_eq!(draft.paste(b"partial", true)?, EditResult::Rejected);
     assert_eq!(draft.text()?, "Notes\none\ntwo\r\n");
 
-    // Checkout only.
+    // New in 2.1.0.
     assert_eq!(draft.submission()?, None);
     assert!(draft.acknowledge_rejection()); // The user chose Keep.
     assert_eq!(draft.submission()?.as_deref(), Some("Notes\none\ntwo\r\n"));
@@ -908,7 +908,7 @@ Register the grid with `.capture()`. Forward each event to its routed target fir
 
 ### Review only a visible grid cell
 
-**Checkout only.** Pass the result of `grid.handle(event)?` to this helper. On `Some((row, anchor))`, look up the record ID in display order and use `anchor` to [place a popup](#anchor-a-popup-to-a-button).
+**New in 2.1.0.** Pass the result of `grid.handle(event)?` to this helper. On `Some((row, anchor))`, look up the record ID in display order and use `anchor` to [place a popup](#anchor-a-popup-to-a-button).
 
 ```rust
 use tidal_kit::{DataGrid, GridEffect, Rect};
@@ -1122,7 +1122,7 @@ Start in the directory containing your app’s `Cargo.toml`. Choose **one** of t
 **Standalone archive.** No Python, Zig or full SDK is needed. On Linux x86-64, put the archive and its trusted checksum file in the app root. Verify the checksum before extracting.
 
 ```sh
-file=tidal-kit-rust-2.0.0-linux-x64.tar.gz
+file=tidal-kit-rust-2.1.0-linux-x64.tar.gz
 sha256sum -c "$file.sha256" &&
   mkdir -p third_party &&
   mkdir third_party/tidal &&
@@ -1156,11 +1156,11 @@ Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` 
 
 **Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
 
-**Package the dependency for offline use.** From a clean `--library` directory outside any Cargo workspace on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, the target’s static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.0.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.0.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
+**Package the dependency for offline use.** From a clean `--library` directory outside any Cargo workspace on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, the target’s static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.1.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.1.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
 
 Keep the extracted dependency's `.gitignore`. It lets Git track the bundled archives even if the project ignores `*.a` or `*.lib`. If Git ignores an entire parent directory such as `vendor/`, use a tracked location such as `third_party/tidal` instead. Check that `git ls-files third_party/tidal` lists all bundled native files before sharing the project.
 
-Registry publication is disabled. Packaging your **app** with `cargo package` does not bundle its path dependencies. Cargo rejects a versionless path dependency and strips the path from a versioned one, which then requires a registry crate.
+Registry publication is disabled for this local dependency. Packaging your **app** with `cargo package` does not bundle its path dependencies. Cargo rejects a versionless path dependency and strips the path from a versioned one, which then requires a registry crate.
 
 **Direct SDK path.** If you keep the full SDK alongside your app and point Cargo directly at `bindings/rust`, the default is shared linking. For static linking use this dependency entry instead.
 
@@ -1347,13 +1347,13 @@ When managing terminal output yourself on a known Kitty Graphics terminal, `imag
 
 ### Present shortcuts in a live terminal
 
-**Checkout only.** Return `ImageProtocol::Auto` from `App::image_protocol` to enable terminal graphics. Create a dedicated `let mut scratch = PixelSurface::new(1, 1)?;` once. In each draw, use `let layout = ui.present_hint_bar(area, &items, options, &mut scratch)?;` on either `Tidal` or a nested `Canvas`. Use the returned cell layout for pointer events.
+**New in 2.1.0.** Return `ImageProtocol::Auto` from `App::image_protocol` to enable terminal graphics. Create a dedicated `let mut scratch = PixelSurface::new(1, 1)?;` once. In each draw, use `let layout = ui.present_hint_bar(area, &items, options, &mut scratch)?;` on either `Tidal` or a nested `Canvas`. Use the returned cell layout for pointer events.
 
 This paints ordinary shortcuts first and queues high-resolution artwork when the terminal and glyphs support it. The overlay may resize and overwrite the scratch image. Snapshots retain the text. Headless and monochrome draws skip the image and leave the scratch surface intact.
 
 ### Draw a shortcut bar on a pixel surface
 
-**Checkout only.** Use `image.hint_bar(area, 10, 24, &items, options)?` on a `PixelSurface` or clipped `PixelCanvas`. The integer `Rect` is in absolute pixels. `Some(layout)` includes the same `layout.cells` as a terminal bar with `area.w / 10` columns and `area.h / 24` rows. Pass absolute pixels to `layout.hit(x, y)`. Use `layout.rect(slot.key)` to project a cell rectangle before clipping.
+**New in 2.1.0.** Use `image.hint_bar(area, 10, 24, &items, options)?` on a `PixelSurface` or clipped `PixelCanvas`. The integer `Rect` is in absolute pixels. `Some(layout)` includes the same `layout.cells` as a terminal bar with `area.w / 10` columns and `area.h / 24` rows. Pass absolute pixels to `layout.hit(x, y)`. Use `layout.rect(slot.key)` to project a cell rectangle before clipping.
 
 If a visible glyph is unavailable or the type is too small, the call returns `None` and leaves the surface untouched. Draw `ui.hint_bar(dest, &items, options)?` in a terminal rectangle with the same column and row budget. A successful draw with no visible shortcuts still returns `Some(layout)`.
 
@@ -1550,7 +1550,7 @@ For a modal [`CommandPalette`](src/palette.rs), start with `CommandPalette::new(
 
 ### Attach a comment to a diff row
 
-**Checkout only.** Use this crate and its matching native library. The v2.0.0 download lacks `row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
+**New in 2.1.0.** Use this crate and its matching native library. The v2.0.0 download lacks `row`. Use the unified row index even after clicking a paired change. Skip hunk headers and missing-newline notes, which have no source line.
 
 ```rust
 use tidal_kit::{DiffRow, DiffView, Result};
@@ -1693,7 +1693,7 @@ From `bindings/rust` in the full SDK, run `cargo test --offline --features stati
 
 In your own `TestScreen` test, draw once with `screen.step(Duration::ZERO)?`, then call `screen.resize(32, 8)?` and step again. Check `screen.snapshot()?` for the visible rows. Repeat at the original size to check that the selection returns.
 
-**Checkout only.** Use the matching native library. Each `screen.feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `App::focused_input` enabled, changing window focus via `dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
+**New in 2.1.0.** Use the matching native library. Each `screen.feed(...)` represents one terminal read. If a bracketed paste opener spans two reads, the paste survives reflow when the same control keeps keyboard focus. If the `FocusRouter` owner changes, the screen drops the paste and an adjacent Enter in the read containing its closing delimiter. With `App::focused_input` enabled, changing window focus via `dispatch` also cancels a split opener or unfinished paste and suppresses an adjacent Enter or CRLF in that read. Send Enter in a separate call to test a fresh submission.
 
 A changed hit map, resize or window focus change via `screen.dispatch(Event::Focus(...))` retires a mouse press or move split across reads. With a standalone parser, call `Parser::retire_pointer()` when targets change. This preserves partial keys, UTF-8 and bracketed paste. Older ABI 1 libraries ignore this action.
 

@@ -2,7 +2,9 @@
 
 [English](README.md) · 日本語
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
+npm から導入する場合は `npm install tidal-kit@2.1.0 tidal-kit-solid@2.1.0 solid-js@1.9.20` を実行します。
+
+[GitHub の v2.1.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 Solid の signal と effect で Tidal Kit の端末画面を更新する小さなアダプターです。Node.js 20 以上の ESM 用です。画面は Tidal Kit の `box`、`row`、`button` などを組み合わせて返します。JSX コンパイラーや DOM は不要です。Solid JSX の独自レンダラーは含みません。
 
@@ -13,7 +15,7 @@ Node でも Solid の型定義は DOM 型を参照します。TypeScript の `li
 配布アーカイブ 2 個を同じディレクトリに置いた場合は、アプリ側で次のように導入できます。peer 依存は `tidal-kit@^2.0.0` と `solid-js@~1.9.0` です。Solid 1.9.20 で確認しました。
 
 ```sh
-npm install --ignore-scripts ./tidal-kit-2.0.0.tgz ./tidal-kit-solid-2.0.0.tgz solid-js@1.9.20
+npm install --ignore-scripts ./tidal-kit-2.1.0.tgz ./tidal-kit-solid-2.1.0.tgz solid-js@1.9.20
 node node_modules/tidal-kit-solid/demo.mjs
 ```
 

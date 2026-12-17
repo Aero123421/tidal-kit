@@ -2,16 +2,18 @@
 
 [English](README.md) · 日本語 · [目的別の作例](#目的別の作例) · [API の型定義](index.d.ts)
 
-[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
+npm から新しく作る場合は `npm create tidal-kit@latest my-app` を実行し、言語と作例を選びます。`cd my-app` の後、`npm test` で確認し、`npm start` で起動します。既存のアプリには `npm install tidal-kit@2.1.0` で導入できます。
+
+[GitHub の v2.1.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.1.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 Zig 製の描画エンジンを WebAssembly で呼び出す ESM パッケージです。実行時の npm 依存はありません。画面の配置をツリーで記述して、グラフや文字を座標で重ねられます。Node の画面管理と入力処理は `runApp` に任せることも、`Tidal` を直接組み込むこともできます。
 
 ## プロジェクトにインストールする
 
-Node.js 20 以降を使います。完全版 SDK の `dist/npm/` から `tidal-kit-2.0.0.tgz` をアプリのフォルダにコピーし、そのフォルダで次のコマンドを実行します。
+Node.js 20 以降を使います。完全版 SDK の `dist/npm/` から `tidal-kit-2.1.0.tgz` をアプリのフォルダにコピーし、そのフォルダで次のコマンドを実行します。
 
 ```sh
-npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.0.0.tgz
+npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.1.0.tgz
 npx --no-install tidal doctor
 ```
 
@@ -25,7 +27,7 @@ npx --no-install tidal doctor
 - **画面を検証する**　[端末なしで入力とリサイズを試す](#端末なしで入力とリサイズを試す)・[狭い画面に対応する](#画面が狭くても編集欄を残す)・[SVG に保存する](#画面を-svg-に保存する)
 - **画面を描く**　[一覧と詳細](#一覧と詳細を画面幅に合わせる)・[配色](#配色を切り替える)・[グラフ](#不規則な間隔の測定値を描く)・[RGB 画像](#rgb-画像を文字画面に描く)
 
-カウンターと自動生成したカラーピッカーは **v2.0.0** でも動きます。`focusedInput`、`hintBar`、`hintGuide` などを使う場合は、**現在のチェックアウト**から JavaScript、型定義、Wasm をまとめて導入します。パスを手元のソースの場所に置き換えて、アプリのフォルダで実行してください。
+開発用に手元のソースを使う場合は、同じビルドから JavaScript、型定義、Wasm をまとめて導入します。パスを手元のソースの場所に置き換えて、アプリのフォルダで実行してください。
 
 ```sh
 npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
@@ -44,7 +46,7 @@ npm start
 
 **blue** と入力して色を絞り込み、**↓** と **Enter** で Ice blue を選ぶと、端末を復元してから `#96e4ff` を出力します。色見本をクリックしても行を選べます。検索欄のフォーカスは保たれます。**Esc** で取り消します。`node run.mjs > color.txt` で結果だけを保存できます。色や入力処理は `main.mts` を編集してください。`run.mjs` は対話実行と `TestScreen` による絞り込み、サイズ変更、選択、差分のテストを切り替えます。
 
-新しいレイアウトを試すには、`tidal new` の**前に**[現在のチェックアウトを導入](#目的別の作例)してください。作成時にひな形がプロジェクトにコピーされます。24 列 × 4 行でも選択位置が分かります。**blue** と入力して **↓** を押すと `1/2` が `2/2` に変わります。**x** を追加すると操作案内が **Edit filter** に変わり、候補が見つかるまで Enter で確定できません。明るい背景を試すには `run.mjs` の `createPicker` に第 2 引数として `"paper"` を渡します。指定した色は見本だけに使うため、白や黒を追加しても名前と 16 進値を読めます。
+作成時にひな形がプロジェクトにコピーされます。24 列 × 4 行でも選択位置が分かります。**blue** と入力して **↓** を押すと `1/2` が `2/2` に変わります。**x** を追加すると操作案内が **Edit filter** に変わり、候補が見つかるまで Enter で確定できません。明るい背景を試すには `run.mjs` の `createPicker` に第 2 引数として `"paper"` を渡します。指定した色は見本だけに使うため、白や黒を追加しても名前と 16 進値を読めます。
 
 Node 22.18 以降と 24 では標準の型除去機能を利用します。Node 20 または型除去を無効にした環境では、プロジェクトまたは `PATH` 上の TypeScript 5.5 以上の `tsc` でビルドして `dist/main.mjs` を実行します。オフラインで作業する前にコンパイラーを用意してください。npm キャッシュにあれば、`npm install --offline --save-dev --ignore-scripts typescript@5.9.3` で追加できます。
 
@@ -52,10 +54,10 @@ Node 22.18 以降と 24 では標準の型除去機能を利用します。Node 
 
 ## 既存の TypeScript CLI に入力欄を追加する
 
-`focusedInput` を使うため、Node.js 20 以降でアプリのフォルダから現在のチェックアウトを指定します。次の例は `query.mts` として保存します。TypeScript と Node の型定義は開発時だけ使います。
+Node.js 20 以降と Tidal Kit 2.1.0 の `focusedInput` を使います。次の例は `query.mts` として保存します。TypeScript と Node の型定義は開発時だけ使います。
 
 ```sh
-npm install --offline --ignore-scripts /path/to/tidal-kit/bindings/js
+npm install tidal-kit@2.1.0
 npm install --save-dev typescript@5.9 @types/node@22
 ```
 
@@ -138,7 +140,7 @@ Enter で確定する前に `line.canSubmit` を確認します。編集が拒�
 
 [入力欄のテスト](#既存の-typescript-cli-に入力欄を追加する)で `screen.press("backspace")` の直後に `screen.resize(12, 2)` を追加し、再コンパイルして `node query.mjs --check` を実行します。次の `await screen.render()` で画面が狭くなっても `検索` が表示され、カーソルの位置は `x: 4` のままです。幅に応じて表示が変わる一覧のテストは、[カラーピッカー](#typescript-でカラーピッカーを作る)の `run.mjs` にあります。
 
-現在のチェックアウトでは、デコード済みのイベントは `press`、`paste`、`dispatch` で渡せます。`runApp` と同じ VT デコーダを試すには、端末から 1 回で読み取るバイト列ごとに `screen.feed(bytes)` を呼びます。`Uint8Array` または Node の `Buffer` を受け取り、完成したイベントを同期的に渡します。
+v2.1.0 では、デコード済みのイベントは `press`、`paste`、`dispatch` で渡せます。`runApp` と同じ VT デコーダを試すには、端末から 1 回で読み取るバイト列ごとに `screen.feed(bytes)` を呼びます。`Uint8Array` または Node の `Buffer` を受け取り、完成したイベントを同期的に渡します。
 
 ```js
 await screen.render(); // フォーカスとクリック対象を決める
@@ -188,7 +190,7 @@ VT 対応端末では空行の先頭から始め、その下を描画用に空�
 
 ## 複数行のメモを編集する
 
-`draft.submission()` を使うため、[現在のチェックアウトを導入](#目的別の作例)します。次の例を `note.mjs` に保存します。標準入力と標準エラー出力が端末につながった POSIX シェルで `node note.mjs > note.txt` を実行します。Enter で改行し、Shift+矢印で範囲を選び、Ctrl+Z で取り消し、Ctrl+Y でやり直します。Ctrl+D で端末を復元した後にメモを標準出力へ書き出します。Esc ではメモを出力せずに終了します。シェルは起動前に出力先を開くため、新しいファイル名を指定してください。
+次の例を `note.mjs` に保存します。標準入力と標準エラー出力が端末につながった POSIX シェルで `node note.mjs > note.txt` を実行します。Enter で改行し、Shift+矢印で範囲を選び、Ctrl+Z で取り消し、Ctrl+Y でやり直します。Ctrl+D で端末を復元した後にメモを標準出力へ書き出します。Esc ではメモを出力せずに終了します。シェルは起動前に出力先を開くため、新しいファイル名を指定してください。
 
 ```js
 import { runApp } from "tidal-kit";
@@ -362,7 +364,7 @@ Linux のメインスレッド、読み取り可能な `/proc/self/stat`、再�
 
 画面ごとにピッカーを一度だけ作ります。ラベルをコピーし、元の配列の 0 始まりの添字を返すので、同名の項目も区別できます。次の例では 2 件目にチェックを付け、絞り込んだ 2 件を追加します。
 
-この例は v2.0.0 でも動きます。後述の F3 による見直しや確定状態の取得には[現在のチェックアウト](#目的別の作例)が必要です。
+この例は v2.0.0 でも動きます。後述の F3 による見直しや確定状態の取得には v2.1.0 以降が必要です。
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -389,7 +391,7 @@ ui.destroy();
 
 ## 一覧と詳細を画面幅に合わせる
 
-**現在のチェックアウト用です。** v2.0.0 にはワークスペース API がありません。[手元のソースからインストール](#目的別の作例)し、次の例を `jobs.mjs` に保存して `node jobs.mjs` で実行すると、端末を対話モードにせずに 3 つの画面を出力できます。TypeScript の厳密な型検査には同じコードを `jobs.mts` に保存します。
+v2.1.0 以降で使えるワークスペース API の例です。次の例を `jobs.mjs` に保存して `node jobs.mjs` で実行すると、端末を対話モードにせずに 3 つの画面を出力できます。TypeScript の厳密な型検査には同じコードを `jobs.mts` に保存します。
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -429,7 +431,7 @@ try {
 
 ## 差分の行にコメントを付ける
 
-このチェックアウトの JS と Wasm を組み合わせて使います。次の例を `review.mjs` に保存し、`node review.mjs` を実行してください。左右の行は画面上では同じ高さに並びます。選択中の追加行は `b/config.zig` の 12 行目に対応します。削除行にコメントを付ける場合は `oldLine` の 10 を使います。
+同じビルドの JS と Wasm を組み合わせて使います。次の例を `review.mjs` に保存し、`node review.mjs` を実行してください。左右の行は画面上では同じ高さに並びます。選択中の追加行は `b/config.zig` の 12 行目に対応します。削除行にコメントを付ける場合は `oldLine` の 10 を使います。
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -460,7 +462,7 @@ try {
 
 ## 表を表示して並べ替える
 
-この例は `table.cursorBounds()` でセルが表示されているか確認してから確定します。先に[現在のチェックアウトを導入](#目的別の作例)してください。
+この例は `table.cursorBounds()` でセルが表示されているか確認してから確定します。先に v2.1.0 以降を導入してください。
 
 次の例を `orders.mjs` に保存して `node orders.mjs` で起動します。最初は **West** が選択されています。**→** で Orders 列に移り、**s** で注文数順に並べ替え、**↓** と **Enter** で East の行を出力します。見出しのクリックでも並べ替えを要求できます。見出しの境界をドラッグするか **Alt+←/→** で列幅を変更し、**Shift+矢印** またはドラッグで範囲を選択します。**Esc** でドラッグの取り消し、範囲選択の解除、終了ができます。
 
@@ -609,9 +611,9 @@ npm start
 
 npm 版の `inspect 80 24` はサンプルの配置を表示し、`dev main.js` はファイルを監視します。プロジェクト単位の操作には完全版 SDK かソースのルートで `./tidal`（Windows は `py -3 tidal`）に続けて `test`、`run`、`build`、`package`、`dev`、`inspect` のいずれかとアプリのディレクトリを指定します。
 
-初期プロジェクトは自分のソースを 16 進数と ASCII で表示します。`node main.js FILE` で 4 GiB までのローカルの通常ファイルを開けます。見えている行だけを読み、幅が狭くなると選択した位置を保ちながら 1 行あたり 8 バイト、4 バイトと切り替えます。矢印、Page Up、Page Down、Home、End、ホイール、クリックで移動します。? でヘルプを開き、Esc または Enter で閉じます。q で終了します。`npm test` ではデータをその場で生成し、100 万行のうち実際に読んだ行数と、モノクロでの選択表示も検査します。続いてヘルプの開閉と画面のサイズ変更を経て、**End** で末尾の 4 バイトに到達できるかを確かめます。後者だけなら生成したプロジェクトで `node --test viewer.test.js` を実行します。対話端末は必要ありません。配布用のローカルパッケージを参照するときは `node cli.js init my-app --local ./tidal-kit-2.0.0.tgz` のようにファイルまたはディレクトリを指定できます。
+初期プロジェクトは自分のソースを 16 進数と ASCII で表示します。`node main.js FILE` で 4 GiB までのローカルの通常ファイルを開けます。見えている行だけを読み、幅が狭くなると選択した位置を保ちながら 1 行あたり 8 バイト、4 バイトと切り替えます。矢印、Page Up、Page Down、Home、End、ホイール、クリックで移動します。? でヘルプを開き、Esc または Enter で閉じます。q で終了します。`npm test` ではデータをその場で生成し、100 万行のうち実際に読んだ行数と、モノクロでの選択表示も検査します。続いてヘルプの開閉と画面のサイズ変更を経て、**End** で末尾の 4 バイトに到達できるかを確かめます。後者だけなら生成したプロジェクトで `node --test viewer.test.js` を実行します。対話端末は必要ありません。配布用のローカルパッケージを参照するときは `node cli.js init my-app --local ./tidal-kit-2.1.0.tgz` のようにファイルまたはディレクトリを指定できます。
 
-CLI とパッケージには同じビルドのものを使ってください。現在のチェックアウトの `init` はプロジェクト作成前に、選んだ作例が使う関数を Wasm が公開しているか調べます。`--local file.tgz` の検査には OS の `tar` コマンドを使います。`tar` がない環境では警告を出して作成を続けるので、導入後に `npm test` で確認してください。作成前に検査するには展開済みのパッケージディレクトリを指定します。
+CLI とパッケージには同じビルドのものを使ってください。v2.1.0 の `init` はプロジェクト作成前に、選んだ作例が使う関数を Wasm が公開しているか調べます。`--local file.tgz` の検査には OS の `tar` コマンドを使います。`tar` がない環境では警告を出して作成を続けるので、導入後に `npm test` で確認してください。作成前に検査するには展開済みのパッケージディレクトリを指定します。
 
 | コマンド | 動作 |
 | --- | --- |
@@ -1000,7 +1002,7 @@ pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
 
 #### 長いログ行を横スクロールして検索する
 
-v2.0.0 でも `ui.ansiLine` で 1 行を描けます。索引を使って検索するには、[現在のチェックアウトを導入](#目的別の作例)してください。
+v2.0.0 でも `ui.ansiLine` で 1 行を描けます。索引を使って検索するには、 v2.1.0 以降を導入してください。
 
 同じ行を繰り返し横スクロールする場合は、`ui.indexAnsiLine` で一度だけ索引を作り、フレームをまたいで使います。最初の LF までの内容がコピーされ、タブ幅が決まります。次の例では、行の先頭を表示し、次の段に検索結果の周辺を表示します。
 
@@ -1075,7 +1077,7 @@ ui.draw(tree, { theme, focus });
 
 ### 入力欄でデザインシステムを共有する
 
-現在のチェックアウトでは `LineEditor`、`TextArea`、`Picker` に同じ `system` を渡せます。次の例では検索欄を使える状態に保ち、メモの編集欄を無効にします。`ui.designSystem` の `theme` を省略すると Harbor になります。
+v2.1.0 では `LineEditor`、`TextArea`、`Picker` に同じ `system` を渡せます。次の例では検索欄を使える状態に保ち、メモの編集欄を無効にします。`ui.designSystem` の `theme` を省略すると Harbor になります。
 
 ```js
 import { Attr, Tidal, themes } from "tidal-kit";
@@ -1344,7 +1346,7 @@ React と Solid ではアダプターが自動で処理します。自分で描�
 - `stack` 直下の `modal` に `anchor` を渡すと、`x` と `y` の代わりに毎回その位置を基準にします。先に配置した表示中の部品の ID、画面上の点 `{ x, y }`、または矩形 `{ x, y, width, height }` を使えます。部品が消えた、無効になった、完全に隠れた、または 1 セルも確保できない場合は背面への入力を遮ったまま非表示になります。`onDismiss` を設定するか、部品と一緒に閉じてください。`dismissOnOutsidePress: true` なら枠の外で左ボタンを押すと閉じ、離す操作も背面に届きません。
 - 自作のレイヤーには `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })` を使えます。領域または矩形と、画面上の点または矩形を渡します。描画せず、絶対座標の `{ area, side }` または `null` を返します。`ui.region(area)` に描画できます。`side` は `"below"`（既定）、`"above"`、`"right"`、`"left"`。既定の `"flip"` は反対側も、`"around"` は四方向、`"fixed"` は指定方向だけを試し、`gap`（既定 0）を保って最も広く表示できる面を選びます。`align` は `"start"`（既定）、`"center"`、`"end"` です。
 - `focus.hit(x, y)` はキャプチャ中もフォーカスを変えずに絶対座標のセルにある部品の ID を返します。隠れた部品、無効な部品、対象範囲外、または入力先の再計算待ちでは `undefined` です。
-- 描画の記録には[現在のチェックアウト](#目的別の作例)が必要です。`tidal-kit` から `ViewRecorder` を読み込み、`const recorder = new ViewRecorder()` を一度作って `ui.draw(tree, { focus, recorder })` に渡すと、直前の描画を調べられます。`recorder.hit(x, y)` は絶対座標の入力先の添字、`recorder.pick(x, y)` は入力先がなければ装飾も含めた添字を返します。該当なしは `undefined` です。`recorder.records.find(r => r.focusSuspended)` で、画面から隠れてフォーカスが保留された部品を探せます。たとえば確認画面で「キャンセル」が収まらないとき、Enter で隣の「削除」を実行しないようにしています。本文や入力値は記録しません。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
+- 描画の記録には v2.1.0 以降が必要です。`tidal-kit` から `ViewRecorder` を読み込み、`const recorder = new ViewRecorder()` を一度作って `ui.draw(tree, { focus, recorder })` に渡すと、直前の描画を調べられます。`recorder.hit(x, y)` は絶対座標の入力先の添字、`recorder.pick(x, y)` は入力先がなければ装飾も含めた添字を返します。該当なしは `undefined` です。`recorder.records.find(r => r.focusSuspended)` で、画面から隠れてフォーカスが保留された部品を探せます。たとえば確認画面で「キャンセル」が収まらないとき、Enter で隣の「削除」を実行しないようにしています。本文や入力値は記録しません。ID は記録されるため、機密情報を含まない固定の名前を使ってください。
 
 ## ドラッグでペインの幅を変える
 

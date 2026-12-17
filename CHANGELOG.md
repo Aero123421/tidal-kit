@@ -1,11 +1,15 @@
 # Changes
 
-## Unreleased
+## 2.1.0
 
-These changes are available from a source checkout. Use Zig 0.14.1 to build the framework. Keep the bindings, headers, native libraries and Wasm files from the same revision. New functions extend ABI 1 and require a library that exports them. The [2.0.0 SDK](#200) retains its original examples and APIs.
+Use Zig 0.14.1 to build the framework. Keep the bindings, headers, native libraries and Wasm files from the same revision. New functions extend ABI 1 and require a library that exports them. The [2.0.0 SDK](#200) retains its original examples and APIs.
 
 ### Install and distribute
 
+- [Install the SDK command](docs/INSTALL.md) in your user directory and run `tidal dev`, `tidal test` and `tidal package` from a generated project. The SDK includes a Windows launcher. Linux installers and Homebrew and WinGet definitions pin the SDK checksum.
+- [Create JavaScript and TypeScript projects](bindings/create-tidal-kit/README.md) with npm. [Cargo and Go packages](docs/REGISTRY-NATIVE.md) carry the static libraries for four targets.
+- Explore four interactive examples in the bilingual [Wasm playground](docs/WEBSITE.md). Look up an API, resize a pane or export a frame as SVG.
+- [Publish from a verified tag](docs/PUBLISHING.md). Public indexes have independent approval and propagation times. Use the SDK when a registry is unavailable.
 - Choose a language and project with [`tidal new`](docs/NEW-PROJECT.md), or use [`tidal vendor`](docs/DISTRIBUTION.md#add-the-framework-to-existing-code) in an existing app. The npm CLI also creates offline JS and TS projects.
 - [Build, package and verify](docs/DISTRIBUTION.md) generated apps. Ship a native executable, Python folder or Node bundle with runtime files and notices.
 - Prepare [CMake and pkg-config SDKs](docs/C-INSTALL.md), [multi-target Rust and Go dependencies](docs/PORTABLE-DEPS.md) and [audited Linux wheels](docs/WHEELS.md). The [local release builder](docs/RELEASE-INTEGRITY.md) verifies a checksum list and generates a CycloneDX inventory.

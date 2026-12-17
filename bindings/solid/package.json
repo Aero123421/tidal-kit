@@ -1,7 +1,24 @@
 {
   "name": "tidal-kit-solid",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Reactive terminal views with Solid signals and Tidal Kit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aero123421/tidal-kit.git",
+    "directory": "bindings/solid"
+  },
+  "homepage": "https://github.com/Aero123421/tidal-kit/tree/main/bindings/solid#readme",
+  "bugs": {
+    "url": "https://github.com/Aero123421/tidal-kit/issues"
+  },
+  "keywords": [
+    "terminal",
+    "tui",
+    "cli",
+    "tidal-kit",
+    "solid-js",
+    "signals"
+  ],
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",

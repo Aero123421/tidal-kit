@@ -1,0 +1,34 @@
+{
+  "name": "create-tidal-kit",
+  "version": "2.1.0",
+  "description": "Start a JavaScript or TypeScript terminal app with Tidal Kit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aero123421/tidal-kit.git",
+    "directory": "bindings/create-tidal-kit"
+  },
+  "homepage": "https://github.com/Aero123421/tidal-kit/tree/main/bindings/create-tidal-kit#readme",
+  "bugs": {
+    "url": "https://github.com/Aero123421/tidal-kit/issues"
+  },
+  "keywords": [
+    "terminal",
+    "tui",
+    "cli",
+    "tidal-kit",
+    "create",
+    "starter"
+  ],
+  "type": "module",
+  "bin": {
+    "create-tidal-kit": "index.js"
+  },
+  "files": ["index.js"],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "tidal-kit": "2.1.0"
+  },
+  "license": "MIT"
+}
