@@ -35,7 +35,15 @@ def main():
                    "--out", out]
         for target in targets:
             command.extend(["--target", target])
-        subprocess.run(command, check=True, cwd=folder)
+        if any(target.startswith("linux-") for target in targets):
+            subprocess.run(command, check=True, cwd=folder, umask=0o022)
+            other = folder / "restrictive"
+            subprocess.run([*command, "--out", other], check=True, cwd=folder, umask=0o077)
+            for wheel in out.glob("*.whl"):
+                if wheel.read_bytes() != (other / wheel.name).read_bytes():
+                    raise ValueError(f"{wheel.name} changed with the builder's umask")
+        else:
+            subprocess.run(command, check=True, cwd=folder)
         if len(list(out.iterdir())) != len(targets):
             raise ValueError("Expected one wheel per target")
         env = {**os.environ, "PIP_CONFIG_FILE": os.devnull}

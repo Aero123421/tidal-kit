@@ -61,8 +61,10 @@ def prepare(dist, target, work):
         # policy is 2.17, so auto must produce exactly that or validate fails.
         policy = "auto" if arch == "aarch64" else platforms[0]
         repaired = work / target
+        # auditwheel copies the temporary directory modes into ZIP entries.
+        # Pin only the child process's mask inside our private staging tree.
         subprocess.run(["auditwheel", "repair", "--only-plat", "--plat", policy,
-                        "-w", repaired, path], check=True,
+                        "-w", repaired, path], check=True, umask=0o022,
                        env={**os.environ, "SOURCE_DATE_EPOCH": "315532800"})
         path, = repaired.glob("*.whl")
     validate(path, libraries, tag, platforms)
