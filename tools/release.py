@@ -34,6 +34,35 @@ def revision(explicit):
     return explicit
 
 
+def check_sources(sdk, commit):
+    """Reject ignored local files and source drift, including during assembly."""
+    listing = subprocess.check_output(["git", "ls-tree", "-rz", commit], cwd=ROOT)
+    blobs = {}
+    for entry in listing.split(b"\0"):
+        if entry:
+            prefix, path = entry.split(b"\t", 1)
+            mode, kind, digest = prefix.split()
+            if kind != b"blob" or mode not in (b"100644", b"100755"):
+                raise ValueError(f"Unsupported Git entry: {path!r}")
+            blobs[path.decode("utf-8")] = digest.decode("ascii")
+    with ZipFile(sdk) as archive:
+        for path in archive.namelist():
+            name = path.removeprefix("tidal-kit/")
+            if name.startswith("dist/") or name == "SHA256SUMS":
+                continue
+            expected = blobs.pop(name, None)
+            if expected is None:
+                raise ValueError(f"Unexpected source in SDK: {name}")
+            payload = archive.read(path)
+            # Git object ID, independent of the release's SHA-256 checksums.
+            data = f"blob {len(payload)}\0".encode() + payload
+            actual = hashlib.new("sha1" if len(expected) == 40 else "sha256", data, usedforsecurity=False)
+            if actual.hexdigest() != expected:
+                raise ValueError(f"SDK source differs from recorded revision: {name}")
+    if blobs:
+        raise ValueError(f"Missing source in SDK: {min(blobs)}")
+
+
 def unpack_products(sdk, stage, manylinux):
     # Use exact products in the finished SDK. Old files under dist/ must
     # never be promoted just because their names match a glob.
@@ -68,7 +97,10 @@ def assemble(out, commit, manylinux):
     with TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "release"
         subprocess.run([sys.executable, "-I", ROOT / "tools/package.py", "--out", stage], cwd=ROOT, check=True)
-        unpack_products(stage / f"TidalKit-{version}.zip", stage, manylinux)
+        sdk = stage / f"TidalKit-{version}.zip"
+        if (ROOT / ".git").exists():
+            check_sources(sdk, commit)
+        unpack_products(sdk, stage, manylinux)
         for target in STATIC_TARGETS:
             base = f"tidal-kit-c-{version}-{target}"
             write_archive(stage / (base + ".tar.gz"), base, sdk_files(ROOT / "dist" / target, target))
