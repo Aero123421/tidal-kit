@@ -1,5 +1,7 @@
 ## One Rust or Go dependency for four targets
 
+In a full SDK built from the current source, run `./tidal vendor rust /path/to/project --portable` or `./tidal vendor go /path/to/project --portable`. For a new project, try `./tidal new rust inbox --portable`. A local [release build](RELEASE-INTEGRITY.md) also creates `tidal-kit-rust-<version>-portable.tar.gz` and `tidal-kit-go-<version>-portable.tar.gz`. These files are separate from the published v2.0.0 assets.
+
 Extract the portable Rust or Go archive into `third_party/tidal` in your project. The directory should contain `Cargo.toml` or `go.mod` directly. Keep the whole directory in version control, including its hidden `.gitignore` and binary archives. Each build links the matching static Tidal runtime. Consumers need no Zig installation, registry access, Tidal environment variables or Tidal shared libraries.
 
 | Platform | Rust target | Go target |

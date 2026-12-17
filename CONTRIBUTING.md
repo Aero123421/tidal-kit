@@ -122,6 +122,8 @@ React, Solid and the package tests need their npm dependencies. Set `npm_config_
 
 ## Rehearse a release
 
+For the complete 24-artifact candidate, follow the [release assembly and verification guide](docs/RELEASE-INTEGRITY.md#prepare-a-candidate) after building `dist/`. Run `python3 -I tools/release.py --out release/candidate --manylinux` in a clean checkout with [auditwheel and patchelf](docs/WHEELS.md) installed. The manual CI workflow compares the full directory against an independent rebuild. Its optional provenance step is disabled by default. The smaller `tools/package.py` rehearsal below covers the full SDK and eight single-target Rust and Go archives.
+
 These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for all four targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive. Add `--output-dir zig-out/packages` to try a change while keeping the copy in `dist/zig` intact.
 
 ```sh

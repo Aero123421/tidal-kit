@@ -17,6 +17,8 @@ license: MIT
 
 The published v2.0.0 ZIP predates the project launcher. From the checkout root use `./tidal` (`python tidal` on Windows). See `docs/PROJECT-CLI.md`. With Python 3.9+, Node.js 20+ and npm, try `./tidal new js viewer` in a fresh destination and `./tidal test viewer`. Only run trusted projects, including previews.
 
+For an existing project, `./tidal vendor LANG PROJECT` copies the dependency and prints setup steps without changing manifests. With current multi-target SDK files use `--portable` for Rust and Go. For a generated starter, run `./tidal build APP` or `./tidal package APP --json` with a fresh destination. Check the file list and notices in the result, use `./tidal verify FILE`, then compare a relocated preview to the original. Use `--include` only for intended project files. See `docs/DISTRIBUTION.md` for runtime and target limits.
+
 Run `./tidal inspect viewer --size 44 8 -- README.md`. At 45 columns the viewer doubles its bytes per row. Use `--check FILE` for reviewed text fixtures, `--stdin-file FILE` for a regular input file and `--` before app arguments. In a terminal `./tidal dev viewer --fit -- README.md` starts a fresh preview after each save. Test selection, capture and cursor across resizes in one test screen.
 
 ## Decide where input and output belong

@@ -4,6 +4,12 @@
 
 These changes are available from a source checkout. Use Zig 0.14.1 to build the framework. Keep the bindings, headers, native libraries and Wasm files from the same revision. New functions extend ABI 1 and require a library that exports them. The [2.0.0 SDK](#200) retains its original examples and APIs.
 
+### Install and distribute
+
+- Choose a language and project with [`tidal new`](docs/NEW-PROJECT.md), or use [`tidal vendor`](docs/DISTRIBUTION.md#add-the-framework-to-existing-code) in an existing app. The npm CLI also creates offline JS and TS projects.
+- [Build, package and verify](docs/DISTRIBUTION.md) generated apps. Ship a native executable, Python folder or Node bundle with runtime files and notices.
+- Prepare [CMake and pkg-config SDKs](docs/C-INSTALL.md), [multi-target Rust and Go dependencies](docs/PORTABLE-DEPS.md) and [audited Linux wheels](docs/WHEELS.md). The [local release builder](docs/RELEASE-INTEGRITY.md) verifies a checksum list and generates a CycloneDX inventory.
+
 ### Build a screen
 
 - A [project launcher](docs/PROJECT-CLI.md) creates, tests and previews apps in seven languages from the checkout. Use `./tidal dev APP --fit` to see the effect of an edit or resize. Replay a file with `--stdin-file` and pass app arguments after `--`.

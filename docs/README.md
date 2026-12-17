@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [日本語](../README.ja.md) · [What's changed](../CHANGELOG.md) · [Upgrade from 1.x](PORTING.md) · [Contributor guide](../CONTRIBUTING.md)
 
+From the current checkout, [choose a starter](NEW-PROJECT.md), [add a local dependency](DISTRIBUTION.md#add-the-framework-to-existing-code) or [package a runnable app](DISTRIBUTION.md). For release engineering, see [native C SDKs](C-INSTALL.md), [portable Rust and Go packages](PORTABLE-DEPS.md), [Python wheels](WHEELS.md) and [download verification](RELEASE-INTEGRITY.md).
+
 Start with a [working app](STARTERS.md), [check your toolchain](DOCTOR.md) or [watch the screen change as you edit](PROJECT-CLI.md). Commands that use `dist/` assume an unpacked [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
 
 The 2.0.0 SDK includes 24 prebuilt examples. From the extracted `tidal-kit` directory, run `sh demo.sh help` or `.\demo.ps1 help` in Windows PowerShell. Try [Inspect](INSPECT.md) by replacing `help` with `inspect`.

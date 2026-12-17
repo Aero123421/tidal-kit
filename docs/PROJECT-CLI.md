@@ -4,6 +4,8 @@
 
 Run `./tidal` from this checkout with Python 3.9+ and the tools for your language. On Windows, use `python tidal`. The launcher is optional. Every project keeps its normal build files, local dependencies and instructions. The published v2.0.0 ZIP predates the launcher.
 
+Use [`./tidal new my-app`](NEW-PROJECT.md) to choose a language and template in a terminal. For existing projects, run `./tidal vendor LANGUAGE PROJECT`. When your starter is ready, [build, package and verify it](DISTRIBUTION.md).
+
 ## Try a change
 
 With Node.js 20+ and npm on PATH, create a file viewer. These commands use the local Wasm package and need no registry access.

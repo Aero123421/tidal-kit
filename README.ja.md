@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別](#使いたい言語から始める) · [Docs](docs/README.md)
+[English](README.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別](#使いたい言語から始める) · [アプリを配布](docs/DISTRIBUTION.ja.md) · [Docs](docs/README.md)
 
 Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。パスを 1 件返すプロンプト、ログを横断検索するツール、ピクセル単位で画像を比較するアプリを Zig、Rust、Go、C、Python、JavaScript、TypeScript で作れます。
 
@@ -40,7 +40,9 @@ Python 3.9 以降、Node.js 20 以降、npm があれば、手元のソースか
 ./tidal dev viewer --fit
 ```
 
-`viewer/main.js` を編集して保存すると、端末の幅に合わせてプレビューが更新されます。**Ctrl+C** で止め、`./tidal run viewer -- README.md` で生成したプロジェクトの README を開きます。他の言語のテンプレートは `./tidal list` で確認できます。
+`viewer/main.js` を編集して保存すると、端末の幅に合わせてプレビューが更新されます。**Ctrl+C** で止め、`./tidal run viewer -- README.md` で生成したプロジェクトの README を開きます。言語とテンプレートを選びながら新しく作る場合は `./tidal new my-app`、一覧を見るには `./tidal list` を使います。
+
+**このビューアを誰かに渡すには**、`./tidal package viewer` を実行して、`viewer/dist/` にできる ZIP とチェックサムを渡します。Wasm と実行用モジュールが入っているので、受け取った人は Node.js 20 以降があれば、展開したフォルダで `node main.js` を実行できます。[他の言語での配布方法と既存アプリへの導入](docs/DISTRIBUTION.ja.md)も確認できます。
 
 ## 入力が終わってから提案を確認する
 

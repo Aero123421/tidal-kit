@@ -1,6 +1,6 @@
 # Tidal Kit
 
-[日本語](README.ja.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Starters](#start-with-your-language) · [Docs](docs/README.md)
+[日本語](README.ja.md) · [v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Starters](#start-with-your-language) · [Ship an app](docs/DISTRIBUTION.md) · [Docs](docs/README.md)
 
 Tidal Kit is a **terminal UI framework written in Zig**. Build a prompt that returns one path, a live log explorer or a pixel inspector in Zig, Rust, Go, C, Python, JavaScript or TypeScript.
 
@@ -40,7 +40,9 @@ With Python 3.9+, Node.js 20+ and npm, build a file viewer offline from this che
 ./tidal dev viewer --fit
 ```
 
-Edit `viewer/main.js` and save. The preview follows the terminal size. Press **Ctrl+C** to stop, then run `./tidal run viewer -- README.md` to read the generated project's own README. Run `./tidal list` for the other languages.
+Edit `viewer/main.js` and save. The preview follows the terminal size. Press **Ctrl+C** to stop, then run `./tidal run viewer -- README.md` to read the generated project's own README. To choose a language and template interactively, start a new project with [`./tidal new my-app`](docs/NEW-PROJECT.md). Run `./tidal list` for the full list.
+
+**Hand the viewer to someone else.** Run `./tidal package viewer` and send the ZIP and checksum in `viewer/dist/`. After extraction, they can run `node main.js` with Node.js 20+. The ZIP includes Wasm and local modules. See [what each language ships](docs/DISTRIBUTION.md) or [add Tidal to an existing app](docs/DISTRIBUTION.md#add-the-framework-to-existing-code).
 
 ## Review a request after the stream ends
 

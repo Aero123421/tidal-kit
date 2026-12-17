@@ -4,6 +4,8 @@ Download the full SDK ZIP or a standalone package from the [v2.0.0 release](http
 
 For a new app, start with [the generator](#generate-a-movable-app). To try the SDK first, [run Projects](#run-projects-directly-from-the-sdk). Use the [offline setup check](DOCTOR.md) to diagnose a missing tool or archive.
 
+If you have the current source or a full SDK built from it, [`tidal vendor`](DISTRIBUTION.md#add-the-framework-to-existing-code) prepares a dependency inside an existing app. A [portable dependency](PORTABLE-DEPS.md) works across all four targets. The published 2.0.0 release uses the single-target instructions below.
+
 ## Add Tidal to an existing CLI
 
 Keep one target’s static dependency with your source. Build and move your project without the full SDK or a Zig installation. Run the commands below **from the app root**. For offline builds, have any other dependencies available locally.

@@ -1,5 +1,7 @@
 ## Use Tidal Kit from C or C++
 
+With a full SDK built from the current source, use `./tidal vendor c /path/to/project` and set `CMAKE_PREFIX_PATH` to that project's `third_party/tidal` directory. Standalone archives are named `tidal-kit-c-<version>-<target>.tar.gz`. These packages are prepared locally with the [release tooling](RELEASE-INTEGRITY.md).
+
 Extract the C SDK for your target and keep its directory intact. Use a C11 or C++ compiler. No Zig, Python or Tidal shared library is needed to build or run the application. The supported targets are Linux x64 and arm64, macOS 13+ arm64 and Windows x64.
 
 Save this as `main.c` to check the linked ABI without opening a terminal.
