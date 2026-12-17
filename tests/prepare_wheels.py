@@ -1,0 +1,64 @@
+"""Check offline pip selection on every target and run the host wheel."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bindings/python"))
+sys.path.insert(0, str(ROOT / "tools"))
+import build_wheels as builder
+from compat_wheel import check_wheel_sources
+from verify import host
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--target", action="append", choices=builder.TARGETS)
+    args = parser.parse_args()
+    targets = dict.fromkeys(args.target or builder.TARGETS)
+    with tempfile.TemporaryDirectory(prefix="tidal wheels ") as tmp:
+        folder = Path(tmp)
+        out = folder / "wheelhouse"
+        command = [sys.executable, ROOT / "tools/prepare_wheels.py", "--dist", args.dist.resolve(),
+                   "--out", out]
+        for target in targets:
+            command.extend(["--target", target])
+        subprocess.run(command, check=True, cwd=folder)
+        if len(list(out.iterdir())) != len(targets):
+            raise ValueError("Expected one wheel per target")
+        env = {**os.environ, "PIP_CONFIG_FILE": os.devnull}
+        for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PYTHONPATH"):
+            env.pop(key, None)
+        for target in targets:
+            libraries, tag = builder.native(args.dist, target)
+            platform = tag.removeprefix("py3-none-").replace("linux_", "manylinux_2_17_")
+            selected = folder / target
+            subprocess.run([sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+                            "download", "--no-cache-dir", "--no-index", "--no-deps", "--only-binary=:all:",
+                            "--find-links", out, "--dest", selected, "--platform", platform,
+                            f"tidal-kit=={builder.VERSION}"], cwd=folder, env=env, check=True)
+            wheel, = selected.glob("*.whl")
+            with ZipFile(wheel) as archive:
+                check_wheel_sources(archive)
+                for name, data in libraries.items():
+                    if archive.read(name) != data:
+                        raise ValueError(f"Wrong library in {wheel.name}: {name}")
+            if target == host()[0]:
+                subprocess.run([sys.executable, "-I", ROOT / "tests/compat_wheel.py", "--wheel", wheel],
+                               cwd=folder, env=env, check=True)
+        # A failed audit must leave no partial or generic Linux release.
+        if any(target.startswith("linux-") for target in targets):
+            rejected = folder / "failed"
+            failed = subprocess.run([*command, "--out", rejected], cwd=folder,
+                                    env={**env, "PATH": str(folder)}, capture_output=True)
+            if not failed.returncode or b"auditwheel" not in failed.stderr or list(rejected.glob("*")):
+                raise ValueError("Missing auditwheel should stop preparation before staging any wheels")
+
+
+if __name__ == "__main__":
+    main()

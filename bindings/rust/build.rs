@@ -15,7 +15,7 @@ fn main() {
     };
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let marker = manifest.join("tidal-target.txt");
-    // A generated dependency contains archives for a single target. Only
+    // A generated dependency always includes static archives. Only
     // full SDK users need to select a link mode in their Cargo manifest.
     let is_bundled = marker.is_file();
     let use_static = is_bundled || env::var_os("CARGO_FEATURE_STATIC").is_some();
@@ -56,19 +56,22 @@ fn main() {
     let path = match env::var_os("TIDAL_LIB_DIR") {
         Some(p) => PathBuf::from(p),
         None if is_bundled => {
-            // --library bundles exactly one target next to this build script.
             println!("cargo:rerun-if-changed=tidal-target.txt");
             let bundled = fs::read_to_string(marker).expect("Cannot read tidal-target.txt");
             let bundled = bundled.trim();
             let required = platform.unwrap_or_else(|| {
                 panic!("No bundled Tidal archive for {target}. Set TIDAL_LIB_DIR to a matching library directory.")
             });
-            assert!(
-                required == bundled,
-                "Bundled Tidal archive is for {bundled}, but Cargo targets {target}. \
-                 Regenerate with --library --target {required} or set TIDAL_LIB_DIR to a matching library directory."
-            );
-            manifest
+            if bundled == "portable" {
+                manifest.join("native").join(required)
+            } else {
+                assert!(
+                    required == bundled,
+                    "Bundled Tidal archive is for {bundled}, but Cargo targets {target}. \
+                     Regenerate with --library --target {required} or set TIDAL_LIB_DIR to a matching library directory."
+                );
+                manifest
+            }
         }
         // Standalone archives with no target metadata can be used natively.
         None if native && use_static && complete(&manifest) => manifest,

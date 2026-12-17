@@ -1,0 +1,57 @@
+# Paths are relative to lib/cmake/TidalKit in the extracted SDK.
+set(TidalKit_VERSION "@VERSION@")
+set(TidalKit_TARGET "@TARGET@")
+set(TidalKit_FOUND TRUE)
+get_filename_component(_tidal_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+
+set(_tidal_cpu "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  set(_tidal_cpu "${CMAKE_OSX_ARCHITECTURES}")
+elseif(WIN32 AND CMAKE_VS_PLATFORM_NAME)
+  set(_tidal_cpu "${CMAKE_VS_PLATFORM_NAME}")
+endif()
+string(TOLOWER "${_tidal_cpu}" _tidal_cpu)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "@SYSTEM@" OR
+   NOT _tidal_cpu MATCHES "^(@ARCH@)$" OR
+   (DEFINED CMAKE_SIZEOF_VOID_P AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8))
+  set(TidalKit_FOUND FALSE)
+  set(TidalKit_NOT_FOUND_MESSAGE "SDK for @TARGET@ cannot target ${CMAKE_SYSTEM_NAME}/${_tidal_cpu}. Select the matching SDK prefix.")
+  return()
+endif()
+
+foreach(_part IN LISTS TidalKit_FIND_COMPONENTS)
+  if(NOT _part MATCHES "^(tidal|pixels)$" AND TidalKit_FIND_REQUIRED_${_part})
+    set(TidalKit_FOUND FALSE)
+    set(TidalKit_NOT_FOUND_MESSAGE "Unknown component ${_part}. Available components are tidal and pixels.")
+    return()
+  endif()
+endforeach()
+
+foreach(_file IN ITEMS include/tidal.h include/tidal_app.h include/tidal_pixels.h lib/@CORE@ lib/@PIXELS@)
+  if(NOT EXISTS "${_tidal_root}/${_file}")
+    set(TidalKit_FOUND FALSE)
+    set(TidalKit_NOT_FOUND_MESSAGE "Incomplete SDK, missing ${_tidal_root}/${_file}")
+    return()
+  endif()
+endforeach()
+
+function(_tidal_import name archive)
+  if(NOT TARGET TidalKit::${name})
+    add_library(TidalKit::${name} STATIC IMPORTED)
+    set_target_properties(TidalKit::${name} PROPERTIES
+      IMPORTED_LOCATION "${_tidal_root}/lib/${archive}"
+      INTERFACE_INCLUDE_DIRECTORIES "${_tidal_root}/include")
+    if(WIN32)
+      set_property(TARGET TidalKit::${name} PROPERTY INTERFACE_LINK_LIBRARIES "kernel32;ntdll")
+    endif()
+  endif()
+endfunction()
+
+_tidal_import(tidal "@CORE@")
+_tidal_import(pixels "@PIXELS@")
+set(TidalKit_tidal_FOUND TRUE)
+set(TidalKit_pixels_FOUND TRUE)
+unset(_tidal_root)
+unset(_tidal_cpu)
+unset(_file)
+unset(_part)
