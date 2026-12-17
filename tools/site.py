@@ -1,9 +1,10 @@
 """Build the static website from a checkout, including the local Zig renderer."""
 import argparse
 from base64 import b64encode
+from hashlib import sha256
 import json
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,7 +49,7 @@ def standalone(out, runtime):
     (out / "playground.html").write_bytes(page.encode())
 
 
-def build(out):
+def build(out, guide=None):
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise ValueError("Choose an empty website directory")
@@ -61,9 +62,22 @@ def build(out):
                  "LICENSE", "NOTICE", "LICENSE-Inter.txt"):
         copyfile(ROOT / "bindings/js" / name, runtime / name)
     standalone(out, runtime)
+    if guide is not None:
+        if not (guide / 'index.html').is_file():
+            raise ValueError('Missing guide/index.html')
+        copytree(guide, out / 'guide')
+        index = out / 'index.html'
+        page = index.read_text(encoding='utf-8')
+        page = page.replace('<html lang="en">', '<html lang="en" data-manual>')
+        for name in ("main.js", "style.css"):
+            digest = sha256((out / name).read_bytes()).hexdigest()[:12]
+            page = page.replace(f'"./{name}"', f'"./{name}?v={digest}"')
+        index.write_bytes(page.encode())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    build(parser.parse_args().out)
+    parser.add_argument("--guide", type=Path, help="directory produced by tools/guide/build.py --web")
+    args = parser.parse_args()
+    build(args.out, args.guide)

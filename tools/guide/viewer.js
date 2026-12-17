@@ -4,7 +4,8 @@ const book=JSON.parse($('book').textContent);
 $('book').remove();
 const article=$('article'), main=$('main'), sidebar=$('sidebar'), outline=$('outline');
 const en="en",ja="ja";
-let language=navigator.language.startsWith("ja")?ja:en;
+const preferred=new URLSearchParams(location.search).get("lang");
+let language=[en,ja].includes(preferred)?preferred:(navigator.language.startsWith("ja")?ja:en);
 let current="", anchors=[], visible="", pageVersion=0, mode="", active=-1;
 const t=(english,japanese)=>language===ja?japanese:english;
 const edition=()=>book.checkout?t("Source ","開発版 ")+book.revision.slice(0,7):book.version;
@@ -79,7 +80,7 @@ function languages(){
 function nav(){
   document.documentElement.lang=language;
   document.querySelector('.version').textContent=edition();
-  $('brand').href=url(docFor("README.md"));
+  $('brand').href=book.web?"../?lang="+language:url(docFor("README.md"));
   nameControl($("browse"),t("Menu","メニュー"));
   nameControl($("shade"),t("Close menu","メニューを閉じる"));
   nameControl($("theme"),t("Switch theme","配色の切り替え"));
@@ -125,6 +126,11 @@ root.dataset.mode=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"ligh
 $("theme").onclick=()=>{root.dataset.mode=root.dataset.mode==="light"?"dark":"light"};
 $("language").onclick=()=>{
   language=language===ja?en:ja;
+  if(book.web){
+    const next=new URL(location.href);
+    next.searchParams.set("lang",language);
+    history.replaceState(history.state,"",next);
+  }
   if(current==="gallery"){
     const section=galleryInView();
     if(section)rememberGallery(section);
@@ -140,8 +146,8 @@ function download(){
   if(!data){
     const raw=book.docs[current]?.raw??book.files[current];
     if(raw==null)return;
-    data=URL.createObjectURL(new Blob([raw],{type:"text/plain;charset=utf-8"}));
-    revoke=true;
+    data=book.web?raw:URL.createObjectURL(new Blob([raw],{type:"text/plain;charset=utf-8"}));
+    revoke=!book.web;
   }
   const save=node("a");
   save.href=data;
@@ -200,12 +206,13 @@ function insertImage(pic){
   for(const element of pic.querySelectorAll("[data-image]")){
     const path=element.dataset.image;
     const attr=element.localName==="source"?"srcset":"src";
+    if(attr==="src"&&book.web)element.loading="lazy";
     element.setAttribute(attr,book.media[path]);
     if(attr==="src"&&!element.closest("a")){
       element.setAttribute("role","link");
       element.tabIndex=0;
       element.title=t("Open image","画像を開く");
-      element.onclick=()=>go(url(Object.keys(book.media).find(p=>book.media[p]===element.currentSrc)||element.dataset.image));
+      element.onclick=()=>go(url(Object.keys(book.media).find(p=>(book.web?new URL(book.media[p],location.href).href:book.media[p])===element.currentSrc)||element.dataset.image));
       element.onkeydown=e=>{if(e.key==="Enter")element.click()};
     }
   }
@@ -327,6 +334,18 @@ function indexPage(){
   }
   return title;
 }
+async function loadSource(pre,src){
+  try{
+    const response=await fetch(src);
+    if(!response.ok)throw Error(response.status);
+    pre.textContent=await response.text();
+    if(pre.isConnected)codeTools(pre);
+  }catch{
+    const retry=node("button",t("Retry loading source","ソースを再読み込み"));
+    retry.onclick=()=>{retry.disabled=true;loadSource(pre,src)};
+    pre.replaceChildren(retry);
+  }
+}
 function attachment(path){
   const heading=fileName(path),title=node('h1',heading);
   article.append(title);
@@ -336,7 +355,7 @@ function attachment(path){
       const item=node("li");item.append(link(file,file));list.append(item);
     }
     article.append(list);
-  }else if(book.media[path]?.startsWith("data:image/")){
+  }else if(book.media[path]?.startsWith("data:image/")||(book.web&&book.media[path]&&!book.media[path].endsWith(".bin"))){
     const fig=node("div",null,"figure");
     const img=node("img");
     img.src=book.media[path];img.alt=heading;
@@ -355,9 +374,11 @@ function attachment(path){
     const box=node("div",null,"demoModes"),b=node("button",t("Download","保存")+" "+heading);
     b.onclick=download;box.append(b);article.append(box);
   }else{
-    const pre=node("pre",book.files[path]);
+    const pre=node("pre",book.web?t("Loading…","読み込み中…"):book.files[path]);
     article.className="fileText";
-    article.append(pre);codeTools(pre);
+    article.append(pre);
+    if(book.web)loadSource(pre,book.files[path]);
+    else codeTools(pre);
   }
   return heading;
 }

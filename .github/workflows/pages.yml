@@ -1,0 +1,79 @@
+name: Publish documentation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the playground and searchable manual
+        run: |
+          python -m pip install --only-binary=:all: lxml==6.1.1 playwright==1.62.0
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
+          git archive --format=tar.gz --prefix=tidal-kit/ -o "$RUNNER_TEMP/source.tar.gz" HEAD
+          python -I tools/guide/build.py "$RUNNER_TEMP/source.tar.gz" "$RUNNER_TEMP/guide/index.html" --checkout --web
+          python -I tools/site.py --guide "$RUNNER_TEMP/guide" --out public/tidal-kit
+      - name: Check both languages under the project URL prefix
+        run: |
+          export CHROMIUM="$(command -v google-chrome)"
+          python -m http.server 8000 --bind 127.0.0.1 --directory public &
+          trap 'kill "$!"' EXIT
+          python -I tests/pages.py http://127.0.0.1:8000/tidal-kit/ --revision "$GITHUB_SHA"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public/tidal-kit
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    outputs:
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish
+
+  verify:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Open the published site and verify the deployed revision
+        env:
+          SITE: ${{ needs.deploy.outputs.url }}
+        run: |
+          python -m pip install playwright==1.62.0
+          export CHROMIUM="$(command -v google-chrome)"
+          curl --retry 6 --retry-all-errors -fsSL -o /dev/null "$SITE"
+          python -I tests/pages.py "$SITE" --revision "$GITHUB_SHA"

@@ -15,9 +15,9 @@
       ><img width="36" height="36" src="./mark.svg" alt="" />Tidal Kit</a
     >
     <nav>
-      <a href="#play" data-ja="プレイグラウンド">Playground</a>
+      <a id="examples" href="#play" data-ja="プレイグラウンド">Playground</a>
       <a href="#start" data-ja="始め方">Quick start</a>
-      <a href="#docs" data-ja="ドキュメント">Docs</a>
+      <a id="manual" href="#docs" data-ja="ドキュメント">Docs</a>
     </nav>
     <button id="locale" lang="ja">日本語</button>
     <a href="https://github.com/Aero123421/tidal-kit">GitHub</a>
@@ -37,7 +37,7 @@
         </div>
         <h1>Tidal Kit</h1>
         <p
-          data-ja="Zig 製のターミナル UI フレームワーク。パスをひとつ選ぶプロンプトから、画像を比較する全画面ツールまで。"
+          data-ja="Zig 製のターミナル UI フレームワーク。1 行のファイル選択から、画像の差分を調べる全画面ツールまで。"
         >
           A terminal UI framework written in Zig. Build anything from a one-line
           file picker to a full-screen image inspector.
@@ -95,17 +95,16 @@
             href="https://github.com/Aero123421/tidal-kit/releases"
           ></a>
           <span
-            data-ja="がリリースにあれば、展開した tidal-kit フォルダーで実行します。2.0.0 には CLI がありません。"
-            >Once this SDK appears in Releases, unpack it and run these commands
-            in its tidal-kit folder. The 2.0.0 ZIP lacks the CLI.</span
+            data-ja="を展開し、tidal-kit フォルダーで実行します。"
+            >— Unpack the SDK and run these commands in its tidal-kit folder.</span
           >
         </p>
         <p
           id="sourceHelp"
           hidden
-          data-ja="対応するタグの公開後、Git でソースを取得します。"
+          data-ja="Git でリリースと同じタグのソースを取得します。"
         >
-          Use Git to clone the matching tag once published.
+          Use Git to clone the matching release tag.
         </p>
         <p
           data-ja="Python 3.9 以上と対象言語の開発環境が必要です。Windows では python3 を python に置き換えてください。"

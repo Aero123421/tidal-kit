@@ -2,7 +2,11 @@ import { coast, progress, panels, columns } from "./examples.js";
 
 const $ = (id) => document.getElementById(id);
 const repo = "https://github.com/Aero123421/tidal-kit";
-const file = (path) => repo + "/blob/main/" + path;
+const manual = document.documentElement.hasAttribute("data-manual");
+const file = (path) =>
+  manual
+    ? "./guide/?lang=" + local("en", "ja") + "#/" + path
+    : repo + "/blob/main/" + path;
 const languages = [
   ["Zig", "zig desk --template projects", "Zig 0.14.1", "docs/EMBED.md"],
   [
@@ -138,6 +142,8 @@ function project(i) {
   const sdk = !$("sdkHelp").hidden;
   const tag = $("release").textContent;
   $("archive").textContent = "TidalKit-" + tag.slice(1) + ".zip";
+  $("archive").href =
+    repo + "/releases/download/" + tag + "/" + $("archive").textContent;
   const build = sdk
     ? ""
     : ["rust", "c", "go"].includes(key)
@@ -248,6 +254,12 @@ function translate() {
     el.dataset.en ??= el.innerHTML;
     el.innerHTML = local(el.dataset.en, el.dataset.ja);
   });
+  if (manual) {
+    $("examples").textContent = local("Gallery", "作例ギャラリー");
+    $("examples").href = file("gallery");
+    document.querySelector(".brand").href = "?lang=" + local("en", "ja");
+    $("manual").href = doc("INSTALL");
+  }
   $("api").href = doc("API");
   $("guide").href = doc("PROJECT-CLI");
   $("resources").replaceChildren(

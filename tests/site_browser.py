@@ -41,8 +41,9 @@ def check(page, url):
             page.locator("#catalog button").first.click()
             page.locator("summary").click()
             assert page.locator("#archive").inner_text() == f"TidalKit-{tag[1:]}.zip"
-            assert page.locator("#archive").get_attribute("href").endswith("/tidal-kit/releases")
-            assert "2.0.0" in page.locator("#sdkHelp").inner_text()
+            assert page.locator("#archive").get_attribute("href").endswith(
+                f"/releases/download/{tag}/TidalKit-{tag[1:]}.zip"
+            )
             assert page.locator("#languages button").count() == 7
             for button in page.locator("#languages button").all():
                 button.click()

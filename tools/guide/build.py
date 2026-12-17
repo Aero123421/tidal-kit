@@ -71,7 +71,7 @@ def local(source, url):
     return path, unquote(parsed.fragment)
 
 
-def compile_book(archive, jobs, *, checkout=False):
+def compile_book(archive, jobs, *, checkout=False, asset_dir=None):
     revision, files = read_source(archive)
     if checkout and not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', revision):
         raise ValueError('Use git archive on a commit to identify this source checkout')
@@ -115,6 +115,11 @@ def compile_book(archive, jobs, *, checkout=False):
         if not names[path]:
             names[path][''] = PurePosixPath(path).stem
 
+    def asset(binary, extension):
+        name = sha256(binary).hexdigest() + extension
+        (asset_dir / name).write_bytes(binary)
+        return './assets/' + name
+
     def embed(path):
         if path in media or path in copies or path in dirs or path in docs:
             return
@@ -131,10 +136,14 @@ def compile_book(archive, jobs, *, checkout=False):
         extension = PurePosixPath(path).suffix.lower()
         binary = files[path]
         if extension in IMAGES or extension in ('.wasm', '.html', '.bin', '.zip'):
+            if asset_dir is not None:
+                # HTML demos must remain downloads, never pages on the documentation origin.
+                media[path] = asset(binary, extension if extension in IMAGES else '.bin')
+                return
             mime = IMAGES.get(extension, 'application/octet-stream')
             media[path] = 'data:' + mime + ';base64,' + b64encode(binary).decode('ascii')
         else:
-            copies[path] = binary.decode('utf-8')
+            copies[path] = asset(binary, '.txt') if asset_dir else binary.decode('utf-8')
 
     for path, root in pages.items():
         other = None
@@ -186,7 +195,7 @@ def compile_book(archive, jobs, *, checkout=False):
             locale, other = 'en', None
         docs[path] = {'title': title, 'lang': locale, 'other': other,
                       'body': ''.join(dom.tostring(n, encoding='unicode', method='html') for n in root),
-                      'raw': files[path].decode()}
+                      'raw': asset(files[path], '.txt') if asset_dir else files[path].decode()}
         part, ident, buf = title, '', []
         for node in root:
             if isinstance(node.tag, str) and node.tag in HEADINGS:
@@ -230,7 +239,7 @@ def compile_book(archive, jobs, *, checkout=False):
     version = json.loads(files["bindings/js/package.json"])["version"]
     if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
         raise ValueError("Expected a numeric SDK version")
-    return dict(revision=revision, version=version, checkout=checkout, docs=docs, index=index,
+    return dict(web=asset_dir is not None, revision=revision, version=version, checkout=checkout, docs=docs, index=index,
                 media=media, dimensions=dimensions, files=copies, dirs=dirs, stats=stats)
 
 
@@ -241,9 +250,17 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--checkout', action='store_true',
                         help='label an unreleased guide with the Git revision in the source archive')
+    parser.add_argument('--web', action='store_true',
+                        help='serve media and source files on demand from a sibling assets directory')
     args = parser.parse_args()
-    data = compile_book(args.archive, args.jobs, checkout=args.checkout)
+    asset_dir = args.output.parent / 'assets' if args.web else None
+    if asset_dir is not None:
+        asset_dir.mkdir(parents=True, exist_ok=True)
+    data = compile_book(args.archive, args.jobs, checkout=args.checkout, asset_dir=asset_dir)
     viewer = (HERE/'viewer.html').read_text(encoding='utf-8')
+    if args.web:
+        viewer = viewer.replace("connect-src 'none'", "connect-src 'self'")
+        viewer = viewer.replace('img-src data: blob:', "img-src 'self' data: blob:")
     viewer = viewer.replace('@@GALLERY@@', (HERE/'gallery.js').read_text(encoding='utf-8'))
     viewer = viewer.replace('@@VIEWER@@', (HERE/'viewer.js').read_text(encoding='utf-8'))
     label = 'Source ' + data['revision'][:7] if args.checkout else data['version']

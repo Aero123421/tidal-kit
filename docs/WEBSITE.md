@@ -14,3 +14,19 @@ Choose an empty output directory. **Open `playground.html` directly** in a moder
 The examples use the same JS functions for the Wasm render and the displayed code. Copy a sample into an ES module at the repository root to use its relative import. The browser passes values to drawing functions and never evaluates input as code. The SVG download contains the text shown on the screen.
 
 For a local check, install Python Playwright and Chrome or Chromium, then run `python3 -I tests/site_browser.py`. Set `CHROMIUM` to an executable path to override browser discovery. The test builds a fresh copy in a temporary directory and serves it under a subpath. It checks both languages, the interactive controls, local documentation targets and the layout at four widths. It does not install the starter toolchains or run the displayed shell commands.
+
+## Publish with a searchable manual
+
+On GitHub Pages, choose **GitHub Actions** as the source and allow deployments from the `main` branch in the `github-pages` environment. Run **Actions → Publish documentation → Run workflow** on `main`. This flow keeps tag deployments disabled and leaves release assets untouched. It checks the project prefix before publishing, then repeats the browser checks at the public URL and compares the manual revision with the deployed commit.
+
+To reproduce the hosted build locally, install Pandoc and Python packages `lxml` and `playwright`. From a clean checkout, use an empty working directory for the output.
+
+```sh
+workdir="$(mktemp -d)"
+git archive --format=tar.gz --prefix=tidal-kit/ -o "$workdir/source.tar.gz" HEAD
+python3 -I tools/guide/build.py "$workdir/source.tar.gz" "$workdir/guide/index.html" --web --checkout
+python3 -I tools/site.py --guide "$workdir/guide" --out "$workdir/public/tidal-kit"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$workdir/public"
+```
+
+From a second shell run `python3 -I tests/pages.py http://127.0.0.1:8000/tidal-kit/ --revision "$(git rev-parse HEAD)"`. The manual includes its search index and articles. Images, downloadable files and source listings load on demand. The standalone playground keeps GitHub links so it works outside the published folder.

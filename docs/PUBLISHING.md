@@ -18,7 +18,7 @@ A release starts with one reviewed source commit on the default branch. The [pub
 | PyPI | `pypi` | Configure [a pending trusted publisher](WHEELS.md#configure-pypi-trusted-publishing) for `tidal-kit`. |
 | npm | `npm` | Establish ownership of all four names. Configure each package to trust the workflow after the initial upload. |
 | crates.io | `crates` | Have a verified owner publish the staged crate once. Configure trusted publishing for subsequent versions. |
-| Website | `github-pages` | Select Actions as the Pages source and allow release tags. The workflow deploys the same site archive checked in the release catalog. |
+| Website | `github-pages` | For a main-only environment, use [Publish documentation](WEBSITE.md#publish-with-a-searchable-manual) and omit `pages` from `TIDAL_CHANNELS`. The separate tag channel requires allowed release tags and deploys the release archive without the hosted manual. |
 | Homebrew | `homebrew` | Create the maintainer tap and add its write credential as `HOMEBREW_TAP_TOKEN` in the environment. |
 | WinGet | `winget` | Prepare a fork and `WINGET_TOKEN` as described in [CLI installation](CLI-INSTALL.md). Submission opens a public PR for Microsoft review. |
 
