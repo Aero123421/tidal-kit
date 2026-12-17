@@ -104,6 +104,29 @@ The default redraw limit changed from 30 to 120 fps. All other rows use 120 fps 
 
 To repeat a comparison, use the benchmark files from `bae52ca` in both checkouts, including `tests/session_view.py`. Use the runtime and Wasm files from each checkout. Set `--max-fps 120` for the fixed-ceiling trials. For the two paced Kitty trials, run the 512 KiB/s Kitty command above with `4k` and `limit`.
 
+## When a key arrives inside a Kitty transfer
+
+If typing feels fast until you pause and start again, try the following commands with the current benchmark. Each sends one key as soon as the reader sees the first Kitty image command for a replacement. The first command uses the default preview size. The second limits the preview to 480 × 360.
+
+```sh
+python3 bench/png_typing.py 4k --on-transmit --reader-kib 512 --keys-per-update 1
+python3 bench/png_typing.py 4k --on-transmit --reader-kib 512 --keys-per-update 1 --preview-max 480x360
+```
+
+With `--on-transmit`, the key schedule starts at the first upload command. `settledMs` still includes the wait for that command. Even a responsive application cannot insert the echo inside a tile's packet chain. The first tile can take longer than all the keys in a typing burst.
+
+In a separate [1,920-frame test](../reports/png-inflight-bae52ca.json) we alternated 4K and 4096 × 4096 images, sent one character in two writes at that same point and compared every RGB byte with the original decoder. The table shows median key delay in ms over 48 observations per cell at 512 KiB/s. Both revisions used their default redraw limit.
+
+| Preview ceiling | 4K, 120 × 32, old | 4K, 120 × 32, new | 4K, 126 × 37, new | 4096 × 4096, 120 × 32, new |
+| --- | ---: | ---: | ---: | ---: |
+| 1280 × 960 | 1744.73 | 816.80 | 175.66 | 342.57 |
+| 800 × 600 | 695.94 | 327.65 | 63.40 | 140.24 |
+| 480 × 360 | 104.42 | 47.74 | 55.70 | 39.88 |
+| 320 × 240 | 139.18 | 60.69 | 39.91 | 31.96 |
+| 240 × 180 | 27.42 | 27.25 | 39.98 | 39.06 |
+
+The 4K image at the default ceiling fit into two tiles on the 120 × 32 grid and twelve on the 126 × 37 grid. Tile boundaries must align with both pixels and cells. Compression also depends on the image, so a smaller preview can take longer to send. Measure at the terminal size you use. For typing over a slow link, start at 480 × 360 and try 240 × 180 if detail matters less than response time.
+
 ## Repeated screenshots
 
 For review logs, include the full PNG's `imageSHA256` with each event. A capture gets its own history key even when the browser has stayed on the same screen. The worker hashes the new bytes on every load. If another entry still holds the verified PNG, Tidal registers the verified pixels under the new entry. Large immutable thumbnails share storage across verified keys. Each entry counts against both cache limits. A mismatch fails the load. A cache miss requires decoding again.

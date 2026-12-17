@@ -1,0 +1,421 @@
+{
+  "baseline": "a106474ede953129b60e3738524757bc9cbb97c0",
+  "candidate": "bae52ca1b13cf769afd29824a3f66cdb377c9c55",
+  "platform": "Linux x86-64",
+  "node": "v24.22.3",
+  "readerKiBps": 512,
+  "frames": 1920,
+  "sources": {
+    "full0.png": "6faddee6fdec0c14274716e58861276918f05eb991a435f3e40b174d895d8bc1",
+    "full1.png": "10c9ecac0d6c4fcd4258b27add99d7176352ed53afe5eaad7f3e29fa12f42b69",
+    "limit.png": "704b7e5e232940fc4217db02e3855445239b82b361f64f0aea7958e143ffecd9"
+  },
+  "description": "Each PTY run starts on full0. Alternate limit / full1 / limit / full0 six times. The 4K fixtures are both pages from bench/png_typing.py 4k. The 4096 fixture is the first page from limit. Send one UTF-8 character in two writes after observing the first Kitty transmit command. Verify all tiles against the baseline RGB bytes. Use the redraw default for each revision.",
+  "aggregation": "Four processes per revision, grid and ceiling. Each row pools 48 observations per revision. Arrays give the median, nearest-rank p95 and maximum. Revision order alternates across rounds.",
+  "echoMs": "Time from sending the key after the first command to reading it back. Excludes waiting for the upload to start.",
+  "settledMs": "Time from publishing the slot update until the reader sees both the key and the full picture.",
+  "beforeEcho": "Number of image transmit commands seen before the echo.",
+  "bytes": "PTY bytes read through the later of the echo and image completion.",
+  "results": [
+    {
+      "max": "1280x960",
+      "columns": 120,
+      "rows": 32,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [1744.726, 1773.411, 1901.846],
+        "settledMs": [1946.965, 2013.955, 2209.239],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [895608.0, 895743, 895743]
+      },
+      "candidate": {
+        "echoMs": [816.802, 830.146, 834.639],
+        "settledMs": [1948.568, 1984.225, 2064.215],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [895687.0, 895841, 895841]
+      }
+    },
+    {
+      "max": "1280x960",
+      "columns": 120,
+      "rows": 32,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [1736.072, 1761.224, 1803.208],
+        "settledMs": [2323.391, 2442.452, 2748.17],
+        "tiles": [16.0, 16, 16],
+        "beforeEcho": [16.0, 16, 16],
+        "bytes": [893134.5, 893336, 893336]
+      },
+      "candidate": {
+        "echoMs": [342.572, 353.025, 377.966],
+        "settledMs": [2323.845, 2411.006, 2468.135],
+        "tiles": [16.0, 16, 16],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [893213.5, 893484, 893484]
+      }
+    },
+    {
+      "max": "1280x960",
+      "columns": 126,
+      "rows": 37,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [1775.025, 1806.021, 1836.634],
+        "settledMs": [1962.853, 2071.316, 2147.179],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [12.0, 12, 12],
+        "bytes": [912500.0, 912636, 912636]
+      },
+      "candidate": {
+        "echoMs": [175.662, 191.007, 192.456],
+        "settledMs": [1969.818, 2100.955, 2136.33],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [912579.0, 912734, 912734]
+      }
+    },
+    {
+      "max": "1280x960",
+      "columns": 126,
+      "rows": 37,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [1737.606, 1753.535, 1769.362],
+        "settledMs": [2324.051, 2393.914, 2464.842],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [8.0, 8, 8],
+        "bytes": [892309.5, 892512, 892512]
+      },
+      "candidate": {
+        "echoMs": [690.469, 706.274, 738.559],
+        "settledMs": [2311.747, 2611.644, 2784.846],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [892388.5, 892660, 892660]
+      }
+    },
+    {
+      "max": "800x600",
+      "columns": 120,
+      "rows": 32,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [695.942, 710.42, 758.175],
+        "settledMs": [901.7, 987.822, 1018.817],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [360861.5, 361007, 361007]
+      },
+      "candidate": {
+        "echoMs": [327.648, 333.955, 336.217],
+        "settledMs": [893.616, 963.865, 970.492],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [360950.0, 361105, 361105]
+      }
+    },
+    {
+      "max": "800x600",
+      "columns": 120,
+      "rows": 32,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [607.898, 618.754, 637.331],
+        "settledMs": [1208.744, 1311.438, 1330.994],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [4.0, 4, 4],
+        "bytes": [315479.5, 315681, 315681]
+      },
+      "candidate": {
+        "echoMs": [140.242, 146.403, 153.374],
+        "settledMs": [1203.975, 1360.609, 1567.091],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [315558.5, 315829, 315829]
+      }
+    },
+    {
+      "max": "800x600",
+      "columns": 126,
+      "rows": 37,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [723.229, 733.595, 745.032],
+        "settledMs": [926.462, 1000.733, 1022.676],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [12.0, 12, 12],
+        "bytes": [374157.5, 374320, 374320]
+      },
+      "candidate": {
+        "echoMs": [63.398, 67.689, 67.803],
+        "settledMs": [898.882, 996.278, 1017.281],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [374246.0, 374418, 374418]
+      }
+    },
+    {
+      "max": "800x600",
+      "columns": 126,
+      "rows": 37,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [612.013, 622.88, 642.123],
+        "settledMs": [1183.484, 1279.671, 1358.276],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [8.0, 8, 8],
+        "bytes": [317153.5, 317356, 317356]
+      },
+      "candidate": {
+        "echoMs": [238.978, 243.781, 251.31],
+        "settledMs": [1146.517, 1270.267, 1328.688],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [317232.5, 317504, 317504]
+      }
+    },
+    {
+      "max": "480x360",
+      "columns": 120,
+      "rows": 32,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [104.416, 109.419, 111.303],
+        "settledMs": [337.571, 367.292, 391.555],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [58051.5, 58201, 58201]
+      },
+      "candidate": {
+        "echoMs": [47.736, 60.309, 62.479],
+        "settledMs": [269.021, 372.922, 390.178],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [58140.0, 58299, 58299]
+      }
+    },
+    {
+      "max": "480x360",
+      "columns": 120,
+      "rows": 32,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [195.142, 201.039, 258.171],
+        "settledMs": [729.817, 826.05, 930.171],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [4.0, 4, 4],
+        "bytes": [104351.5, 104553, 104553]
+      },
+      "candidate": {
+        "echoMs": [39.879, 40.987, 41.167],
+        "settledMs": [684.437, 791.529, 862.648],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [104453.5, 104724, 104724]
+      }
+    },
+    {
+      "max": "480x360",
+      "columns": 126,
+      "rows": 37,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [293.589, 298.355, 300.96],
+        "settledMs": [526.537, 567.322, 588.386],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [12.0, 12, 12],
+        "bytes": [154016.5, 154249, 154249]
+      },
+      "candidate": {
+        "echoMs": [55.695, 58.859, 60.273],
+        "settledMs": [493.524, 554.81, 572.758],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [154105.0, 154347, 154347]
+      }
+    },
+    {
+      "max": "480x360",
+      "columns": 126,
+      "rows": 37,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [197.728, 202.089, 209.659],
+        "settledMs": [741.078, 826.84, 885.178],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [8.0, 8, 8],
+        "bytes": [105929.5, 106132, 106132]
+      },
+      "candidate": {
+        "echoMs": [71.85, 79.91, 84.425],
+        "settledMs": [733.207, 799.32, 817.348],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [106031.5, 106303, 106303]
+      }
+    },
+    {
+      "max": "320x240",
+      "columns": 120,
+      "rows": 32,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [139.18, 148.49, 149.816],
+        "settledMs": [339.623, 381.079, 443.663],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [75784.0, 75919, 75919]
+      },
+      "candidate": {
+        "echoMs": [60.686, 65.357, 67.275],
+        "settledMs": [390.175, 414.075, 435.348],
+        "tiles": [2.0, 2, 2],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [75863.0, 76017, 76017]
+      }
+    },
+    {
+      "max": "320x240",
+      "columns": 120,
+      "rows": 32,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [78.793, 83.412, 87.285],
+        "settledMs": [631.899, 738.79, 760.42],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [4.0, 4, 4],
+        "bytes": [44707.5, 44909, 44909]
+      },
+      "candidate": {
+        "echoMs": [31.958, 32.727, 35.027],
+        "settledMs": [583.031, 710.812, 739.916],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [2.0, 2, 2],
+        "bytes": [44786.5, 45057, 45080]
+      }
+    },
+    {
+      "max": "320x240",
+      "columns": 126,
+      "rows": 37,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [149.56, 154.039, 174.835],
+        "settledMs": [356.965, 398.702, 409.122],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [12.0, 12, 12],
+        "bytes": [80708.0, 80843, 80843]
+      },
+      "candidate": {
+        "echoMs": [39.91, 40.434, 42.408],
+        "settledMs": [367.383, 398.359, 419.19],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [3.0, 3, 3],
+        "bytes": [80787.0, 80941, 80941]
+      }
+    },
+    {
+      "max": "320x240",
+      "columns": 126,
+      "rows": 37,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [79.129, 83.544, 85.474],
+        "settledMs": [616.229, 728.264, 758.169],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [8.0, 8, 8],
+        "bytes": [45207.5, 45410, 45410]
+      },
+      "candidate": {
+        "echoMs": [39.944, 42.508, 52.052],
+        "settledMs": [608.497, 701.233, 715.682],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [2.0, 2, 3],
+        "bytes": [45286.5, 45558, 45558]
+      }
+    },
+    {
+      "max": "240x180",
+      "columns": 120,
+      "rows": 32,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [27.415, 31.578, 33.811],
+        "settledMs": [251.032, 289.863, 329.645],
+        "tiles": [1.0, 1, 1],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [18338.0, 18473, 18473]
+      },
+      "candidate": {
+        "echoMs": [27.252, 31.278, 31.388],
+        "settledMs": [164.086, 287.632, 292.426],
+        "tiles": [1.0, 1, 1],
+        "beforeEcho": [1.0, 1, 1],
+        "bytes": [18394.0, 18548, 18548]
+      }
+    },
+    {
+      "max": "240x180",
+      "columns": 120,
+      "rows": 32,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [39.101, 44.399, 45.39],
+        "settledMs": [563.642, 641.342, 696.892],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [4.0, 4, 4],
+        "bytes": [24296.5, 24498, 24498]
+      },
+      "candidate": {
+        "echoMs": [39.055, 44.622, 46.625],
+        "settledMs": [509.072, 620.4, 648.314],
+        "tiles": [4.0, 4, 4],
+        "beforeEcho": [4.0, 4, 4],
+        "bytes": [24352.5, 24573, 24646]
+      }
+    },
+    {
+      "max": "240x180",
+      "columns": 126,
+      "rows": 37,
+      "case": "4K",
+      "baseline": {
+        "echoMs": [93.105, 98.102, 101.448],
+        "settledMs": [327.918, 370.893, 396.173],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [12.0, 12, 12],
+        "bytes": [52192.0, 52327, 52327]
+      },
+      "candidate": {
+        "echoMs": [39.975, 42.989, 48.745],
+        "settledMs": [227.392, 334.527, 368.014],
+        "tiles": [12.0, 12, 12],
+        "beforeEcho": [5.0, 5, 6],
+        "bytes": [52271.0, 52425, 52425]
+      }
+    },
+    {
+      "max": "240x180",
+      "columns": 126,
+      "rows": 37,
+      "case": "4096",
+      "baseline": {
+        "echoMs": [39.639, 43.701, 45.919],
+        "settledMs": [521.871, 623.709, 687.361],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [8.0, 8, 8],
+        "bytes": [24895.5, 25098, 25098]
+      },
+      "candidate": {
+        "echoMs": [39.629, 42.665, 47.836],
+        "settledMs": [518.63, 574.483, 633.867],
+        "tiles": [8.0, 8, 8],
+        "beforeEcho": [5.0, 6, 6],
+        "bytes": [24974.5, 25246, 25246]
+      }
+    }
+  ]
+}
