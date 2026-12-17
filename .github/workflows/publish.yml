@@ -41,18 +41,76 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$SELECT" = enabled ]; then
+            for channel in $ENABLED; do
+              case "$channel" in
+                npm|pypi|crates|pages|homebrew|winget) ;;
+                *) echo "Unknown TIDAL_CHANNELS entry" >&2; exit 1 ;;
+              esac
+            done
             SELECT="github go $ENABLED"
           fi
           python3 -c 'import json,sys; print("channels="+json.dumps(sys.argv[1].split()))' "$SELECT" >> "$GITHUB_OUTPUT"
 
-  checks:
+  # Promote the exact SDK that passed a manual rehearsal on this commit.
+  # Unrelated branches, pull requests, expired downloads and older revisions
+  # cannot supply release inputs. Fall back to the complete build when absent.
+  candidate:
     needs: guard
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    outputs:
+      reused: ${{ steps.promote.outputs.reused }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: promote
+        if: inputs.channel != 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          run=$(gh api --method GET "$runs" -f event=workflow_dispatch -f head_sha="$GITHUB_SHA" -f status=success \
+            --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run" ]; then exit 0; fi
+          [[ "$run" =~ ^[0-9]+$ ]]
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired == false) | .name] | sort | join(" ")')
+          if [ "$assets" != "host-linux-arm64 host-linux-x64 host-macos-arm64 host-windows-x64 sdk" ]; then exit 0; fi
+          gh run download "$run" --name sdk --dir release
+          gh run download "$run" --pattern 'host-*' --dir reports-from-ci
+          python3 -I tools/publish_plan.py verify release --revision "$GITHUB_SHA"
+          unzip -q 'release/TidalKit-*.zip' -d "$RUNNER_TEMP/checked"
+          python3 -I "$RUNNER_TEMP/checked/tidal-kit/tools/host_check.py" --require-all --compare reports-from-ci/host-*/host.json
+          echo "Promoting the verified SDK from run $run at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo 'reused=yes' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.promote.outputs.reused == 'yes'
+        with:
+          name: sdk
+          path: release/
+          compression-level: 0
+          if-no-files-found: error
+
+  checks:
+    needs: candidate
+    if: needs.candidate.outputs.reused != 'yes'
+    # The called workflow declares an optional attestation job. Scope the
+    # individual build and test jobs inside it to read-only checkout.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/ci.yml
     with:
       full: true
 
   release:
-    needs: [guard, checks]
+    needs: [guard, candidate, checks]
+    if: >-
+      !cancelled() && needs.guard.result == 'success' && needs.candidate.result == 'success' &&
+      (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.candidate.outputs.reused == 'yes'))
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -92,7 +150,7 @@ jobs:
             gh release create "$TAG" --verify-tag --title "Tidal Kit $TAG" --notes-file "$RUNNER_TEMP/notes.md" release/*
           fi
       - name: Match all published assets to this build before downstream releases
-        if: "!contains(fromJSON(needs.guard.outputs.channels), 'check')"
+        if: inputs.channel != 'check'
         env:
           GH_TOKEN: ${{ github.token }}
           PIN: ${{ steps.inspect.outputs.pin }}
@@ -104,7 +162,7 @@ jobs:
 
   go:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'go')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'go')"
     runs-on: ubuntu-24.04
     environment: go
     permissions:
@@ -140,7 +198,7 @@ jobs:
 
   npm:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'npm')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'npm')"
     runs-on: ubuntu-24.04
     environment: npm
     permissions:
@@ -171,7 +229,7 @@ jobs:
 
   pypi:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'pypi')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'pypi')"
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
@@ -202,7 +260,7 @@ jobs:
 
   crates:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'crates')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'crates')"
     runs-on: ubuntu-24.04
     environment: crates
     permissions:
@@ -227,6 +285,7 @@ jobs:
           python3 -I tools/registry_native.py rust "$RUNNER_TEMP/crate" --dist "$RUNNER_TEMP/tidal-kit/dist"
           cd "$RUNNER_TEMP/crate"
           cargo publish --dry-run
+          cargo package --offline
           result=$(curl -sSL --retry 3 -A "Tidal-Kit release (github.com/Aero123421/tidal-kit)" -o "$RUNNER_TEMP/record" -w '%{response_code}' "https://crates.io/api/v1/crates/tidal-kit/$VERSION")
           case "$result" in
             404) echo "needed=yes" >> "$GITHUB_OUTPUT" ;;
@@ -277,7 +336,7 @@ jobs:
 
   pages:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'pages')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'pages')"
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -309,7 +368,7 @@ jobs:
 
   homebrew:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'homebrew')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'homebrew')"
     uses: ./.github/workflows/cli-index.yml
     with:
       channel: homebrew
@@ -318,7 +377,7 @@ jobs:
 
   winget:
     needs: [guard, release]
-    if: contains(fromJSON(needs.guard.outputs.channels), 'winget')
+    if: "!cancelled() && needs.release.result == 'success' && contains(fromJSON(needs.guard.outputs.channels), 'winget')"
     uses: ./.github/workflows/cli-index.yml
     with:
       channel: winget

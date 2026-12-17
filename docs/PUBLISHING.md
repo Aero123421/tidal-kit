@@ -2,7 +2,7 @@
 
 [Install the SDK](INSTALL.md) · [Build and verify the release](RELEASE-INTEGRITY.md) · [Native registry packages](REGISTRY-NATIVE.md) · [CLI installers](CLI-INSTALL.md)
 
-A release starts with one reviewed source commit on the default branch. The [publishing workflow](../.github/workflows/publish.yml) checks the tag against that commit, calls [CI](../.github/workflows/ci.yml) and waits for the native jobs, the independent rebuild, the downloaded SDK checks, browser tests and JavaScript consumers. A normal branch push has read-only checks. Pushing a matching version tag starts a **public release**.
+A release starts with one reviewed source commit on the default branch. The [publishing workflow](../.github/workflows/publish.yml) checks the tag against that commit, uses the SDK from a successful manual [CI](../.github/workflows/ci.yml) run on that exact revision, and compares the four host reports to the packaged manifest. If no complete rehearsal is available it runs the native jobs, independent rebuild, downloaded SDK checks, browser tests and JavaScript consumers before publication. A normal branch push has read-only checks. Pushing a matching version tag starts a **public release**.
 
 ## Before tagging
 
