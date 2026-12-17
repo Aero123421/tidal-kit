@@ -946,7 +946,7 @@ assert events == expected + [FocusEvent(True), MouseEvent("left", "press", 2, 0)
         from pathlib import Path
 
         script = r"""
-import fcntl, os, struct, termios, tidal
+import fcntl, os, struct, termios, threading, tidal
 if hasattr(tidal, "__path__"):
     from tidal.examples.snippets import Composer
 else:
@@ -958,6 +958,15 @@ fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 64, 0, 0))
 os.dup2(slave, 0)
 os.dup2(slave, 1)
 before = termios.tcgetattr(slave)
+
+# Act like a terminal throughout presentation and restoration. The macOS
+# PTY output queue can fill before the editor finishes drawing a frame.
+def drain_output():
+    while os.read(master, 65536):
+        pass
+
+# The isolated child owns both PTY endpoints for its entire lifetime.
+threading.Thread(target=drain_output, daemon=True).start()
 phase = 0
 def draw(ui):
     global phase

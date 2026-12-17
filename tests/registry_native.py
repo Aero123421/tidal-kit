@@ -43,6 +43,9 @@ def check_cargo(work, env, dist):
                      NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
         try:
             run(crate, local, "cargo", "publish", "--dry-run", "--registry", "smoke")
+            # New Cargo releases discard the upload archive on dry run.
+            # Build the actual file for our temporary registry explicitly.
+            run(crate, local, "cargo", "package", "--offline")
             package = work / "target/package" / f"tidal-kit-{VERSION}.crate"
             assert package.stat().st_size < 10 * 1024 * 1024
             record = dict(name="tidal-kit", vers=VERSION, deps=[], links="tidal", yanked=False,

@@ -3,6 +3,7 @@ from base64 import b64decode
 from pathlib import Path
 import argparse
 import os
+from time import monotonic
 
 from playwright.sync_api import sync_playwright
 
@@ -84,6 +85,16 @@ def visit(page, path):
     }""", path)
 
 
+def wait_for_view(page, predicate, arg=None):
+    # Playwright's wait_for_function evaluates a string in the page, which
+    # the offline manual's CSP forbids. Sample the state directly on frames.
+    deadline = monotonic() + 15
+    while not page.evaluate(predicate, arg):
+        if monotonic() >= deadline:
+            raise TimeoutError(f"Manual did not restore view {arg}: {page.url}")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+
+
 def gallery_navigation(page):
     page.set_viewport_size({'width': 320, 'height': 690})
     visit(page, 'gallery')
@@ -100,7 +111,7 @@ def gallery_navigation(page):
         return section
 
     def restored(group, view):
-        page.wait_for_function("""([key,view]) => {
+        wait_for_view(page, """([key,view]) => {
           const section = article.querySelector('section[data-example="' + key + '"]');
           const button = section?.querySelector('[aria-pressed=true]');
           const heading = section?.querySelector('h2').getBoundingClientRect();
@@ -138,11 +149,11 @@ def gallery_navigation(page):
 
     sheet = select('sheet', 'detail')
     sheet.locator('.demoCaption a').last.click()
-    page.wait_for_function("current === 'examples/sheet_view.zig'")
+    wait_for_view(page, "() => current === 'examples/sheet_view.zig'")
     page.go_back()
     restored('sheet', 'detail')
     sheet.locator('.demoCaption a').first.click()
-    page.wait_for_function("current === docFor('docs/SHEET.md') && document.activeElement.localName === 'h2'")
+    wait_for_view(page, "() => current === docFor('docs/SHEET.md') && document.activeElement.localName === 'h2'")
     page.go_back()
     restored('sheet', 'detail')
     print('Gallery view, language, source, section links, Back and focus verified')
