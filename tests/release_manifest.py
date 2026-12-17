@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -49,7 +50,7 @@ class ReleaseManifest(unittest.TestCase):
         inventory = {c["name"]: c["hashes"][0]["content"] for c in sbom["components"] if "hashes" in c}
         self.assertEqual(inventory, {a["name"]: a["sha256"] for a in self.index["artifacts"]})
         expected = "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-                           for p in sorted(self.kit.iterdir()) if p.name != "SHA256SUMS")
+                           for p in sorted(self.kit.iterdir(), key=lambda item: item.name) if p.name != "SHA256SUMS")
         self.assertEqual(self.sums, expected.encode())
         other = self.root / "other"
         stage(other, reversed(PACKAGES))
@@ -89,7 +90,7 @@ class ReleaseManifest(unittest.TestCase):
                 path.write_bytes(data)
 
     def test_unexpected_entries(self):
-        for name in [".hidden", "extra.zip", "extra.zip.sha256", "extra", "bad name", "release.JSON"]:
+        for name in [".hidden", "extra.zip", "extra.zip.sha256", "extra", "bad name"]:
             with self.subTest(name=name):
                 path = self.kit / name
                 path.touch()
@@ -98,6 +99,21 @@ class ReleaseManifest(unittest.TestCase):
                 path.unlink()
         (self.kit / "directory").mkdir()
         with self.assertRaises(ValueError):
+            verify_manifest(self.kit)
+
+    def test_case_collision(self):
+        # Case-insensitive filesystems alias both spellings to the same file.
+        # Feed the verifier two separate directory entries on every host.
+        alias = self.root / "release.JSON"
+        alias.write_bytes((self.kit / "release.json").read_bytes())
+        entries = [*self.kit.iterdir(), alias]
+        with patch.object(Path, "iterdir", return_value=iter(entries)):
+            with self.assertRaisesRegex(ValueError, "case collision"):
+                verify_manifest(self.kit)
+        # A catalog with only the wrong spelling must also be rejected.
+        (self.kit / "release.json").unlink()
+        alias.rename(self.kit / alias.name)
+        with self.assertRaisesRegex(ValueError, "missing release metadata"):
             verify_manifest(self.kit)
 
     def test_only_sidecars_updated(self):
