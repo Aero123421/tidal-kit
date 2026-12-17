@@ -20,7 +20,14 @@ PAGES = r"""async includeFiles => {
       await done;
     }
     if (current !== path || !article.childElementCount) problems.push(path + ' route');
-    if (document.documentElement.scrollWidth > innerWidth) problems.push(path + ' overflow');
+    if (document.documentElement.scrollWidth > innerWidth)
+      problems.push([path, 'overflow', document.documentElement.scrollWidth, innerWidth]);
+    // Paths can wrap. Actions must keep room for their icons and full labels
+    // even when an overflowing label would still fit inside the page margin.
+    for (const button of document.querySelectorAll('.path button')) {
+      if (button.clientWidth && button.scrollWidth > button.clientWidth)
+        problems.push([path, button.id, button.scrollWidth, button.clientWidth]);
+    }
     const ids = Array.from(article.querySelectorAll("[id^='section-']"), e=>e.id.slice(8));
     if (new Set(ids).size !== ids.length) problems.push(path + ' duplicate headings');
     headings.set(path,new Set(ids));
